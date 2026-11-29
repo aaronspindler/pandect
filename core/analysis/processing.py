@@ -230,13 +230,17 @@ def index(request, case_id):
     )
     failed_daily = list(
         current_reports.filter(status="failed").order_by("-updated_at", "pk")[
-            :NEEDS_ATTENTION_LIMIT
+            : NEEDS_ATTENTION_LIMIT + 1
         ]
     )
     daily_history = Paginator(
         finished_reports.order_by("-updated_at", "pk"), 10
     ).get_page(request.GET.get("daily_page"))
-    displayed_reports = [*active_daily, *failed_daily, *daily_history]
+    displayed_reports = [
+        *active_daily,
+        *failed_daily[:NEEDS_ATTENTION_LIMIT],
+        *daily_history,
+    ]
     people = {
         str(person.pk): str(person)
         for person in Person.objects.filter(
@@ -330,7 +334,9 @@ def index(request, case_id):
         all_batches.filter(status="failed")
         .filter(~Exists(newer_batches))
         .exclude(pk=batch.pk if batch else None)
-        .only("scope", "created_at")[: NEEDS_ATTENTION_LIMIT + 1]
+        .only("scope", "created_at", "status", "processed_sources", "queued_runs")[
+            : NEEDS_ATTENTION_LIMIT + 1
+        ]
     )
     imports = case_imports(case).select_related("document")
     imports = imports.only(
@@ -390,10 +396,12 @@ def index(request, case_id):
     call_import_history = Paginator(call_imports, 25).get_page(
         request.GET.get("call_imports_page")
     )
+    current_trip = Q(pk__in=latest_generations(case).values("pk"))
     trip_generations = (
         case_trip_generations(case)
         .select_related("vehicle")
         .defer("cursor", "carry", "metrics")
+        .annotate(is_latest=current_trip)
     )
     active_trips = Paginator(trip_generations.filter(ACTIVE_TRIPS), 10).get_page(
         request.GET.get("active_trips_page")
@@ -404,7 +412,7 @@ def index(request, case_id):
     failed_trips = list(
         trip_generations.filter(
             Q(status="failed") | Q(status="complete", geocode_status="failed"),
-            pk__in=latest_generations(case).values("pk"),
+            current_trip,
         )[: NEEDS_ATTENTION_LIMIT + 1]
     )
     search_index = search_index_status(case)
@@ -417,7 +425,9 @@ def index(request, case_id):
     )
     has_failed_checks = can_retry_failed or (
         has_failed_runs
-        and case_runs.filter(status="failed").filter(~Exists(followups)).exists()
+        and case_runs.filter(status="failed", failure_acknowledged_at__isnull=True)
+        .filter(~Exists(followups))
+        .exists()
     )
     retry_submission = retry_after = None
     if can_retry_failed:
@@ -455,10 +465,12 @@ def index(request, case_id):
             "active_runs": active_runs,
             "daily_history": daily_history,
             "active_daily": active_daily,
-            "failed_daily": failed_daily,
+            "failed_daily": failed_daily[:NEEDS_ATTENTION_LIMIT],
+            "more_failed_daily": len(failed_daily) > NEEDS_ATTENTION_LIMIT,
             "active_chat": active_chat[:10],
             "more_active_chat": sum(chat_counts.get(s, 0) for s in ACTIVE_RUNS) > 10,
             "failed_chat": chat_turns.filter(status="failed")[:NEEDS_ATTENTION_LIMIT],
+            "more_failed_chat": chat_counts.get("failed", 0) > NEEDS_ATTENTION_LIMIT,
             "message_reviews": message_reviews[:5],
             "more_message_reviews": len(message_reviews) > 5,
             "showing_message_reviews": showing_message_reviews,

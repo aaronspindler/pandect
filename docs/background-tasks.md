@@ -44,11 +44,18 @@ preparation finished, while individual checks and follow-ups may still be
 running. See the [Processing workflow](interface-design.md#case-tools-processing-and-additional-analysis)
 for the investigator's view.
 
-Owners and editors can **Retry all failed checks** across the saved history.
-Retry preparation reports reviewed, queued and unavailable checks, and skips
-checks with a newer attempt. It revalidates access, sources and approval, and
-uses current settings for the original processing backend. Retries and
-follow-ups retain the parent batch even when another editor retries.
+Owners and editors can **Review failed checks** and **Retry eligible failed
+checks** across the case. The retry skips acknowledged failures and checks with
+a newer attempt. It revalidates access, sources and approval, uses current
+settings for the original processing backend, and reports reviewed, queued and
+unavailable checks. Retries and follow-ups retain the parent batch even when
+another editor retries.
+
+Processing offers trip and address recovery for the current attempt. During
+active work, **Recovery options** keeps the recovery action beside progress.
+Recovering a running attempt requires confirmation that the prior worker
+stopped. If the attempt or source revision changes, reopen Processing and
+review the current status before retrying.
 
 Vehicle and message CSV publication queues analysis for newly published rows.
 Preview, excluded and reused rows start no analysis batch. Vehicle trip

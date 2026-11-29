@@ -25,6 +25,8 @@ class VehicleTripState(models.Model):
 
 
 class VehicleTripGeneration(models.Model):
+    MAX_ATTEMPTS = 3
+
     class Status(models.TextChoices):
         QUEUED = "queued", "Queued"
         RUNNING = "running", "Processing trips"
@@ -105,6 +107,28 @@ class VehicleTripGeneration(models.Model):
         if self._state.adding:
             kwargs["force_insert"] = True
         return super().save(*args, **kwargs)
+
+    @property
+    def recovery(self):
+        """Describe the attempt that can be recovered from this processing row."""
+        if self.status == self.Status.COMPLETE:
+            stage, status, attempts = (
+                "addresses",
+                self.geocode_status,
+                self.geocode_attempts,
+            )
+        else:
+            stage, status, attempts = "trips", self.status, self.attempts
+        if (
+            status not in {"queued", "running", "failed"}
+            or attempts >= self.MAX_ATTEMPTS
+        ):
+            return None
+        return {
+            "stage": stage,
+            "status": status,
+            "snapshot": f"{stage}/{self.pk}/{self.revision}/{status}/{attempts}",
+        }
 
 
 class VehicleTrip(models.Model):

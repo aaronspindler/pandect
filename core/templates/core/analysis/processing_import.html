@@ -1,12 +1,18 @@
+{% load l10n %}
 <a class="record-row analysis-history-row" href="{% url 'geo:vehicle_import_review' case.pk item.pk %}">
   <div>
     <strong>{% if item.document.is_archived %}Archived CSV{% else %}{{ item.document.title }}{% endif %}</strong>
     <p>{% if item.document.is_archived and item.status != 'complete' %}Restore the source before continuing this import
       {% elif item.status == 'pending' %}Saved CSV ready to prepare
       {% elif item.status == 'review' %}Review locations before importing
+      {% elif item.status == 'failed' %}Open import to review the error
+      {% elif item.status == 'complete' %}Vehicle locations imported
       {% elif item.phase == 'publish' %}Import vehicle locations{% if item.status == 'running' %} · Saving observations{% endif %}
-      {% else %}Prepare vehicle location review{% if item.status == 'running' and item.processed_rows %} · {{ item.processed_rows }} row{{ item.processed_rows|pluralize }} processed{% endif %}{% endif %}</p>
-    <p class="muted">{{ item.created_at|date:'j M Y, H:i T' }}</p>
+      {% else %}Prepare vehicle location review{% if item.status == 'running' and item.processed_rows %} · {{ item.processed_rows }}{% if item.row_count %} of {{ item.row_count }}{% endif %} row{{ item.processed_rows|pluralize }} processed{% endif %}{% endif %}</p>
+    <p class="processing-meta">Requested <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time></p>
+    {% if item.status == 'running' and item.phase != 'publish' and item.row_count %}
+    <progress aria-label="Vehicle location import progress" value="{{ item.processed_rows|unlocalize }}" max="{{ item.row_count|unlocalize }}"></progress>
+    {% endif %}
   </div>
-  <span class="badge">{{ item.get_status_display }}</span>
+  <span class="badge processing-status processing-status--{% if item.status == 'pending' %}review{% else %}{{ item.status }}{% endif %}">{{ item.get_status_display }}</span>
 </a>

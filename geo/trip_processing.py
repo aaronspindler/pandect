@@ -78,7 +78,7 @@ def state_generations(state):
 
 def _enqueue(actor, state, *, previous=None):
     attempts = previous.attempts + 1 if previous else 1
-    if attempts > 3:
+    if attempts > VehicleTripGeneration.MAX_ATTEMPTS:
         raise ValidationError(
             "Trip processing reached its three-attempt limit. "
             "Change the evidence or ask an operator to investigate."
@@ -181,20 +181,38 @@ def invalidate_vehicle_trips(actor, case, vehicle_ids):
 
 @transaction.atomic
 def prepare_case_trips(
-    actor, case_id, *, vehicle_ids=None, retry=False, worker_stopped=False
+    actor,
+    case_id,
+    *,
+    vehicle_ids=None,
+    retry=False,
+    worker_stopped=False,
+    expected_recovery=None,
 ):
     """Explicit, idempotent initialization/recovery; safe GET readers never enqueue."""
     case = get_case(actor, case_id, edit=True, lock=True)
     if not _verified_editor(actor, case):
         raise PermissionDenied("Verify your email before processing trips.")
+    if expected_recovery is not None:
+        if vehicle_ids is None or len(vehicle_ids) != 1:
+            raise ValidationError("Select one vehicle to recover trip preparation.")
+        retry = True
     generations = []
     for vehicle in _vehicles(case, vehicle_ids).order_by("pk"):
         state = _locked_state(case, vehicle)
         latest = (
             state_generations(state)
             .filter(revision=state.revision, method_version=METHOD_VERSION)
+            .select_for_update(of=("self",))
             .first()
         )
+        if expected_recovery is not None:
+            recovery = latest.recovery if latest else None
+            if not recovery or recovery["snapshot"] != expected_recovery:
+                raise ValidationError(
+                    "Trip preparation changed. "
+                    "Review the current status before retrying."
+                )
         if latest and latest.status in ("queued", "running", "complete"):
             if latest.status in ("queued", "running") and retry:
                 if latest.status == "running" and not worker_stopped:
@@ -242,7 +260,7 @@ def _queue_geocoding(actor, generation, *, retry=False, worker_stopped=False):
         raise ValidationError(
             "Confirm the old worker stopped before recovering address preparation."
         )
-    if generation.geocode_attempts >= 3:
+    if generation.geocode_attempts >= VehicleTripGeneration.MAX_ATTEMPTS:
         raise ValidationError("Address preparation reached its three-attempt limit.")
     generation.geocode_attempts += 1
     generation.geocode_requested_by = actor

@@ -14,8 +14,13 @@ from geo.models import (
     VehicleTripInput,
     VehicleTripState,
 )
+from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_jobs import process_trips
-from geo.trip_processing import prepare_case_trips, saved_trips
+from geo.trip_processing import (
+    invalidate_vehicle_trips,
+    prepare_case_trips,
+    saved_trips,
+)
 
 
 class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
@@ -107,6 +112,90 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(saved_trips(self.case).exists())
         self.build()
         self.assertTrue(saved_trips(self.case).exists())
+
+    def test_processing_trip_recovery_refuses_stale_work_and_requires_confirmation(
+        self,
+    ):
+        owner = self.users["owner"]
+        self.source(0, "10 Example Street")
+        generation = prepare_case_trips(owner, self.case.pk)[0]
+        self.login("owner")
+        processing = reverse("core:analysis:processing", args=(self.case.pk,))
+        prepare = reverse("geo:prepare_trips", args=(self.case.pk,))
+        queued_snapshot = f"trips/{generation.pk}/{generation.revision}/queued/1"
+        payload = {
+            "vehicle_id": self.vehicle.pk,
+            "expected_recovery": queued_snapshot,
+        }
+        response = self.client.get(processing)
+        self.assertContains(response, "<summary>Recovery options</summary>", html=True)
+        self.assertContains(response, f'value="{queued_snapshot}"')
+
+        current = invalidate_vehicle_trips(owner, self.case, [self.vehicle.pk])[0]
+        self.assertEqual(current.pk, generation.pk)
+        response = self.client.post(prepare, payload, HTTP_ACCEPT="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(VehicleTripGeneration.objects.count(), 1)
+
+        VehicleTripGeneration.objects.filter(pk=generation.pk).update(status="running")
+        payload["expected_recovery"] = (
+            f"trips/{current.pk}/{current.revision}/running/1"
+        )
+        response = self.client.post(prepare, payload, HTTP_ACCEPT="application/json")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(VehicleTripGeneration.objects.count(), 1)
+
+        payload["worker_stopped"] = "1"
+        response = self.client.post(prepare, payload)
+        self.assertRedirects(response, processing, fetch_redirect_response=False)
+        replacement = VehicleTripGeneration.objects.get(previous_generation=generation)
+        self.assertEqual(replacement.attempts, 2)
+
+        response = self.client.post(prepare, payload, HTTP_ACCEPT="application/json")
+        self.assertEqual(response.status_code, 400)
+        replacement.refresh_from_db()
+        self.assertEqual(replacement.status, "queued")
+        self.assertEqual(VehicleTripGeneration.objects.count(), 2)
+
+    def test_processing_address_recovery_refuses_a_stale_attempt(self):
+        owner = self.users["owner"]
+        self.source(0, "10 Example Street")
+        generation = self.build()
+        with self.settings(**LOCAL_GEOCODER):
+            generation = prepare_case_trips(owner, self.case.pk)[0]
+            VehicleTripGeneration.objects.filter(pk=generation.pk).update(
+                geocode_status="failed"
+            )
+            self.login("owner")
+            query = {"trips_page": 1}
+            processing = reverse(
+                "core:analysis:processing", args=(self.case.pk,), query=query
+            )
+            prepare = reverse("geo:prepare_trips", args=(self.case.pk,), query=query)
+            payload = {
+                "vehicle_id": self.vehicle.pk,
+                "expected_recovery": (
+                    f"addresses/{generation.pk}/{generation.revision}/failed/1"
+                ),
+            }
+            self.assertContains(
+                self.client.get(processing), f'value="{payload["expected_recovery"]}"'
+            )
+            response = self.client.post(prepare, payload)
+            self.assertRedirects(response, processing, fetch_redirect_response=False)
+            generation.refresh_from_db()
+            self.assertEqual(generation.geocode_attempts, 2)
+
+            VehicleTripGeneration.objects.filter(pk=generation.pk).update(
+                geocode_status="failed"
+            )
+            response = self.client.post(
+                prepare, payload, HTTP_ACCEPT="application/json"
+            )
+            self.assertEqual(response.status_code, 400)
+            generation.refresh_from_db()
+            self.assertEqual(generation.geocode_attempts, 2)
+            self.assertEqual(generation.geocode_status, "failed")
 
     def test_processing_history_and_whole_case_deletion(self):
         self.source(0, "10 Example Street")

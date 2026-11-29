@@ -1,8 +1,17 @@
+{% load l10n %}
 <a class="record-row analysis-history-row" href="{% url 'core:analysis:detail' case.pk run.pk %}{{ history_suffix }}">
   <div>
     <strong>{{ run.source_title }}</strong>
-    <p class="muted">{{ run.label }}{% if run.execution %} · {% include 'core/analysis/processing_destination.html' with execution=run.execution only %}{% endif %} · {% include 'core/analysis/run_time.html' %}</p>
+    <p>{{ run.label }}</p>
+    <p class="processing-meta">{% if run.status == 'running' and run.started_at %}Started <time datetime="{{ run.started_at|date:'c' }}">{{ run.started_at|date:'j M Y, H:i T' }}</time>{% else %}Requested <time datetime="{{ run.created_at|date:'c' }}">{{ run.created_at|date:'j M Y, H:i T' }}</time>{% endif %}{% if run.execution %} · {% include 'core/analysis/processing_destination.html' with execution=run.execution only %}{% endif %}</p>
+    {% if run.status == 'running' and run.writing_scope_version == 1 %}
+    <progress aria-label="{{ run.label }} progress" value="{{ run.progress|unlocalize }}" max="100"></progress>
+    {% endif %}
     {% if run.failure_message %}<p>{{ run.failure_message }}</p>{% endif %}
   </div>
-  <span class="badge">{% if run.status == 'complete' %}{% if run.has_saved_result %}Saved result{% else %}No saved result{% endif %}{% else %}{{ run.progress_label }}{% endif %}</span>
+  <span class="badge processing-status processing-status--{% if message_review %}review{% else %}{{ run.status }}{% endif %}">
+    {% if message_review %}Ready to review{% if run.status == 'partial' %} · Partial{% endif %}
+    {% elif run.status == 'complete' %}{% if run.has_saved_result %}Saved result{% else %}No saved result{% endif %}
+    {% else %}{{ run.progress_label }}{% endif %}
+  </span>
 </a>

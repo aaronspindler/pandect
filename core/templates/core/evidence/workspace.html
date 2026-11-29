@@ -27,7 +27,7 @@
         {% if selected_kind == 'image' and request.GET.view == 'gallery' %}<input type="hidden" name="view" value="gallery">{% endif %}
         {% if checksum %}<input type="hidden" name="checksum" value="{{ checksum }}">{% endif %}
         <div class="evidence-search-row">
-          <div class="evidence-search-field"><label class="evidence-query-label" for="evidence-query">Filter evidence</label><input id="evidence-query" name="q" type="search" value="{{ query }}" maxlength="200"><button class="icon-button" type="submit" aria-label="Apply evidence filter" title="Apply evidence filter" data-tooltip="Apply evidence filter">{% include 'ui/components/icon.html' with name='search' %}</button></div>
+          <div class="collection-query"><label for="evidence-query">Filter evidence</label><input id="evidence-query" name="q" type="search" value="{{ query }}" maxlength="200"><button class="icon-button" type="submit" aria-label="Apply evidence filter" title="Apply evidence filter" data-tooltip="Apply evidence filter">{% include 'ui/components/icon.html' with name='search' %}</button></div>
           <details class="evidence-filters" data-disclosure{% if selected_kind and request.GET.view != 'gallery' or selected_person or state != 'active' %} open{% endif %}>
             <summary class="button button-secondary" aria-label="Filters{% if selected_kind or selected_person or state != 'active' %}, applied{% endif %}" title="Filters" data-tooltip="Filters">{% include 'ui/components/icon.html' with name='filter' %}<span>Filters</span></summary>
             <div class="evidence-filter-panel">

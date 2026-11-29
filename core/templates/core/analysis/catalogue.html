@@ -3,31 +3,32 @@
 {% block title %}Browse all findings · {{ case.name }}{% endblock %}
 {% block extra_js %}{% include 'ui/components/collection_script.html' %}{% endblock %}
 {% block content %}
-<header class="page-header"><h1>Browse all findings</h1></header>
 <div class="findings-catalogue">
+<header class="evidence-list-heading"><h1>Browse all findings</h1></header>
 <form data-collection-form method="get" class="catalogue-filters" aria-label="Filter findings">
-  <h2 class="catalogue-filter-heading">{% include 'ui/components/icon.html' with name='filter' %}Search and filters</h2>
   {% include 'ui/components/form_errors.html' %}
   {{ form.evidence }}{{ form.evidence.errors }}{{ form.weak }}{{ form.weak.errors }}
-  <div class="field">
-    <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>
-    <div class="catalogue-query">{{ form.q }}<button class="button button-primary" type="submit">Search</button></div>
-    {{ form.q.errors }}
-    <a data-collection-clear class="record-link" href="{% querystring q=None page=None %}"{% if not form.q.value %} hidden{% endif %}>Clear search</a>
-  </div>
   {% if evidence_title %}<p>Evidence: {{ evidence_title }} · <a data-collection-context class="record-link" href="{% querystring evidence=None kind=None page=None %}">Clear evidence filter</a></p>{% endif %}
-  <details{% if advanced_filters or form.errors %} open{% endif %}>
-    <summary>Filters{% if advanced_filters %} · Applied{% endif %}</summary>
-    <div class="catalogue-fields">
-      {% for field in form.visible_fields %}{% if field.name != 'q' %}
-      <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
-      {% endif %}{% endfor %}
-      <div class="actions">
-        <button class="button button-primary" type="submit">Apply filters</button>
-        {% if advanced_filters or form.errors %}<a data-collection-context class="record-link" href="{% querystring method=None kind=None person=None history=None page=None %}">Clear filters</a>{% endif %}
-      </div>
+  <div class="catalogue-toolbar">
+    <div class="collection-query">
+      <label for="{{ form.q.id_for_label }}">{{ form.q.label }}</label>{{ form.q }}
+      <button type="submit" class="icon-button" aria-label="Submit findings search" title="Submit findings search" data-tooltip="Submit findings search">{% include 'ui/components/icon.html' with name='search' %}</button>
     </div>
-  </details>
+    <details class="catalogue-menu" data-disclosure{% if advanced_filters or form.errors %} open{% endif %}>
+      <summary class="button button-secondary">{% include 'ui/components/icon.html' with name='filter' %}Filters{% if advanced_filters %} · Applied{% endif %}</summary>
+      <div class="catalogue-fields">
+        {% for field in form.visible_fields %}{% if field.name != 'q' %}
+        <div><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
+        {% endif %}{% endfor %}
+        <div class="actions">
+          <button class="button button-secondary" type="submit">Apply filters</button>
+          {% if advanced_filters or form.errors %}<a data-collection-context class="record-link" href="{% querystring method=None kind=None person=None history=None page=None %}">Clear filters</a>{% endif %}
+        </div>
+      </div>
+    </details>
+  </div>
+  {{ form.q.errors }}
+  <a data-collection-clear class="record-link" href="{% querystring q=None page=None %}"{% if not form.q.value %} hidden{% endif %}>Clear search</a>
 </form>
 <div class="catalogue-results">
 {% partialdef collection inline %}

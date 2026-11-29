@@ -268,6 +268,7 @@ def trip_detail(request, case_id, trip_id):
 @require_POST
 def prepare_trips(request, case_id):
     # The service repeats permission checks under the case lock before enqueueing.
+    recovery = request.POST.get("expected_recovery")
     try:
         case = get_case(request.user, case_id, edit=True)
         vehicle_id = request.POST.get("vehicle_id")
@@ -279,6 +280,7 @@ def prepare_trips(request, case_id):
             vehicle_ids=[vehicle_id] if vehicle_id else None,
             retry=request.POST.get("retry") == "1",
             worker_stopped=request.POST.get("worker_stopped") == "1",
+            expected_recovery=recovery,
         )
     except ValidationError as error:
         if wants_json(request):
@@ -289,6 +291,10 @@ def prepare_trips(request, case_id):
             return JsonResponse({"queued": bool(generations)})
         messages.success(
             request, "Trip preparation requested. Refresh to see progress."
+        )
+    if recovery is not None:
+        return redirect(
+            reverse("core:analysis:processing", args=(case_id,), query=request.GET)
         )
     return redirect(
         reverse("geo:case_map", args=(case_id,), query=map_query(request.GET))

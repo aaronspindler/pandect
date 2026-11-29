@@ -25,7 +25,7 @@
 }
 
 .workspace-page .evidence-list-toolbar {
-  container:evidence-toolbar / inline-size;
+  container:collection-toolbar / inline-size;
   padding:0 .75rem .5rem;
 }
 
@@ -38,65 +38,10 @@
   max-width:48rem;
 }
 
-.evidence-query-label {
-  flex:none;
-  font-size:.875rem;
-}
-
 .evidence-search-row {
   display:flex;
   align-items:flex-start;
   gap:.5rem;
-}
-
-.evidence-search-field {
-  display:flex;
-  align-items:center;
-  gap:.25rem;
-  flex:1;
-  min-width:0;
-  min-height:44px;
-  padding-inline-start:.5rem;
-  border:1px solid var(--boundary);
-  border-radius:var(--radius);
-  background:var(--surface);
-}
-
-.evidence-search-field:focus-within {
-  border-color:var(--accent);
-}
-
-.evidence-search-field .icon-button {
-  flex:none;
-  padding:.5rem;
-  border:0;
-  background:transparent;
-}
-
-.workspace-page .evidence-search .evidence-search-field input {
-  flex:1;
-  min-width:0;
-  min-height:42px;
-  padding:.5rem 0;
-  border:0;
-  border-radius:0;
-  background:transparent;
-  font-size:.875rem;
-}
-
-@container evidence-toolbar (max-width:32rem) {
-  .evidence-search-field {
-    position:relative;
-  }
-  .evidence-query-label {
-    position:absolute;
-    top:.125rem;
-    line-height:1;
-  }
-  .workspace-page .evidence-search .evidence-search-field input {
-    padding-top:1rem;
-    padding-bottom:0;
-  }
 }
 
 .evidence-filters {
@@ -146,7 +91,7 @@
 
 /* Keep the native disclosure in narrow panes and browsers without ::details-content. */
 @supports selector(::details-content) {
-  @container evidence-toolbar (min-width:42rem) {
+  @container collection-toolbar (min-width:42rem) {
     .workspace-page .evidence-search {
       max-width:80rem;
     }
@@ -154,7 +99,7 @@
       flex-wrap:wrap;
       align-items:flex-end;
     }
-    .evidence-search-field {
+    .evidence-search-row > .collection-query {
       flex:1 1 16rem;
     }
     .evidence-filters {
@@ -192,7 +137,7 @@
       margin:0;
     }
   }
-  @container evidence-toolbar (min-width:80rem) {
+  @container collection-toolbar (min-width:80rem) {
     .evidence-filter-panel {
       grid-template-columns:repeat(2,minmax(0,1fr)) minmax(0,.75fr) auto;
       column-gap:.75rem;

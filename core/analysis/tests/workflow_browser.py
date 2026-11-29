@@ -277,6 +277,23 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "Result history",
                 ):
                     expect(page.get_by_label(label, exact=True)).to_be_visible()
+                toolbar = page.get_by_role("form", name="Filter findings")
+                query = toolbar.get_by_label("Search findings", exact=True)
+                apply = toolbar.get_by_role("button", name="Apply filters", exact=True)
+                query_bounds = query.bounding_box()
+                apply_bounds = apply.bounding_box()
+                self.assertLess(
+                    query_bounds["y"], apply_bounds["y"] + apply_bounds["height"]
+                )
+                self.assertLess(
+                    apply_bounds["y"], query_bounds["y"] + query_bounds["height"]
+                )
+                toolbar_bounds = toolbar.bounding_box()
+                first_row = page.locator(".analysis-finding-rows > li").first
+                self.assertLessEqual(
+                    toolbar_bounds["y"] + toolbar_bounds["height"],
+                    first_row.bounding_box()["y"],
+                )
                 method = page.get_by_role("combobox", name="Method", exact=True)
                 filters = page.locator("form summary").filter(has_text="Filters")
                 page.set_viewport_size({"width": 390, "height": 844})
@@ -286,21 +303,23 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 filters.press("Enter")
                 expect(method).to_be_hidden()
                 page.set_viewport_size({"width": 1440, "height": 900})
-                page.get_by_label("Search findings", exact=True).press(
+                next_control = (
                     "Alt+Tab"
                     if engine == "webkit" and sys.platform == "darwin"
                     else "Tab"
                 )
+                submit = toolbar.get_by_role("button", name="Submit findings search")
+                query.press(next_control)
+                expect(submit).to_be_focused()
+                submit.press(next_control)
                 expect(method).to_be_focused()
                 pages = page.get_by_role("navigation", name="Finding pages")
                 pages.get_by_role("link", name="Next").press("Enter")
                 expect(pages).to_contain_text("Page 2")
                 self.capture_layouts(page, engine, "catalogue-page-two")
-                page.get_by_label("Search findings").fill("person-00@example.test")
+                query.fill("person-00@example.test")
                 page.get_by_label("Person").select_option(str(self.person.pk))
-                page.get_by_role("button", name="Apply filters", exact=True).press(
-                    "Enter"
-                )
+                apply.press("Enter")
                 expect(page.locator(".analysis-finding-rows > li")).to_have_count(1)
                 self.capture_layouts(page, engine, "catalogue-filtered")
                 finding = page.locator(".analysis-finding-rows > li a").first
@@ -776,14 +795,14 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     page.get_by_role("link", name="Review failed checks")
                 ).to_be_visible()
                 expect(
-                    page.get_by_role("button", name="Retry all failed checks")
+                    page.get_by_role("button", name="Retry eligible failed checks")
                 ).to_have_count(0)
 
             with (
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                retry = page.get_by_role("button", name="Retry all failed checks")
+                retry = page.get_by_role("button", name="Retry eligible failed checks")
                 self.sign_in(page)
                 page.goto(url + "?status=failed#processing-history")
                 attention = page.get_by_role("region", name="Needs attention")
@@ -814,6 +833,47 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(retry).to_have_count(0)
                 retried = self.db(AnalysisRun.objects.get, previous_run=prior)
                 self.assertEqual(retried.batch_id, self.batch.pk)
+
+    def test_processing_history_filters_are_reachable_with_only_active_work(self):
+        case = Case.objects.create(owner=self.owner, name="Synthetic active case")
+        source = TextEvidence.objects.create(
+            case=case,
+            uploaded_by=self.owner,
+            title="Synthetic source " + "LongReference" * 12,
+            body="Contact processing@example.test.",
+        )
+        start_run(
+            self.owner,
+            case.pk,
+            "entities",
+            [{"kind": "text", "id": str(source.pk)}],
+        )
+        url = self.url("core:analysis:processing", case_id=case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(url)
+                self.capture_layouts(page, engine, "processing-activity")
+                nav = page.get_by_role("navigation", name="On this page")
+                nav.get_by_role("link", name="History", exact=True).press("Enter")
+                expect(page).to_have_url(url + "?history=1#processing-history")
+                filters = page.get_by_role("form", name="Filter processing history")
+                expect(filters).to_be_visible()
+                filters.get_by_label("Status", exact=True).select_option("queued")
+                filters.get_by_role("button", name="Filter history").press("Enter")
+                history = page.locator("#processing-history")
+                expect(history).to_contain_text("1 matching check")
+                expect(
+                    history.get_by_role("link", name=re.compile(source.title))
+                ).to_be_visible()
+                self.capture_layouts(
+                    page, engine, "processing-history", section=history
+                )
+                history.get_by_role("link", name="Clear filters").press("Enter")
+                expect(history).to_contain_text("No finished checks yet.")
 
     def test_processing_shows_large_message_batch_preparation_without_javascript(self):
         AnalysisRun.objects.filter(case=self.case, status="queued").update(

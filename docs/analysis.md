@@ -143,7 +143,7 @@ Extraction follow-ups bind the exact extraction version. See the
 
 **Processing** shows **Needs attention**, **In progress** and **Processing
 history**. Open a batch for its checks and preparation, including follow-ups.
-**Retry all failed checks** queues eligible failures. **Acknowledge missing
+**Retry eligible failed checks** queues eligible failures. **Acknowledge missing
 coverage** records who reviewed an individual failure and when. Acknowledged
 failures remain in history and can be retried individually. Needs attention
 also links to stopped preparation, imports, and trip or address work. See

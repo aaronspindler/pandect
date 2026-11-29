@@ -192,17 +192,19 @@ items](cases.md#important-items).
 
 **Browse findings**, **Choose analysis**, and **Reprocess evidence** are direct
 header actions, with setup and reprocessing limited to owners and editors.
-The overview counts work across the case even when history is filtered. **Needs
-attention** leads to required reviews and failures. **In progress** shows the
-current stage and start time, using a determinate bar when a total is measured.
-Show a few current failures per preparation workflow with a recovery link.
-**View search indexing progress** retains focus and disclosure state when its
-stage and counts update.
+The overview counts work across the case even when history is filtered. Page
+links jump to **Needs attention**, **In progress**, and **History**. Attention
+and active work sit side by side on wide screens and stack in that order on
+narrow screens. **Needs attention** leads to required reviews and current
+failures. **In progress** groups work by task and shows its stage and available
+progress. **View search indexing progress** retains focus and disclosure state
+when its stage and counts update.
 
-**Processing history** has visible evidence-type and outcome filters. Batch and
-check links preserve the selected batch and history filters. **Analysis run
-counts** reports saved outcomes across the case. **Checks queued** describes
-completed preparation. See [worker
+**History** groups individual checks with preparation, imports, trips, daily
+conversation reports, and saved analysis counts. Individual checks have
+evidence-type and status filters, with finished checks selected by default.
+Batch and check links preserve applicable history filters. **Checks queued**
+describes completed preparation. See [worker
 progress](background-tasks.md#investigator-progress-and-completed-imports).
 
 Update progress and the case badge in place while the tab is visible. Fall back
@@ -245,9 +247,10 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
 - Lead run overviews with findings, citations and visible material limitations.
   Put selected sources, settings, history, downloads and **Run again** in the
   supporting disclosure. Preserve the destination and versioned source scope.
-- In **Browse all findings**, keep search, Method, Evidence type, Person and
-  Result history visible beside the results on desktop. In a narrow workspace,
-  keep search above the list and group the selectors under **Filters**. Expand
+- In **Browse all findings**, follow the Evidence layout with a toolbar above
+  the full-width results. Keep search, Method, Evidence type, Person, Result
+  history and **Apply filters** visible together on desktop.
+  In a narrow workspace, group the selectors under **Filters**. Expand
   them when a structured filter is applied or the form has errors.
 - Show **View cited evidence** on each catalogue finding with available
   sources. Open the exact finding at **Cited evidence**, with a Back

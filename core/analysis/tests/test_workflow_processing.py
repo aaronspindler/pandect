@@ -250,7 +250,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         with CaptureQueriesContext(connection) as failed_queries:
             response = self.client.get(self.processing_url())
         self.assertContains(response, "Review failed checks")
-        self.assertContains(response, "Retry all failed checks")
+        self.assertContains(response, "Retry eligible failed checks")
 
         def failed_check_lookups(queries):
             return sum(
@@ -261,6 +261,22 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
 
         self.assertEqual(failed_check_lookups(idle_queries), 0)
         self.assertEqual(failed_check_lookups(failed_queries), 1)
+
+    def test_acknowledged_failure_remains_in_history_without_prompting_attention(self):
+        self.retained_run(
+            self.document(),
+            status="failed",
+            failure_acknowledged_at=timezone.now(),
+            failure_acknowledged_by=self.case.owner,
+        )
+        for role in ("owner", "viewer"):
+            with self.subTest(role=role):
+                self.login(role)
+                response = self.client.get(self.processing_url(), {"status": "failed"})
+                self.assertNotContains(response, "Review failed checks")
+                self.assertNotContains(response, "Retry eligible failed checks")
+                self.assertContains(response, "1 matching check")
+                self.assertEqual(response.context["page_obj"].paginator.count, 1)
 
     def retained_run(self, source, *, kind="document", **overrides):
         values = {
@@ -332,6 +348,10 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(
             [row.pk for row in response.context["active_batches"]], [batch.pk]
+        )
+        self.assertContains(
+            response,
+            f"?kind=document&amp;status=complete&amp;batch={batch.pk}#processing-history",
         )
         self.assertEqual(
             [row.pk for row in response.context["active_imports"]], [imported.pk]
@@ -667,6 +687,11 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(response.context["history_filters"], {})
         self.assertEqual(response.context["page_obj"].paginator.count, 0)
         self.assertEqual(response.context["active_runs"].paginator.count, 1)
+        self.assertContains(response, 'aria-label="Filter processing history"')
+        self.assertContains(
+            response,
+            "No finished checks yet. Use Status to find queued or running checks.",
+        )
         self.assertEqual(
             (AnalysisRun.objects.count(), CaseAnalysisBatch.objects.count()), before
         )
@@ -708,6 +733,20 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             {item.pk for item in filtered.context["import_history"]},
             {pending.pk, ready.pk},
+        )
+        self.assertContains(
+            filtered, 'href="#import-history">View pending vehicle imports'
+        )
+        VehicleLocationImport.objects.filter(pk__in=[pending.pk, ready.pk]).update(
+            status="complete", phase="publish"
+        )
+        filtered = self.client.get(self.processing_url(), {"imports": "review"})
+        self.assertNotContains(filtered, "View pending vehicle imports")
+        self.assertContains(
+            filtered, "No vehicle imports are waiting for preparation or review."
+        )
+        self.assertContains(
+            self.client.get(self.processing_url()), "Vehicle locations imported"
         )
 
     def test_needs_attention_links_current_stopped_preparation_and_imports(self):
@@ -769,6 +808,11 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertNotIn(obsolete_trip, response.context["failed_trips"])
         self.assertContains(response, "Review stopped local checks")
         self.assertContains(response, "Retry trip processing")
+        self.assertContains(
+            response,
+            f'value="trips/{stopped_trip.pk}/2/failed/{stopped_trip.attempts}"',
+        )
+        self.assertNotContains(response, f'value="trips/{obsolete_trip.pk}/')
         selected = self.client.get(self.processing_url(), {"batch": stopped.pk})
         self.assertContains(selected, "Review local check actions")
         self.login("viewer")
