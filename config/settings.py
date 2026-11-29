@@ -1,11 +1,9 @@
 """Shared Django configuration for local and operator-hosted Pandect."""
 
 import os
-import re
 from ipaddress import ip_address
 from pathlib import Path
 from urllib.parse import urlsplit
-from uuid import UUID
 
 from django.core.exceptions import ImproperlyConfigured
 from django.http.request import split_domain_port
@@ -189,7 +187,7 @@ CACHES = {
 TASKS = {
     "default": {
         "BACKEND": "django_tasks_db.DatabaseBackend",
-        "QUEUES": ["default", "instagram"],
+        "QUEUES": ["default"],
     }
 }
 AUTH_USER_MODEL = "accounts.User"
@@ -213,7 +211,10 @@ ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
 ACCOUNT_ADAPTER = "accounts.adapter.PandectAccountAdapter"
 # Full CSV verification is deliberate work; summaries and progress do not consume it.
-ACCOUNT_RATE_LIMITS = {"imessage_row_review": "10/m/user,30/m/key"}
+ACCOUNT_RATE_LIMITS = {
+    "imessage_row_review": "10/m/user,30/m/key",
+    "screenshot_import": "10/m/user,30/m/key",
+}
 # Opt in only when the application is reachable through a controlled proxy chain.
 try:
     ALLAUTH_TRUSTED_PROXY_COUNT = int(
@@ -289,6 +290,9 @@ CSRF_TRUSTED_ORIGINS = [
 PANDECT_MAX_FILE_BYTES = 1024 * 1024 * 1024
 PANDECT_MAX_TEXT_BYTES = 10 * 1024 * 1024
 PANDECT_MAX_BATCH_FILES = 100
+PANDECT_MAX_SCREENSHOT_FILES = 8
+PANDECT_MAX_SCREENSHOT_FILE_BYTES = 8 * 1024 * 1024
+PANDECT_MAX_SCREENSHOT_BATCH_BYTES = 32 * 1024 * 1024
 PANDECT_INVITATION_DAYS = 7
 FILE_UPLOAD_HANDLERS = [
     "core.evidence.uploads.LimitedUploadHandler",
@@ -296,7 +300,7 @@ FILE_UPLOAD_HANDLERS = [
     "django.core.files.uploadhandler.TemporaryFileUploadHandler",
 ]
 DATA_UPLOAD_MAX_MEMORY_SIZE = max(2 * 1024 * 1024, PANDECT_MAX_TEXT_BYTES + 65536)
-DATA_UPLOAD_MAX_NUMBER_FILES = 1
+DATA_UPLOAD_MAX_NUMBER_FILES = PANDECT_MAX_SCREENSHOT_FILES
 FILE_UPLOAD_PERMISSIONS = 0o600
 LOGGING = {
     "version": 1,
@@ -428,49 +432,3 @@ PANDECT_MAP_CONTEXT_TIMEOUT = 10
 PANDECT_MAP_CONTEXT_HISTORY_START = os.environ.get(
     "PANDECT_MAP_CONTEXT_HISTORY_START", ""
 )
-
-# Optional offline Instagram pilot using the isolated synthetic browser.
-PANDECT_INSTAGRAM_PILOT_URL = os.environ.get("PANDECT_INSTAGRAM_PILOT_URL", "")
-PANDECT_INSTAGRAM_PILOT_KEY = os.environ.get("PANDECT_INSTAGRAM_PILOT_KEY", "")
-if PANDECT_INSTAGRAM_PILOT_URL:
-    _pilot = urlsplit(PANDECT_INSTAGRAM_PILOT_URL)
-    if (
-        _pilot.scheme != "http"
-        or _pilot.hostname not in {"instagram-pilot", "127.0.0.1", "localhost", "::1"}
-        or _pilot.username is not None
-        or _pilot.password is not None
-        or _pilot.path not in {"", "/"}
-        or _pilot.query
-        or _pilot.fragment
-        or len(PANDECT_INSTAGRAM_PILOT_KEY) < 32
-    ):
-        raise ImproperlyConfigured(
-            "Use the private Instagram pilot service or loopback and a "
-            "dedicated pilot key of at least 32 characters."
-        )
-
-# Older signed desktop sessions can be disconnected from their original loopback
-# host. This configuration never selects a case collector or enables scheduling.
-PANDECT_INSTAGRAM_LEGACY_REVOCATION = {}
-if _live_url := os.environ.get("PANDECT_INSTAGRAM_LIVE_URL", ""):
-    try:
-        _live = urlsplit(_live_url)
-        _live_token = os.environ.get("PANDECT_INSTAGRAM_LIVE_TOKEN", "")
-        if (
-            _live.scheme != "http"
-            or _live.hostname != "127.0.0.1"
-            or not _live.port
-            or _live_url != f"http://127.0.0.1:{_live.port}"
-            or not re.fullmatch(r"[A-Za-z0-9_-]{32,128}", _live_token)
-        ):
-            raise ValueError
-        PANDECT_INSTAGRAM_LEGACY_REVOCATION = {
-            "url": _live_url,
-            "token": _live_token,
-            "user_id": str(UUID(os.environ["PANDECT_INSTAGRAM_LIVE_USER"])),
-            "case_id": str(UUID(os.environ["PANDECT_INSTAGRAM_LIVE_CASE"])),
-        }
-    except KeyError, ValueError:
-        raise ImproperlyConfigured(
-            "Check the legacy Instagram revocation configuration."
-        ) from None

@@ -32,11 +32,11 @@ PY
 make run
 ```
 
-Use `make run` for subsequent starts and rebuilds, with your usual Compose
-profiles. It builds first, then waits for workers' active jobs to finish before
-restarting. PostgreSQL retains pending jobs. Run one rebuild at a time. If you
-interrupt the wait, let Docker finish stopping the workers before retrying.
-Check `/events/health/` for event listener readiness.
+Use `make run` for subsequent starts and rebuilds. It builds first, then waits for
+workers' active jobs to finish before restarting. PostgreSQL retains pending
+jobs. Run one rebuild at a time. If you interrupt the wait, let Docker finish
+stopping the workers before retrying. Check `/events/health/` for event listener
+readiness.
 
 Verify queue execution with
 `docker compose exec web python manage.py check_task_worker --timeout 30`.
@@ -78,7 +78,7 @@ With the intended database and storage configured, run:
 
 ```sh
 docker compose stop web
-docker compose --profile instagram-pilot stop --timeout -1 worker instagram-worker
+docker compose stop --timeout -1 worker
 docker compose up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
 uv run --locked --env-file .env python manage.py runserver

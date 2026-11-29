@@ -53,9 +53,11 @@ class ResultViewsTests(SimpleTestCase):
         setup_operations = [
             operation for group in OPERATION_GROUPS.values() for operation in group
         ]
-        # CSV imports and sighting groups have dedicated selection flows.
+        # Message imports and sighting groups have dedicated selection flows.
         self.assertCountEqual(
-            OPERATIONS.keys() - {"imessage_import", "sighting_group"}, setup_operations
+            OPERATIONS.keys()
+            - {"imessage_import", "screenshot_messages", "sighting_group"},
+            setup_operations,
         )
         for operation in RESULT_VIEWS:
             with self.subTest(operation=operation):

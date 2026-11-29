@@ -44,6 +44,7 @@ RESULT_VIEWS = {
             "session_summaries",
             "conversation_import",  # Read retained HTML results; no import operation.
             "imessage_import",
+            "screenshot_messages",
         ),
         (phone.present, GROUPED_RESULTS),
     ),

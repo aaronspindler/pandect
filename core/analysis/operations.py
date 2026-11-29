@@ -20,6 +20,8 @@ from image.analysis.plates import plate_ocr
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
+from phone.analysis.screenshot_messages import OPERATION as SCREENSHOT_MESSAGES
+from phone.analysis.screenshot_messages import read_screenshots
 from text.analysis import ai as text_ai
 from text.analysis import deterministic as text
 from text.analysis import workflows as text_workflows
@@ -258,6 +260,15 @@ OPERATIONS = {
         version="2",
         context_required=True,
     ),
+    SCREENSHOT_MESSAGES: Operation(
+        "Prepare screenshot message review",
+        read_screenshots,
+        ("image",),
+        version="4",
+        inference="vision",
+        authorize_worker=True,
+        context_required=True,
+    ),
     "normalize_addresses": Operation(
         "Compare recorded addresses",
         locations.normalize_addresses,
@@ -331,7 +342,13 @@ OPERATIONS = {
 CASE_OPERATIONS = {
     name: operation
     for name, operation in OPERATIONS.items()
-    if name not in {"question_synthesis", "imessage_import", "sighting_group"}
+    if name
+    not in {
+        "question_synthesis",
+        "imessage_import",
+        "sighting_group",
+        SCREENSHOT_MESSAGES,
+    }
 }
 
 

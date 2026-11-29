@@ -6,7 +6,7 @@ window.PandectPage((signal) => {
     const update = () => {
       image.hidden = !image.naturalWidth;
       caption.textContent = image.naturalWidth
-        ? "Resized preview. Download the original for full detail."
+        ? (figure.dataset.previewCaption || "Resized preview. Download the original for full detail.")
         : "Image preview unavailable. Download the original to inspect it.";
     };
     image.addEventListener("load", update);

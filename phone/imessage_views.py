@@ -197,13 +197,17 @@ def imessage_upload(request, case_id):
     )
 
 
-def _reviewed_source_messages(messages, case, document, run):
+def _reviewed_source_messages(messages, case, document, run, *, parser_version=None):
     zone = run.parameters["timezone"]
+    parser_filter = (
+        {"source_contexts__parser_version": parser_version} if parser_version else {}
+    )
     messages = messages.filter(
-        communication_context__case=case,
-        communication_context__source_document=document,
-        communication_context__source_sha256=document.sha256,
-        communication_context__timezone=zone,
+        source_contexts__case=case,
+        source_contexts__source_document=document,
+        source_contexts__source_sha256=document.sha256,
+        source_contexts__timezone=zone,
+        **parser_filter,
     )
     date_filters = {
         f"export_date__{lookup}": run.parameters[field]
@@ -214,7 +218,7 @@ def _reviewed_source_messages(messages, case, document, run):
         messages = messages.alias(
             export_date=TruncDate("occurred_at", tzinfo=ZoneInfo(zone))
         ).filter(**date_filters)
-    return messages.order_by("communication_context__source_row")
+    return messages.order_by("source_contexts__source_row")
 
 
 def _first_reused_message(messages, case, document, run):
@@ -236,7 +240,9 @@ def _group_imported_messages(messages, case, document, run, summary):
     if run.finished_at is None:
         return messages.none()
     return (
-        _reviewed_source_messages(messages, case, document, run)
+        _reviewed_source_messages(
+            messages, case, document, run, parser_version=summary["parser_version"]
+        )
         .alias(
             body_bytes=Func(
                 "body", function="OCTET_LENGTH", output_field=IntegerField()
@@ -245,7 +251,6 @@ def _group_imported_messages(messages, case, document, run, summary):
         .filter(
             created_at__lte=run.finished_at,
             group_source_id=document.pk,
-            communication_context__parser_version=summary["parser_version"],
             body_bytes__lte=summary["text_limit_bytes"],
         )
     )
@@ -477,12 +482,20 @@ def imessage_review(request, case_id, run_id):
                 retained_messages, case, document, current, summary
             )
         else:
-            imported = retained_messages.filter(
-                communication_context__case=case,
-                communication_context__source_document=document,
-                communication_context__source_sha256=document.sha256,
-                communication_context__import_run=current,
-            ).order_by("communication_context__source_row")
+            imported = (
+                retained_messages.filter(
+                    source_contexts__case=case,
+                    source_contexts__source_document=document,
+                    source_contexts__source_sha256=document.sha256,
+                    source_contexts__import_run=current,
+                )
+                .annotate(
+                    source_context_id=F("source_contexts__pk"),
+                    source_row=F("source_contexts__source_row"),
+                    linked_existing=F("source_contexts__linked_existing"),
+                )
+                .order_by("source_row")
+            )
         first_message = imported.filter(is_archived=False).first()
         if (
             first_message is None

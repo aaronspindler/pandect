@@ -11,7 +11,7 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import connection, transaction
-from django.db.models import Exists, F, OuterRef, Q
+from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Subquery, Value
 from django.db.models.deletion import Collector, ProtectedError
 from django.db.models.functions import JSONObject
 from django.http import StreamingHttpResponse
@@ -41,6 +41,7 @@ from geo.models import (
     VehicleTrip,
     VehicleTripGeneration,
 )
+from phone.message_csv import source_row_description
 from phone.models import (
     CallHistoryImport,
     CallHistoryRow,
@@ -48,6 +49,9 @@ from phone.models import (
     CommunicationContext,
     ConversationSession,
     ConversationSessionMember,
+    DailyConversationReport,
+    ScreenshotMessageContext,
+    ScreenshotMessageSource,
 )
 
 CASE_CONFLICT = (
@@ -67,12 +71,13 @@ INVENTORY_LABELS = {
     "extractedpassage": "Extracted text",
     "gatewayrequest": "Processing usage",
     "communicationcontext": "Imported message source context",
+    "screenshotimportreview": "Screenshot import review",
+    "screenshotmessagecontext": "Screenshot message context",
+    "screenshotmessagesource": "Screenshot message region",
     "callevidenceattachment": "Retained call material",
     "callhistoryimport": "Call history import",
     "callhistoryrow": "Call import review row",
     "callpersonlink": "Investigator call party link",
-    "instagramcapture": "Instagram list capture",
-    "instagramcomparison": "Instagram list comparison",
     "importantitem": "Important item",
     "importantnote": "Important item note",
     "chatturn": "Evidence chat question and reply",
@@ -95,6 +100,9 @@ class DeletionPlan:
     blocker: str = ""
     analysis_count: int = 0
     affected_vehicle_ids: set = field(default_factory=set)
+    message_source_updates: list = field(default_factory=list)
+    refresh_message_ids: set = field(default_factory=set)
+    clear_source_descriptions: set = field(default_factory=set)
 
     @property
     def item(self):
@@ -222,6 +230,11 @@ def _record_rows(model, objects, using):
         }
     )
     for rows in collected_querysets(model, objects, using):
+        if model is DailyConversationReport:
+            yield from rows.values(
+                "id", "day", membership_omitted=Q(source_ids=[])
+            ).iterator(chunk_size=500)
+            continue
         yield from rows.values("id", *wanted).iterator(chunk_size=500)
 
 
@@ -236,6 +249,19 @@ def _hosted_deletion_entries(plan, collector):
     active_ids = list(indexes.values_list("id", flat=True))
     if not active_ids:
         return
+    refresh_receipts = HostedSearchItem.objects.filter(
+        source__index_id__in=active_ids,
+        source__surface="original",
+        source__kind="text-message",
+        source__source_key__in=plan.refresh_message_ids,
+    )
+    for pk in refresh_receipts.values_list("pk", flat=True).iterator():
+        yield {
+            "action": "Refresh hosted passage",
+            "type": "Cloudflare search passage",
+            "name": "Refresh the surviving message from its current sources",
+            "id": str(pk),
+        }
     surfaces = {
         "analysisresult": "report",
         "analysisfinding": "finding",
@@ -266,6 +292,11 @@ def _hosted_deletion_entries(plan, collector):
 
 
 def _record_name(model, row):
+    if model is DailyConversationReport:
+        name = f"Daily conversation report · {row['day']}"
+        if row["membership_omitted"]:
+            return f"{name} · possible source match from an older report"
+        return name
     if model in MODEL_KINDS:
         return row["title"] + (" · Archived" if row["is_archived"] else "")
     if model is ImportantItem:
@@ -303,6 +334,44 @@ def plan_deletion(item, kind):
     return plan_deletions([item], kind)
 
 
+def _screenshot_message_ids(roots, case_id):
+    """Remove a derived message when its last image or sent-time source is deleted."""
+    typed_sources = Q(pk__in=[])
+    for kind, originals in roots.items():
+        if originals:
+            typed_sources |= Q(
+                time_source_kind=kind,
+                time_source_id__in=[item.pk for item in originals],
+            )
+    contexts = ScreenshotMessageContext.objects.filter(typed_sources)
+    if contexts.exclude(case_id=case_id, message__case_id=case_id).exists():
+        return None
+    deleting = set(contexts.values_list("message_id", flat=True))
+    if images := roots.get("image"):
+        links = ScreenshotMessageSource.objects.filter(image__in=images)
+        if links.exclude(case_id=case_id, message__case_id=case_id).exists():
+            return None
+        survivors = ScreenshotMessageSource.objects.filter(
+            case_id=case_id,
+            image__case_id=case_id,
+            message_id=OuterRef("message_id"),
+            source_sha256=F("image__sha256"),
+        ).exclude(image__in=images)
+        deleting.update(
+            links.filter(~Exists(survivors)).values_list("message_id", flat=True)
+        )
+    pending = deleting.copy()
+    while pending:
+        dependents = ScreenshotMessageContext.objects.filter(
+            time_source_kind="text-message", time_source_id__in=pending
+        )
+        if dependents.exclude(case_id=case_id, message__case_id=case_id).exists():
+            return None
+        pending = set(dependents.values_list("message_id", flat=True)) - deleting
+        deleting.update(pending)
+    return deleting
+
+
 def plan_deletions(items, kind):
     """Plan one evidence type within one case, collecting shared dependents once."""
     item = items[0]
@@ -313,6 +382,7 @@ def plan_deletions(items, kind):
     roots = {kind: items}
     batches = []
     call_batches = []
+    removed_contexts = CommunicationContext.objects.none()
     if kind == "document":
         batches = list(
             VehicleLocationImport.objects.filter(document__in=items).only(
@@ -324,10 +394,24 @@ def plan_deletions(items, kind):
                 "id", "case_id"
             )
         )
+        removed_contexts = CommunicationContext.objects.filter(
+            source_document__in=items
+        )
+        surviving_contexts = (
+            CommunicationContext.objects.filter(
+                case_id=item.case_id,
+                message_id=OuterRef("message_id"),
+                source_document__case_id=item.case_id,
+                source_sha256=F("source_document__sha256"),
+            )
+            .exclude(source_document__in=items)
+            .order_by("source_document__is_archived", "created_at", "pk")
+        )
+        orphan_messages = removed_contexts.filter(~Exists(surviving_contexts))
         roots["text-message"] = list(
             KINDS["text-message"]
             .objects.filter(
-                Q(communication_context__source_document__in=items)
+                Q(pk__in=orphan_messages.values("message_id"))
                 | Q(group_source__in=items)
             )
             .only("id", "case_id")
@@ -341,6 +425,17 @@ def plan_deletions(items, kind):
                 .objects.filter(import_row__batch__in=call_batches)
                 .only("id", "case_id")
             )
+    screenshot_messages = _screenshot_message_ids(roots, item.case_id)
+    if screenshot_messages is None:
+        plan.blocker = CASE_CONFLICT
+        return plan
+    if screenshot_messages:
+        screenshot_messages.update(obj.pk for obj in roots.get("text-message", ()))
+        roots["text-message"] = list(
+            KINDS["text-message"]
+            .objects.filter(pk__in=screenshot_messages)
+            .only("id", "case_id")
+        )
     # Check source-linked roots before querying or displaying any private labels.
     if any(
         obj.case_id != item.case_id for objects in roots.values() for obj in objects
@@ -362,8 +457,55 @@ def plan_deletions(items, kind):
         plan.blocker = CASE_CONFLICT
         return plan
     message_ids = [source.pk for source in roots.get("text-message", [])]
+    daily_reports = DailyConversationReport.objects.none()
+    if message_ids:
+        from phone.daily_conversations import daily_reports_for_deletion
+
+        daily_reports = daily_reports_for_deletion(item.case, message_ids)
+        if outside_case(daily_reports, item.case_id):
+            plan.blocker = CASE_CONFLICT
+            return plan
+    if kind == "document":
+        replacements = (
+            removed_contexts.filter(primary_message__isnull=False)
+            .exclude(message_id__in=message_ids)
+            .annotate(replacement=Subquery(surviving_contexts.values("pk")[:1]))
+            .filter(replacement__isnull=False)
+            .values_list(
+                "message_id",
+                "replacement",
+                "source_document_id",
+                "source_row",
+                "parser_version",
+                "message__source_description",
+            )
+        )
+        for (
+            pk,
+            replacement,
+            document,
+            row,
+            parser,
+            description,
+        ) in replacements.iterator():
+            plan.message_source_updates.append((pk, replacement))
+            plan.refresh_message_ids.add(pk)
+            if description == source_row_description(document, row, parser):
+                plan.clear_source_descriptions.add(pk)
+    elif kind == "image":
+        plan.refresh_message_ids.update(
+            ScreenshotMessageSource.objects.filter(
+                image__in=items, case_id=item.case_id
+            )
+            .exclude(message_id__in=message_ids)
+            .values_list("message_id", flat=True)
+        )
     sessions = ConversationSession.objects.filter(
-        members__message_id__in=message_ids
+        Q(members__message_id__in=message_ids)
+        | Q(
+            members__message_id__in=[pk for pk, _ in plan.message_source_updates],
+            members__context_id_snapshot__in=removed_contexts.values("pk"),
+        )
     ).distinct()
     if sessions.exclude(case_id=item.case_id).exists():
         plan.blocker = CASE_CONFLICT
@@ -400,8 +542,28 @@ def plan_deletions(items, kind):
         )
     # Every derived surface retains its analysis result. Deleting one of its
     # inputs also deletes that result through the dependency walk above.
+    removed_source_metadata = Q()
+    if kind in {"document", "image"}:
+        # An original message can survive a deleted dependency of an older citation.
+        cited_messages = (
+            ChatSource.objects.filter(case_id=item.case_id)
+            .alias(
+                dependency_ids=Func(
+                    "locator",
+                    Value(f'$.dependencies[*] ? (@.kind == "{kind}").id'),
+                    function="jsonb_path_query_array",
+                    output_field=JSONField(),
+                )
+            )
+            .filter(
+                dependency_ids__has_any_keys=[str(original.pk) for original in items]
+            )
+        )
+        removed_source_metadata = Q(pk__in=cited_messages.values("pk"))
     affected_sources = ChatSource.objects.filter(
-        marked_evidence | Q(result_id__in=runs.values("result__pk"))
+        marked_evidence
+        | Q(result_id__in=runs.values("result__pk"))
+        | removed_source_metadata
     )
     affected = Q(pk__in=affected_sources.values("turn_id"))
     from core.models import ChatSelectionMember
@@ -437,6 +599,17 @@ def plan_deletions(items, kind):
         for objects in roots.values():
             if objects:
                 collector.collect(objects, fail_on_restricted=False)
+        if kind == "document":
+            collector.collect(
+                removed_contexts.only("pk", "case_id"), fail_on_restricted=False
+            )
+        if kind == "image":
+            collector.collect(
+                ScreenshotMessageSource.objects.filter(image__in=items).only(
+                    "pk", "case_id"
+                ),
+                fail_on_restricted=False,
+            )
         if batches:
             collector.collect(batches, fail_on_restricted=False)
         if call_batches:
@@ -459,7 +632,8 @@ def plan_deletions(items, kind):
             fail_on_restricted=False,
         )
         collector.collect(generations, fail_on_restricted=False)
-        if message_ids:
+        collector.collect(daily_reports, fail_on_restricted=False)
+        if message_ids or plan.message_source_updates:
             # Include every member of each affected session in the reviewed
             # inventory. An individual source deletion cannot shorten a session.
             members = ConversationSessionMember.objects.filter(
@@ -502,6 +676,24 @@ def plan_deletions(items, kind):
             plan.blocker = CASE_CONFLICT
             return plan
     updates = []
+    for pk in plan.clear_source_descriptions:
+        updates.append(
+            {
+                "action": "Update",
+                "type": "Imported message source description",
+                "name": "Clear generated description of removed CSV row",
+                "id": str(pk),
+            }
+        )
+    for message_id, context_id in plan.message_source_updates:
+        updates.append(
+            {
+                "action": "Update",
+                "type": "Imported message source context",
+                "name": f"Use surviving source for message {message_id}",
+                "id": str(context_id),
+            }
+        )
     for (db_field, value), groups in collector.field_updates.items():
         for group in groups:
             if any(
@@ -604,11 +796,33 @@ def execute_deletion(plan, actor):
         raise PermissionDenied
     case = get_case(actor, plan.item.case_id, lock=True)
     DeletionReview.objects.filter(case=case).delete()
+    removes_messages = KINDS["text-message"] in plan.collector.data
     plan.collector.delete()
+    if plan.message_source_updates:
+        CommunicationContext.objects.bulk_update(
+            [
+                CommunicationContext(pk=context_id, primary_message_id=message_id)
+                for message_id, context_id in plan.message_source_updates
+            ],
+            ["primary_message"],
+            batch_size=500,
+        )
+    if plan.clear_source_descriptions:
+        KINDS["text-message"].objects.filter(
+            case=case, pk__in=plan.clear_source_descriptions
+        ).update(source_description="")
+    if plan.refresh_message_ids:
+        from core.case_search.indexing import add_sources
+
+        add_sources(case.pk, "message", plan.refresh_message_ids)
     if plan.affected_vehicle_ids:
         from geo.trip_processing import invalidate_vehicle_trips
 
         invalidate_vehicle_trips(actor, case, plan.affected_vehicle_ids)
+    if removes_messages or plan.kind in {"document", "text-message"}:
+        from phone.daily_tasks import wake_case_daily_analysis
+
+        wake_case_daily_analysis(case.pk)
 
 
 class ReviewedDeletionEntries:

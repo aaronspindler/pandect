@@ -6,11 +6,13 @@ from uuid import uuid4
 from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase, override_settings
 
+from cases.models import Case
 from core.analysis.approval import revoke_case_execution
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     available_executions,
     configured_executions,
+    gateway_execution,
     processing_external,
     requires_inference,
     snapshot_execution,
@@ -27,6 +29,23 @@ from text.models import TextEvidence
 
 
 class ExecutionSelectionTests(SimpleTestCase):
+    @override_settings(PANDECT_AI_GATEWAY={"models": {"vision": "gpt-4.1-mini"}})
+    def test_screenshot_default_keeps_other_vision_defaults_and_case_pins(self):
+        self.assertEqual(
+            gateway_execution("vision", "screenshot_messages")["model"], "gpt-6-luna"
+        )
+        self.assertEqual(gateway_execution("vision", "ocr")["model"], "gpt-4.1-mini")
+        self.assertEqual(
+            gateway_execution("vision", "plate_ocr")["model"], "gpt-4.1-mini"
+        )
+        case = Case(
+            external_analysis_models={"screenshot_messages": "openai:gpt-4.1-mini"}
+        )
+        self.assertEqual(
+            gateway_execution("vision", "screenshot_messages", case=case)["model"],
+            "gpt-4.1-mini",
+        )
+
     @override_settings(PANDECT_AI_GATEWAY={})
     def test_empty_gateway_configuration_does_not_enable_a_route(self):
         self.assertEqual(configured_executions("content_events", {}), {})

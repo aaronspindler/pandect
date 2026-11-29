@@ -125,8 +125,7 @@ uv run --locked --env-file .env make browser-check
 On Linux, also install browser OS dependencies with
 `uv run --locked playwright install --with-deps chromium webkit`. The
 [Makefile](../Makefile) owns the suite list. `PANDECT_BROWSER_ENGINES` accepts
-`chromium`, `webkit`, or `chromium,webkit` (the default). The four Instagram
-collector modules use Chromium only. The monitor journey runs on both engines.
+`chromium`, `webkit`, or `chromium,webkit` (the default).
 
 Capture defaults live with the test modules. `PANDECT_BROWSER_ARTIFACTS`
 overrides paths for the shared harness and marketing within
@@ -154,28 +153,6 @@ settings, case roles and revocation, normal and enhanced page loads, search and
 live activity, private file reads and exports, and worker retries or publication.
 Check both allowed results and rejected foreign references. Browser checks
 should exercise account changes and navigational history in one browser context.
-
-For the offline Instagram pilot, exercise PostgreSQL, fresh worker processes, and
-a loopback-only Chromium service with three scheduled checks against generated
-lists. Run from the checkout with the locked development browser installed:
-
-```sh
-uv run --locked --env-file .env env POSTGRES_HOST=127.0.0.1 POSTGRES_DB=pandect_instagram_qualification python manage.py test socialmedia.tests.pilot_integration --settings=config.tests.settings --noinput
-```
-
-The test uses a disposable database and private media. It checks case approval,
-queue isolation, a saved delivery consumed after a worker restart, additions at
-unchanged counts, a quiet check, original checksums, revocation, disconnect, and
-case deletion. It advances due times in the test database. The
-[live release gate](instagram-monitors.md#live-release-gate) requires three
-actual daily checks on a qualified source.
-
-The Chromium browser suite verifies signed-in observer identity, profile
-discovery, and endpoint pagination against locally fulfilled pages in
-`socialmedia.tests.live_roster_browser`, `socialmedia.tests.endpoint_profile_browser`, and
-`socialmedia.tests.endpoint_roster_browser`. The separate
-[one-time live check](instagram-monitors.md#one-controlled-check-on-a-mac)
-uses a private browser and a controlled account.
 
 Shared execution and publication tests live in `core.analysis.tests`; concrete
 processing tests live in their domain apps. For a focused parser check:

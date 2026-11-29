@@ -1,0 +1,30 @@
+{% extends 'ui/base.html' %}
+{% block title %}Import message screenshots · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'core:evidence:bulk_create' case.pk %}#import-records-heading">Back to Add evidence</a>
+  <header class="page-header">
+    <div><h1>Import message screenshots</h1><p>Choose screenshots of one direct chat from a phone.</p></div>
+  </header>
+  <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
+    {% csrf_token %}{{ form.submission_id }}
+    {% include 'ui/components/form_errors.html' with form=form %}
+    {% include 'ui/components/form_field.html' with field=form.app only %}
+    {% include 'ui/components/form_field.html' with field=form.files only %}
+    {% for duplicate in duplicates %}
+    <div class="field">
+      <label for="duplicate-{{ forloop.counter }}">Exact match for {{ duplicate.name }}</label>
+      <select id="duplicate-{{ forloop.counter }}" name="duplicate_{{ duplicate.checksum }}" required>
+        <option value="">Choose an action</option>
+        {% for match in duplicate.review.matches %}{% if match.kind == 'image' %}<option value="{{ match.id }}"{% if duplicate.choice == match.id|stringformat:"s" %} selected{% endif %}>Use retained image · {{ match.title }} ({{ match.created_at|date:'j M Y, H:i T' }})</option>{% endif %}{% endfor %}
+        <option value="add"{% if duplicate.choice == "add" %} selected{% endif %}>Add duplicate anyway</option>
+      </select>
+      <input type="hidden" name="confirmation_{{ duplicate.checksum }}" value="{{ duplicate.review.confirmation }}">
+      <a class="record-link" href="{% url 'core:evidence:list' case.pk %}?checksum={{ duplicate.checksum }}">Inspect matching originals</a>
+    </div>
+    {% endfor %}
+    <p>Preparation sends image previews to the case’s approved Cloudflare vision route. The originals stay in Evidence.</p>
+    <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button></div>
+  </form>
+</div>
+{% endblock %}

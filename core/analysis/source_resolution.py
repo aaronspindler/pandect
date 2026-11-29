@@ -10,7 +10,7 @@ from django.http import Http404
 
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
-from core.analysis.operations import PAIR_MESSAGE_OPERATIONS
+from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, SCREENSHOT_MESSAGES
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.sources import Source
 from core.evidence.queries import scoped_evidence, text_sha256
@@ -114,7 +114,11 @@ def resolve_inputs(
     cache = cache or SourceResolutionCache(case)
     if run.inputs and cache.with_content and not material_checked and not finding_depth:
         try:
-            parameters = run.parameters if run.operation == "question_synthesis" else {}
+            parameters = (
+                run.parameters
+                if run.operation in {"question_synthesis", SCREENSHOT_MESSAGES}
+                else {}
+            )
             check_operation_source_limits(case, run.operation, parameters, run.inputs)
         except ValidationError as error:
             if run._state.adding:

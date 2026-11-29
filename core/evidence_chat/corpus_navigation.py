@@ -5,7 +5,7 @@ from datetime import datetime
 from itertools import islice
 from uuid import UUID
 
-from django.db.models import F, Value
+from django.db.models import Exists, F, OuterRef, Q, Value
 
 from core.evidence.source_clocks import (
     date_only_messages,
@@ -14,8 +14,9 @@ from core.evidence.source_clocks import (
 )
 from core.evidence.types import KINDS
 from phone.grouping_models import ConversationSessionMember
-from phone.grouping_sources import unique_reply_target
-from phone.session_matching import message_context, participant_stream
+from phone.grouping_sources import unique_reply_contexts
+from phone.models import CommunicationContext
+from phone.session_matching import participant_stream
 
 from .corpus import body_field, clipped, material, rows, surfaces
 from .passage_windows import WINDOW
@@ -27,16 +28,37 @@ AROUND = re.compile(r"\b(timeline|chronology|around|sequence)\b", re.I)
 
 
 def _replies(case, item, include_archived, through, filters):
-    context = message_context(item)
-    if not context or (
-        context.case_id != case.pk
-        or context.source_document.case_id != case.pk
-        or context.source_document.sha256 != context.source_sha256
-        or (context.source_document.is_archived and not include_archived)
-        or through
-        and max(context.created_at, context.source_document.created_at) > through
-    ):
-        return
+    contexts = CommunicationContext.objects.filter(
+        case=case,
+        source_document__case=case,
+        source_sha256=F("source_document__sha256"),
+    )
+    if not include_archived:
+        contexts = contexts.filter(source_document__is_archived=False)
+    if through:
+        contexts = contexts.filter(
+            created_at__lte=through, source_document__created_at__lte=through
+        )
+
+    targets = unique_reply_contexts(contexts)
+    same_export = Q(
+        source_document_id=OuterRef("source_document_id"),
+        native_thread_id=OuterRef("native_thread_id"),
+    )
+    # Use every eligible context for the selected message; a linked export may
+    # be the only source that records the reply.
+    anchors = contexts.filter(message=item)
+    parents = targets.filter(
+        Exists(anchors.filter(same_export, reply_to_id=OuterRef("native_message_id")))
+    )
+    children = contexts.filter(
+        Exists(
+            targets.filter(
+                same_export, message=item, native_message_id=OuterRef("reply_to_id")
+            )
+        )
+    )
+
     messages = (
         scope_rows(
             rows(case, "original", "text-message", include_archived, through),
@@ -46,31 +68,25 @@ def _replies(case, item, include_archived, through, filters):
             filters,
         )
         .filter(
-            communication_context__case=case,
-            communication_context__source_document_id=context.source_document_id,
-            communication_context__source_sha256=context.source_sha256,
+            Q(sender_id=item.sender_id, recipient_id=item.recipient_id)
+            | Q(sender_id=item.recipient_id, recipient_id=item.sender_id)
         )
-        .defer("body")
+        .exclude(pk=item.pk)
+        .select_related(None)
+        .select_related("communication_context")
+        .only(
+            "sender_id",
+            "recipient_id",
+            "communication_context__participants",
+            "communication_context__source_document_id",
+        )
+        .order_by("occurred_at", "pk")
     )
-    if through:
-        messages = messages.filter(communication_context__created_at__lte=through)
-    if context.native_thread_id:
-        messages = messages.filter(
-            communication_context__native_thread_id=context.native_thread_id
-        )
-    if parent_id := unique_reply_target(case, item):
-        parent = messages.filter(pk=parent_id).first()
-        if parent and participant_stream(parent) == participant_stream(item):
-            yield "original", "text-message", str(parent.pk)
-    if context.native_message_id:
-        for child in messages.filter(
-            communication_context__reply_to_id=context.native_message_id
-        ).order_by("occurred_at", "pk")[:2]:
-            if (
-                participant_stream(child) == participant_stream(item)
-                and unique_reply_target(case, child) == item.pk
-            ):
-                yield "original", "text-message", str(child.pk)
+    stream = participant_stream(item)
+    for related in (parents, children):
+        for message in messages.filter(pk__in=related.values("message_id"))[:2]:
+            if participant_stream(message) == stream:
+                yield "original", "text-message", str(message.pk)
 
 
 def _closest_event(case, stamp, before, include_archived, through, filters=None):

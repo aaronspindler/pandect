@@ -106,6 +106,16 @@ the reported calendar date when an original supplies a date alone.
 A real message link opens the named details panel and **View in conversation**
 returns to that message and page. Close or Escape returns focus to the message.
 
+At the desktop split-view size, **Compare with…** opens a second conversation
+from the same case. Give both transcripts a participant heading and a
+keyboard-accessible scroll area. The message near the top of the pane being
+scrolled sets the reading time. Update the other pane during the scroll and
+keep focus in the pane being read. Provide one **Jump to date** control for
+dates in either transcript. Jump each pane to its first message on that day and
+identify any pane that has no match.
+Show the time difference or **Same day** according to the precision of the
+original. Narrow screens and high zoom use the single reader.
+
 Show inferred session membership beyond color. Use the first and last cited
 messages for boundary labels, even across transcript pages. Show conversation
 findings when present and keep their pagination independent. Scroll loading
@@ -152,22 +162,15 @@ and flags unresolved times. See the [vehicle](vehicle-location-imports.md),
 [message](analysis-communications.md#message-csv-imports), and
 [call](evidence.md#call-history-csv-import) workflows.
 
-## Instagram monitors
-
-Show each direction's changes, two linked captures, coverage, and schedule.
-Keep the latest successful check, the next scheduled check, and connection
-recovery easy to find. See [Instagram monitors](instagram-monitors.md).
-
 ## Case Tools, Processing, and additional analysis
 
 ### Case Tools and chat
 
-**Explore evidence** links to Evidence chat, Findings, Conversations, Trips,
-Images, Important, and Chronology. **Case records** links to People, Vehicles,
-Repeated identifiers, Narrative relationships, Sighting groups, and eligible
-Instagram monitors.
-**Reports** links to each report. Display the groups in one row when space
-permits. Owners and editors have **Add evidence** and direct method setup links.
+Lead with **Explore evidence** in a full-width responsive grid. Give Findings,
+Conversations, Trips, Images, Chronology, Evidence chat, and Important larger
+links with a short description of what opens. Below the tools, keep **Case
+records** and **Reports** as compact link groups. Owners and editors have
+**Add evidence** and direct method setup links.
 **Latest records** interleaves up to three active originals and three saved
 findings, newest first, with type and localized time.
 
@@ -242,10 +245,20 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
 - Lead run overviews with findings, citations and visible material limitations.
   Put selected sources, settings, history, downloads and **Run again** in the
   supporting disclosure. Preserve the destination and versioned source scope.
-- Individual findings use one reading column with a contextual Back link and
-  **Cited evidence**. Put quotation, original source link and provenance
-  together, and show **AI suggestion** beside generated output. Keep coverage,
-  review status, important warnings and failure reasons visible.
+- In **Browse all findings**, keep search, Method, Evidence type, Person and
+  Result history visible beside the results on desktop. In a narrow workspace,
+  keep search above the list and group the selectors under **Filters**. Expand
+  them when a structured filter is applied or the form has errors.
+- Show **View cited evidence** on each catalogue finding with available
+  sources. Open the exact finding at **Cited evidence**, with a Back
+  link that restores the search, filters and page. Offer the conversation or
+  trip shortcut in the row when it has a single eligible citation.
+- Individual findings use one reading column with **View cited evidence** near
+  the title. Put quotation, original source link and provenance together. Offer
+  **View in conversation** beside messages with a direct conversation and
+  **View trip** beside vehicle observations with saved trip membership. Show
+  **AI suggestion** beside generated output. Keep coverage, review status,
+  important warnings and failure reasons visible.
 - Put offsets, native IDs and other secondary values under **Finding details**.
   Render relevant regions, recording intervals, paired passages and
   observations using their retained anchors. Show structured values when

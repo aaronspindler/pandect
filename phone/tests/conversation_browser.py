@@ -2,7 +2,7 @@
 
 import re
 import sys
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -25,6 +25,14 @@ from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
 from people.models import Person
+from phone.daily_conversations import (
+    daily_configuration,
+    daily_messages,
+    daily_pair,
+    daily_timeline,
+    day_selection,
+)
+from phone.grouping_models import DailyConversationReport
 from phone.models import CommunicationContext, TextMessageEvidence
 
 
@@ -103,6 +111,125 @@ class ConversationBrowserTests(BrowserTestCase):
             },
         )
 
+    def test_daily_breakdown_pages_and_opens_the_exact_day_without_javascript(self):
+        Case.objects.filter(pk=self.case.pk).update(
+            reporting_timezone="America/Toronto"
+        )
+        self.case.refresh_from_db()
+        TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=self.alex,
+            recipient=self.blair,
+            occurred_at=datetime(2026, 12, 15, 5, 1, tzinfo=UTC),
+            title="Newer dated message",
+            body="Synthetic December exchange",
+        )
+        first_day = date(2026, 11, 10)
+        timeline = daily_timeline(self.case, self.alex, self.blair)
+        digest, sources = day_selection(daily_messages(self.case, timeline, first_day))
+        DailyConversationReport.objects.create(
+            case=self.case,
+            pair=daily_pair(self.case, self.alex, self.blair).get(),
+            day=first_day,
+            configuration=daily_configuration(self.case),
+            digest=digest,
+            source_ids=sources,
+            source_count=len(sources),
+            status=DailyConversationReport.Status.COMPLETE,
+            result={
+                "summary": "The participants discussed meeting by the harbour.",
+                "sentiments": {
+                    str(self.alex.pk): "positive",
+                    str(self.blair.pk): "neutral",
+                },
+                "anchors": [{"source_id": str(self.messages[0].pk)}],
+            },
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page, self.viewer)
+                page.goto(self.live_server_url + self.reader_path + "?list_page=2")
+                daily = page.get_by_role(
+                    "navigation", name="Conversation views"
+                ).get_by_role("link", name="Daily breakdown")
+                daily.focus()
+                daily.press("Enter")
+                expect(daily).to_have_attribute("aria-current", "page")
+                expect(
+                    page.get_by_role("heading", name="Daily breakdown")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("Reporting timezone America/Toronto")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("1 message without a recorded date.")
+                ).to_be_visible()
+                zero = page.locator("#daily-2026-11-11")
+                expect(
+                    zero.get_by_text("No recorded messages.", exact=True)
+                ).to_be_visible()
+                expect(zero.get_by_role("link")).to_have_count(0)
+                page.get_by_role("link", name="Later dates").press("Enter")
+                new_day = page.locator("#daily-2026-12-15")
+                new_day.get_by_role("link", name="15 Dec 2026 messages").press("Enter")
+                expect(
+                    page.get_by_text("Synthetic December exchange", exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to daily breakdown").press("Enter")
+                expect(new_day).to_be_visible()
+                expect(page.get_by_text("Page 2 of 2", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Earlier dates").press("Enter")
+                old_day = page.locator("#daily-2026-11-10")
+                expect(old_day.locator("dd").filter(has_text="27")).to_have_count(2)
+                expect(old_day).to_contain_text("Positive")
+                expect(old_day).to_contain_text("Neutral")
+                expect(old_day).to_contain_text(
+                    "The participants discussed meeting by the harbour."
+                )
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assert_reflow(page, width)
+                    self.capture(page, engine, f"daily-breakdown-{width}-{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "daily-breakdown-dark")
+                page.emulate_media(forced_colors="active")
+                self.capture(page, engine, "daily-breakdown-forced-colors")
+                page.emulate_media(color_scheme="light", forced_colors="none")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assert_reflow(page, 1440)
+                self.capture(page, engine, "daily-breakdown-text-200-percent")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.set_viewport_size({"width": 360, "height": 225})
+                self.assert_reflow(page, 360)
+                old_day.get_by_role("link", name="10 Nov 2026 messages").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Messages on 10 November 2026")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("Original message 001:", exact=False)
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("Synthetic December exchange", exact=True)
+                ).to_have_count(0)
+                page.get_by_role("link", name="Later messages").press("Enter")
+                expect(
+                    page.get_by_text("Original message 054:", exact=False)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to daily breakdown").press("Enter")
+                expect(old_day).to_be_visible()
+                expect(page.get_by_text("Page 1 of 2", exact=True)).to_be_visible()
+
     def test_editors_can_add_messages_from_empty_and_populated_conversations(self):
         editor = self.make_user("conversation-browser-editor")
         empty_case = Case.objects.create(
@@ -140,6 +267,532 @@ class ConversationBrowserTests(BrowserTestCase):
                             width + 1,
                         )
                         self.capture(page, engine, f"entry-actions-{state}-{width}")
+
+    def open_comparison(self, page, anchor, other_name):
+        page.goto(
+            f"{self.live_server_url}{self.reader_path}?focus={anchor.pk}"
+            f"#message-{anchor.pk}"
+        )
+        row = page.locator(f"#message-{anchor.pk}")
+        row.evaluate(
+            """row => {
+                row.scrollIntoView({block: 'start'});
+                const toolbar = document.querySelector('.conversation-compare-entry');
+                window.scrollBy(0, -toolbar.getBoundingClientRect().height - 1);
+            }"""
+        )
+        page.get_by_role("button", name="Compare with…").click()
+        picker = page.get_by_role("dialog")
+        expect(
+            picker.get_by_role("link", name=re.compile("Alex.*Blair|Blair.*Alex"))
+        ).to_have_count(0)
+        picker.get_by_role("link", name=re.compile(other_name)).click()
+        panes = page.locator("[data-compare-pane]")
+        expect(panes).to_have_count(2)
+        return panes.nth(0), panes.nth(1)
+
+    def scroll_comparison_to(self, pane, message, *, focus=True):
+        if focus:
+            pane.focus()
+        row = pane.locator(f'[data-message-key="{message.pk}"]')
+        row.evaluate(
+            """row => {
+                const pane = row.closest('[data-compare-pane]');
+                pane.scrollTop += row.getBoundingClientRect().top
+                    - pane.getBoundingClientRect().top - pane.clientTop - 1;
+            }"""
+        )
+
+    def expect_comparison_anchor(self, page, side, message):
+        page.wait_for_function(
+            """([side, id]) => {
+                const pane = document.querySelectorAll('[data-compare-pane]')[side];
+                if (!pane) return false;
+                const top = pane.getBoundingClientRect().top + pane.clientTop;
+                const first = [...pane.querySelectorAll('[data-message-key]')].find(
+                    row => row.getBoundingClientRect().top >= top - 2
+                );
+                return first?.dataset.messageKey === id;
+            }""",
+            arg=[side, str(message.pk)],
+        )
+
+    def test_desktop_comparison_follows_either_transcript_across_pages(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+        devon = Person.objects.create(case=self.case, first_name="Devon")
+        other = {}
+        for minute in range(-30, 54):
+            # A tall message at minute 12 is equally close to two messages on the left.
+            seconds = 30 if minute == 12 else 20
+            body = f"Update from the second conversation, minute {minute}."
+            if minute == 12:
+                body = "\n".join(f"Original line {n:03}." for n in range(150))
+            other[minute] = TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=casey,
+                recipient=devon,
+                occurred_at=self.messages[0].occurred_at
+                + timedelta(minutes=minute, seconds=seconds),
+                title=f"Second conversation {minute}",
+                body=body,
+            )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                left, right = self.open_comparison(page, self.messages[25], "Casey")
+                self.expect_comparison_anchor(page, 0, self.messages[25])
+                self.expect_comparison_anchor(page, 1, other[25])
+                expect(left).to_contain_text("Synthetic message export")
+                for height, scheme in ((900, "light"), (1024, "dark")):
+                    page.set_viewport_size({"width": 1440, "height": height})
+                    page.emulate_media(color_scheme=scheme)
+                    self.capture(page, engine, f"compare-{height}-{scheme}")
+
+                # A late page-one match must yield when the investigator starts
+                # reading the other pane, whose current messages are on page two.
+                pending = []
+                at_request = re.compile(r"/compare-pane/\?at=")
+
+                def delay_match(route, _request, pending=pending):
+                    pending.append(route)
+
+                page.route(at_request, delay_match, times=1)
+                with page.expect_request(at_request):
+                    self.scroll_comparison_to(left, self.messages[4])
+                self.scroll_comparison_to(right, other[30])
+                self.expect_comparison_anchor(page, 0, self.messages[30])
+                pending.pop().continue_()
+                expect(right).to_be_focused()
+
+                self.scroll_comparison_to(left, self.messages[4])
+                self.expect_comparison_anchor(page, 1, other[4])
+                expect(left).to_be_focused()
+
+                right.press("Home")
+                self.expect_comparison_anchor(page, 0, self.messages[0])
+                # The left reaches its first match before the native Home scroll ends.
+                page.wait_for_function(
+                    "pane => pane.scrollTop <= 1", arg=right.element_handle()
+                )
+                expect(right).to_be_focused()
+                self.scroll_comparison_to(right, other[12])
+                self.expect_comparison_anchor(page, 0, self.messages[12])
+                expect(
+                    right.get_by_role("link", name="Read full original")
+                ).to_have_attribute(
+                    "href",
+                    re.compile(str(other[12].pk)),
+                )
+                expect(right).to_be_focused()
+                page.get_by_role("button", name="End comparison").click()
+                expect(
+                    page.locator(f"#message-{self.messages[12].pk}")
+                ).to_be_in_viewport()
+                page.go_back()
+                self.expect_comparison_anchor(page, 0, self.messages[12])
+                self.expect_comparison_anchor(page, 1, other[12])
+                page.set_viewport_size({"width": 768, "height": 1024})
+                expect(page.locator("[data-compare-view]")).to_be_hidden()
+                expect(page.get_by_role("button", name="Compare with…")).to_be_hidden()
+
+    @patch("phone.conversation_views.MESSAGES_PER_PAGE", 8)
+    def test_delayed_comparison_page_preserves_anchor_after_reversing_scroll(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+        other = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=self.blair,
+            recipient=casey,
+            occurred_at=self.messages[0].occurred_at,
+            title="Second conversation",
+            body="Message for comparison.",
+        )
+        fourth_page = re.compile(r"/compare-pane/\?page=4(?:&|$)")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                left, _ = self.open_comparison(page, self.messages[1], "Casey")
+                self.expect_comparison_anchor(page, 1, other)
+                batches = left.locator("[data-compare-page]")
+                for index, count in ((7, 2), (15, 3)):
+                    self.scroll_comparison_to(left, self.messages[index])
+                    expect(batches).to_have_count(count)
+
+                pending = []
+
+                def hold(route, _request, pending=pending):
+                    pending.append(route)
+
+                page.route(fourth_page, hold, times=1)
+                with page.expect_request(fourth_page):
+                    # Request the next batch with a full pane still left to read.
+                    left.evaluate(
+                        "pane => pane.scrollTop = pane.scrollHeight "
+                        "- 2 * pane.clientHeight"
+                    )
+                returned = self.messages[2]
+                self.scroll_comparison_to(left, returned)
+                self.expect_comparison_anchor(page, 0, returned)
+                row = left.locator(f'[data-message-key="{returned.pk}"]')
+                position = row.bounding_box()["y"]
+                with page.expect_request_finished(
+                    lambda req: fourth_page.search(req.url)
+                ):
+                    pending.pop().continue_()
+                # Let the completed fetch and layout settle before checking coordinates.
+                page.evaluate(
+                    "() => new Promise(done => "
+                    "requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                self.assertEqual(
+                    batches.evaluate_all("els => els.map(el => el.dataset.page)"),
+                    ["1", "2", "3"],
+                )
+                self.assertAlmostEqual(row.bounding_box()["y"], position, delta=2)
+                self.expect_comparison_anchor(page, 0, returned)
+                expect(left).to_be_focused()
+
+                # A wheel scroll leaves keyboard focus on the old page's link.
+                row.get_by_role("link").first.focus()
+                self.scroll_comparison_to(left, self.messages[23], focus=False)
+                expect(
+                    left.locator('[data-compare-page][data-page="4"]')
+                ).to_be_attached()
+                expect(left).to_be_focused()
+                self.assertEqual(
+                    batches.evaluate_all("els => els.map(el => el.dataset.page)"),
+                    ["2", "3", "4"],
+                )
+
+    def test_comparison_retries_and_preserves_date_only_precision(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=self.blair,
+            recipient=casey,
+            occurred_at=datetime(2026, 11, 10, tzinfo=UTC),
+            title="Message with a date only",
+            body="A source day without a reported time.",
+        )
+        CommunicationContext.objects.create(
+            case=self.case,
+            message=message,
+            source_document=self.export,
+            source_sha256=self.export.sha256,
+            source_row=55,
+            source_start=54,
+            source_end=55,
+            parser_version="synthetic-v1",
+            timezone="America/Toronto",
+            raw_sender="Casey",
+            raw_timestamp="2026-11-10",
+        )
+        undated = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=casey,
+            recipient=self.blair,
+            title="Message without a date",
+            body="No date or time accompanies this source.",
+        )
+        first, second = sorted([self.blair.pk, casey.pk])
+        pane_path = reverse(
+            "phone:conversation_compare_pane", args=(self.case.pk, first, second)
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                page.route("**" + pane_path + "*", lambda route: route.abort(), times=1)
+                left, right = self.open_comparison(page, self.messages[10], "Casey")
+                retry = page.locator("[data-compare-retry]:visible")
+                expect(retry).to_be_visible()
+                retry.press("Enter")
+                expect(right.get_by_text(message.body)).to_be_visible()
+                expect(right).to_contain_text("Time not recorded")
+                expect(
+                    page.locator("[data-compare-status]:visible").filter(
+                        has_text=re.compile("same day", re.I)
+                    )
+                ).to_be_visible()
+                self.expect_comparison_anchor(page, 0, self.messages[10])
+                expect(left).to_contain_text(self.messages[10].body)
+                self.scroll_comparison_to(right, undated)
+                expect(page.locator("[data-compare-status]")).not_to_contain_text(
+                    re.compile("same day", re.I)
+                )
+                self.expect_comparison_anchor(page, 0, self.messages[10])
+
+    def test_comparison_requires_reopen_after_archive_and_clears_revoked_access(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+        other = {
+            minute: TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=self.blair,
+                recipient=casey,
+                occurred_at=self.messages[minute].occurred_at,
+                title=f"Second conversation {minute}",
+                body=f"Message at minute {minute}.",
+            )
+            for minute in (4, 28, 52)
+        }
+        archive_args = (self.owner, self.case.pk, "text-message", self.messages[10].pk)
+        lookup = re.compile(r"/compare-pane/\?at=.*revision=")
+        for engine in self.engines:
+            CaseMembership.objects.get_or_create(
+                case=self.case, user=self.viewer, defaults={"role": "viewer"}
+            )
+            set_evidence_archive(*archive_args, archived=False)
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                left, right = self.open_comparison(page, self.messages[10], "Casey")
+                self.expect_comparison_anchor(page, 1, other[4])
+                self.db(set_evidence_archive, *archive_args, archived=True)
+                with page.expect_response(lookup) as changed:
+                    self.scroll_comparison_to(right, other[52])
+                self.assertEqual(changed.value.status, 409)
+                reopen = page.get_by_role("button", name="Reopen comparison")
+                expect(reopen).to_be_visible()
+
+                # A nearby row is cached on the left. It must not replace the
+                # revision warning with a seemingly current match.
+                page.clock.install()
+                self.scroll_comparison_to(right, other[28])
+                page.clock.run_for(250)
+                expect(reopen).to_be_visible()
+                expect(page.locator("[data-compare-status]")).to_have_text("")
+                reopen.click()
+                self.expect_comparison_anchor(page, 1, other[4])
+                expect(
+                    left.locator(f'[data-message-key="{self.messages[10].pk}"]')
+                ).to_have_count(0)
+
+                self.db(
+                    lambda: CaseMembership.objects.filter(
+                        case=self.case, user=self.viewer
+                    ).delete()
+                )
+                with page.expect_response(lookup) as denied:
+                    self.scroll_comparison_to(right, other[52])
+                self.assertEqual(denied.value.status, 404)
+                expect(
+                    page.get_by_role("heading", name="Your session or access changed")
+                ).to_be_focused()
+                expect(page.locator("[data-message-key]")).to_have_count(0)
+
+    def start_scrolling_messages(self, pane, messages, matches):
+        """Keep scrolling every frame until the test stops the gesture."""
+        pane.evaluate(
+            """(pane, [keys, matches]) => {
+                cancelAnimationFrame(window.gesture?.frame);
+                const other = [...document.querySelectorAll('[data-compare-pane]')]
+                    .find(region => region !== pane);
+                const gesture = window.gesture = {
+                    steps: 0, seen: new Set(), focus: document.activeElement
+                };
+                delete pane.dataset.gestureFollowing;
+                delete pane.dataset.gestureAdvanced;
+                function move() {
+                    const top = other.getBoundingClientRect().top + other.clientTop;
+                    const visible = [...other.querySelectorAll('[data-message-key]')]
+                        .find(row => row.getBoundingClientRect().top >= top - 2);
+                    if (matches.includes(visible?.dataset.messageKey))
+                        gesture.seen.add(visible.dataset.messageKey);
+                    if (gesture.seen.size >= 3) pane.dataset.gestureFollowing = "true";
+                    if (gesture.steps >= 12) pane.dataset.gestureAdvanced = "true";
+                    const i = gesture.steps++ % (2 * (keys.length - 1));
+                    const key = keys[Math.min(i, 2 * (keys.length - 1) - i)];
+                    const row = pane.querySelector('[data-message-key="' + key + '"]');
+                    pane.scrollTop += row.getBoundingClientRect().top
+                        - pane.getBoundingClientRect().top - pane.clientTop - 1;
+                    gesture.frame = requestAnimationFrame(move);
+                }
+                gesture.frame = requestAnimationFrame(move);
+            }""",
+            [[str(item.pk) for item in group] for group in [messages, matches]],
+        )
+
+    @patch("phone.conversation_views.MESSAGES_PER_PAGE", 32)
+    def test_comparison_follows_during_continuous_scrolling(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+        other = {
+            minute: TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=self.blair,
+                recipient=casey,
+                occurred_at=self.messages[0].occurred_at + timedelta(minutes=minute),
+                title=f"Second conversation {minute}",
+                body=f"Minute {minute}",
+            )
+            for minute in range(-14, 30)
+        }
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                left, right = self.open_comparison(page, self.messages[2], "Casey")
+                self.expect_comparison_anchor(page, 1, other[2])
+                # A small wheel step moves both panes within the same message.
+                right.evaluate(
+                    """pane => {
+                        const top = pane.scrollTop;
+                        function moved() {
+                            const distance = top - pane.scrollTop;
+                            if (distance > 0 && distance < 32) {
+                                pane.dataset.followedWheel = "true";
+                                pane.removeEventListener("scroll", moved);
+                            }
+                        }
+                        pane.addEventListener("scroll", moved);
+                    }"""
+                )
+                left.hover()
+                page.mouse.wheel(0, -8)
+                expect(right).to_have_attribute("data-followed-wheel", "true")
+                self.expect_comparison_anchor(page, 1, other[2])
+                for driver, source, target in (
+                    (left, self.messages, other),
+                    (right, other, self.messages),
+                ):
+                    self.start_scrolling_messages(
+                        driver,
+                        [source[i] for i in range(3, 10)],
+                        [target[i] for i in range(3, 10)],
+                    )
+                    expect(driver).to_have_attribute("data-gesture-following", "true")
+                    self.assertTrue(
+                        page.evaluate("gesture.focus === document.activeElement")
+                    )
+                    page.evaluate("cancelAnimationFrame(gesture.frame)")
+
+                # The previous gestures may have prefetched the target messages.
+                # Reopen at the initial position to exercise a delayed remote match.
+                page.reload()
+                self.expect_comparison_anchor(page, 1, other[2])
+                lookup = re.compile(r"/compare-pane/\?at=")
+                requests, pending = [], []
+
+                def track(request, requests=requests, lookup=lookup):
+                    if lookup.search(request.url):
+                        requests.append(request.url)
+
+                def hold(route, _request, pending=pending):
+                    pending.append(route)
+
+                page.on("request", track)
+                page.route(lookup, hold, times=1)
+                with page.expect_request(lookup):
+                    self.start_scrolling_messages(
+                        left, self.messages[19:26], [other[i] for i in range(19, 26)]
+                    )
+                expect(left).to_have_attribute("data-gesture-advanced", "true")
+                self.assertEqual(len(requests), 1)
+                pending.pop().continue_()
+                expect(left).to_have_attribute("data-gesture-following", "true")
+                self.assertLessEqual(len(requests), 2)
+                self.assertTrue(
+                    page.evaluate("gesture.focus === document.activeElement")
+                )
+                page.evaluate("cancelAnimationFrame(gesture.frame)")
+
+    def test_comparison_jump_uses_dates_from_both_conversations(self):
+        casey = Person.objects.create(case=self.case, first_name="Casey")
+
+        def add(recipient, day, minute=0):
+            return TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=self.alex,
+                recipient=recipient,
+                occurred_at=datetime(2026, 11, day, 12, minute, tzinfo=UTC),
+                title=f"November {day} message",
+                body=f"Message for {recipient} on day {day}.",
+            )
+
+        left_only = add(self.blair, 11)
+        both = add(casey, 10, 5)
+        right_only = add(casey, 12)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                _, right = self.open_comparison(page, self.messages[20], "Casey")
+                self.expect_comparison_anchor(page, 1, both)
+                view = page.locator("[data-compare-view]")
+                field = view.get_by_label("Jump to date")
+                dates = field.locator('option:not([value=""])')
+                expect(dates).to_have_count(3)
+                self.assertEqual(
+                    set(dates.evaluate_all("list => list.map(o => o.value)")),
+                    {"2026-11-10", "2026-11-11", "2026-11-12"},
+                )
+                for date, left_anchor, right_anchor, outcome in (
+                    ("2026-11-10", self.messages[0], both, "Both conversations"),
+                    ("2026-11-11", left_only, both, "No messages.*Casey"),
+                    ("2026-11-12", left_only, right_only, "No messages.*Blair"),
+                ):
+                    field.select_option(date)
+                    view.locator("[data-compare-date-form]").get_by_role(
+                        "button"
+                    ).click()
+                    self.expect_comparison_anchor(page, 0, left_anchor)
+                    self.expect_comparison_anchor(page, 1, right_anchor)
+                    expect(view.locator("[data-compare-status]")).to_contain_text(
+                        re.compile(outcome)
+                    )
+                self.scroll_comparison_to(right, both, focus=False)
+                self.expect_comparison_anchor(page, 0, self.messages[5])
+
+                delayed = re.compile(
+                    re.escape(self.reader_path) + r"compare-pane/\?day=2026-11-11"
+                )
+                pending = []
+
+                def hold(route, _request, pending=pending):
+                    pending.append(route)
+
+                page.route(delayed, hold, times=2)
+                go = view.get_by_role("button", name="Go", exact=True)
+                # Neither clicking a message nor pressing Home at the top scrolls
+                # this pane. The other pane must still finish its pending jump.
+                right.press("Home")
+                page.wait_for_function(
+                    "pane => pane.scrollTop === 0", arg=right.element_handle()
+                )
+                field.select_option("2026-11-11")
+                with page.expect_request(delayed):
+                    go.press("Enter")
+                right.get_by_text(both.body, exact=True).click()
+                right.press("Home")
+                self.assertLessEqual(right.evaluate("pane => pane.scrollTop"), 1)
+                route = pending.pop()
+                route.fulfill(response=route.fetch())
+                expect(view.locator("[data-compare-status]")).to_contain_text(
+                    re.compile("No messages on 2026-11-11.*Casey")
+                )
+                self.expect_comparison_anchor(page, 0, left_only)
+                self.expect_comparison_anchor(page, 1, both)
+                expect(right).to_be_focused()
+
+                # The next reply for November 11 arrives after a newer jump.
+                field.select_option("2026-11-11")
+                with page.expect_request(delayed):
+                    go.press("Enter")
+                field.select_option("2026-11-10")
+                go.press("Enter")
+                expect(view.locator("[data-compare-status]")).to_contain_text(
+                    "Both conversations are showing 2026-11-10"
+                )
+                route = pending.pop()
+                route.fulfill(response=route.fetch())
+                page.evaluate(
+                    "() => new Promise(done => "
+                    "requestAnimationFrame(() => requestAnimationFrame(done)))"
+                )
+                self.expect_comparison_anchor(page, 0, self.messages[0])
+                self.expect_comparison_anchor(page, 1, both)
+                expect(go).to_be_focused()
 
     def test_case_shell_stays_mounted_between_conversations_and_chronology(self):
         for engine in self.engines:
@@ -378,7 +1031,11 @@ class ConversationBrowserTests(BrowserTestCase):
                 with page.expect_request(
                     lambda request: request.resource_type == "fetch"
                 ) as requested:
-                    edge.scroll_into_view_if_needed()
+                    # A full viewport of unread messages remains below the fold.
+                    edge.evaluate(
+                        "edge => window.scrollBy(0, "
+                        "edge.getBoundingClientRect().top - 2 * innerHeight)"
+                    )
                 params = parse_qs(urlsplit(requested.value.url).query)
                 self.assertEqual(
                     params,
@@ -486,6 +1143,42 @@ class ConversationBrowserTests(BrowserTestCase):
                     page.get_by_role("complementary", name="Message details")
                 ).to_be_visible()
                 expect(edge).to_contain_text("Start of messages.")
+
+    def test_reversing_and_returning_to_a_pending_message_page(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                page.goto(self.live_server_url + self.reader_path)
+                edge = page.locator('[data-conversation-edge="next"]')
+                link = edge.get_by_role("link", name="Later messages", exact=True)
+                pending = []
+                next_page = "**" + self.reader_path + "?page=2"
+                page.route(
+                    next_page,
+                    lambda route, request, pending=pending: pending.append(route),
+                )
+                with page.expect_request(next_page):
+                    edge.evaluate(
+                        "edge => window.scrollBy(0, "
+                        "edge.getBoundingClientRect().top - 2 * innerHeight)"
+                    )
+                # This speculative failure arrives after we have turned back.
+                page.evaluate(
+                    "() => new Promise(done => {"
+                    " window.addEventListener('scroll', () => done(), {once: true});"
+                    " window.scrollTo(0, 0); })"
+                )
+                pending[0].abort()
+                expect(edge.locator("[data-conversation-status]")).to_be_empty()
+
+                # Activating the link joins the second fetch and focuses its first row.
+                with page.expect_request(next_page):
+                    edge.scroll_into_view_if_needed()
+                expect(link).to_be_enabled()
+                link.press("Enter")
+                pending[1].continue_()
+                expect(page.locator(f"#message-{self.messages[50].pk}")).to_be_focused()
+                self.assertEqual(len(pending), 2)
 
     def test_failed_scroll_recovers_with_full_page_navigation(self):
         for engine in self.engines:
@@ -782,7 +1475,10 @@ class ConversationBrowserTests(BrowserTestCase):
                         self.capture(page, engine, f"{tab}-date-picker-desktop")
                         page.set_viewport_size({"width": 390, "height": 844})
                         field = page.get_by_label("Jump to date")
-                        field.fill("2026-11-11")
+                        expect(field.locator("option")).to_have_text(
+                            ["Choose a date", "10 Nov 2026", "11 Nov 2026"]
+                        )
+                        field.select_option("2026-11-11")
                         page.get_by_role("button", name="Go", exact=True).press("Enter")
                         jump = page.locator(
                             "[data-conversation-items] #conversation-day-result"
@@ -803,12 +1499,14 @@ class ConversationBrowserTests(BrowserTestCase):
                             expected_count = 107
                             first_message = self.messages[0]
 
-                        for direction in ("previous", "next"):
-                            reader.locator(
-                                f':scope > [data-conversation-edge="{direction}"]'
-                            ).scroll_into_view_if_needed()
-                        expect(records).to_have_count(expected_count)
+                        reader.locator(
+                            ':scope > [data-conversation-edge="previous"]'
+                        ).scroll_into_view_if_needed()
                         expect(records.first).to_contain_text(first_message.body)
+                        reader.locator(
+                            ':scope > [data-conversation-edge="next"]'
+                        ).scroll_into_view_if_needed()
+                        expect(records).to_have_count(expected_count)
                         expect(
                             reader.get_by_text(later[-1].body, exact=True)
                         ).to_be_attached()

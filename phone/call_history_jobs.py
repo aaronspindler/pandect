@@ -354,10 +354,7 @@ def save_call_history_selection(
         for identifier, value in group_people.items():
             choice = _person_choice(value)
             choices.add(choice)
-            if choice:
-                groups[identifier] = choice
-            else:
-                groups.pop(identifier, None)
+            groups[identifier] = choice
     if row_people:
         picks = selection.setdefault("row_people", {})
         for row, value in _row_choices(batch, row_people).items():

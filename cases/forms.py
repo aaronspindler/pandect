@@ -1,3 +1,5 @@
+from zoneinfo import available_timezones
+
 from allauth.account.models import EmailAddress
 from django import forms
 from django.contrib.auth import get_user_model
@@ -24,6 +26,7 @@ CASE_ACCESS_HELP = (
 )
 ANALYSIS_MODEL_LABELS = {
     "ocr": "Image and scanned page text",
+    "screenshot_messages": "Screenshot message extraction",
     "plate_ocr": "Vehicle plate text",
     "claim_comparison": "Claim comparisons",
     "narrative_relationships": "Candidate actors and relationships",
@@ -64,6 +67,35 @@ class CaseForm(forms.ModelForm):
 
 class ConfirmForm(forms.Form):
     confirm = forms.BooleanField(label="I understand and want to continue.")
+
+
+class CaseReportingTimezoneForm(forms.Form):
+    reporting_timezone = forms.ChoiceField(
+        label="Reporting timezone",
+        choices=[
+            ("", "Choose a timezone"),
+            *((zone, zone.replace("_", " ")) for zone in sorted(available_timezones())),
+        ],
+    )
+    daily_reports_enabled = forms.BooleanField(
+        required=False, label="Automatically analyze daily conversations"
+    )
+    expected_enabled = forms.BooleanField(required=False, widget=forms.HiddenInput)
+    expected_timezone = forms.CharField(
+        required=False, max_length=100, widget=forms.HiddenInput
+    )
+
+    def __init__(self, *args, case, **kwargs):
+        super().__init__(
+            *args,
+            initial={
+                "reporting_timezone": case.reporting_timezone,
+                "expected_timezone": case.reporting_timezone,
+                "daily_reports_enabled": case.daily_reports_enabled,
+                "expected_enabled": case.daily_reports_enabled,
+            },
+            **kwargs,
+        )
 
 
 class ModelSelect(forms.Select):

@@ -72,6 +72,9 @@ def _analysis_backend(scope):
 
 def start_import_analysis(run, data):
     """Commit the preparation task with publication; retries keep one batch."""
+    from phone.daily_tasks import wake_case_daily_analysis
+
+    wake_case_daily_analysis(run.case_id)
     if data["metrics"].get("created_rows"):
         scope = import_analysis_scope(run)
         if scope.get("analysis_version"):

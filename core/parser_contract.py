@@ -7,3 +7,14 @@ MAX_OUTPUT = 8 * 1024 * 1024
 
 class ParserFailure(Exception):
     pass
+
+
+def valid_region(region):
+    """Four normalized coordinates enclosing a nonempty region of an image."""
+    return (
+        isinstance(region, list)
+        and len(region) == 4
+        and all(type(value) in (int, float) for value in region)
+        and 0 <= region[0] < region[2] <= 1
+        and 0 <= region[1] < region[3] <= 1
+    )

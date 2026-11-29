@@ -47,6 +47,10 @@ def _publish_change(case):
         )
     )
     case_setting_changed(case)
+    if case.daily_reports_enabled:
+        from phone.daily_tasks import wake_case_daily_analysis
+
+        wake_case_daily_analysis(case.pk)
 
 
 @transaction.atomic

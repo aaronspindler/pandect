@@ -31,6 +31,10 @@ from phone.grouping_models import (
 from phone.grouping_models import (
     ConversationSessionMember as ConversationSessionMember,
 )
+from phone.grouping_models import DailyConversationReport as DailyConversationReport
+from phone.screenshot_models import ScreenshotImportReview as ScreenshotImportReview
+from phone.screenshot_models import ScreenshotMessageContext as ScreenshotMessageContext
+from phone.screenshot_models import ScreenshotMessageSource as ScreenshotMessageSource
 
 
 class CommunicationEvidence(Evidence):
@@ -781,11 +785,21 @@ class CallEvidenceAttachment(models.Model):
 class CommunicationContext(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
-    message = models.OneToOneField(
+    message = models.ForeignKey(
+        "phone.TextMessageEvidence",
+        on_delete=models.CASCADE,
+        related_name="source_contexts",
+    )
+    # Saved analyses use one stable context. Other exports keep their own rows.
+    primary_message = models.OneToOneField(
         "phone.TextMessageEvidence",
         on_delete=models.CASCADE,
         related_name="communication_context",
+        null=True,
+        blank=True,
+        editable=False,
     )
+    linked_existing = models.BooleanField(default=False, editable=False)
     source_document = models.ForeignKey(
         "document.DocumentEvidence",
         on_delete=models.RESTRICT,
@@ -809,6 +823,8 @@ class CommunicationContext(models.Model):
     raw_recipient = models.CharField(max_length=255, blank=True)
     raw_timestamp = models.CharField(max_length=255, blank=True)
     native_message_id = models.CharField(max_length=255, blank=True)
+    # Earlier imports did not retain whether excluded rows repeated this ID.
+    native_id_unique = models.BooleanField(null=True, editable=False)
     native_thread_id = models.CharField(max_length=255, blank=True)
     reply_to_id = models.CharField(max_length=255, blank=True)
     participants = models.JSONField(default=list, blank=True)
@@ -827,11 +843,29 @@ class CommunicationContext(models.Model):
                 fields=("source_document", "native_message_id"),
                 name="communication_native_id",
             ),
+            models.Index(
+                fields=("case", "native_message_id"),
+                name="communication_case_native_id",
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
                 fields=("source_document", "source_row"),
                 name="communication_source_row_once",
+            ),
+            models.UniqueConstraint(
+                fields=("source_document", "message"),
+                name="communication_source_message",
+            ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        primary_message__isnull=False,
+                        primary_message=models.F("message"),
+                    )
+                    | models.Q(primary_message__isnull=True, linked_existing=True)
+                ),
+                name="communication_primary_message",
             ),
             models.CheckConstraint(
                 condition=models.Q(source_row__gt=0),
@@ -856,6 +890,8 @@ class CommunicationContext(models.Model):
                 "Imported context cannot be replaced. Retain another "
                 "source or review the conflict."
             )
+        if not self.linked_existing:
+            self.primary_message_id = self.message_id
         self.full_clean()
         kwargs["force_insert"] = True
         return super().save(*args, **kwargs)

@@ -19,7 +19,6 @@ The guides cover current behavior and procedures. Dated reports live in the
 
 - [Cases, invitations, permissions, and scoped administration](cases.md)
 - [People](people.md) and [vehicles](vehicles.md)
-- [Instagram monitor pilot](instagram-monitors.md)
 - [Evidence, communications, retention, and private downloads](evidence.md)
 - [Vehicle locations and Asset Location CSV imports](vehicle-location-imports.md)
 - [Analysis, reports, and external AI configuration](analysis.md), with focused

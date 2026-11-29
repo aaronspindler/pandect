@@ -38,6 +38,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "location_conflicts",
                 "journey_claims",
                 "imessage_import",
+                "screenshot_messages",
             },
         )
 

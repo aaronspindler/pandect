@@ -17,6 +17,7 @@ from core.analysis.worker import process_run
 from core.models import AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
 from people.models import Person
+from phone.imessage_imports import confirm_import
 from phone.models import TextMessageEvidence
 from phone.tests.test_imessage_views import (
     SYNTHETIC_MESSAGE_GATEWAY,
@@ -32,6 +33,75 @@ class IMessageImportBrowserTests(BrowserTestCase):
         super().setUp()
         self.owner = self.make_user("imessage-browser-owner")
         self.case = Case.objects.create(owner=self.owner, name="Synthetic direct chat")
+
+    def test_overlapping_import_links_each_source_without_javascript(self):
+        people = {
+            role: {
+                "id": str(Person.objects.create(case=self.case, first_name=name).pk),
+                "create": None,
+            }
+            for role, name in (("account", "Account"), ("correspondent", "Contact"))
+        }
+        shared = {"Message ID": "shared", "Text": "Synthetic overlapping message"}
+        for title, rows in (
+            ("First export", (shared,)),
+            ("Second export", ({"Message ID": "new"}, shared | {"Status": "Read"})),
+        ):
+            document = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=title,
+                file=SimpleUploadedFile("messages.csv", message_csv(*rows), "text/csv"),
+            )
+            preview, _ = start_run(
+                self.owner,
+                self.case.pk,
+                "imessage_import",
+                [{"kind": "document", "id": str(document.pk)}],
+                parameters={"phase": "preview", "timezone": "UTC"},
+            )
+            process_run(preview.pk)
+            final, _ = confirm_import(self.owner, self.case.pk, preview.pk, people)
+            process_run(final.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(
+                    self.url(
+                        "phone:imessage_review", case_id=self.case.pk, run_id=final.pk
+                    )
+                )
+                expect(
+                    page.get_by_text("1 existing message linked to this export")
+                ).to_be_visible()
+                page.get_by_text("Retained messages · 2", exact=True).press("Enter")
+                page.get_by_role("link", name="Message from row 3", exact=True).press(
+                    "Enter"
+                )
+                imported = page.locator("#imported-source-context")
+                expect(
+                    imported.get_by_role("link", name="Retained export: Second export")
+                ).to_be_visible()
+                imported.get_by_role("link", name="First export · Row 2").press("Enter")
+                expect(
+                    imported.get_by_role("link", name="Retained export: First export")
+                ).to_be_visible()
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    if width in (1440, 390):
+                        self.capture(page, engine, f"overlap-sources-{width}-{height}")
 
     def test_no_javascript_group_mapping_and_retained_message(self):
         long_identifier = "x" * 255

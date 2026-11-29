@@ -157,3 +157,36 @@ def finding_url(case_id, run_id, finding_index, *, show_weak=False, history=None
     )
     params.update(history or {})
     return f"{url}{query_suffix(params)}#finding-{finding_index + 1}"
+
+
+def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=False):
+    if run.operation == "sighting_group":
+        return reverse(
+            "core:analysis:sighting_detail", args=[case_id, run.pk], query=history
+        )
+    if run.operation in {"imessage_import", "screenshot_messages"}:
+        history = (history or {}) | {"processing": "1"}
+    return finding_url(
+        case_id, run.pk, item_index, history=history, show_weak=show_weak
+    )
+
+
+def citation_context_links(case, sources):
+    """Find the case tool that can show each exact citation in context."""
+    from geo.trip_processing import observation_trip_urls
+    from phone.conversations import conversation_url
+
+    trips = observation_trip_urls(
+        case, (source.item for source in sources if source.kind == "vehicle-location")
+    )
+    links = {}
+    for source in sources:
+        item = source.item
+        if source.kind == "text-message" and item.recipient_id and not item.is_archived:
+            links[str(source.id)] = (
+                conversation_url(case, item),
+                "View in conversation",
+            )
+        elif source.kind == "vehicle-location" and item.pk in trips:
+            links[str(source.id)] = (trips[item.pk], "View trip")
+    return links

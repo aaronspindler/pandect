@@ -45,17 +45,17 @@ outside Pandect's access controls.
 ## Investigator workflow
 
 Owners/editors open **Add evidence** to jump directly to uploads, manual records,
-or CSV imports. **Upload files** accepts documents, images, and audio together.
+or imports. **Upload files** accepts documents, images, and audio together.
 **Add a record** offers Text, Location, Person location, Vehicle
 location, Text message, Phone call, and FaceTime. **Import records** offers vehicle
-locations, [call history CSVs](#call-history-csv-import), and message CSVs from
-iMessage and WhatsApp. Message import retains its CSV, prepares a background
-review, and requires confirmed people and timezone before publishing ready
-messages from direct or group chats.
+locations, [call history CSVs](#call-history-csv-import),
+[message CSVs](analysis-communications.md#message-csv-imports), and
+[message screenshots](analysis-communications.md#message-screenshot-imports).
+Message imports retain the originals and let investigators confirm participants
+before publishing ready messages.
 New evidence queues built-in checks and eligible checks using the
 [case's selected AI backend](cases.md#external-ai-and-hosted-search) after publication. Follow
-progress in **Processing**. See
-[message imports](analysis-communications.md#message-csv-imports).
+progress in **Processing**.
 
 Categories describe submitted material; parsers do not verify them. Text captures
 one browser-submitted original. Upload a text file as Document to preserve exact
@@ -106,8 +106,9 @@ what a preview failure means, and how previews and downloads check integrity.
 and require **Save reviewed changes**. Archiving removes an item from ordinary case
 work and stops new processing that would use it. Open **Evidence → Filters → Archived**
 to inspect or download the retained original. Owners and editors can choose
-**More → Restore** to return it to active work. Archiving a source document leaves
-previously imported rows in their own evidence state.
+**More → Restore** to return it to active work. Published rows keep their own
+evidence state when their source document or screenshot is archived. Restore an
+archived screenshot to approve pending messages that use it.
 Individual deletion requires a superuser with current case access and [confirmation](#permanent-deletion);
 ordinary investigators retain evidence until owner-confirmed whole-case deletion.
 
@@ -198,13 +199,16 @@ configured upload limit. Zero duration is retained as zero. The export supplies
 no separate call outcome, and contact labels and numbers are reported information.
 
 Pandect retains the exact original at upload. Background preparation builds a
-paginated review. You can link case people in bulk by reported identifier or make an
-exception for a specific row. Matching never creates a person. The review
-flags possible repeats in distinct exports from the same source. Inspect both
-sides, then keep or skip the flagged rows with individual exceptions. Both
-originals and the skipped rows remain available for review. Rows with ambiguous
-or nonexistent times stay in review with the original clock and reason while
-ready calls publish.
+paginated review. Under **Person matches**, Pandect suggests a person when
+exactly one case person has an equivalent phone number. It ignores spaces,
+parentheses, hyphens, and periods, and treats a ten-digit North American number
+as equivalent with or without `1` or `+1`. Review the suggestions and save choices
+before moving to another page. You can leave a participant unlinked or make an
+exception in **Source rows**. The review flags possible repeats in distinct
+exports from the same source. Inspect both sides, then keep or skip the flagged
+rows with individual exceptions. Both originals and the skipped rows remain
+available for review. Rows with ambiguous or nonexistent times stay in review
+with the original clock and reason while ready calls publish.
 
 Each published call appears in **Evidence** and **Chronology** and links to its
 source row. Calls can appear with either or both people unlinked. Evidence
@@ -219,11 +223,31 @@ Pair-based analysis requires two linked people.
 **Case Tools → Conversations** groups direct messages by reported pair in either
 direction, with 25 pairs per page. Open a pair for the chronological transcript,
 50 messages per page, with unknown times last. Longer messages show excerpts
-with a link to the full original. Scroll for adjacent pages or use the earlier
-and later links without JavaScript or after a loading failure. If active
-membership changes, reload the conversation before loading more messages.
+with a link to the full original. As you scroll toward earlier or later messages,
+the reader starts loading the next page before you reach the edge. You can also
+use the earlier and later links without JavaScript or after a loading failure.
+If the active messages change, reload the conversation before loading more.
 Open imported group messages from the import result or **Evidence**. **Info**
 shows the retained CSV, source row and sender details.
+
+On a wide desktop, choose **Compare with…** in the Messages reader to open
+another conversation from this case beside the one you are reading. The pairs
+can have different participants. Scroll either pane, or focus it and use the
+keyboard. As you skim, the other pane follows the closest recorded time and
+shows how much earlier or later it was. If it needs to load a match, you can
+keep scrolling and it catches up to the message you are reading. If two messages
+are equally close, it follows the earlier one. A time match helps you read the
+two records in order and does not establish a link between them.
+
+When a message reports only a date, comparison follows the same calendar day
+where possible. A transcript containing only dates can also match this way.
+If that day is missing or the message has no date, the other pane holds its
+place. **End comparison** returns to your place in the first conversation.
+
+Use **Jump to date** above the two panes to choose a displayed date from either
+conversation. **Go** moves each pane to its first message that day. If only one
+conversation has a message that day, the other keeps its place. Scrolling either
+pane resumes time matching from that position.
 
 **Search messages** finds literal text in active message bodies across pages,
 ignoring case and counting each matching timeline row once. It works with
@@ -235,14 +259,26 @@ Use the earlier and later links for more context, or scroll away from the match
 to resume automatic loading.
 Ctrl+F and Cmd+F still open your browser's Find tool.
 
-**Jump to date** opens the first message on that local day. An import that
-supplies only a date uses its original calendar day and is labeled as having no
-reported time. On **Sessions & summaries**, the jump opens the first saved
-session with a message that day. If the day has no matches, choose another date.
+**Jump to date** lists the conversation's displayed dates across all pages and
+opens the first message on the selected local day. An import that supplies
+only a date uses its original calendar day and is labeled as having no reported
+time. On **Sessions & summaries**, the jump opens the first saved session with
+a message that day. Use **Messages** to read dates outside saved sessions.
+
+Screenshot messages can show **Estimated date** or **Estimated sent time**.
+An estimated date appears after timed messages on that day, in screenshot order
+within an import. An estimated date and time places the message at the labeled
+time in the reader. Chronology and session timing use recorded clocks. Automatic
+comparison alignment uses recorded times or reported calendar dates.
 
 The **Messages** tab opens by default and combines all exports and individually
-retained messages. Matching copies share one timeline row when distinct exports
-supply an unambiguous matching native message ID and the same original wording,
+retained messages. A direct message linked to several exports appears once, with
+each row available under **Info → Imported source context**. A new export links
+only to an active message supported by an active export with a verified unique
+native ID. Verification covers the entire file, including excluded rows. Older
+exports without this verification keep their original messages. The reader still
+groups older, separately retained copies when their exports supplied an
+unambiguous matching native message ID and the same original wording,
 reported sender, recipient, and known time. Conflicting service identifiers,
 matching IDs across WhatsApp and other export formats, and ambiguous repeats
 remain separate. Use **Show retained copies** to inspect each original's export,
@@ -253,9 +289,11 @@ native thread identity or a complete exchange.
 Select a message to open **Message details** with the message text or an
 excerpt, reported participants and time when supplied. **Open evidence** shows
 the full retained original. Close the panel to return to it. **Message source**
-shows the export and row or collection details. **View source metadata** opens
-Info with native IDs, reactions, status and attachment references. Import
-retains those references without fetching attachments.
+shows the export and row, collection details, or links to the exact regions in
+retained screenshots. Screenshot details include the app, the time source when
+available, and who confirmed or estimated the time. For CSV imports, **View
+source metadata** opens Info with native IDs, reactions, status and attachment
+references. Import retains those references without fetching attachments.
 
 Messages cited together in a saved inferred session share a colour.
 **Session starts** and **Session ends** mark its first and last cited messages.
@@ -298,6 +336,26 @@ beyond page one, preserving the conversation-list page.
 **Info → Imported source context** independently paginates native-thread messages
 and reply candidates at 25 in source order, covering the complete same-case/export
 population. Native IDs/multiple reply matches remain unverified references.
+
+#### Daily breakdown
+
+In a conversation between two distinct people, open **Daily breakdown** for
+each date between the first and last dated message. Each row shows how many
+active transcript messages each person sent, including zero. Counts follow
+the transcript's rules for copies across exports. The case reporting timezone
+defines the day. Imports with a recorded date and no time keep that date.
+Messages without a date appear in a separate count. Select an active date to
+read its messages.
+
+When the owner [enables automatic daily reports](cases.md#conversation-reporting-timezone),
+Pandect automatically prepares a short AI paragraph on the day's main topics
+and recorded outcomes. Each sender gets a sentiment label describing their
+wording. Labels are **Positive**, **Neutral**, **Negative**, **Mixed**, or
+**Unclear**. A sender who sent nothing gets a dash. Use **Summary sources** to
+open the cited messages. When the day's messages change, the counts update and
+the row shows that the analysis needs refreshing. Owners and editors can retry
+a failed day from its row. Days without usable text or beyond the analysis
+limits show insufficient coverage.
 
 ### Retained call material
 
@@ -390,9 +448,26 @@ runs disappear entirely; unrelated originals, people, vehicles, and analysis rem
 The inventory includes evidence chat turns that used a deleted source or
 derived result, later follow-ups in that conversation, match rows, and related
 Important marks and notes. Removing its first turn also removes the chat.
-Source-document deletion also removes imported observations, messages, calls, batches,
-staged rows, and context, including archived derivatives. Retained-run references
-to removed prior runs are cleared and inventoried as updates.
+Source-document deletion also removes imported observations, calls, batches,
+staged rows, and source context, including archived derivatives. A direct message
+with a surviving export stays in evidence. If its primary source is deleted,
+the inventory identifies the replacement source, affected hosted search passages,
+and saved sessions tied to the removed row. Pandect refreshes those passages
+from the surviving source, preferring an active export, and clears any generated
+description of the deleted row. Investigator-written descriptions are preserved.
+A message with no surviving export is deleted. Retained-run
+references to removed prior runs are cleared and inventoried as updates.
+
+Screenshot deletion removes saved reviews that selected the screenshot and its
+message region links. The inventory includes a published screenshot message
+when deletion removes its last source region or the evidence used to confirm
+its sent time. When another region preserves the message, the inventory still
+includes chat turns that cited the deleted screenshot and their follow-ups.
+
+Daily reports record their source message IDs. Older over-limit reports omitted
+those IDs. The deletion inventory labels a **possible source match** when the
+message existed by the report's last save and matches its participants and
+calendar day in the original reporting timezone.
 
 `core.evidence.deletion` checks the full cascade before exposing private names and
 again under the case lock. Inconsistent cross-case links block without exposing

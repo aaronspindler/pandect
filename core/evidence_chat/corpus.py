@@ -43,7 +43,12 @@ MAX_WINDOW = 8192
 RELATIONS = {
     **dict.fromkeys(COMMUNICATION_KINDS, ("sender", "recipient")),
     **dict.fromkeys(CALL_KINDS, ("sender", "recipient", "import_row__batch")),
-    "text-message": ("sender", "recipient", "communication_context__source_document"),
+    "text-message": (
+        "sender",
+        "recipient",
+        "communication_context__source_document",
+        "screenshot_context",
+    ),
     "person-location": ("person",),
     "vehicle-location": ("vehicle", "import_batch__document"),
 }
@@ -305,6 +310,35 @@ def original_metadata(
                     )
                 )
                 deps.append(dependency("document", context.source_document_id))
+            screenshot = getattr(item, "screenshot_context", None)
+            if screenshot and screenshot.case_id == item.case_id:
+                region = (
+                    item.screenshot_sources.filter(
+                        case_id=item.case_id,
+                        image__case_id=item.case_id,
+                        source_sha256=F("image__sha256"),
+                    )
+                    .order_by("image__is_archived", "position", "pk")
+                    .first()
+                )
+                if region is not None:
+                    detail = f"{screenshot.get_app_display()} screenshot"
+                    fields.append(("Screenshot app", screenshot.get_app_display()))
+                    deps.append(dependency("image", region.image_id))
+                if screenshot.time_source_kind in KINDS and screenshot.time_source_id:
+                    if (
+                        scoped_evidence(item.case, screenshot.time_source_kind)
+                        .filter(
+                            pk=screenshot.time_source_id,
+                            sha256=screenshot.time_source_sha256,
+                        )
+                        .exists()
+                    ):
+                        reference = dependency(
+                            screenshot.time_source_kind, screenshot.time_source_id
+                        )
+                        if reference not in deps:
+                            deps.append(reference)
     elif kind.endswith("location"):
         values = item.original_data()
         fields.extend(

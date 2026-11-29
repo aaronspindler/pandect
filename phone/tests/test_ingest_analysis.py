@@ -16,6 +16,7 @@ from core.analysis.approval import revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
 from core.analysis.services import start_run
+from core.analysis.sources import Source
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
@@ -23,6 +24,8 @@ from core.models import AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
+from phone.analysis.deterministic.conversations import conversation_sessions
+from phone.grouping_sources import delayed_reply_peers
 from phone.imessage_imports import confirm_import
 from phone.models import PhoneCallEvidence, TextMessageEvidence
 from phone.tests.test_imessage_views import message_csv, whatsapp_csv
@@ -300,6 +303,37 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(members[4].parent_message_id, members[3].message_id)
         self.assertEqual(members[25].parent_message_id, members[19].message_id)
         self.assertFalse(batch.runs.filter(operation="sessions").exists())
+
+    def test_excluded_duplicate_cannot_establish_a_delayed_reply(self):
+        self.publish(
+            {
+                "Message ID": "parent",
+                "Message Date": "2026-11-01T12:00:00Z",
+                "Text": "Can you attend?",
+            },
+            {"Message ID": "parent", "Text": ""},
+            {
+                "Message ID": "child",
+                "Replying to": "parent",
+                "Message Date": "2026-11-01T14:10:00Z",
+                "Type": "Outgoing",
+                "Text": "Yes.",
+            },
+        )
+        parent, child = TextMessageEvidence.objects.order_by("occurred_at")
+        self.assertFalse(parent.communication_context.native_id_unique)
+        batch = CaseAnalysisBatch.objects.get()
+        self.assertFalse(delayed_reply_peers(self.case, batch, [child], 60, 1000))
+        selection = [Source(str(m.pk), "text-message", m) for m in (parent, child)]
+        result = conversation_sessions(selection, {"gap_minutes": 60})
+        self.assertEqual(len(result["items"]), 2)
+
+        self.drain(batch)
+        grouping = batch.conversation_groupings.get()
+        self.assertEqual(grouping.sessions.count(), 2)
+        self.assertFalse(
+            grouping.sessions.filter(members__parent_message_id=parent.pk).exists()
+        )
 
     def test_imessage_import_keeps_delayed_answers_and_replies_across_pages(self):
         self.check_grouping_across_import_pages(message_csv)

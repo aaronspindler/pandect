@@ -400,24 +400,40 @@ def saved_trips(case, *, vehicle_id=None, start=None, end=None, kind="trip"):
 
 def observation_trip_url(case, observation):
     """Link one current trip that contains this exact version of the observation."""
-    if observation.case_id != case.pk or observation.is_archived:
-        return ""
-    membership = VehicleTripSource.objects.filter(
+    return observation_trip_urls(case, [observation]).get(observation.pk, "")
+
+
+def observation_trip_urls(case, observations):
+    """Resolve exact current trip memberships together for a set of citations."""
+    originals = {
+        item.pk: item
+        for item in observations
+        if item.case_id == case.pk and not item.is_archived
+    }
+    if not originals:
+        return {}
+    trips = saved_trips(case).filter(
+        vehicle_id__in={item.vehicle_id for item in originals.values()}
+    )
+    memberships = VehicleTripSource.objects.filter(
         case=case,
-        trip_id=OuterRef("pk"),
+        trip__in=trips.order_by(),
         input__case=case,
-        input__generation_id=OuterRef("generation_id"),
-        input__observation=observation,
-        input__sha256=observation.sha256,
+        input__generation_id=F("trip__generation_id"),
+        input__observation_id__in=originals,
+        input__observation__is_archived=False,
     )
-    trips = list(
-        saved_trips(case, vehicle_id=observation.vehicle_id)
-        .filter(Exists(membership))
-        .values_list("pk", flat=True)[:2]
-    )
-    return (
-        reverse("geo:trip_detail", args=(case.pk, trips[0])) if len(trips) == 1 else ""
-    )
+    matches = defaultdict(set)
+    for pk, sha256, trip_id in memberships.order_by().values_list(
+        "input__observation_id", "input__sha256", "trip_id"
+    ):
+        if originals[pk].sha256 == sha256:
+            matches[pk].add(trip_id)
+    return {
+        pk: reverse("geo:trip_detail", args=(case.pk, next(iter(trip_ids))))
+        for pk, trip_ids in matches.items()
+        if len(trip_ids) == 1
+    }
 
 
 def trip_sources(case, trip):

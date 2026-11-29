@@ -38,7 +38,6 @@ from geo.models import (
     VehicleTripState,
 )
 from geo.trip_processing import METHOD_VERSION
-from socialmedia.models import InstagramCheck, InstagramConnection, InstagramMonitor
 from text.models import TextEvidence
 
 
@@ -429,14 +428,6 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 status=status,
                 geocode_status=addresses,
             )
-        monitor = InstagramMonitor.objects.create(
-            case=self.case,
-            connection=InstagramConnection.objects.create(user=owner),
-            created_by=owner,
-            target="synthetic",
-        )
-        for status in ("running", "complete", "failed", "cancelled"):
-            InstagramCheck.objects.create(monitor=monitor, status=status)
         self.case.external_ai_enabled = True
         self.case.save(update_fields=["external_ai_enabled"])
         HostedSearchIndex.objects.create(
@@ -451,7 +442,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 item["label"]: item["count"]
                 for item in response.context["processing_summary"]
             },
-            {"Queued work items": 2, "Processing": 3, "Processed": 5, "Failed": 3},
+            {"Queued work items": 2, "Processing": 2, "Processed": 4, "Failed": 2},
         )
 
     def test_search_index_progress_is_case_scoped(self):

@@ -20,25 +20,29 @@ def comparison_sources(item, run, sources, *, history=None):
     """Link each cited passage, observation and group."""
     links = []
     args = (run.case_id, run.pk, item["index"])
+    contexts = {source["id"]: source.get("context_link") for source in item["sources"]}
     for ordinal, anchor in enumerate(item["anchors"]):
         source = sources[anchor["source_id"]]
+        context_link = contexts.get(anchor["source_id"])
         if "start" in anchor:
             links.append(
                 (
                     f"Read passage from {source.item.title} · "
                     f"characters {anchor['start']}–{anchor['end']}",
                     reverse("geo:plan_passage", args=(*args, ordinal), query=history),
+                    context_link,
                 )
             )
         else:
-            links.append((source.item.title, source.url))
+            links.append((source.item.title, source.url, context_link))
             if source.derived_result_id:
-                links.append(("Open original observation", source.original_url))
+                links.append(("Open original observation", source.original_url, None))
             if getattr(source.item, "source_row", None):
                 links.append(
                     (
                         f"Open source CSV row {source.item.source_row}",
                         source.original_url + "?info=1#original-csv-row",
+                        None,
                     )
                 )
     claim = run.parameters["claims"][item["claim_index"]]
@@ -47,6 +51,7 @@ def comparison_sources(item, run, sources, *, history=None):
             (
                 "Open source claim · AI suggestion",
                 finding_url(run.case_id, claim["run_id"], claim["item_index"]),
+                None,
             )
         )
     for index in item.get("group_indices", []):
@@ -59,6 +64,7 @@ def comparison_sources(item, run, sources, *, history=None):
                     args=(run.case_id, run.pk, index),
                     query=(history or {}) | {"finding": item["index"] + 1},
                 ),
+                None,
             )
         )
     return links

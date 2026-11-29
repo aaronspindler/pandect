@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
+from re import escape
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
@@ -415,12 +416,12 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
 
     def test_findings_match_exact_citations_across_all_trip_observation_pages(self):
         trip, records = self.add_trip(count=53, minute=30)
-        other = self.observations[0]
+        cited_observations = (records[0], records[51], self.observations[0])
         inputs = snapshot_sources(
             self.case,
             [
                 {"kind": "vehicle-location", "id": item.pk}
-                for item in (records[0], records[51], other)
+                for item in cited_observations
             ],
         )
         run = AnalysisRun.objects.create(
@@ -467,6 +468,39 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertEqual(
             self.client.get(url).context["findings_page"].paginator.count, 25
         )
+
+        catalogue_url = reverse("core:analysis:browse", args=(self.case.pk,))
+        catalogue = self.client.get(catalogue_url, {"evidence": records[51].pk})
+        rows = {row["label"]: row for row in catalogue.context["rows"]}
+        self.assertEqual(rows["Reading 2"]["context_link"], (url, "View trip"))
+        shared = self.client.get(catalogue_url, {"evidence": records[0].pk})
+        self.assertEqual(shared.context["rows"][0]["label"], "Shared finding")
+        self.assertNotIn("context_link", shared.context["rows"][0])
+
+        focused_url = reverse("core:analysis:detail", args=(self.case.pk, run.pk))
+        detail = self.client.get(focused_url, {"finding": 26})
+        self.assertContains(detail, "Shared finding")
+        for trip_url in (url, self.detail_url):
+            self.assertRegex(
+                detail.content.decode(),
+                rf'<a\b[^>]*href="{escape(trip_url)}"[^>]*>\s*View trip\s*</a>',
+            )
+        original_urls = [
+            reverse(
+                "core:evidence:detail", args=(self.case.pk, "vehicle-location", item.pk)
+            )
+            for item in cited_observations
+        ]
+        for original_url in original_urls:
+            self.assertContains(detail, f'href="{original_url}"')
+
+        self.state.current_generation = None
+        self.state.save(update_fields=("current_generation",))
+        stale = self.client.get(focused_url, {"finding": 26})
+        self.assertContains(stale, "Shared finding")
+        self.assertNotContains(stale, "View trip")
+        for original_url in original_urls:
+            self.assertContains(stale, f'href="{original_url}"')
 
     def test_map_geometry_and_trip_detail_preserve_reported_speeds(self):
         trip, records = self.add_trip(minute=60, speeds=("27.125", 0, None))

@@ -45,12 +45,22 @@ def imported_sources(case, scope):
             run = AnalysisRun.objects.get(
                 pk=identifier,
                 case=case,
-                operation__in=("conversation_import", "imessage_import"),
+                operation__in=(
+                    "conversation_import",
+                    "imessage_import",
+                    "screenshot_messages",
+                ),
                 status__in=("complete", "partial"),
                 result__case=case,
             )
         except AnalysisRun.DoesNotExist:
             raise Http404("Completed import not found.") from None
+        if run.operation == "screenshot_messages":
+            return "text-message", scoped_evidence(case, "text-message").filter(
+                pk__in=scope.get("message_ids", []),
+                screenshot_context__case=case,
+                screenshot_context__import_id=run.pk,
+            )
         if (
             run.operation == "imessage_import"
             and run.parameters.get("phase") != "import"
@@ -64,10 +74,11 @@ def imported_sources(case, scope):
             and run.result.data.get("import_publication_version") == 2
         ):
             return "text-message", scoped_evidence(case, "text-message").filter(
-                communication_context__case=case,
-                communication_context__import_run=run,
-                communication_context__source_document=sources[0].item,
-                communication_context__source_sha256=sources[0].item.sha256,
+                source_contexts__case=case,
+                source_contexts__import_run=run,
+                source_contexts__source_document=sources[0].item,
+                source_contexts__source_sha256=sources[0].item.sha256,
+                source_contexts__linked_existing=False,
             )
         if run.result.data.get("import_publication_version") != 1:
             raise AnalysisError("import_membership_unknown")

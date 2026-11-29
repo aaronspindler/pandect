@@ -2,15 +2,18 @@
 
 from django.conf import settings
 from django.core.paginator import Paginator
+from django.db.models import F
 from django.urls import reverse
 
 from core.analysis.address_estimates import address_estimate
 from core.analysis.findings import finding_row
-from core.analysis.important import has_available_citations, retained_finding_url
+from core.analysis.important import has_available_citations
 from core.analysis.navigation import (
     FINDINGS_PER_PAGE,
+    citation_context_links,
     finding_url,
     query_suffix,
+    retained_finding_url,
 )
 from core.analysis.presentation import measurement_formatter
 from core.analysis.projection import is_timing_only
@@ -232,6 +235,21 @@ def retained_result_context(
         if run.operation in geo_presentation.PRIMARY_FIELDS
         else []
     )
+    if focused:
+        layout = context.get("layout", {})
+        context["has_cited_evidence"] = any(
+            items[0].get(key)
+            for key in (
+                "display_sources",
+                "messages",
+                "candidate_body",
+                "prior_finding_links",
+                "prepared_preview",
+                "preview",
+                "recording_url",
+                "reference_snapshot",
+            )
+        ) or bool(map_points or layout.get("first_source") or layout.get("source"))
     return context | {
         "result": result,
         "result_groups": groups,
@@ -382,6 +400,12 @@ def _finding_detail(
                         audio_url=f"{item['recording_url']}#t={start},{end}",
                     )
     item["sources"] = links
+    if focused:
+        context_links = citation_context_links(
+            case, [source_map[link["id"]] for link in links]
+        )
+        for link in links:
+            link["context_link"] = context_links.get(link["id"])
     if run.operation == "journey_claims":
         from geo.journey_claim_readers import comparison_sources
 
@@ -422,8 +446,9 @@ def _add_import_rows(case, item, source_map):
             CommunicationContext.objects.filter(
                 case=case,
                 source_document__case=case,
-                message_id__in=message_ids.values(),
-            ).values_list("message_id", "source_row")
+                source_sha256=F("source_document__sha256"),
+                primary_message_id__in=message_ids.values(),
+            ).values_list("primary_message_id", "source_row")
         )
         for source in item["sources"]:
             source["import_row"] = rows.get(message_ids.get(source["id"]))

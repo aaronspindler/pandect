@@ -17,7 +17,7 @@ from core.analysis.model_catalog import (
     reasoning_efforts,
     set_reasoning_effort,
 )
-from core.analysis.operations import OPERATIONS
+from core.analysis.operations import OPERATIONS, SCREENSHOT_MESSAGES
 
 GEOGRAPHIC = {
     name: spec.geographic for name, spec in OPERATIONS.items() if spec.geographic
@@ -37,7 +37,9 @@ OPENAI_TEXT_MODELS = {
 }
 
 # OpenAI Responses models with image input and text output.
+SCREENSHOT_VISION_MODEL = "gpt-6-luna"
 OPENAI_VISION_MODELS = (
+    "gpt-4.1-mini",
     "gpt-5.4-mini",
     "gpt-6-luna",
     "gpt-6.1-terra",
@@ -117,7 +119,9 @@ def _default_gateway_execution(purpose, operation):
         return execution | {
             "provider": "openai",
             "api": "responses",
-            "model": config.get("models", {}).get("vision", "gpt-4.1-mini"),
+            "model": SCREENSHOT_VISION_MODEL
+            if operation == SCREENSHOT_MESSAGES
+            else config.get("models", {}).get("vision", "gpt-4.1-mini"),
             "key_alias": config.get("openai_key_alias", "default"),
             "inference_settings": {"store": False, "max_output_tokens": 4096},
         }
@@ -162,6 +166,8 @@ def _installation_models(purpose, execution):
         models.extend(OPENAI_TEXT_MODELS.values())
     if purpose == "vision":
         models.extend(OPENAI_VISION_MODELS)
+        if shared_model := config.get("models", {}).get("vision"):
+            models.append(shared_model)
     models.extend(config.get("model_choices", {}).get(purpose, ()))
     return tuple(dict.fromkeys(models))
 

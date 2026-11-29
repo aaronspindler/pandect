@@ -7,9 +7,10 @@ from playwright.sync_api import expect
 
 from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
+from people.models import Person
 from phone.call_history_jobs import process_call_history
 from phone.models import CallHistoryImport
-from phone.tests.test_call_import_views import call_history_csv
+from phone.tests.test_call_import_views import NUMBER, call_history_csv
 
 
 def _run_import(batch_id):
@@ -23,6 +24,9 @@ class CallHistoryBrowserTests(BrowserTestCase):
     def test_publish_ready_calls_and_inspect_held_rows_without_javascript(self):
         self.owner = self.make_user("call-history-owner")
         case = Case.objects.create(owner=self.owner, name="Synthetic call history")
+        caller = Person.objects.create(
+            case=case, first_name="Synthetic caller", phone_number="(705) 555-0100"
+        )
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
@@ -45,6 +49,7 @@ class CallHistoryBrowserTests(BrowserTestCase):
                         "name": "synthetic-calls.csv",
                         "mimeType": "text/csv",
                         "buffer": call_history_csv(
+                            {},
                             {"Number": ""},
                             {"Date": "2025-11-02 01:30:00"},
                         ),
@@ -75,6 +80,16 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Review call history")
                 ).to_be_visible()
+                match = page.get_by_label(f"Person for {NUMBER}", exact=True)
+                expect(match).to_have_value(str(caller.pk))
+                expect(match).to_have_accessible_description(
+                    "Suggested from a case person's phone number."
+                )
+                match.scroll_into_view_if_needed()
+                self.capture(page, engine, "person-match-390-844")
+                save = page.get_by_role("button", name="Save choices", exact=True)
+                save.press("Enter")
+                expect(page.get_by_text("Review choices saved.")).to_be_visible()
                 page.get_by_role(
                     "link", name="Rows held for review", exact=True
                 ).click()
@@ -100,5 +115,5 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 self.assertEqual(self.db(_run_import, batch_id), "completed")
                 page.get_by_role("link", name="Refresh status", exact=True).click()
                 expect(
-                    page.get_by_text("1 published · 0 skipped · 1 held for review")
+                    page.get_by_text("2 published · 0 skipped · 1 held for review")
                 ).to_be_visible()

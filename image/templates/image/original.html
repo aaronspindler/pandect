@@ -1,6 +1,13 @@
 <div class="file-original"><p class="file-original-meta muted">{{ item.original_filename }} · {{ item.byte_size|filesizeformat }}</p>
+  {% if marked_message_preview %}
+  <figure class="evidence-image-preview" id="message-region" data-image-preview data-preview-caption="{{ marked_message_description }}">
+    {% include 'image/preview_region.html' with marked_preview=marked_message_preview description='Marked region in the retained screenshot' only %}
+    <figcaption role="status">{{ marked_message_description }}</figcaption>
+  </figure>
+  {% else %}
   <figure class="evidence-image-preview" data-image-preview>
     <img src="{% url 'core:evidence:preview' case_id=case.pk kind=kind evidence_id=item.pk %}" data-record-label="Image preview of " alt="Image preview of {{ item.title }}" decoding="async" aria-describedby="image-preview-caption">
     <figcaption id="image-preview-caption" role="status">Preview</figcaption>
   </figure>
+  {% endif %}
 </div>

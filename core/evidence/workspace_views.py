@@ -143,9 +143,32 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             "can_delete_evidence": request.user.is_superuser,
             "info_open": request.GET.get("info") == "1"
             or request.GET.get("section") == "details"
-            or any(key in request.GET for key in ("thread_page", "reply_page")),
+            or any(
+                key in request.GET
+                for key in (
+                    "thread_page",
+                    "reply_page",
+                    "source_context",
+                    "source_page",
+                )
+            ),
         }
     )
+    if kind == "image" and (
+        request.GET.get("message_region") or request.GET.get("message_time_region")
+    ):
+        from phone.screenshot_presentation import screenshot_region
+
+        source_region = request.GET.get("message_region")
+        context["marked_message_preview"] = screenshot_region(
+            case,
+            item,
+            message_id=source_region,
+            time_id=request.GET.get("message_time_region"),
+        )
+        context["marked_message_description"] = (
+            "Message region" if source_region else "Sent time region"
+        )
     if record_only:
         if kind == "text-message":
             from phone.presentation import message_evidence_label
@@ -195,6 +218,8 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 ),
                 native_thread_page=request.GET.get("thread_page"),
                 native_reply_page=request.GET.get("reply_page"),
+                source_context_id=request.GET.get("source_context"),
+                source_page=request.GET.get("source_page"),
             )
         )
     if kind == "document":

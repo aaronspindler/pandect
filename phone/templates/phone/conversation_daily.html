@@ -1,0 +1,98 @@
+{% load tz %}
+<section aria-labelledby="daily-breakdown-heading">
+  <div class="section-header conversation-section-header">
+    <div>
+      <h2 id="daily-breakdown-heading">{% if daily_day %}Messages on {{ daily_day|date:'j F Y' }}{% else %}Daily breakdown{% endif %}</h2>
+      <p class="muted">Reporting timezone {{ reporting_timezone }}{% if not case.reporting_timezone %} (default){% endif %}</p>
+    </div>
+    {% if daily_day %}<a data-workspace-link class="record-link" href="{% querystring daily_overview_query %}#daily-{{ daily_day|date:'Y-m-d' }}">Back to daily breakdown</a>{% endif %}
+  </div>
+  {% if daily_day %}
+    {% if page_obj.object_list %}
+    {% timezone reporting_timezone %}
+    <ol class="instance-message-list" start="{{ page_obj.start_index }}">
+      {% for message in page_obj %}
+      <li>
+        <div class="instance-message-meta">
+          <strong>{{ message.sender }}</strong> ·
+          {% if message.date_only %}Time not recorded{% else %}<time datetime="{{ message.occurred_at|date:'c' }}">{{ message.occurred_at|date:'H:i:s T' }}</time>{% endif %}
+        </div>
+        <div class="conversation-message-body">{{ message.body_preview }}</div>
+        {% if message.body_is_excerpt %}<a class="record-link" data-workspace-link href="{{ message.evidence_url }}">Read full original</a>{% endif %}
+        <div class="instance-message-meta">
+          {% if message.imported_source %}{{ message.imported_source.source_document.title }} · Row {{ message.imported_source.source_row }}{% else %}{{ message.source|default:'Individually retained message' }}{% endif %}
+          · <a class="record-link" data-workspace-link href="{{ message.transcript_url }}">Message details</a>
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% endtimezone %}
+    {% else %}
+      <div class="empty-state"><p>No active messages were recorded on this date.</p></div>
+    {% endif %}
+  {% else %}
+    {% if undated_count %}<p class="conversation-daily-note muted">{{ undated_count }} message{{ undated_count|pluralize }} without a recorded date. <a data-workspace-link href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Open Messages</a></p>{% endif %}
+    {% if page_obj.object_list %}
+    <p class="conversation-daily-note muted">Summaries and sentiment labels are AI suggestions.{% if not enabled %} New analysis requires automatic conversation reports and case owner approval for AI processing.{% if is_owner %} <a data-workspace-link href="{% url 'cases:case_settings' case.pk %}#conversation-reporting">Case Settings</a>{% endif %}{% endif %}</p>
+    <ol class="conversation-daily-list">
+      {% for row in page_obj %}
+      <li class="conversation-daily-row" id="daily-{{ row.day|date:'Y-m-d' }}" tabindex="-1" data-workspace-anchor-focus>
+        <h3>
+          {% if row.status != 'empty' %}<a class="record-link" data-workspace-link href="{% querystring daily_query day=row.day|date:'Y-m-d' return_page=page_obj.number %}"><time datetime="{{ row.day|date:'Y-m-d' }}">{{ row.day|date:'j M Y' }}</time><span class="sr-only"> messages</span></a>
+          {% else %}<time datetime="{{ row.day|date:'Y-m-d' }}">{{ row.day|date:'j M Y' }}</time>{% endif %}
+        </h3>
+        <dl class="conversation-daily-counts">
+          <div>
+            <dt>{{ first_person }}</dt>
+            <dd>{{ row.first_count }} <span class="sr-only">message{{ row.first_count|pluralize }}</span>{% if row.first_sentiment %}<span aria-hidden="true"> · </span>{{ row.first_sentiment|capfirst }}{% elif not row.first_count %}<span aria-hidden="true"> · —</span>{% endif %}</dd>
+          </div>
+          <div>
+            <dt>{{ second_person }}</dt>
+            <dd>{{ row.second_count }} <span class="sr-only">message{{ row.second_count|pluralize }}</span>{% if row.second_sentiment %}<span aria-hidden="true"> · </span>{{ row.second_sentiment|capfirst }}{% elif not row.second_count %}<span aria-hidden="true"> · —</span>{% endif %}</dd>
+          </div>
+        </dl>
+        <div class="conversation-daily-summary">
+          {% if row.status == 'complete' %}
+            <p>{{ row.summary }}</p>
+            {% if row.citations %}
+            <details class="instance-summary-details">
+              <summary>Summary sources<span class="sr-only"> for {{ row.day|date:'j M Y' }}</span></summary>
+              <ol>
+                {% for citation in row.citations %}
+                <li><a data-workspace-link class="record-link" href="{{ request.path }}?message={{ citation }}{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}#message-{{ citation }}">View cited message {{ forloop.counter }}</a></li>
+                {% endfor %}
+              </ol>
+            </details>
+            {% endif %}
+          {% elif row.status == 'empty' %}<p class="muted">No recorded messages.</p>
+          {% elif row.status == 'insufficient' %}<p class="muted">Insufficient coverage for a daily summary.</p>
+          {% elif row.status == 'pending' %}<p class="muted">Awaiting analysis.</p>
+          {% elif row.status == 'updating' %}<p class="muted">Updating daily analysis.</p>
+          {% elif row.status == 'failed' %}
+            <p class="muted">Daily analysis failed.</p>
+            {% if can_edit and enabled %}
+            <form method="post" action="{% url 'phone:retry_conversation_day' case.pk first_person.pk second_person.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="day" value="{{ row.day|date:'Y-m-d' }}">
+              <input type="hidden" name="page" value="{{ page_obj.number }}">
+              <input type="hidden" name="list_page" value="{{ list_page }}">
+              <button type="submit" class="button button-secondary">Retry analysis<span class="sr-only"> for {{ row.day|date:'j M Y' }}</span></button>
+            </form>
+            {% endif %}
+          {% else %}<p class="muted">Analysis unavailable.</p>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+    {% else %}
+      <div class="empty-state"><p>No messages with a recorded date.</p></div>
+    {% endif %}
+  {% endif %}
+  {% if page_obj.has_other_pages %}
+  <nav class="pagination" aria-label="{% if daily_day %}Messages for this date{% else %}Daily breakdown pages{% endif %}">
+    {% if page_obj.has_previous %}<a data-workspace-link class="record-link" href="{% querystring daily_query page=page_obj.previous_page_number %}">{% if daily_day %}Earlier messages{% else %}Earlier dates{% endif %}</a>{% endif %}
+    <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}<a data-workspace-link class="record-link" href="{% querystring daily_query page=page_obj.next_page_number %}">{% if daily_day %}Later messages{% else %}Later dates{% endif %}</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>

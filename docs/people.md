@@ -75,7 +75,9 @@ non-whitespace character, enforced by PostgreSQL even for direct/bulk writes.
 Unknown names are allowed; address/notes alone are insufficient.
 
 Each record has one phone number, email, and freeform address. Phone formatting
-and extensions are preserved without normalization or numbering-plan validation.
+and extensions are preserved as entered. [Call history
+review](evidence.md#call-history-csv-import) compares phone numbers to suggest
+person choices.
 Names/contacts need not be unique within or across cases. Notes remain read-only;
 timestamps/admin history are not versioned evidence or identity-assertion history.
 

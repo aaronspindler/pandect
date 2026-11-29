@@ -2,13 +2,17 @@ from hashlib import sha256
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.auth.models import Permission
+from django.contrib.contenttypes.models import ContentType
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 from django.utils import timezone
+from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
-from socialmedia import instagram_connector
+from people.models import Person
+from socialmedia.models import SocialAccount
 
 
 class InstagramMonitorMigrationTests(TransactionTestCase):
@@ -88,7 +92,7 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
                     self.assertNotEqual(monitor.generation, old_monitor.generation)
                     self.assertEqual(
                         monitor.target_id,
-                        instagram_connector.PILOT_TARGET_ID
+                        "synthetic:demo.account"
                         if old_monitor.source == "synthetic"
                         else "",
                     )
@@ -109,5 +113,66 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
                     self.assertEqual(
                         capture.evidence.file.name, f"{old_monitor.source}.json"
                     )
+        finally:
+            MigrationExecutor(connection).migrate(latest)
+
+    def test_removal_drops_pilot_schema_deliveries_and_permissions(self):
+        before = [("socialmedia", "0005_instagram_target_approval")]
+        after = [("socialmedia", "0006_remove_instagram_pilot")]
+        executor = MigrationExecutor(connection)
+        latest = executor.loader.graph.leaf_nodes()
+        try:
+            executor.migrate(before)
+            old = executor.loader.project_state(before).apps
+            pilot_tables = {
+                model._meta.db_table
+                for model in old.get_app_config("socialmedia").get_models()
+                if model._meta.model_name != "socialaccount"
+            }
+            self.assertEqual(len(pilot_tables), 6)
+            self.assertTrue(pilot_tables <= set(connection.introspection.table_names()))
+
+            user = get_user_model().objects.create_user(username="synthetic-retirement")
+            case = Case.objects.create(owner=user, name="Synthetic pilot retirement")
+            person = Person.objects.create(case=case, first_name="Synthetic")
+            account = SocialAccount.objects.create(
+                person=person, platform="Instagram", username="reported.fixture"
+            )
+            delivery_fields = {
+                "args_kwargs": {"args": [], "kwargs": {}},
+                "backend_name": "default",
+                "run_after": timezone.now(),
+            }
+            delivery = DBTaskResult.objects.create(
+                queue_name="instagram",
+                task_path="socialmedia.tasks.check_instagram_monitor",
+                **delivery_fields,
+            )
+            normal_delivery = DBTaskResult.objects.create(
+                queue_name="default",
+                task_path="core.tasks.worker_probe",
+                **delivery_fields,
+            )
+            capture_type, _ = ContentType.objects.get_or_create(
+                app_label="socialmedia", model="instagramcapture"
+            )
+            permission = Permission.objects.create(
+                name="Can view Instagram capture",
+                content_type=capture_type,
+                codename="view_instagramcapture",
+            )
+            account_permission = Permission.objects.get(
+                content_type__app_label="socialmedia", codename="view_socialaccount"
+            )
+
+            MigrationExecutor(connection).migrate(after)
+            self.assertFalse(pilot_tables & set(connection.introspection.table_names()))
+            self.assertFalse(DBTaskResult.objects.filter(pk=delivery.pk).exists())
+            self.assertTrue(DBTaskResult.objects.filter(pk=normal_delivery.pk).exists())
+            self.assertTrue(SocialAccount.objects.filter(pk=account.pk).exists())
+            self.assertFalse(Permission.objects.filter(pk=permission.pk).exists())
+            self.assertTrue(
+                Permission.objects.filter(pk=account_permission.pk).exists()
+            )
         finally:
             MigrationExecutor(connection).migrate(latest)

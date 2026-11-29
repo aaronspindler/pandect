@@ -1,4 +1,7 @@
+from uuid import UUID
+
 from django.core.paginator import Paginator
+from django.db.models import F
 from django.db.models.functions import Substr
 from django.utils import timezone
 from django.utils.formats import date_format
@@ -7,6 +10,7 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS
 from phone.conversations import conversation_url
 from phone.models import CommunicationContext
+from phone.screenshot_presentation import attach_screenshot_provenance
 
 
 def call_party_labels(call, *, reported_only=False):
@@ -76,6 +80,8 @@ def reader_context(
     conversation_list_page=1,
     native_thread_page=None,
     native_reply_page=None,
+    source_context_id=None,
+    source_page=None,
 ):
     context = {}
     if kind in CALL_KINDS:
@@ -93,6 +99,7 @@ def reader_context(
                 .order_by("role")
             )
     if kind == "text-message":
+        attach_screenshot_provenance(case, [item])
         context["display_title"] = message_evidence_label(
             item.body, item.sender, item.occurred_at
         )
@@ -100,15 +107,28 @@ def reader_context(
             context["conversation_url"] = conversation_url(
                 case, item, list_page=conversation_list_page
             )
-        context["communication_context"] = (
-            CommunicationContext.objects.filter(
-                case=case, message=item, source_document__case=case
-            )
-            .select_related("source_document")
-            .first()
+        sources = CommunicationContext.objects.filter(
+            case=case,
+            message=item,
+            source_document__case=case,
+            source_sha256=F("source_document__sha256"),
+        ).select_related("source_document")
+        try:
+            source_context_id = UUID(source_context_id)
+        except ValueError, TypeError, AttributeError:
+            source_context_id = None
+        imported = (
+            sources.filter(pk=source_context_id).first() if source_context_id else None
         )
-        imported = context["communication_context"]
+        imported = imported or sources.filter(primary_message=item).first()
+        context["communication_context"] = imported
         if imported:
+            source_cards = sources.only(
+                "source_document__title", "source_document__is_archived", "source_row"
+            ).order_by("created_at", "pk")
+            context["message_sources"] = Paginator(source_cards, 25).get_page(
+                source_page
+            )
             if item.group_source_id:
                 context["group_chat_label"] = imported.source_context.get(
                     "raw_fields", {}

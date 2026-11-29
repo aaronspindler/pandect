@@ -24,9 +24,12 @@ from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch, ChatTurn
 from geo.models import VehicleLocationImport, VehicleTripGeneration
 from geo.trip_processing import latest_generations
 from people.models import Person
+from phone.daily_conversations import (
+    case_daily_reports,
+    daily_configuration,
+    daily_enabled,
+)
 from phone.models import CallHistoryImport
-from socialmedia.models import InstagramCheck
-from socialmedia.monitor_jobs import check_message
 from ui.live import render_live
 
 ACTIVE_RUNS = ("queued", "running")
@@ -107,7 +110,6 @@ def _processing_summary(
     imports,
     call_import_counts,
     trips,
-    monitor_counts,
     index_status,
 ):
     """Bucket each saved work record at its current processing stage."""
@@ -115,7 +117,6 @@ def _processing_summary(
     counts.update(_status_counts(batches))
     counts.update(_status_counts(imports))
     counts.update(call_import_counts)
-    counts.update(monitor_counts)
     trip_counts = (
         trips.values_list("status", "geocode_status")
         .annotate(count=Count("*"))
@@ -206,6 +207,36 @@ def index(request, case_id):
     page = Paginator(runs, 25).get_page(request.GET.get("page"))
     message_reviews = list(ready_messages[:6]) if not showing_message_reviews else []
     displayed_runs = [*active_runs, *page, *message_reviews[:5]]
+    reports = (
+        case_daily_reports(case)
+        .select_related("pair")
+        .defer("source_ids", "result", "execution")
+    )
+    current_reports = reports.filter(
+        current=True, configuration=daily_configuration(case)
+    )
+    unfinished = ("pending", *ACTIVE_RUNS)
+    active_reports = (
+        current_reports.filter(status__in=unfinished)
+        if daily_enabled(case)
+        else reports.none()
+    )
+    finished_reports = reports.exclude(status__in=unfinished)
+    daily_counts = Counter(_status_counts(finished_reports))
+    daily_counts.update(_status_counts(active_reports))
+    daily_counts["queued"] += daily_counts.pop("pending", 0)
+    active_daily = Paginator(active_reports.order_by("day", "pk"), 10).get_page(
+        request.GET.get("active_daily_page")
+    )
+    failed_daily = list(
+        current_reports.filter(status="failed").order_by("-updated_at", "pk")[
+            :NEEDS_ATTENTION_LIMIT
+        ]
+    )
+    daily_history = Paginator(
+        finished_reports.order_by("-updated_at", "pk"), 10
+    ).get_page(request.GET.get("daily_page"))
+    displayed_reports = [*active_daily, *failed_daily, *daily_history]
     people = {
         str(person.pk): str(person)
         for person in Person.objects.filter(
@@ -214,9 +245,20 @@ def index(request, case_id):
                 run.writing_person
                 for run in displayed_runs
                 if run.writing_scope_version == 1
+            }
+            | {
+                person_id
+                for report in displayed_reports
+                for person_id in (
+                    report.pair.first_person_id,
+                    report.pair.second_person_id,
+                )
             },
         ).only("first_name", "last_name", "email", "phone_number")
     }
+    for report in displayed_reports:
+        report.first_person = people.get(str(report.pair.first_person_id))
+        report.second_person = people.get(str(report.pair.second_person_id))
     titles = {}
     for kind in {run.first_kind for run in displayed_runs} & KINDS.keys():
         titles.update(
@@ -386,18 +428,6 @@ def index(request, case_id):
         ):
             retry_submission = uuid4()
             retry_after = latest_retry.pk if latest_retry else None
-    instagram_checks = (
-        InstagramCheck.objects.filter(monitor__case=case)
-        .select_related("monitor")
-        .order_by("-started_at", "-pk")
-    )
-    monitor_counts = _status_counts(instagram_checks)
-    running_monitors = monitor_counts.get("running", 0)
-    monitor_history = Paginator(
-        instagram_checks.exclude(status="running"), 10
-    ).get_page(request.GET.get("instagram_page"))
-    for check in monitor_history:
-        check.message = check_message(check.error) if check.error else ""
     chat_turns = (
         ChatTurn.objects.filter(case=case, chat__case=case)
         .order_by("-created_at")
@@ -412,18 +442,20 @@ def index(request, case_id):
         | {
             "nav_section": "processing",
             "processing_summary": _processing_summary(
-                run_counts + Counter(chat_counts),
+                run_counts + Counter(chat_counts) + daily_counts,
                 all_batches,
                 imports,
                 call_import_counts,
                 trip_generations,
-                monitor_counts,
                 search_index["status"],
             ),
             "analysis_run_counts": analysis_run_counts,
             "analysis_run_total": sum(row["count"] for row in analysis_run_counts),
             "page_obj": page,
             "active_runs": active_runs,
+            "daily_history": daily_history,
+            "active_daily": active_daily,
+            "failed_daily": failed_daily,
             "active_chat": active_chat[:10],
             "more_active_chat": sum(chat_counts.get(s, 0) for s in ACTIVE_RUNS) > 10,
             "failed_chat": chat_turns.filter(status="failed")[:NEEDS_ATTENTION_LIMIT],
@@ -444,16 +476,13 @@ def index(request, case_id):
             "more_failed_trips": len(failed_trips) > NEEDS_ATTENTION_LIMIT,
             "search_index": search_index,
             "search_pending": search_pending,
-            "running_monitors": running_monitors,
-            "monitor_history": monitor_history,
             "live_pending": bool(
                 run_counts["queued"]
                 or run_counts["running"]
-                or any(chat_counts.get(s) for s in ACTIVE_RUNS)
+                or any(chat_counts.get(s) or daily_counts.get(s) for s in ACTIVE_RUNS)
                 or active_batches.paginator.count
                 or active_trips.paginator.count
                 or search_pending
-                or running_monitors
                 or active_imports.paginator.count
                 or call_import_counts["queued"]
                 or call_import_counts["running"]

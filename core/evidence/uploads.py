@@ -1,11 +1,13 @@
 """Bound each original while streaming, before it fills temporary storage."""
 
 from django.conf import settings
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, TooManyFilesSent
 from django.core.files.uploadhandler import FileUploadHandler, SkipFile, StopUpload
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+
+SCREENSHOT_UPLOAD = "phone:screenshot_upload"
 
 CASE_FILE_FORMS = {
     "core:evidence:create",
@@ -13,10 +15,26 @@ CASE_FILE_FORMS = {
     "phone:add_attachment",
     "phone:call_history_upload",
     "phone:imessage_upload",
+    SCREENSHOT_UPLOAD,
 }
 
 
+def screenshot_file_limit():
+    return min(
+        settings.PANDECT_MAX_FILE_BYTES, settings.PANDECT_MAX_SCREENSHOT_FILE_BYTES
+    )
+
+
+def screenshot_batch_limit():
+    return min(
+        settings.PANDECT_MAX_SCREENSHOT_BATCH_BYTES,
+        screenshot_file_limit() * settings.PANDECT_MAX_SCREENSHOT_FILES,
+    )
+
+
 def file_limit(match):
+    if match.view_name == SCREENSHOT_UPLOAD:
+        return screenshot_file_limit()
     if match.view_name == "geo:vehicle_import_upload":
         from geo.vehicle_imports import MAX_BYTES
 
@@ -30,6 +48,14 @@ def file_limit(match):
 
         return import_file_limit()
     return settings.PANDECT_MAX_FILE_BYTES
+
+
+def request_file_limit(match):
+    return (
+        screenshot_batch_limit()
+        if match.view_name == SCREENSHOT_UPLOAD
+        else file_limit(match)
+    )
 
 
 def admin_accepts_file(request):
@@ -50,6 +76,9 @@ def admin_accepts_file(request):
 
 
 class LimitedUploadHandler(FileUploadHandler):
+    file_count = 0
+    total_received = 0
+
     def new_file(self, *args, **kwargs):
         # Public account forms also parse multipart POSTs during CSRF checks.
         # Refuse file parts there, and at any unauthorized upload entry point.
@@ -72,16 +101,27 @@ class LimitedUploadHandler(FileUploadHandler):
             ):
                 raise PermissionDenied
             get_case(user, match.kwargs["case_id"], edit=True)
+
+        self.file_count += 1
+        max_files = (
+            settings.PANDECT_MAX_SCREENSHOT_FILES
+            if match.view_name == SCREENSHOT_UPLOAD
+            else 1
+        )
+        if self.file_count > max_files:
+            raise TooManyFilesSent("The number of files exceeds this upload's limit.")
         super().new_file(*args, **kwargs)
         self.received = 0
         self.limit = file_limit(match)
+        self.total_limit = request_file_limit(match)
         if self.content_length and self.content_length > self.limit:
             self.request.evidence_upload_too_large = True
             raise StopUpload(connection_reset=False)
 
     def receive_data_chunk(self, raw_data, start):
         self.received += len(raw_data)
-        if self.received > self.limit:
+        self.total_received += len(raw_data)
+        if self.received > self.limit or self.total_received > self.total_limit:
             self.request.evidence_upload_too_large = True
             raise StopUpload(connection_reset=False)
         return raw_data

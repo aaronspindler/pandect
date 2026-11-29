@@ -7,6 +7,7 @@ from django import forms
 
 from core.evidence.forms import validate_file
 from people.models import Person
+from phone.call_history import phone_match_key
 from phone.models import CallImportSource
 
 
@@ -88,29 +89,37 @@ class CallHistorySelectionForm(forms.Form):
         self.rows = rows
         self.initial["reviewed_attempt"] = batch.attempt_id
         selection = batch.selection
-        people = [
-            (str(person.pk), str(person))
-            for person in Person.objects.filter(case=case).order_by(
-                "last_name", "first_name", "pk"
-            )
-        ]
-        person_labels = dict(people)
+        people = list(Person.objects.filter(case=case))
+        person_labels = {str(person.pk): str(person) for person in people}
+        person_choices = list(person_labels.items())
         group_people = selection.get("group_people", {})
         row_people = selection.get("row_people", {})
         if view == "people":
+            matches = {}
+            for person in people:
+                if key := phone_match_key(person.phone_number):
+                    matches[key] = None if key in matches else str(person.pk)
             self.fields["source_person"] = forms.ChoiceField(
                 label=f"Person for {batch.source_label}",
-                choices=[("", "Leave source unlinked"), *people],
+                choices=[("", "Leave source unlinked"), *person_choices],
                 required=False,
                 initial=selection.get("source_person") or "",
             )
             for index, group in enumerate(groups):
                 identifier = group["identifier"]
+                suggestion = (
+                    matches.get(phone_match_key(identifier))
+                    if identifier not in group_people
+                    else None
+                )
                 self.fields[f"group_{index}"] = forms.ChoiceField(
                     label=f"Person for {identifier}",
-                    choices=[("", "Leave participant unlinked"), *people],
+                    choices=[("", "Leave participant unlinked"), *person_choices],
                     required=False,
-                    initial=group_people.get(identifier) or "",
+                    initial=group_people.get(identifier, suggestion) or "",
+                    help_text="Suggested from a case person's phone number."
+                    if suggestion
+                    else "",
                 )
         if view == "overlaps" and rows:
             bulk_overlap = {None: "", True: "keep", False: "skip"}[
@@ -136,7 +145,7 @@ class CallHistorySelectionForm(forms.Form):
                             f"Use group choice · {group_person or 'Unlinked'}",
                         ),
                         ("", "Leave this participant unlinked"),
-                        *people,
+                        *person_choices,
                     ],
                     required=False,
                     initial=row_people.get(str(row.number), "inherit") or "",

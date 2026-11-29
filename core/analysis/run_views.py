@@ -15,7 +15,7 @@ from django.views.decorators.http import (
     require_safe,
 )
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, case_role, get_case
 from config.access import product_login_required
 from core.analysis.address_estimates import (
     require_current_geocode_reviews,
@@ -26,7 +26,6 @@ from core.analysis.execution import (
     execution_destination,
     requires_inference,
 )
-from core.analysis.important import retained_finding_url
 from core.analysis.navigation import (
     evidence_return_url,
     finding_url,
@@ -35,6 +34,7 @@ from core.analysis.navigation import (
     processing_back_query,
     query_suffix,
     result_navigation,
+    retained_finding_url,
     run_url,
 )
 from core.analysis.operations import OPERATIONS
@@ -133,9 +133,22 @@ def detail(request, case_id, run_id):
         return redirect(
             reverse("phone:imessage_review", args=[case.pk, run.pk], query=history)
         )
+    if (
+        source_error is None
+        and run.operation == "screenshot_messages"
+        and not reader_url
+        and request.GET.get("processing") != "1"
+        and case_role(case, request.user) in ("owner", "editor")
+    ):
+        return redirect("phone:screenshot_review", case.pk, run.pk)
     findings_back = findings_list_query(request.GET)
     if findings_back is not None:
         history["return_findings"] = urlencode(findings_back)
+    if (
+        run.operation in {"imessage_import", "screenshot_messages"}
+        and request.GET.get("processing") == "1"
+    ):
+        history["processing"] = "1"
     if reader_url:
         history["return_evidence"] = request.GET["return_evidence"]
         if back_to_batch:

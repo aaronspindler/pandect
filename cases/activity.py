@@ -20,7 +20,11 @@ from core.analysis.processing import (
     case_trip_generations,
 )
 from core.models import AnalysisRun, CaseAnalysisBatch, ChatTurn, HostedSearchIndex
-from socialmedia.models import InstagramCheck
+from phone.daily_conversations import (
+    case_daily_reports,
+    daily_configuration,
+    daily_enabled,
+)
 
 
 @product_login_required
@@ -54,10 +58,15 @@ def status(request, case_id):
             | Exists(case_imports(case).filter(status__in=ACTIVE_IMPORTS))
             | Exists(case_call_imports(case).filter(status__in=ACTIVE_CALL_IMPORTS))
             | Exists(case_trip_generations(case).filter(ACTIVE_TRIPS))
-            | Exists(
-                InstagramCheck.objects.filter(monitor__case=case, status="running")
-            )
         )
+        if daily_enabled(case):
+            pending |= Exists(
+                case_daily_reports(case).filter(
+                    current=True,
+                    configuration=daily_configuration(case),
+                    status__in=("pending", *ACTIVE_RUNS),
+                )
+            )
         if case.external_ai_enabled:
             pending |= Exists(
                 HostedSearchIndex.objects.filter(

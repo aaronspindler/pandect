@@ -24,7 +24,7 @@ from core.analysis.execution import (
     validate_case_execution_grant,
     validate_execution,
 )
-from core.analysis.operations import OPERATIONS, get_operation
+from core.analysis.operations import OPERATIONS, SCREENSHOT_MESSAGES, get_operation
 from core.analysis.published import PASSAGE_OPERATIONS
 from core.analysis.result_validation import validate_output
 from core.analysis.services import FINISHED
@@ -149,15 +149,16 @@ def process_run(run_id):
         )
         if not running.update(stage=AnalysisRun.Stage.ANALYSIS):
             raise AnalysisError("processing_cancelled")
+
+        def report_progress(progress):
+            _authorize_run(run)
+            if progress > run.progress:
+                running.update(progress=progress)
+                run.progress = progress
+
         source_lengths = None
         if writing:
             from text.analysis.attributed_writing import analyze_attributed_writing
-
-            def report_progress(progress):
-                _authorize_run(run)
-                if progress > run.progress:
-                    running.update(progress=progress)
-                    run.progress = progress
 
             data = analyze_attributed_writing(case, run, writing, report_progress)
             source_lengths = {
@@ -172,6 +173,8 @@ def process_run(run_id):
 
             data, import_rows, import_source_marker = stage_import(sources, parameters)
         else:
+            if run.operation == SCREENSHOT_MESSAGES:
+                kwargs["report_progress"] = report_progress
             data = operation.function(sources, parameters, **kwargs)
         stage = "validation"
         if not isinstance(data, dict):

@@ -22,7 +22,10 @@ TRANSFER_CONTENT = {
         "Evidence chat. This includes relevant case history, chat questions, "
         "necessary conversation context and evidence excerpts."
     ),
-    "vision": "Metadata-free images, image crops and scanned PDF pages for OCR.",
+    "vision": (
+        "Metadata-free images, image crops and scanned PDF pages for OCR, "
+        "including images selected for screenshot message extraction."
+    ),
     "transcription": "Audio chunks from retained recordings for transcription.",
     "geocode": "Addresses or coordinates",
     "map_context": "Coordinates and search areas",

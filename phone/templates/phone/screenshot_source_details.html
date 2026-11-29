@@ -1,0 +1,14 @@
+{% with provenance=message.screenshot_provenance %}
+<p>{{ provenance.get_app_display }} screenshots</p>
+<ul class="record-list">
+  {% for source in message.screenshot_images %}
+  <li><a class="record-link" href="{{ source.url }}">{{ source.image.title }} · View message region</a>{% if source.image.is_archived %} · Archived{% endif %}</li>
+  {% empty %}<li>Screenshot sources unavailable.</li>{% endfor %}
+</ul>
+<dl class="metadata-grid">
+  {% if provenance.time_label %}<div><dt>Time as shown</dt><dd>{{ provenance.time_label }}</dd></div>{% endif %}
+  {% if provenance.sent_time_source_url %}<div><dt>Time source</dt><dd><a href="{{ provenance.sent_time_source_url }}">{{ provenance.sent_time_source.title }}</a>{% if provenance.sent_time_source.is_archived %} · Archived{% endif %}</dd></div>{% elif provenance.time_source_id %}<div><dt>Time source</dt><dd>Unavailable</dd></div>{% endif %}
+  {% if provenance.time_zone %}<div><dt>Source timezone</dt><dd>{{ provenance.time_zone }}</dd></div>{% endif %}
+  {% if provenance.time_set_by %}<div><dt>{% if provenance.estimated_date or provenance.estimated_at %}Estimated by{% else %}Time confirmed by{% endif %}</dt><dd>{{ provenance.time_set_by }}{% if provenance.time_set_at %} · <time datetime="{{ provenance.time_set_at|date:'c' }}">{{ provenance.time_set_at|date:'j M Y, H:i T' }}</time>{% endif %}</dd></div>{% endif %}
+</dl>
+{% endwith %}

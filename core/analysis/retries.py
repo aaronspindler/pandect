@@ -42,6 +42,11 @@ def retry_route(case, run):
 
 
 def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=False):
+    if prior.operation == "screenshot_messages":
+        from phone.screenshot_imports import published_screenshot_review
+
+        if published := published_screenshot_review(prior):
+            return published, False
     choices = [
         {
             "kind": source["kind"],

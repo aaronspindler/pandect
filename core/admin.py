@@ -135,7 +135,7 @@ class AnalysisFindingAdmin(CoreRecordAdmin):
     )
 
     def view_on_site(self, obj):
-        from core.analysis.important import retained_finding_url
+        from core.analysis.navigation import retained_finding_url
 
         return retained_finding_url(obj.case_id, obj.result.run, obj.item_index)
 

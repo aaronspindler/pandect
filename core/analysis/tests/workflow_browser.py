@@ -1,6 +1,7 @@
 """Synthetic complete-findings and supporting-case-tool browser journeys."""
 
 import re
+import sys
 from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -268,15 +269,34 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Browse all findings")
                 ).to_be_visible()
+                for label in (
+                    "Search findings",
+                    "Method",
+                    "Evidence type",
+                    "Person",
+                    "Result history",
+                ):
+                    expect(page.get_by_label(label, exact=True)).to_be_visible()
+                method = page.get_by_role("combobox", name="Method", exact=True)
+                filters = page.locator("form summary").filter(has_text="Filters")
+                page.set_viewport_size({"width": 390, "height": 844})
+                expect(method).to_be_hidden()
+                filters.press("Enter")
+                expect(method).to_be_visible()
+                filters.press("Enter")
+                expect(method).to_be_hidden()
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.get_by_label("Search findings", exact=True).press(
+                    "Alt+Tab"
+                    if engine == "webkit" and sys.platform == "darwin"
+                    else "Tab"
+                )
+                expect(method).to_be_focused()
                 pages = page.get_by_role("navigation", name="Finding pages")
                 pages.get_by_role("link", name="Next").press("Enter")
                 expect(pages).to_contain_text("Page 2")
                 self.capture_layouts(page, engine, "catalogue-page-two")
                 page.get_by_label("Search findings").fill("person-00@example.test")
-                expect(page.get_by_label("Person")).to_be_hidden()
-                page.locator(".evidence-filters > summary").press("Enter")
-                expect(page.get_by_label("Person")).to_be_visible()
-                expect(page.get_by_label("Result history")).to_be_visible()
                 page.get_by_label("Person").select_option(str(self.person.pk))
                 page.get_by_role("button", name="Apply filters", exact=True).press(
                     "Enter"
@@ -294,7 +314,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "person-00@example.test"
                 )
                 expect(page.get_by_label("Person")).to_have_value(str(self.person.pk))
-                expect(page.get_by_label("Person")).to_be_hidden()
+                page.set_viewport_size({"width": 390, "height": 844})
+                expect(page.get_by_label("Person")).to_be_visible()
+                page.set_viewport_size({"width": 1440, "height": 900})
 
                 page.goto(
                     self.url(

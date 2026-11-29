@@ -1,4 +1,5 @@
 <a class="record-link" href="{{ endpoint.original_url }}">{{ endpoint.title }}</a>
+{% include 'core/analysis/citation_context_link.html' with link=endpoint.context_link only %}
 {% if endpoint.position_origin %}<span class="muted"> · {{ endpoint.position_origin }}</span>{% endif %}
 {% if endpoint.timestamp %}<div class="muted"><time datetime="{{ endpoint.observed_at }}">{{ endpoint.timestamp|date:'j M Y, H:i:s T' }}</time></div>{% endif %}
 {% if endpoint.finding_url %}

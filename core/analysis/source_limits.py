@@ -31,7 +31,10 @@ def payload_bytes(rows, *fields):
 
 def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
+    from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == OPERATION:
+        validate_selection(parameters, selections)
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":
         # The section reader bounds its substring and verifies one source.
         if len(selections) != 1:

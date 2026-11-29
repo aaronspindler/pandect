@@ -13,6 +13,7 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import selected_ai_executions
+from core.evidence.source_clocks import message_recorded_days
 from people.models import Person
 from phone.analysis_forms import ConversationGroupingForm
 from phone.conversation_instances import instance_page, instance_url
@@ -30,9 +31,10 @@ def conversation_instances(request, case, first, second, day_form, day):
     list_page = conversation_list_page(request.GET.get("list_page"))
     revision = pair_revision(case, first, second)
     containing = request.GET.get("contains")
+    originals = pair_messages(case, first, second)
     page = instance_page(
         case,
-        pair_messages(case, first, second),
+        originals,
         request.GET.get("page"),
         instance_id=request.GET.get("instance"),
         containing=containing,
@@ -41,6 +43,8 @@ def conversation_instances(request, case, first, second, day_form, day):
         full_summary_id=request.GET.get("full_summary"),
         summary_executions=selected_ai_executions(case, "session_summaries", {}),
     )
+    if page.object_list:
+        day_form.set_days(message_recorded_days(originals, case))
     day_message = None
     for instance in page:
         day_message = instance.get("day_message") or day_message

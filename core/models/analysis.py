@@ -368,6 +368,7 @@ class GatewayRequest(models.Model):
         SEARCH_INDEX = "search_index", "Meaning search indexing"
         SEARCH_QUERY = "search_query", "Meaning search query"
         EVIDENCE_CHAT = "evidence_chat", "Evidence chat"
+        DAILY_REPORT = "daily_report", "Daily conversation breakdown"
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
@@ -385,6 +386,13 @@ class GatewayRequest(models.Model):
         blank=True,
         null=True,
     )
+    daily_report = models.ForeignKey(
+        "phone.DailyConversationReport",
+        on_delete=models.CASCADE,
+        related_name="gateway_requests",
+        null=True,
+        blank=True,
+    )
     operation = models.CharField(
         max_length=16, choices=Operation, default=Operation.ANALYSIS
     )
@@ -401,17 +409,28 @@ class GatewayRequest(models.Model):
             models.CheckConstraint(
                 condition=(
                     models.Q(
-                        operation="analysis", run__isnull=False, chat_turn__isnull=True
+                        operation="analysis",
+                        run__isnull=False,
+                        chat_turn__isnull=True,
+                        daily_report__isnull=True,
                     )
                     | models.Q(
                         operation="evidence_chat",
                         run__isnull=True,
                         chat_turn__isnull=False,
+                        daily_report__isnull=True,
                     )
                     | models.Q(
                         operation__in=["search_index", "search_query"],
                         run__isnull=True,
                         chat_turn__isnull=True,
+                        daily_report__isnull=True,
+                    )
+                    | models.Q(
+                        operation="daily_report",
+                        run__isnull=True,
+                        chat_turn__isnull=True,
+                        daily_report__isnull=False,
                     )
                 ),
                 name="gateway_usage_operation_run",
@@ -426,6 +445,13 @@ class GatewayRequest(models.Model):
             raise ValidationError("Gateway usage must belong to the run's case.")
         if self.chat_turn_id is not None and self.chat_turn.case_id != self.case_id:
             raise ValidationError("Gateway usage must belong to the chat's case.")
+        if (
+            self.daily_report_id is not None
+            and self.daily_report.case_id != self.case_id
+        ):
+            raise ValidationError(
+                "Gateway usage must belong to the daily report's case."
+            )
         if self._state.adding:
             kwargs["force_insert"] = True
         return super().save(*args, **kwargs)

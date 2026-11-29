@@ -19,8 +19,13 @@ from django.views.decorators.http import (
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
-from core.analysis.important import has_available_citations, retained_finding_url
-from core.analysis.navigation import finding_url
+from core.analysis.important import has_available_citations
+from core.analysis.navigation import (
+    citation_context_links,
+    finding_url,
+    findings_list_query,
+    retained_finding_url,
+)
 from core.analysis.sightings import (
     ANCHOR_KINDS,
     MAX_CANDIDATES,
@@ -137,10 +142,11 @@ def _original_url(case, kind, evidence_id):
     return reverse("core:evidence:detail", args=(case.pk, kind, evidence_id))
 
 
-def _endpoint(case, source):
+def _endpoint(case, source, context_links=None):
     finding = source.get("finding")
     return source | {
         "original_url": _original_url(case, source["kind"], source["evidence_id"]),
+        "context_link": (context_links or {}).get(source["source_id"]),
         "finding_url": finding_url(case.pk, finding["run_id"], finding["item_index"])
         if finding
         else "",
@@ -150,11 +156,13 @@ def _endpoint(case, source):
     }
 
 
-def _display_links(case, links, selected=()):
+def _display_links(case, links, selected=(), *, context_links=None):
     return [
         link
         | {
-            "endpoints": [_endpoint(case, source) for source in link["endpoints"]],
+            "endpoints": [
+                _endpoint(case, source, context_links) for source in link["endpoints"]
+            ],
             "selected": link.get("token") in selected,
         }
         for link in links
@@ -308,6 +316,11 @@ def _alternative_page(case, run, values, number):
 
 def _detail(request, case, run, *, issue="", status=200):
     context = case_context(case, request.user) | {"run": run, "issue": issue}
+    if (findings_back := findings_list_query(request.GET)) is not None:
+        context["findings_back_url"] = reverse(
+            "core:analysis:browse", args=[case.pk], query=findings_back
+        )
+        context["nav_section"] = "analysis"
     if not hasattr(run, "result") and run.status != AnalysisRun.Status.COMPLETE:
         return redirect("core:analysis:detail", case.pk, run.pk)
     try:
@@ -343,15 +356,18 @@ def _saved_detail(request, case, run, result, values, sources):
     reviews = sighting_reviews(case, result).select_related("reviewed_by")
     latest = reviews.first()
     history = Paginator(reviews, 25).get_page(request.GET.get("reviews"))
-    supporting = [_endpoint(case, source) for source in values["supporting"]]
-    contrary = [_endpoint(case, source) for source in values["contrary"]]
+    context_links = citation_context_links(case, sources)
     return {
         "result": result,
         "stale_code": stale_code,
         "anchor": _endpoint(case, values["anchor"]),
-        "links": _display_links(case, values["links"]),
-        "supporting": supporting,
-        "contrary": contrary,
+        "links": _display_links(case, values["links"], context_links=context_links),
+        "supporting": [
+            _endpoint(case, source, context_links) for source in values["supporting"]
+        ],
+        "contrary": [
+            _endpoint(case, source, context_links) for source in values["contrary"]
+        ],
         "alternatives": _alternative_page(
             case, run, values, request.GET.get("alternatives")
         ),

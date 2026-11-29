@@ -116,7 +116,26 @@ window.PandectPage((signal) => {
     const revision = reader.dataset.conversationRevision;
     const edges = reader.querySelectorAll(":scope > [data-conversation-edge]");
     const searchHit = reader.querySelector("mark#conversation-search-result");
+    const prefetch = {};
+    let lastScroll = window.scrollY;
+    let direction;
+    let holdSearchHit = Boolean(searchHit);
     let needsReload = false;
+
+    if (workspace) {
+      window.addEventListener("scroll", () => {
+        const position = window.scrollY;
+        if (position === lastScroll) return;
+        direction = position < lastScroll ? "previous" : "next";
+        lastScroll = position;
+        if (holdSearchHit) {
+          const {top, bottom} = searchHit.getBoundingClientRect();
+          if (top < innerHeight && bottom > 0) return;
+          holdSearchHit = false;
+        }
+        prefetch[direction]?.();
+      }, {passive: true, signal});
+    }
 
     function markChanged() {
       needsReload = true;
@@ -134,20 +153,43 @@ window.PandectPage((signal) => {
       const link = edge.querySelector("[data-conversation-page]");
       if (!link) return;
       const status = edge.querySelector("[data-conversation-status]");
-      const previous = edge.dataset.conversationEdge === "previous";
+      const side = edge.dataset.conversationEdge;
+      const previous = side === "previous";
       let loading = false;
+      let speculative = false;
       let failed = false;
+      let shouldFocus;
 
-      const load = async (activated = false) => {
-        if (signal.aborted || needsReload || loading || failed || link.hidden) return;
-        const isCurrent = activated && window.PandectWorkspace?.beginLocal();
-        const focus = document.activeElement;
+      function distanceToEdge() {
+        const {top, bottom, height} = edge.getBoundingClientRect();
+        return height ? Math.max(0, -bottom, top - innerHeight) : Infinity;
+      }
+
+      function scrolledAway() {
+        return speculative && direction !== side && distanceToEdge() > 0;
+      }
+
+      const load = async (activated = false, ahead = false) => {
+        if (signal.aborted || needsReload || failed || link.hidden) return;
+        if (activated) {
+          // A keyboard activation can join an automatic request already in flight.
+          const isCurrent = window.PandectWorkspace?.beginLocal();
+          const focus = document.activeElement;
+          shouldFocus = () => (!isCurrent || isCurrent()) && document.activeElement === focus;
+        }
+        if (loading) {
+          // The reader may have reached the edge while its prefetch was in flight.
+          if (!ahead) speculative = false;
+          return;
+        }
         loading = true;
+        speculative = ahead;
         observer.unobserve(edge);
-        link.setAttribute("aria-disabled", "true");
+        link.setAttribute("aria-busy", "true");
         status.textContent = `Loading ${label}…`;
         try {
           const response = await fetch(link.href, {
+            headers: workspace ? {"X-Pandect-Conversation-Page": "1"} : {},
             credentials: "same-origin",
             cache: "no-store",
             redirect: "manual",
@@ -161,6 +203,10 @@ window.PandectPage((signal) => {
           const incomingReader = reader.id ? page.getElementById(reader.id) : page.querySelector("[data-conversation-scroll]");
           if (revision !== undefined && (!revision || incomingReader?.dataset.conversationRevision !== revision)) {
             markChanged();
+            return;
+          }
+          if (scrolledAway()) {
+            status.textContent = "";
             return;
           }
           const incoming = incomingReader?.querySelector("[data-conversation-items]");
@@ -192,7 +238,7 @@ window.PandectPage((signal) => {
             } else rows.splice(rows.indexOf(newDate), 1);
           }
           const fragment = document.createDocumentFragment();
-          const focusLoaded = activated && (!isCurrent || isCurrent()) && document.activeElement === focus;
+          const focusLoaded = shouldFocus?.();
           rows.forEach((row) => fragment.append(row));
           if (previous) {
             items.prepend(fragment);
@@ -213,20 +259,32 @@ window.PandectPage((signal) => {
               workspace.style.paddingBlockEnd = `${padding + Math.ceil(shift - spaceBelow)}px`;
             }
             window.scrollBy(0, shift);
+            lastScroll = window.scrollY;
           }
           if (focusLoaded) records[0]?.focus();
         } catch {
           if (signal.aborted || needsReload) return;
-          failed = true;
-          status.textContent = `Could not load ${label}. Use the link to open the page.`;
+          failed = !scrolledAway();
+          status.textContent = failed ? `Could not load ${label}. Use the link to open the page.` : "";
         } finally {
+          shouldFocus = null;
           loading = false;
-          link.removeAttribute("aria-disabled");
+          link.removeAttribute("aria-busy");
           if (!signal.aborted && !needsReload && !failed && !link.hidden) observer.observe(edge);
         }
       };
+
+      if (workspace) {
+        prefetch[side] = () => {
+          // Leave two screens of reading time for the next batch in this direction.
+          if ((loading && !speculative) || failed || needsReload || link.hidden) return;
+          const distance = distanceToEdge();
+          if (distance <= 2 * innerHeight) load(false, distance > 0);
+        };
+      }
       const observer = new IntersectionObserver((entries) => {
-        if (entries.some((entry) => entry.isIntersecting)) load();
+        if (workspace && (holdSearchHit || (direction && direction !== side))) return;
+        if (entries.some(entry => entry.isIntersecting)) load();
       }, { rootMargin: "200px 0px" });
       signal.addEventListener("abort", () => observer.disconnect(), {once: true});
       link.addEventListener("click", (event) => {
@@ -239,16 +297,7 @@ window.PandectPage((signal) => {
           load(true);
         }
       }, {signal});
-      if (searchHit) {
-        // The search response already supplies context. Keep the hit steady
-        // until the reader scrolls away or explicitly opens an adjacent page.
-        window.addEventListener("scroll", function resumePaging() {
-          const {top, bottom} = searchHit.getBoundingClientRect();
-          if (top < window.innerHeight && bottom > 0) return;
-          window.removeEventListener("scroll", resumePaging);
-          observer.observe(edge);
-        }, {passive: true, signal});
-      } else observer.observe(edge);
+      observer.observe(edge);
     });
   }
 

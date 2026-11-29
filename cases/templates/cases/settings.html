@@ -101,25 +101,21 @@
 </form>
 </div>
 </details>
-{% include 'cases/ai_settings.html' %}
-{% if instagram_scheduling_available or instagram_target_approved %}
-<details class="disclosure" id="instagram-monitoring" open>
-  <summary>Instagram monitoring</summary>
-  <p>The local synthetic collector generates follower and following lists for <strong>@{{ instagram_target }}</strong>. Case members can read the saved lists and comparisons. Owners and editors use their own synthetic connections to schedule checks.</p>
-  {% if instagram_target_approved %}
-    <p><strong>Approved for this case.</strong> Revoking approval pauses scheduled checks and preserves the evidence already in this case.</p>
-    <form method="post" action="{% url 'cases:case_instagram_monitoring' case.pk %}">
-      {% csrf_token %}
-      <button class="button button-secondary" name="action" value="revoke">Revoke Instagram monitoring approval</button>
-    </form>
-  {% else %}
-    <form method="post" action="{% url 'cases:case_instagram_monitoring' case.pk %}">
-      {% csrf_token %}
-      <button class="button button-primary" name="action" value="approve">Approve synthetic Instagram monitoring</button>
-    </form>
-  {% endif %}
+<details class="disclosure" id="conversation-reporting"{% if reporting_timezone_form.errors %} open{% endif %}>
+<summary>Conversation reporting · {{ case.reporting_timezone|default:"UTC (default)" }}</summary>
+<div class="disclosure-body">
+<form method="post" action="{% url 'cases:case_reporting_timezone' case.pk %}" class="form-panel" data-unsaved-form>
+{% csrf_token %}
+{% include "ui/components/form_fields.html" with form=reporting_timezone_form %}
+<p>Everyone in this case uses this timezone for daily conversation counts and summaries.</p>
+<p>When automatic reports are on, Pandect sends message text, reported sender identifiers and source references from existing and future one-to-one conversations to the approved message-session summary destination. Turn off automatic reports to stop new requests. Counts and saved reports stay available.</p>
+<div class="form-actions">
+<button class="button button-primary" type="submit">Save conversation reporting</button>
+</div>
+</form>
+</div>
 </details>
-{% endif %}
+{% include 'cases/ai_settings.html' %}
 <details class="disclosure">
 <summary>Delete this case</summary>
 <div class="disclosure-body">

@@ -7,6 +7,7 @@ from phone import (
     imessage_views,
     instance_summary_views,
     instance_views,
+    screenshot_views,
     views,
 )
 
@@ -19,6 +20,16 @@ urlpatterns = [
     ),
     path(
         "conversations/", conversation_views.conversation_list, name="conversation_list"
+    ),
+    path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/compare-pane/",
+        conversation_views.conversation_compare_pane,
+        name="conversation_compare_pane",
+    ),
+    path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/daily/retry/",
+        conversation_views.retry_conversation_day,
+        name="retry_conversation_day",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/",
@@ -55,6 +66,14 @@ urlpatterns = [
         "imessage/<uuid:run_id>/",
         imessage_views.imessage_review,
         name="imessage_review",
+    ),
+    path(
+        "screenshots/new/", screenshot_views.screenshot_upload, name="screenshot_upload"
+    ),
+    path(
+        "screenshots/<uuid:run_id>/",
+        screenshot_views.screenshot_review,
+        name="screenshot_review",
     ),
     path(
         "call-history/new/",

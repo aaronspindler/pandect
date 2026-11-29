@@ -47,24 +47,22 @@ CASE_PATHS = {
         "row__batch__document__case_id",
         "person__case_id",
     ),
+    "phone.dailyconversationreport": ("case_id", "pair__case_id"),
     "phone.conversationsession": ("case_id", "grouping__case_id"),
+    "phone.communicationcontext": (
+        "case_id",
+        "message__case_id",
+        "source_document__case_id",
+    ),
     "phone.conversationsessionmember": (
         "case_id",
         "session__case_id",
         "message__case_id",
     ),
+    "phone.screenshotimportreview": ("run__case_id",),
+    "phone.screenshotmessagecontext": ("case_id", "message__case_id"),
+    "phone.screenshotmessagesource": ("case_id", "message__case_id", "image__case_id"),
     "socialmedia.socialaccount": ("person__case_id",),
-    "socialmedia.instagramcheck": ("monitor__case_id",),
-    "socialmedia.instagramcapture": (
-        "monitor_check__monitor__case_id",
-        "evidence__case_id",
-    ),
-    "socialmedia.instagramcomparison": (
-        "capture__monitor_check__monitor__case_id",
-        "capture__evidence__case_id",
-        "previous__monitor_check__monitor__case_id",
-        "previous__evidence__case_id",
-    ),
 }
 
 

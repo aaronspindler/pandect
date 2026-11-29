@@ -6,3 +6,7 @@ IMPORT_FORMAT_LABELS = {
     IMESSAGE_PARSER_VERSION: "iMessage",
     WHATSAPP_PARSER_VERSION: "WhatsApp",
 }
+
+
+def source_row_description(document_id, row, parser_version):
+    return f"Retained message CSV export {document_id}, row {row}; {parser_version}"

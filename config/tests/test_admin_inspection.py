@@ -119,7 +119,10 @@ class AdminInspectionTests(TestCase):
             "phone.CallPersonLink",  # Attributed links in the call reader
             "phone.ConversationPairRevision",  # Conversation processing marker
             "phone.ConversationSessionMember",  # Paginated session reader
-            "socialmedia.InstagramConnection",  # Personal account settings
+            "phone.DailyConversationReport",  # Case conversation breakdown
+            "phone.ScreenshotImportReview",  # Case screenshot review
+            "phone.ScreenshotMessageContext",  # Conversation source and time details
+            "phone.ScreenshotMessageSource",  # Private linked image regions
         }
         self.assertEqual(
             {

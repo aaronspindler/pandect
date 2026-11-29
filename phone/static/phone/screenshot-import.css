@@ -1,0 +1,57 @@
+.screenshot-review-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+.screenshot-review-grid + .form-layout {
+  margin-block-start: 1rem;
+}
+
+.screenshot-review-grid img {
+  max-inline-size: 100%;
+}
+
+.screenshot-review-grid .marked-image-preview img {
+  max-block-size: 24rem;
+}
+
+.screenshot-participant {
+  min-inline-size: 0;
+}
+
+.screenshot-review-list,
+.screenshot-source-order,
+.screenshot-source-text {
+  overflow-wrap: anywhere;
+}
+
+.screenshot-source-text {
+  white-space: pre-wrap;
+}
+
+.screenshot-review-list p {
+  margin-block: 0 .5rem;
+}
+
+.screenshot-source-order li {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  margin-block: .5rem;
+}
+
+.screenshot-source-order img {
+  object-fit: contain;
+  object-position: center top;
+}
+
+.screenshot-source-order input[type="number"] {
+  max-inline-size: 6rem;
+}
+
+@media (width < 48rem) {
+  .screenshot-review-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

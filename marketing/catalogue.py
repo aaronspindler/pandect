@@ -590,6 +590,21 @@ IMPORTS = {
             "applicable checks using the case's configured settings."
         ),
     },
+    "screenshot_messages": {
+        "label": "Import message screenshots",
+        "description": (
+            "Review direct phone chat screenshots and save messages linked to "
+            "their original image regions and reported participants."
+        ),
+        "kinds": (*OPERATIONS["screenshot_messages"].kinds, "text-message"),
+        "requirement": MODEL,
+        "detail": (
+            "Use up to eight JPEG or PNG screenshots from iMessage, WhatsApp, "
+            "Snapchat, Instagram, or Facebook Messenger. The case owner approves "
+            "the vision route. Choose the case people, then verify sent times "
+            "or label estimates before publishing."
+        ),
+    },
     "vehicle_locations": {
         "label": "Import vehicle locations",
         "description": (

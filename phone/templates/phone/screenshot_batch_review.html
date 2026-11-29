@@ -1,0 +1,68 @@
+{% if review.rows %}
+<p role="status">{{ review.counts.ready }} ready · {{ review.counts.held }} to review · {{ review.counts.published }} saved · {{ review.counts.matched }} matched · {{ review.counts.excluded }} excluded</p>
+<form method="post" class="form-layout">
+  {% csrf_token %}{{ forms.publish.revision }}
+  {% for row in review.rows %}{% if row.state == "ready" %}<input type="hidden" name="approved" value="{{ row.approval }}">{% endif %}{% endfor %}
+  {% include 'ui/components/form_errors.html' with form=forms.publish %}
+  {% if review.counts.ready %}<div class="actions"><button class="button button-primary" type="submit" name="action" value="publish">Approve {{ review.counts.ready }} ready message{{ review.counts.ready|pluralize }}</button></div>{% endif %}
+</form>
+{% endif %}
+<details class="disclosure"{% if not review.confirmed_order or forms.order.errors %} open{% endif %}>
+  <summary>Screenshot order{% if review.confirmed_order %} · Confirmed{% endif %}</summary>
+  {% if review.rows and not review.counts.published %}
+  <form method="post" class="form-layout" data-unsaved-form>
+      {% csrf_token %}{{ forms.order.revision }}
+      {% include 'ui/components/form_errors.html' with form=forms.order %}
+      <p>Number the screenshots from the start of the chat to the end.</p>
+      {% include 'phone/screenshot_source_order.html' %}
+      <div class="actions"><button class="button button-secondary" type="submit" name="action" value="order">Confirm screenshot order</button></div>
+  </form>
+  {% else %}{% include 'phone/screenshot_source_order.html' %}{% endif %}
+</details>
+{% if review.rows %}
+<details class="disclosure"{% if not review.people.left or not review.people.right or forms.people.errors %} open{% endif %}>
+  <summary>Chat participants{% if review.people.left and review.people.right %} · Confirmed{% endif %}</summary>
+  <form method="post" class="form-layout" data-unsaved-form>
+    {% csrf_token %}{{ forms.people.revision }}
+    {% include 'ui/components/form_errors.html' with form=forms.people %}
+    {% for side,person_form in forms.people.sides.items %}
+    <fieldset class="form-layout screenshot-participant">
+      <legend>{% if side == 'left' %}Incoming messages{% else %}Outgoing messages{% endif %}</legend>
+      {% include 'phone/imessage_person_fields.html' with person_form=person_form only %}
+    </fieldset>
+    {% endfor %}
+    {% if not review.counts.published %}
+      {% include 'ui/components/form_field.html' with field=forms.people.direct_chat only %}
+      <div class="actions"><button class="button button-secondary" type="submit" name="action" value="people">Save participants</button></div>
+    {% endif %}
+  </form>
+</details>
+{% endif %}
+{% if review.suggestions %}
+<section class="content-section" aria-labelledby="screenshot-overlaps">
+  <h2 id="screenshot-overlaps">Possible overlaps</h2>
+  <ul class="source-list screenshot-review-list">
+    {% for suggestion in review.suggestions %}
+    <li><a class="record-link" href="{{ suggestion.review_url }}">{{ suggestion.first.text|truncatechars:90|default:'Review overlap' }}</a><p class="muted">{{ suggestion.first.image.title }} and {{ suggestion.second.image.title }} · {{ suggestion.label }}</p></li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}
+<section class="content-section" aria-labelledby="screenshot-messages">
+  <h2 id="screenshot-messages">Messages</h2>
+  {% if review.rows %}
+  <nav class="actions" aria-label="Filter by review status">
+    {% for link in status_links %}<a class="record-link" href="{{ link.url }}#screenshot-messages"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}
+  </nav>
+  <ul class="source-list screenshot-review-list">
+    {% for row in rows_page %}
+    <li>
+      <a class="record-link" href="{{ row.review_url }}">{{ row.text|truncatechars:160|default:'Unreadable message' }}</a>
+      <p class="muted">{{ row.image.title }} · Message {{ row.ordinal|add:"1" }} · {{ row.state_label }}</p>
+      {% if row.reasons %}<p>{{ row.reasons|join:" · " }}</p>{% endif %}
+    </li>
+    {% empty %}<li>No messages in this status.</li>{% endfor %}
+  </ul>
+  {% include 'ui/components/pagination.html' with page=rows_page label='Screenshot message pages' query=request.GET anchor='screenshot-messages' only %}
+  {% else %}<p>No new messages are available in this review. See the screenshots and any earlier reviews above.</p>{% endif %}
+</section>

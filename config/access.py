@@ -12,7 +12,11 @@ from django.utils.deprecation import MiddlewareMixin
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
-from core.evidence.uploads import CASE_FILE_FORMS, admin_accepts_file, file_limit
+from core.evidence.uploads import (
+    CASE_FILE_FORMS,
+    admin_accepts_file,
+    request_file_limit,
+)
 
 
 def wants_json(request):
@@ -89,10 +93,10 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             get_case(request.user, view_kwargs["case_id"], edit=True)
             allow_files = True
 
-        # A request carries at most one file and a bounded amount of form data.
+        # Each upload route has a bounded file budget in addition to its form data.
         limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         if allow_files:
-            limit += file_limit(match)
+            limit += request_file_limit(match)
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (
             not length.isascii() or not length.isdecimal() or len(length) > 20

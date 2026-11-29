@@ -151,6 +151,22 @@ evidence revision stays the same. The download retains full provenance. Each
 included message links to the analysis from its
 evidence history, even when the report does not use the message as an example.
 
+## Daily conversation analysis
+
+[Daily breakdown](evidence.md#daily-breakdown) analyzes the active transcript
+for a reported pair one calendar date at a time. The case reporting timezone
+and the source date of date-only messages determine membership. Imported
+copies count the same way as in **Messages**. A report retains the source
+selection, processing version, and citations. Reports are AI suggestions about
+topics, reported outcomes, and tone expressed in the day's messages.
+
+When the owner enables automatic daily reports, eligible days use the case's
+approved message-session summary route. Pandect checks the day against
+`PANDECT_ANALYSIS_MAX_SOURCES`, the method ceiling of 500 messages, and a total
+of 64,000 characters. Long days are processed in bounded requests. When the text or
+configured limits prevent full analysis, the tab shows insufficient coverage
+and still shows counts.
+
 ## Conversation sessions and interaction
 
 Cited model methods allow up to 100 suggestions, 1–10 citations per suggestion,
@@ -304,15 +320,25 @@ queueing. Summary and progress pages remain available.
 
 Confirmation queues a separate publication run. It verifies current edit access,
 source integrity and the reviewed interpretation before atomically saving people,
-messages, source links and results. Reruns reuse identical source rows. Distinct
-exports remain distinct even when their native IDs match. Local file checkpoints
-can speed review. Earlier previews or storage without verified checkpoints use
-whole-file verification. Changing eligibility or interpretation requires fresh
-review. Earlier serialized previews also need a new review from the retained CSV.
+messages, source links and results. Reruns reuse rows already published from the
+same CSV. A new direct-message export links an active case message when an active
+export and the new file each verify the native ID occurs once across all rows.
+Their format, service, exact text, confirmed sender and recipient, and recorded
+time must also match unambiguously. A missing timestamp, date alone, missing
+ID, repeated ID within an export, or multiple matching records keeps the row
+separate. Use the same case people and the correct export timezone when preparing
+an overlapping file. Both original CSVs and their individual row metadata remain
+available. Group messages retain their individual export as the destination.
 
-The completed import shows added, reused and excluded counts. **View conversation**
-opens the first newly published direct message or a reused message within the
-reviewed selection. For groups, **View retained message** opens an individual
+Local file checkpoints can speed review. Earlier previews or storage without
+verified checkpoints use whole-file verification. Changing eligibility or
+interpretation requires fresh review. Earlier serialized previews also need a
+new review from the retained CSV.
+
+The completed import shows how many messages were added, linked to this export,
+already retained from this CSV, or excluded. **View conversation** opens a
+published or reused direct message within the reviewed selection. For groups,
+**View retained message** opens an individual
 message and **Retained messages** lists the confirmed selection, including reused
 records. Direct messages from both services can appear together for the same
 confirmed case-person pair.
@@ -320,8 +346,9 @@ confirmed case-person pair.
 Decoded **Text** is preserved untrimmed with source row/exact character range;
 CSV bytes stay exact. **Message ID**/**Replying to** retain native references;
 **Chat Session** stays a label, not a native thread ID. **Info → Imported source
-context** shows service, direction, contact claims, reactions, attachment
-references, and other supplied fields. WhatsApp's `Sent Date`, `Forwarded`,
+context** lets you open each retained export row and inspect its service,
+direction, contact claims, reactions, attachment references, and other supplied
+fields. WhatsApp's `Sent Date`, `Forwarded`,
 and `Attachment info` stay in this metadata. `Message Date` determines the
 message time. Reactions create no messages, markers recover no history, and
 attachments are never opened or fetched.
@@ -349,3 +376,62 @@ Preparation and execution verify current edit access and approval. Retrying a
 failed preparation resumes without duplicating checks. Confirm the interrupted
 worker stopped before using recovery. See
 [Processing recovery](analysis.md#retained-processing).
+
+## Message screenshot imports
+
+Choose **Add evidence → Import records → Import message screenshots**. Select
+iMessage, WhatsApp, Snapchat, Instagram, or Facebook Messenger and add up to
+eight JPEG or PNG screenshots of one direct chat from a phone. The form shows
+the upload limits, up to 8 MiB per file and 32 MiB per import. Choose
+**Prepare message review** to retain the images and start background extraction.
+If an upload matches an active case original, select the files again and choose
+a retained image to use, or confirm **Add duplicate anyway**.
+Preparation uses the case's
+[approved Cloudflare vision route](cases.md#external-ai-and-hosted-search).
+For recognized phone layouts across these apps, Pandect finds message regions
+in the oriented image and sends numbered crops with a metadata-free overview.
+The review highlights those regions and accepts additional visible message regions
+from the full image. Layouts where Pandect
+cannot find reliable regions use a metadata-free preview and model-suggested
+highlights. Follow progress or retry failed preparation in **Processing**.
+
+Screenshot extraction defaults to GPT-6 Luna. The case owner can choose a
+different vision model under **Settings → Models by task**.
+
+The review shows up to 40 authored message candidates per screenshot, with source
+regions and coverage notices. Check the highlights and any gaps in the visible
+chat. Confirm the screenshot order and match incoming and outgoing messages to
+two case people. Open a candidate to check the words or sender against its
+highlighted region. When both people’s messages share an edge, check the sender
+labels in the screenshot. Correct the candidate, confirm readable text from a
+partial message, or exclude it. A detected bubble without a returned reading
+stays available for review at its source region.
+
+Under **Possible overlaps**, compare suggestions from neighboring screenshots.
+For a pair Pandect missed, open the earlier message and select a message from
+the next screenshot under **Compare with a message in the next screenshot**.
+Choose **Same message** to link both regions to one message on approval, or
+**Separate messages** to keep both. Resolve conflicting text, senders, or
+time sources before approval. Keep one sent-time decision on the matched rows.
+To clear a second decision, choose **No sent time on this row**.
+
+For each message, confirm a sent date and time with its time zone. Use the
+visible sent time or paste a link to supporting evidence in the same case.
+A time suggestion fills the review field only when it agrees with the complete
+date and clock in an unambiguous visible label.
+When the sources give no sent time, enter an **Estimated date** or **Estimated
+date and time**. A date alone stays a calendar day. Approve the ready messages
+together and return to this review to resolve held candidates. The participants
+and image order are fixed after the first approval. Retrying the same approval
+reuses its saved messages. A preparation retry can supply a fresh reading of an
+image that has no published messages. Once any message from an image is saved,
+that image’s saved and held rows stay in their original review, including when
+another import reuses the retained image. Retried and later imports link
+back to it and preserve its interpretation, including any remaining gaps.
+
+**View conversation** opens the existing pair with the saved messages. Open
+**Message source** to see the linked image regions, cited time source, and
+who confirmed or estimated the time. See
+[reading conversations](evidence.md#reading-conversations) for estimate labels
+and ordering and [permanent deletion](evidence.md#permanent-deletion) for source
+retention.

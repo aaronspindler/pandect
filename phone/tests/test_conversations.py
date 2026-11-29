@@ -16,7 +16,9 @@ from django.utils import timezone
 
 from cases.models import CaseMembership
 from core.analysis.errors import AnalysisError
+from core.analysis.result_reader import _add_import_rows
 from core.analysis.services import start_run
+from core.analysis.sources import Source
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
@@ -103,6 +105,249 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
 
     def list_url(self):
         return reverse("phone:conversation_list", kwargs={"case_id": self.case.pk})
+
+    def compare_url(self, first=None, second=None):
+        return reverse(
+            "phone:conversation_compare_pane",
+            args=(
+                self.case.pk,
+                (first or self.person).pk,
+                (second or self.correspondent).pk,
+            ),
+        )
+
+    def test_finding_source_row_matches_the_export_its_link_opens(self):
+        self.login("viewer")
+        message = self.message()
+        primary = self.context(message, self.document(pk=UUID(int=1)), row=2)
+        self.context(
+            message, self.document(pk=UUID(int=2)), row=18, linked_existing=True
+        )
+        source = Source(str(message.pk), "text-message", message)
+        citation = {"id": source.id, "url": source.url}
+        _add_import_rows(self.case, {"sources": [citation]}, {source.id: source})
+        detail = self.client.get(citation["url"])
+        self.assertEqual(detail.context["communication_context"], primary)
+        self.assertEqual(citation["import_row"], primary.source_row)
+
+    def test_adjacent_transcript_page_omits_full_date_controls(self):
+        self.login("viewer")
+        message = self.message(occurred_at=datetime(2026, 11, 10, 12, tzinfo=UTC))
+        url = self.reader_url()
+        self.assertContains(self.client.get(url), "Jump to date")
+        with patch(
+            "phone.conversation_views.transcript_days", side_effect=AssertionError
+        ):
+            response = self.client.get(
+                url, {"page": 1}, headers={"X-Pandect-Conversation-Page": "1"}
+            )
+        self.assertContains(response, f'data-message-key="{message.pk}"')
+        self.assertContains(response, "data-conversation-revision")
+        self.assertNotContains(response, "Jump to date")
+        self.assertNotContains(response, "<html")
+
+    def test_comparison_matches_nearest_time_across_pages_with_stable_ties(self):
+        when = datetime(2026, 11, 12, 10, tzinfo=UTC)
+        for minute in range(53):
+            self.message(occurred_at=when - timedelta(minutes=60 - minute))
+        earlier = self.message(id=UUID(int=11), occurred_at=when - timedelta(minutes=2))
+        self.message(id=UUID(int=12), occurred_at=earlier.occurred_at)
+        later = self.message(occurred_at=when + timedelta(minutes=2))
+        self.message()
+        self.message(recipient=self.third_person, occurred_at=when)
+        archived = self.message(
+            occurred_at=when,
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        self.login("viewer")
+        for offset, expected in (
+            (-2, earlier),
+            (0, earlier),
+            (1, later),
+            (2, later),
+            (60, later),
+        ):
+            with self.subTest(minutes=offset):
+                result = self.client.get(
+                    self.compare_url(),
+                    {"at": (when + timedelta(minutes=offset)).isoformat()},
+                )
+                self.assertEqual(result.context["match_id"], expected.pk)
+                self.assertEqual(result.context["match_kind"], "time")
+                page = result.context["page_obj"]
+                self.assertEqual(page.number, 2)
+                self.assertEqual(page.paginator.count, 57)
+                self.assertIn(expected, page)
+                self.assertNotIn(archived, page)
+        oldest = self.client.get(
+            self.compare_url(), {"at": (when - timedelta(days=1)).isoformat()}
+        )
+        self.assertEqual(oldest.context["match_id"], oldest.context["page_obj"][0].pk)
+        self.assertEqual(len(oldest.context["page_obj"]), 50)
+
+    def test_comparison_calendar_date_uses_source_precision_and_display_timezone(self):
+        midnight = datetime(2026, 1, 5, 0, tzinfo=UTC)
+        date_only = self.message(occurred_at=midnight)
+        self.context(date_only, self.document(), raw_timestamp="2026-W02-1")
+        self.message()
+        self.login("viewer")
+        self.client.cookies["pandect_timezone"] = "America/Toronto"
+        url = self.compare_url()
+        day = {"day": "2026-01-05"}
+        timed = {"at": midnight.isoformat(), **day}
+        for params in (day, timed):
+            result = self.client.get(url, params)
+            self.assertEqual(result.context["match_id"], date_only.pk)
+            self.assertEqual(result.context["match_kind"], "day")
+        empty = self.client.get(url, {"day": "2026-01-04"})
+        self.assertIsNone(empty.context["match_id"])
+        self.assertEqual(empty.context["match_kind"], "none")
+        actual = self.message(occurred_at=midnight + timedelta(minutes=1))
+        for params, kind in ((timed, "time"), ({"day": "2026-01-04"}, "day")):
+            result = self.client.get(url, params)
+            self.assertEqual(result.context["match_id"], actual.pk)
+            self.assertEqual(result.context["match_kind"], kind)
+        for params in ({"day": "bad"}, {"at": "2026-01-05T14:00"}, {"focus": "bad"}):
+            self.assertEqual(self.client.get(url, params).status_code, 400)
+
+    def test_comparison_date_picker_combines_both_complete_active_transcripts(self):
+        start = datetime(2026, 11, 10, 17, tzinfo=UTC)
+        for minute in range(50):
+            self.message(occurred_at=start + timedelta(minutes=minute))
+        self.message(occurred_at=start + timedelta(days=1))
+        # The same local day is present in both pairs, while the date-only
+        # import keeps its own calendar day despite its stored midnight.
+        self.message(
+            recipient=self.third_person,
+            occurred_at=datetime(2026, 11, 12, 1, tzinfo=UTC),
+        )
+        dated = self.message(
+            recipient=self.third_person, occurred_at=datetime(2026, 11, 13, tzinfo=UTC)
+        )
+        self.context(dated, self.document(), raw_timestamp="20261113")
+        self.message(recipient=self.third_person)
+        self.message(
+            recipient=self.third_person,
+            occurred_at=start + timedelta(days=5),
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        self.message(
+            sender=self.third_person,
+            recipient=self.correspondent,
+            occurred_at=start + timedelta(days=6),
+        )
+        other = self.message(
+            case=self.other_case,
+            sender=self.foreign_person,
+            recipient=self.foreign_person,
+            uploaded_by=self.users["outsider"],
+            occurred_at=start + timedelta(days=7),
+        )
+        self.login("viewer")
+        self.client.cookies["pandect_timezone"] = "America/Toronto"
+        pair = f"{self.third_person.pk},{self.person.pk}"
+        response = self.client.get(self.reader_url(), {"compare": pair})
+        self.assertEqual(response.context["page_obj"].number, 1)
+        compare = response.context["compare_day_form"]
+        self.assertEqual(compare["day"].id_for_label, "compare_day")
+        self.assertFalse(compare.is_bound)
+        self.assertEqual(
+            list(compare.fields["day"].widget.choices),
+            [
+                ("", "Choose a date"),
+                ("2026-11-10", "10 Nov 2026"),
+                ("2026-11-11", "11 Nov 2026"),
+                ("2026-11-13", "13 Nov 2026"),
+            ],
+        )
+        self.assertEqual(
+            [
+                value
+                for value, _ in response.context["day_form"]
+                .fields["day"]
+                .widget.choices
+            ],
+            ["", "2026-11-10", "2026-11-11"],
+        )
+        for invalid in (
+            "bad",
+            f"{self.person.pk},{self.correspondent.pk}",
+            f"{other.sender_id},{other.recipient_id}",
+        ):
+            with self.subTest(pair=invalid):
+                self.assertIsNone(
+                    self.client.get(self.reader_url(), {"compare": invalid}).context[
+                        "compare_day_form"
+                    ]
+                )
+        self.login("outsider")
+        self.assertEqual(
+            self.client.get(self.reader_url(), {"compare": pair}).status_code, 404
+        )
+
+    def test_comparison_pane_scroll_does_not_fetch_all_date_choices(self):
+        row = self.message(occurred_at=timezone.now())
+        self.login("viewer")
+        with patch("phone.conversation_views.transcript_days") as get_days:
+            response = self.client.get(
+                self.compare_url(), {"day": row.occurred_at.date().isoformat()}
+            )
+        self.assertEqual(response.status_code, 200)
+        get_days.assert_not_called()
+
+    def test_comparison_focus_resolves_copies_and_checks_revision_and_case_access(self):
+        instant = timezone.now()
+        first = self.message(id=UUID(int=1), occurred_at=instant)
+        copy = self.message(id=UUID(int=2), occurred_at=instant)
+        self.context(first, self.document(title="Synthetic first export"))
+        self.context(copy, self.document(title="Synthetic second export"))
+        foreign_pair_message = self.message(recipient=self.third_person)
+        url = self.compare_url()
+        for role in ("owner", "editor", "viewer"):
+            self.login(role)
+            result = self.client.get(url, {"focus": copy.pk})
+            self.assertEqual(result.context["match_kind"], "focus")
+            self.assertEqual(result.context["match_id"], first.pk)
+            rows = result.context["page_obj"]
+            self.assertEqual(len(rows), 1)
+            self.assertEqual(rows[0].copy_count, 2)
+            self.assertEqual(
+                rows[0].imported_source.source_document.title, "Synthetic first export"
+            )
+        self.assertEqual(
+            self.client.get(url, {"focus": foreign_pair_message.pk}).status_code, 404
+        )
+        self.assertEqual(
+            self.client.get(self.compare_url(second=self.foreign_person)).status_code,
+            404,
+        )
+        self.assertEqual(self.client.post(url).status_code, 405)
+        revision = result.context["conversation_revision"]
+        self.assertEqual(
+            self.client.get(url, {"revision": revision, "page": 1}).status_code, 200
+        )
+        TextMessageEvidence.objects.filter(pk=copy.pk).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        self.assertEqual(
+            self.client.get(
+                url, {"revision": revision, "at": instant.isoformat()}
+            ).status_code,
+            409,
+        )
+        self.assertEqual(self.client.get(url, {"focus": copy.pk}).status_code, 404)
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(url, {"revision": revision}).status_code, 404)
+        self.login("outsider")
+        self.assertEqual(self.client.get(url).status_code, 404)
 
     def test_group_messages_open_as_evidence_and_stay_out_of_pair_tools(self):
         export = self.document()
@@ -293,10 +538,33 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
             for number in range(52)
         ]
         target = self.message(occurred_at=midnight)
-        later = self.message(occurred_at=midnight + timedelta(days=1))
+        later = self.message(occurred_at=midnight + timedelta(days=2))
         unknown = self.message()
+        self.message(
+            occurred_at=midnight + timedelta(days=3),
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        self.message(
+            occurred_at=midnight + timedelta(days=4), recipient=self.third_person
+        )
+        self.message(
+            case=self.other_case,
+            sender=self.foreign_person,
+            recipient=self.foreign_person,
+            uploaded_by=self.users["outsider"],
+            occurred_at=midnight + timedelta(days=5),
+        )
         self.login("viewer")
         self.client.cookies["pandect_timezone"] = "America/Toronto"
+        initial = self.client.get(self.reader_url())
+        self.assertEqual(initial.context["page_obj"].number, 1)
+        choices = initial.context["day_form"].fields["day"].widget.choices
+        self.assertEqual(
+            [value for value, _ in choices],
+            ["", "2026-11-10", "2026-11-11", "2026-11-13"],
+        )
         result = self.client.get(self.reader_url(), {"day": "2026-11-11"})
         page = result.context["page_obj"]
         self.assertEqual(page.number, 2)
@@ -862,11 +1130,125 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
             panel = self.client.get(self.reader_url(), {"message": str(message.pk)})
         self.assertTrue(previous.context["day_not_found"])
         self.assertEqual(day.context["day_message"].pk, message.pk)
+        self.assertContains(
+            day, '<option value="2026-01-05" selected>5 Jan 2026</option>'
+        )
+        self.assertNotContains(day, '<option value="2026-01-04"')
         self.assertContains(day, "Monday, 5 January 2026")
         self.assertContains(day, "Time not recorded")
         self.assertContains(panel, '<time datetime="2026-01-05">5 Jan 2026</time>')
         for response in (previous, day, panel):
             self.assertNotContains(response, "19:00:00")
+
+    def test_daily_counts_and_drilldown_share_the_case_reporting_day(self):
+        self.case.reporting_timezone = "America/Toronto"
+        self.case.save(update_fields=["reporting_timezone"])
+        late = self.message(
+            occurred_at=datetime(2026, 1, 6, 4, 59, tzinfo=UTC),
+            body="Late planning message in Toronto",
+        )
+        date_only = self.message(
+            occurred_at=datetime(2026, 1, 5, 0, tzinfo=UTC),
+            sender=self.correspondent,
+            recipient=self.person,
+            body="Recorded as the fifth without a time",
+        )
+        self.context(date_only, self.document(), raw_timestamp="2026-W02-1")
+        self.message(
+            occurred_at=datetime(2026, 1, 7, 5, tzinfo=UTC),
+            body="Another reporting day",
+        )
+        self.message(body="No reported date")
+        self.login("viewer")
+        self.client.cookies["pandect_timezone"] = "Europe/London"
+        daily = self.client.get(self.reader_url(), {"tab": "daily", "list_page": 2})
+        rows = {row["day"].isoformat(): row for row in daily.context["page_obj"]}
+        self.assertEqual(set(rows), {"2026-01-05", "2026-01-06", "2026-01-07"})
+        self.assertEqual(
+            (rows["2026-01-05"]["first_count"], rows["2026-01-05"]["second_count"]),
+            (1, 1),
+        )
+        self.assertEqual(rows["2026-01-06"]["status"], "empty")
+        self.assertContains(daily, "Reporting timezone America/Toronto")
+        self.assertContains(daily, "1 message without a recorded date")
+        self.assertContains(daily, "No recorded messages.")
+        self.assertContains(
+            daily, "tab=daily&amp;list_page=2&amp;day=2026-01-05&amp;return_page=1"
+        )
+        day = self.client.get(
+            self.reader_url(), {"tab": "daily", "day": "2026-01-05", "list_page": 2}
+        )
+        self.assertEqual(
+            {row.pk for row in day.context["page_obj"]}, {late.pk, date_only.pk}
+        )
+        self.assertContains(day, "23:59:00 EST")
+        self.assertContains(day, "Time not recorded")
+        self.assertContains(day, late.body)
+        self.assertContains(day, date_only.body)
+        self.assertNotContains(day, "Another reporting day")
+        self.assertNotContains(day, "No reported date")
+
+    def test_daily_breakdown_and_retry_enforce_current_case_access(self):
+        self.message(occurred_at=datetime(2026, 1, 5, tzinfo=UTC))
+        first, second = sorted((self.person.pk, self.correspondent.pk))
+        retry_url = reverse(
+            "phone:retry_conversation_day", args=(self.case.pk, first, second)
+        )
+        for role in ("owner", "editor", "viewer"):
+            with self.subTest(role=role):
+                self.login(role)
+                response = self.client.get(self.reader_url(), {"tab": "daily"})
+                self.assertContains(response, "Daily breakdown")
+
+        self.assertEqual(self.client.get(retry_url).status_code, 405)
+        self.assertEqual(
+            self.client.post(retry_url, {"day": "2026-01-05"}).status_code, 403
+        )
+        self.assertEqual(
+            self.client.get(
+                self.reader_url(self.person, self.foreign_person), {"tab": "daily"}
+            ).status_code,
+            404,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.reader_url(self.person, self.person), {"tab": "daily"}
+            ).status_code,
+            404,
+        )
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        for role in ("viewer", "outsider"):
+            self.login(role)
+            self.assertEqual(
+                self.client.get(
+                    self.reader_url(), {"tab": "daily", "day": "2026-01-05"}
+                ).status_code,
+                404,
+            )
+
+    def test_daily_retry_keeps_the_selected_overview_page(self):
+        self.login("editor")
+        first, second = sorted((self.person.pk, self.correspondent.pk))
+        retry_url = reverse(
+            "phone:retry_conversation_day", args=(self.case.pk, second, first)
+        )
+        with patch(
+            "phone.conversation_views.retry_daily_analysis", return_value=True
+        ) as retry:
+            response = self.client.post(
+                retry_url, {"day": "2026-01-05", "page": 2, "list_page": 3}
+            )
+        self.assertRedirects(
+            response,
+            self.reader_url() + "?tab=daily&page=2&list_page=3#daily-2026-01-05",
+            fetch_redirect_response=False,
+        )
+        self.assertEqual(retry.call_args.args[0].pk, self.users["editor"].pk)
+        self.assertEqual(
+            tuple(person.pk for person in retry.call_args.args[2:4]), (first, second)
+        )
 
     def test_empty_conversations_and_database_pagination_bound_rows_and_queries(self):
         self.login("viewer")
@@ -877,6 +1259,7 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         self.context(first, export)
         with CaptureQueriesContext(connection) as one:
             response = self.client.get(self.reader_url())
+        self.assertNotContains(response, "Jump to date")
         for number in range(1, 54):
             self.context(self.message(), export, row=number + 1)
         with CaptureQueriesContext(connection) as many:

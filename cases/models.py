@@ -20,6 +20,12 @@ class Case(models.Model):
     name = models.CharField(max_length=255, default="")
     description = models.TextField(blank=True)
     updated_at = models.DateTimeField(auto_now=True)
+    reporting_timezone = models.CharField(
+        max_length=100, blank=True, default="", editable=False
+    )
+    daily_reports_enabled = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
     external_analysis_approval = models.JSONField(
         default=dict, blank=True, editable=False
     )

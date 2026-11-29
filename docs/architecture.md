@@ -27,10 +27,10 @@ architectures. Keep the mise, Docker, and CI uv pins within the project's
 `required-version` range. Docker disables Python downloads, so an incompatible
 base fails immediately.
 
-Headless OpenCV provides bounded geometric plate detection using NumPy, without a
-GUI, trained model, or network service. It runs only in the isolated file parser,
-with one thread and OpenCL disabled. See
-[plate extraction](analysis-extraction.md#vehicle-plate-candidates).
+Headless OpenCV provides bounded geometry for plate candidates and recognized
+phone chat layouts. It runs in isolated file parsers with one thread and
+OpenCL disabled. See [plate extraction](analysis-extraction.md#vehicle-plate-candidates)
+and [message screenshot imports](analysis-communications.md#message-screenshot-imports).
 
 The unprivileged Docker image installs locked dependencies and collects public
 assets for WhiteNoise. The build context excludes local secrets and data. Web
@@ -40,8 +40,6 @@ origin. See [operations](operations.md#first-dokploy-deployment) for migration
 order, health checks, and build identification.
 
 PostgreSQL backs both application data and the [task queue](background-tasks.md).
-The optional [Instagram pilot](instagram-monitors.md) uses a dedicated queue
-and worker in the same database.
 
 ## Modules and identity
 
@@ -79,7 +77,8 @@ and worker in the same database.
   context, CSV imports, conversation grouping, and communication analysis.
 - `people/` and `vehicle/` own case-scoped person and vehicle records. These are
   investigator-maintained entities, not evidence subclasses. `socialmedia/` owns
-  social accounts linked to people and [case-bound Instagram monitors](instagram-monitors.md). `video/` is a registered placeholder only.
+  reported social accounts linked to people. `video/` is a registered
+  placeholder only.
 - `marketing/` owns public routes, templates, styles, and tests. It shares small
   design primitives and brand assets with `ui/`, which owns the product shell,
   shared controls, and error templates. Use the shared pagination component for

@@ -1,0 +1,15 @@
+<div data-compare-page data-page="{{ page_obj.number }}" data-pages="{{ page_obj.paginator.num_pages }}" data-revision="{{ conversation_revision }}" data-title="{{ first_person }}{% if first_person.pk != second_person.pk %} and {{ second_person }}{% endif %}" data-anchor="{{ match_id|default:'' }}" data-match="{{ match_kind }}">
+  <ol class="conversation-messages">
+    {% for message in page_obj %}
+      {% ifchanged message.transcript_day %}
+      <li class="conversation-date" data-conversation-day="{{ message.transcript_day|date:'Y-m-d'|default:'unknown' }}"><h3>{{ message.transcript_day|date:'l, j F Y'|default:'Date not recorded' }}</h3></li>
+      {% endifchanged %}
+      <li class="conversation-message{% if message.sender_id == second_person.pk and first_person.pk != second_person.pk %} conversation-message-second{% endif %}" data-message-key="{{ message.timeline_id }}"{% if message.occurred_at and not message.date_only %} data-at="{{ message.occurred_at|date:'c' }}"{% endif %}{% if message.recorded_day %} data-day="{{ message.recorded_day|date:'Y-m-d' }}"{% endif %}>
+        {% include 'phone/conversation_bubble.html' with comparison=True %}
+        {% if message.copy_count > 1 %}
+        <a class="record-link" href="{{ conversation_url }}?copies={{ message.timeline_id }}&amp;page={{ page_obj.number }}#copies-{{ message.timeline_id }}">Show {{ message.copy_count }} retained copies</a>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ol>
+</div>

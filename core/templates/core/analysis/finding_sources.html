@@ -6,6 +6,7 @@
       <a href="{{ source.url }}">{% if focused_finding and source.import_row %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
       {% if source.attachment_label %}<span class="muted">{{ source.attachment_label }}</span>{% endif %}
       {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{{ source.original_url }}">Open original</a>{% endif %}
+      {% include 'core/analysis/citation_context_link.html' with link=source.context_link only %}
     </div>
     {% if source.coordinates %}
     <p class="muted">{{ source.coordinate_label }} · {{ source.coordinates.0 }}, {{ source.coordinates.1 }}{% if source.observed_at %} · {{ source.observed_at|date:'d M Y, H:i:s T' }}{% endif %}</p>

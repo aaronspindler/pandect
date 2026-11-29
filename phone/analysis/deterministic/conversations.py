@@ -5,12 +5,13 @@ from collections import Counter, defaultdict
 from datetime import UTC, datetime
 
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, F, OuterRef
+from django.db.models import F, Q
 from django.utils.dateparse import parse_datetime
 
 from core.analysis.sources import output
 from core.evidence.source_clocks import message_event_time
 from core.evidence.types import COMMUNICATION_KINDS
+from phone.grouping_sources import unique_reply_contexts
 from phone.message_csv import WHATSAPP_PARSER_VERSION
 from phone.models import CommunicationContext
 from phone.session_matching import (
@@ -106,28 +107,43 @@ def _selected_reply_targets(messages):
         context = message_context(source.item)
         if isinstance(context, CommunicationContext):
             context_ids.append(context.pk)
-    if context_ids:
-        # A duplicate outside this analysis selection still makes the pointer ambiguous.
-        matches = CommunicationContext.objects.filter(
-            case_id=OuterRef("case_id"),
-            source_document_id=OuterRef("source_document_id"),
-            native_message_id=OuterRef("native_message_id"),
-        ).exclude(pk=OuterRef("pk"))
-        usable = (
-            CommunicationContext.objects.filter(
-                pk__in=context_ids,
-                case_id=F("message__case_id"),
-                source_document__case_id=F("case_id"),
-                source_sha256=F("source_document__sha256"),
+    missing = {
+        _native_key(source, "reply_to_id")
+        for source in messages
+        if isinstance(message_context(source.item), CommunicationContext)
+    } & referenced.difference(targets)
+    if missing:
+        reply_keys = Q()
+        for case_id, document_id, native_id in missing:
+            reply_keys |= Q(
+                case_id=case_id,
+                source_document_id=document_id,
+                native_message_id=native_id,
             )
-            .exclude(Exists(matches))
-            .values_list("message_id", flat=True)
+        by_id = {source.item.pk: source for source in messages}
+        linked_rows = CommunicationContext.objects.filter(
+            reply_keys, linked_existing=True, message_id__in=by_id
+        ).values_list(
+            "pk", "message_id", "case_id", "source_document_id", "native_message_id"
         )
-        usable_ids = set(usable)
+        for pk, message_id, case_id, document_id, native_id in linked_rows:
+            key = (case_id, document_id, native_id)
+            targets[key] = None if key in targets else by_id[message_id]
+            context_ids.append(pk)
+    if context_ids:
+        usable = unique_reply_contexts(CommunicationContext.objects.all()).filter(
+            pk__in=context_ids,
+            case_id=F("message__case_id"),
+            source_document__case_id=F("case_id"),
+            source_sha256=F("source_document__sha256"),
+        )
+        usable_keys = set(
+            usable.values_list("case_id", "source_document_id", "native_message_id")
+        )
         targets = {
             key: target
             for key, target in targets.items()
-            if target is not None and target.item.pk in usable_ids
+            if target is not None and key in usable_keys
         }
     return targets
 

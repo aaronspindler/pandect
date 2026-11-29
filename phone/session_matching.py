@@ -7,6 +7,7 @@ from datetime import timedelta
 from django.core.exceptions import ObjectDoesNotExist
 
 from core.evidence.source_clocks import message_event_time
+from phone.models import CommunicationContext
 from text.analysis.shared import STOPWORDS, WORD
 
 SESSION_RULES_VERSION = "conversation-rules-v3"
@@ -89,6 +90,22 @@ def _delayed_continuation(previous, current, native_parent, gap):
     pointer = getattr(context, "reply_to_id", "")
     if pointer:
         parent_context = message_context(native_parent)
+        if (
+            isinstance(context, CommunicationContext)
+            and isinstance(parent_context, CommunicationContext)
+            and parent_context.source_document_id != context.source_document_id
+        ):
+            parent_context = (
+                CommunicationContext.objects.filter(
+                    case_id=current.case_id,
+                    message=native_parent,
+                    source_document_id=context.source_document_id,
+                    source_sha256=context.source_sha256,
+                    native_message_id=pointer,
+                )
+                .only("source_document_id", "native_message_id", "native_thread_id")
+                .first()
+            )
         thread = getattr(context, "native_thread_id", "")
         parent_thread = getattr(parent_context, "native_thread_id", "")
         parent_time = message_event_time(native_parent) if native_parent else None

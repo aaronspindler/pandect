@@ -5,9 +5,8 @@ import gzip
 import hashlib
 import io
 import json
-import os
+import re
 from datetime import UTC, date
-from stat import S_ISREG
 from tempfile import TemporaryFile
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -15,7 +14,9 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import CharField, Count, F, Min, Q, Value
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast, Coalesce
 from django.utils.dateparse import parse_datetime
 
 from cases.permissions import get_case
@@ -29,10 +30,21 @@ from core.csv_import import (
     utc_candidates,
 )
 from core.evidence.queries import scoped_evidence
+from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN
 from core.models import AnalysisRun
-from core.storage import canonical_bytes, private_file
+from core.storage import (
+    canonical_bytes,
+    file_identity,
+    local_source_path,
+    private_file,
+    storage_identity,
+)
 from people.models import Person
-from phone.message_csv import IMESSAGE_PARSER_VERSION, WHATSAPP_PARSER_VERSION
+from phone.message_csv import (
+    IMESSAGE_PARSER_VERSION,
+    WHATSAPP_PARSER_VERSION,
+    source_row_description,
+)
 from phone.models import CommunicationContext, TextMessageEvidence
 
 PARSER_VERSION = IMESSAGE_PARSER_VERSION
@@ -223,16 +235,16 @@ def _raw_rows(source, *, review=None, checkpoint=None):
         raise AnalysisError("imessage_import_limit")
     try:
         with private_file(source.item, source.item.case_id).open("rb") as original:
-            path = _local_path(source) if review is not None else None
+            path = local_source_path(source) if review is not None else None
             byte_offset = None
             offset, number = 0, 1
             if checkpoint:
-                if _file_identity(original, path) != review["source_marker"]:
+                if file_identity(original, path) != review["source_marker"]:
                     raise AnalysisError("imessage_source_changed")
                 byte_offset, offset, number, _, _ = checkpoint
                 original.seek(byte_offset)
             elif review is not None:
-                if (marker := _file_identity(original, path)) is not None:
+                if (marker := file_identity(original, path)) is not None:
                     byte_offset = 3 if original.read(3) == b"\xef\xbb\xbf" else 0
                     original.seek(0)
                     review["source_marker"] = marker
@@ -289,7 +301,7 @@ def _raw_rows(source, *, review=None, checkpoint=None):
                     or bounded.size != source.item.byte_size
                 ):
                     raise AnalysisError("imessage_source_changed")
-                if review and review.get("source_marker") != _file_identity(
+                if review and review.get("source_marker") != file_identity(
                     original, path
                 ):
                     raise AnalysisError("imessage_source_changed")
@@ -482,19 +494,38 @@ def _date_scope(parameters):
     return date_parameters, date_bounds
 
 
-def _is_group(source):
+def _message_id_digest(native_id):
+    return hashlib.blake2b(native_id.encode(), digest_size=16).digest()
+
+
+def _source_shape(source, *, check_repeats):
     """Classify verified source bytes before applying any row or date filters."""
     first_identifier = ""
     is_group = False
+    seen, repeated = set(), set()
     for _, _, _, raw, _ in _raw_rows(source):
         if not is_group and raw["Type"] == "Incoming":
             identifier = raw["Sender ID"]
             if identifier.strip():
                 if first_identifier and first_identifier != identifier:
                     is_group = True
+                    seen.clear()
+                    repeated.clear()
                 else:
                     first_identifier = identifier
-    return is_group
+        native_id = raw["Message ID"]
+        if (
+            check_repeats
+            and not is_group
+            and len(native_id) <= 255
+            and native_id.strip()
+        ):
+            digest = _message_id_digest(native_id)
+            if digest in seen:
+                repeated.add(digest)
+            else:
+                seen.add(digest)
+    return is_group, repeated
 
 
 def _stream_rows(source, parameters, state):
@@ -510,7 +541,7 @@ def _stream_rows(source, parameters, state):
     )
     if type(limit) is not int or not 0 < limit <= 1024 * 1024:
         raise AnalysisError("imessage_invalid_confirmation")
-    is_group = _is_group(source)
+    is_group, repeated_ids = _source_shape(source, check_repeats=phase == "import")
     people = (
         _people(parameters, source.item.case, roles=None if is_group else ROLES)
         if phase == "import"
@@ -612,6 +643,13 @@ def _stream_rows(source, parameters, state):
                     requires_account = True
                 else:
                     _add_group_sender(group_senders, role, raw)
+            elif people is not None:
+                values = item["values"]
+                native_id = values["native_message_id"]
+                item["native_id_unique"] = bool(
+                    native_id.strip()
+                    and _message_id_digest(native_id) not in repeated_ids
+                )
         _update_digest(digest, item)
         yield item
     if is_group:
@@ -694,7 +732,7 @@ def read_import_page(
             and summary["interpretation_sha256"]
             == parameters["_imessage_interpretation_sha256"]
             and dates == review["dates"]
-            and _storage_identity(source) == marker
+            and storage_identity(source) == marker
         ):
             rank = 4 if excluded_only else 3
             checkpoint = next(
@@ -727,7 +765,7 @@ def read_import_page(
                         break
             finally:
                 stream.close()
-            if _storage_identity(source) != marker:
+            if storage_identity(source) != marker:
                 raise AnalysisError("imessage_source_changed")
             metrics = retained["metrics"]
             total = metrics["source_rows"]
@@ -781,7 +819,11 @@ def prepare_import(sources, parameters, *, publication=None):
         if retain_samples and len(samples) < 3:
             samples.append(_sample(item))
         if publication is not None and "import_message" in item["values"]:
-            row = {"text": item["text"], "values": item["values"]}
+            row = {
+                "text": item["text"],
+                "values": item["values"],
+                "native_id_unique": item.get("native_id_unique"),
+            }
             publication.write(canonical_bytes(row) + b"\n")
     unresolved = state["metrics"]["unresolved_rows"]
     chat_type = "group chat" if state["imessage"].get("is_group") else "direct chat"
@@ -806,57 +848,18 @@ def prepare_import(sources, parameters, *, publication=None):
     return data
 
 
-def _local_path(source):
-    try:
-        return private_file(source.item, source.item.case_id).path
-    except NotImplementedError:
-        return None
-
-
-def _file_identity(original, path):
-    """Identify an open file only when it is the original at the storage path."""
-    if path is None:
-        return None
-    try:
-        stat = os.fstat(original.fileno())
-        path_stat = os.stat(path)
-    except AttributeError, OSError, ValueError:
-        return None
-    if S_ISREG(stat.st_mode) and os.path.samestat(stat, path_stat):
-        fields = (
-            stat.st_dev,
-            stat.st_ino,
-            stat.st_size,
-            stat.st_mtime_ns,
-            stat.st_ctime_ns,
-        )
-        return hashlib.sha256(canonical_bytes(fields)).hexdigest()
-    return None
-
-
-def _storage_identity(source):
-    try:
-        path = _local_path(source)
-        if path is None:
-            return None
-        with private_file(source.item, source.item.case_id).open("rb") as original:
-            return _file_identity(original, path)
-    except (OSError, ValueError) as error:
-        raise AnalysisError("source_unavailable") from error
-
-
 def stage_import(sources, parameters):
     """Prepare a verified local spool, handing its open file to the caller."""
     if len(sources) != 1 or sources[0].kind != "document":
         raise AnalysisError("imessage_invalid_format")
-    before = _storage_identity(sources[0])
+    before = storage_identity(sources[0])
     if before is None:
         return prepare_import(sources, parameters), None, None
     publication = TemporaryFile()
     try:
         with gzip.GzipFile(fileobj=publication, mode="wb", compresslevel=1) as spool:
             data = prepare_import(sources, parameters, publication=spool)
-        if before != _storage_identity(sources[0]):
+        if before != storage_identity(sources[0]):
             raise AnalysisError("imessage_source_changed")
         publication.seek(0)
         return data, publication, before
@@ -874,7 +877,7 @@ def _unpublished(data):
         "metrics": {
             key: value
             for key, value in data["metrics"].items()
-            if key not in {"created_rows", "reused_rows"}
+            if key not in {"created_rows", "reused_rows", "linked_rows"}
         }
     }
 
@@ -914,6 +917,50 @@ def _create_people(case, people, contexts):
         person = Person(pk=identifier, case=case, **selected["create"])
         person.full_clean()
         person.save()
+
+
+def _matching_messages(case, source, parser_version, keys):
+    if not keys:
+        return {}
+    match_keys = Q()
+    for native_id, service, digest in keys:
+        match_keys |= Q(
+            native_message_id=native_id, service=service, message__sha256=digest
+        )
+    matches = (
+        CommunicationContext.objects.filter(
+            case=case,
+            source_document__case=case,
+            source_sha256=F("source_document__sha256"),
+            source_document__is_archived=False,
+            native_id_unique=True,
+            message__in=scoped_evidence(case, "text-message").filter(
+                is_archived=False, recipient__isnull=False
+            ),
+            parser_version=parser_version,
+        )
+        .exclude(source_document=source.item)
+        .exclude(raw_timestamp="")
+        .exclude(raw_timestamp__regex=DATE_ONLY_MESSAGE_PATTERN)
+        .annotate(
+            service=Coalesce(
+                KT("account_identifiers__service"), Value(""), output_field=CharField()
+            ),
+        )
+        .filter(match_keys)
+        .order_by()
+        .values("native_message_id", "message__sha256", "service")
+        .annotate(
+            count=Count("message_id", distinct=True),
+            matched=Min(Cast("message_id", CharField())),
+        )
+        .filter(count=1)
+        .values_list("native_message_id", "service", "message__sha256", "matched")
+    )
+    return {
+        (native_id, service, digest): UUID(match)
+        for native_id, service, digest, match in matches
+    }
 
 
 def apply_import(run, data, sources, *, publication=None, source_marker=None):
@@ -965,7 +1012,7 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
     # The normal worker stages one exact parse before taking the case lock.
     # Other storage backends without a file marker require full revalidation.
     if publication is not None and source_marker is not None:
-        if _storage_identity(source) != source_marker:
+        if storage_identity(source) != source_marker:
             raise AnalysisError("imessage_source_changed")
         expected = _unpublished(data)
         items = _staged_items(publication)
@@ -1006,7 +1053,7 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
     )
     from core.case_search.indexing import add_sources
 
-    created = reused = 0
+    created = reused = linked = 0
     for batch in _publication_batches(items):
         existing_rows = {
             context.source_row: context
@@ -1014,7 +1061,7 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
                 source_row__in=[item["values"]["source_row"] for item in batch]
             ).select_related("message")
         }
-        new_messages, new_contexts = [], []
+        pending = []
         for item in batch:
             values = item["values"]
             prepared = values["import_message"]
@@ -1052,20 +1099,43 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
                 if prepared["occurred_at"] is not None
                 else None,
                 source=source.item.source,
-                source_description=(
-                    f"Retained message CSV export {source.item.pk}, "
-                    f"row {values['source_row']}; {parser_version}"
+                source_description=source_row_description(
+                    source.item.pk, values["source_row"], parser_version
                 ),
                 submission_id=uuid5(
                     source.item.pk, f"{submission_prefix}:{values['source_row']}"
                 ),
             )
             message._prepare_original()
-            new_messages.append(message)
+            key = None
+            fields["native_id_unique"] = item.get("native_id_unique")
+            if (
+                fields["native_id_unique"]
+                and message.occurred_at
+                and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, fields["raw_timestamp"])
+            ):
+                key = (
+                    fields["native_message_id"],
+                    fields["account_identifiers"]["service"],
+                    message.sha256,
+                )
+            pending.append((key, message, fields))
+        matches = _matching_messages(
+            case, source, parser_version, {key for key, _, _ in pending if key}
+        )
+        new_messages, new_contexts = [], []
+        for key, message, fields in pending:
+            match = matches.get(key)
+            if match is None:
+                new_messages.append(message)
+            else:
+                linked += 1
             new_contexts.append(
                 CommunicationContext(
                     case=case,
-                    message=message,
+                    message_id=match or message.pk,
+                    primary_message_id=None if match else message.pk,
+                    linked_existing=match is not None,
                     source_document=source.item,
                     import_run=run,
                     **fields,
@@ -1073,13 +1143,15 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
             )
         if new_messages:
             TextMessageEvidence.objects.bulk_create(new_messages, batch_size=BATCH_SIZE)
+        if new_contexts:
             CommunicationContext.objects.bulk_create(
                 new_contexts, batch_size=BATCH_SIZE
             )
+        if new_messages:
             add_sources(case.pk, "message", [message.pk for message in new_messages])
             created += len(new_messages)
     data["import_publication_version"] = 2
-    data["metrics"].update(created_rows=created, reused_rows=reused)
+    data["metrics"].update(created_rows=created, reused_rows=reused, linked_rows=linked)
     return created
 
 

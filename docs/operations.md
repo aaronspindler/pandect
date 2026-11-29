@@ -45,7 +45,7 @@ additional writers, including host web/worker processes and parallel workers,
 before capturing the database and files.
 
 Run from the active local Compose checkout. The stop commands prevent new web
-writes and let both worker queues finish their active task before exiting.
+writes and let workers finish their active tasks before exiting.
 Each attempt uses a new owner-only directory.
 
 ```sh
@@ -56,7 +56,7 @@ Each attempt uses a new owner-only directory.
   printf 'Snapshot directory: %s\n' "$snapshot"
 
   docker compose stop web
-  docker compose --profile instagram-pilot stop --timeout -1 worker instagram-worker
+  docker compose stop --timeout -1 worker
   docker compose exec -T db sh -c \
     'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$snapshot/database.dump"
   docker compose run --rm --no-deps -T web tar -C /app/data -cf - . \
@@ -71,10 +71,9 @@ Each attempt uses a new owner-only directory.
 Use the snapshot after both archive checks pass and `COMPLETE` exists. A capture
 or check failure leaves the snapshot incomplete. Inspect the failure and retry
 in a fresh directory. For a backup during normal operation, restart with
-`docker compose up --wait` using the installation's usual profiles after
-inspection. During an upgrade, keep the writers stopped until the upgrade
-procedure says to restart them. Copy complete snapshots off-host and test
-restoration to qualify recovery.
+`docker compose up --wait` after inspection. During an upgrade, keep writers
+stopped until the upgrade procedure says to restart them. Copy complete snapshots
+off-host and test restoration to qualify recovery.
 
 ### Restore in a separate Compose project
 
@@ -144,6 +143,18 @@ qualify restoration from the matching backup in a separate environment.
 For rollback to a worker that predates case approval, cancel queued external
 work or disable outbound analysis before starting that worker.
 
+If the retired Instagram pilot was enabled, run these commands from the old
+checkout before capturing the backup:
+
+```sh
+docker compose --profile instagram-pilot stop --timeout -1 instagram-worker
+docker compose --profile instagram-pilot stop instagram-pilot
+```
+
+Remove the retired profile and its settings from the environment before starting
+the new release. The upgrade drops the pilot tables, including captures and
+comparisons, and removes its queue deliveries.
+
 When moving a PostgreSQL 18 installation from the former vector-based search,
 keep the same data directory, volume, and architecture. Before migration, record
 the running app and database images and the retained evidence, findings, reviews,
@@ -158,8 +169,7 @@ applications share the vector extension, keep a compatible database image or
 move those applications before switching to the standard image. For an older
 pre-release schema, follow the [fresh baseline](architecture.md#primary-keys-and-the-initial-schema).
 
-After reviewing dependency and runtime compatibility, select the installation's
-usual Compose profiles and run:
+After reviewing dependency and runtime compatibility, run:
 
 ```sh
 docker compose build
@@ -167,8 +177,7 @@ docker compose run --rm --no-deps web python manage.py migrate --noinput
 ```
 
 Verify the migrated inventory and original checksums, then run
-`docker compose up --no-build --wait` with the usual profiles and check worker
-execution.
+`docker compose up --no-build --wait` and check worker execution.
 
 Gunicorn serves the application; WhiteNoise serves build-collected public assets.
 Rebuild after template/static changes and deploy matching templates/hashed-asset

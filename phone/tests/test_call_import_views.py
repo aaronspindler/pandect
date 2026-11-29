@@ -8,6 +8,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
+from cases.models import CaseMembership
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 from phone.call_history import HEADERS
@@ -152,6 +153,55 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
             CallPersonLink.objects.get(row=call.import_row).linked_by,
             self.users["owner"],
         )
+
+    def test_review_suggests_unique_case_phone_and_keeps_unlinked_choice(self):
+        self.login("editor")
+        saved_number = "(705) 555-0100"
+        self.person.phone_number = saved_number
+        self.person.save(update_fields=("phone_number",))
+        CaseMembership.objects.create(case=self.other_case, user=self.users["editor"])
+        Person.objects.create(case=self.other_case, phone_number=NUMBER)
+        for phone_number in (
+            "705-555-0101",
+            "1 (705) 555-0101",
+            "705-555-0102 ext. 99",
+        ):
+            Person.objects.create(case=self.case, phone_number=phone_number)
+
+        alternate = "1 705.555.0100"
+        unmatched = ("+17055550101", "+17055550102", "+447055550100")
+        batch = self.prepare(
+            call_history_csv(
+                *({"Number": number} for number in (NUMBER, alternate, *unmatched))
+            )
+        )
+        response = self.client.get(self.review_url(batch))
+        fields = {
+            group["identifier"]: field for group, field in response.context["groups"]
+        }
+        person_id = str(self.person.pk)
+        self.assertEqual(fields[NUMBER].value(), person_id)
+        self.assertEqual(fields[alternate].value(), person_id)
+        for number in unmatched:
+            with self.subTest(number=number):
+                self.assertFalse(fields[number].value())
+
+        self.choose(
+            batch, **{fields[NUMBER].name: person_id, fields[alternate].name: ""}
+        )
+        response = self.client.get(self.review_url(batch))
+        self.assertFalse(response.context["form"][fields[alternate].name].value())
+        self.publish(batch, "?view=rows")
+
+        calls = PhoneCallEvidence.objects.filter(
+            import_row__batch=batch
+        ).select_related("import_row")
+        self.assertEqual(
+            {call.import_row.raw["Number"]: call.sender_id for call in calls},
+            {NUMBER: self.person.pk, alternate: None, **dict.fromkeys(unmatched)},
+        )
+        self.person.refresh_from_db()
+        self.assertEqual(self.person.phone_number, saved_number)
 
     def test_group_choices_and_overlaps_allow_individual_exceptions(self):
         self.login("editor")

@@ -3,7 +3,7 @@
 import csv
 import io
 from copy import deepcopy
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -16,11 +16,26 @@ from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
 from core.analysis.import_checks import imported_sources
 from core.analysis.source_resolution import resolve_inputs
+from core.analysis.sources import Source
 from core.analysis.worker import process_run
-from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
+from core.evidence.deletion import execute_deletion, plan_deletion
+from core.evidence_chat import corpus
+from core.evidence_chat.checkpoints import source_row
+from core.evidence_chat.corpus_navigation import linked_materials
+from core.models import (
+    AnalysisResult,
+    AnalysisRun,
+    CaseAnalysisBatch,
+    ChatTurn,
+    EvidenceChat,
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchSource,
+)
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
+from phone.analysis.deterministic.conversations import conversation_sessions
 from phone.analysis.deterministic.imessage import (
     HEADERS,
     WHATSAPP_HEADERS,
@@ -138,9 +153,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             },
         )
         self.assertEqual(response.status_code, 302)
-        run = AnalysisRun.objects.get(
-            operation="imessage_import", parameters__phase="preview"
-        )
+        run = AnalysisRun.objects.get(pk=response.url.rstrip("/").rsplit("/", 1)[-1])
         process_run(run.pk)
         run.refresh_from_db()
         return run
@@ -155,6 +168,167 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             "direct_chat": "on",
             "confirm": "on",
         }
+
+    def test_overlapping_export_adds_only_new_messages_and_exposes_both_sources(self):
+        shared = {"Message ID": "shared", "Text": "A shared message"}
+        first_csv = message_csv(shared)
+        first_preview = self.prepare(first_csv, title="First export")
+        first = self.client.post(self.review_url(first_preview), self.new_people())
+        self.assertEqual(first.status_code, 302)
+        process_run(first.url.rstrip("/").rsplit("/", 1)[-1])
+        message = TextMessageEvidence.objects.get()
+        primary = message.communication_context
+
+        second_csv = message_csv(
+            {
+                "Message ID": "new",
+                "Message Date": "2026-07-29 23:40:00",
+                "Text": "A new message",
+                "Replying to": "shared",
+            },
+            shared | {"Status": "Read"},
+        )
+        second_preview = self.prepare(second_csv, title="Second export")
+        people = {
+            "account-person": str(message.recipient_id),
+            "correspondent-person": str(message.sender_id),
+            "direct_chat": "on",
+            "confirm": "on",
+        }
+        response = self.client.post(self.review_url(second_preview), people)
+        self.assertEqual(response.status_code, 302)
+        run_id = response.url.rstrip("/").rsplit("/", 1)[-1]
+        self.assertNotEqual(process_run(run_id), "processing_failed")
+        final = AnalysisRun.objects.get(pk=run_id)
+        self.assertEqual(final.status, "complete", final.error_code)
+        metrics = final.result.data["metrics"]
+        self.assertEqual((metrics["created_rows"], metrics["linked_rows"]), (1, 1))
+        self.assertEqual(TextMessageEvidence.objects.count(), 2)
+        linked = message.source_contexts.get(linked_existing=True)
+        self.assertEqual(linked.source_row, 3)
+        self.assertEqual(linked.source_context["raw_fields"]["Status"], "Read")
+        self.assertEqual(linked.import_run, final)
+        self.assertEqual(message.source_contexts.count(), 2)
+        self.assertEqual(message.communication_context, primary)
+        for source, expected in ((primary, first_csv), (linked, second_csv)):
+            with source.source_document.file.open("rb") as original:
+                self.assertEqual(original.read(), expected)
+
+        _, automatic = imported_sources(self.case, {"type": "messages", "id": run_id})
+        self.assertEqual(
+            list(automatic.values_list("body", flat=True)), ["A new message"]
+        )
+        reply = automatic.get()
+        session = conversation_sessions(
+            [Source(str(item.pk), "text-message", item) for item in (message, reply)],
+            {"gap_minutes": 60},
+        )
+        self.assertEqual(len(session["items"]), 1)
+        locators = {
+            locator["pk"]: locator
+            for locator in corpus.discover(
+                self.case, False, original_kinds=["text-message"], review=True
+            )
+        }
+        for item, expected in ((message, reply), (reply, message)):
+            related = linked_materials(
+                self.case, locators[str(item.pk)], "reply", through=None, filters={}
+            )
+            self.assertIn(
+                str(expected.pk), [material.locator["pk"] for material in related]
+            )
+        before_link = linked.created_at - timedelta(microseconds=1)
+        related = linked_materials(
+            self.case,
+            locators[str(message.pk)],
+            "reply",
+            through=before_link,
+            filters={},
+        )
+        self.assertNotIn(
+            str(reply.pk), [material.locator["pk"] for material in related]
+        )
+        self.login("viewer")
+        completed = self.client.get(response.url)
+        self.assertContains(completed, "1 existing message linked to this export")
+        self.assertContains(completed, f"?source_context={linked.pk}")
+        detail_url = reverse(
+            "core:evidence:detail", args=(self.case.pk, "text-message", message.pk)
+        )
+        source_details = self.client.get(detail_url, {"source_context": linked.pk})
+        self.assertContains(source_details, "First export · Row 2")
+        self.assertContains(source_details, "Second export · Row 3")
+        self.assertContains(source_details, "Retained export: Second export")
+
+        owner = self.users["owner"]
+        owner.is_superuser = True
+        owner.save(update_fields=["is_superuser"])
+        turns = []
+        for original in (message, reply):
+            turn = ChatTurn.objects.create(
+                case=self.case,
+                chat=EvidenceChat.objects.create(
+                    case=self.case, created_by=owner, title="Synthetic chat"
+                ),
+                asked_by=owner,
+                question="Which export supplied this message?",
+                ordinal=1,
+                submission_id=uuid4(),
+            )
+            source_row(turn, locators[str(original.pk)], "context").save()
+            turns.append(turn.pk)
+        index = HostedSearchIndex.objects.create(
+            case_key=self.case.pk,
+            revision=uuid4(),
+            account="synthetic",
+            namespace="test",
+        )
+        indexed = HostedSearchSource.objects.create(
+            index=index,
+            surface="original",
+            kind="text-message",
+            source_key=message.pk,
+            dirty=False,
+        )
+        receipt = HostedSearchItem.objects.create(
+            source=indexed,
+            version="a" * 64,
+            digest="b" * 64,
+            start=0,
+            length=12,
+            status="completed",
+            available_at=message.created_at,
+            event_start=message.occurred_at,
+            event_end=message.occurred_at,
+        )
+        TextMessageEvidence.objects.filter(pk=message.pk).update(
+            source_description="Investigator's source description"
+        )
+        custom = plan_deletion(primary.source_document, "document")
+        self.assertFalse(custom.blocker)
+        self.assertNotIn(message.pk, custom.clear_source_descriptions)
+        TextMessageEvidence.objects.filter(pk=message.pk).update(
+            source_description=message.source_description
+        )
+        plan = plan_deletion(primary.source_document, "document")
+        self.assertFalse(plan.blocker)
+        self.assertEqual(plan.message_source_updates, [(message.pk, linked.pk)])
+        self.assertIn(
+            ("Refresh hosted passage", str(receipt.pk)),
+            [(entry["action"], entry["id"]) for entry in plan.entries],
+        )
+        execute_deletion(plan, owner)
+        message.refresh_from_db()
+        indexed.refresh_from_db()
+        self.assertTrue(indexed.dirty)
+        self.assertEqual(message.source_description, "")
+        self.assertEqual(message.communication_context, linked)
+        self.assertEqual(message.source_contexts.count(), 1)
+        self.assertEqual(TextMessageEvidence.objects.count(), 2)
+        self.assertEqual(list(ChatTurn.objects.values_list("pk", flat=True)), turns[1:])
+        self.assertEqual(automatic.count(), 1)
+        execute_deletion(plan_deletion(linked.source_document, "document"), owner)
+        self.assertFalse(TextMessageEvidence.objects.exists())
 
     def test_upload_retains_exact_csv_and_retries_without_duplicates(self):
         self.login("owner")

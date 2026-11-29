@@ -437,8 +437,11 @@ class AnalysisBrowserTests(BrowserTestCase):
         self.owner.save(update_fields=["timezone"])
         sender = Person.objects.create(case=self.case, first_name="Alex")
         recipient = Person.objects.create(case=self.case, first_name="Morgan")
+        address = "pickup@example.test"
         messages = []
-        for index, body in enumerate(("Tomorrow will be better.", "Thank you!")):
+        for index, body in enumerate(
+            (f"Tomorrow will be better. Contact {address}.", "Thank you!")
+        ):
             message = TextMessageEvidence.objects.create(
                 case=self.case,
                 uploaded_by=self.owner,
@@ -470,7 +473,24 @@ class AnalysisBrowserTests(BrowserTestCase):
             [{"kind": "text-message", "id": str(item.pk)} for item in messages],
         )
         self._complete(run.pk)
+        entities, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text-message", "id": str(messages[0].pk)}],
+        )
+        self._complete(entities.pk)
         url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        catalogue_url = self.url("core:analysis:browse", case_id=self.case.pk)
+        target_message = messages[0]
+        conversation_path = reverse(
+            "phone:conversation_detail",
+            args=(self.case.pk, *sorted((sender.pk, recipient.pk))),
+        )
+        target_url = (
+            f"{conversation_path}?message={target_message.pk}"
+            f"#message-{target_message.pk}"
+        )
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
@@ -531,6 +551,57 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(page.locator(".analysis-finding")).to_have_count(0)
                 page.goto(url + "?finding=1")
                 expect(page.locator(".analysis-finding")).to_be_visible()
+                cited = page.get_by_role("region", name="Cited evidence", exact=True)
+                view_cited = finding.get_by_role(
+                    "link", name="View cited evidence", exact=True
+                )
+                expect(view_cited).to_be_visible()
+                view_cited.press("Enter")
+                expect(page).to_have_url(url + "?finding=1#finding-evidence-1")
+                message_row = cited.locator(".analysis-message-rows > li").filter(
+                    has_text=target_message.body
+                )
+                expect(
+                    message_row.get_by_role(
+                        "link", name="View in conversation", exact=True
+                    )
+                ).to_have_attribute("href", target_url)
+
+                page.emulate_media(color_scheme="light", forced_colors="none")
+                page.goto(catalogue_url)
+                row = page.get_by_role("listitem").filter(has_text=address)
+                expect(
+                    row.get_by_role("link", name="View in conversation", exact=True)
+                ).to_have_attribute("href", target_url)
+                open_cited = row.get_by_role(
+                    "link", name="View cited evidence", exact=True
+                )
+                for width, height in ((1440, 900), (390, 844)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self._assert_reflow(page)
+                    self.capture(page, engine, f"catalogue-cited-evidence-{width}")
+                open_cited.press("Enter")
+                expect(page).to_have_url(re.compile(r"#finding-evidence-\d+$"))
+                expect(
+                    cited.get_by_role("heading", name="Cited evidence")
+                ).to_be_in_viewport()
+                self._assert_reflow(page)
+                self.capture(page, engine, "catalogue-cited-message-mobile")
+
+                cited.get_by_role(
+                    "link", name="View in conversation", exact=True
+                ).press("Enter")
+                expect(page).to_have_url(self.live_server_url + target_url)
+                message_details = page.get_by_role(
+                    "complementary", name="Message details", exact=True
+                )
+                expect(message_details.get_by_text(target_message.body)).to_be_visible()
+                transcript_row = page.locator(f"#message-{target_message.pk}")
+                expect(transcript_row).to_have_attribute("data-selected-message", "")
+                message_details.get_by_role("link", name="Back to messages").press(
+                    "Enter"
+                )
+                expect(transcript_row.get_by_text(target_message.body)).to_be_visible()
 
     def _many_findings(self):
         source = TextEvidence.objects.create(
@@ -761,6 +832,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.get_by_role("button", name="Run local checks", exact=True)
                 ).to_have_count(0)
                 directory = page.get_by_role("navigation", name="Explore case")
+                explore = directory.get_by_role("region", name="Explore evidence")
+                records = directory.get_by_role("region", name="Case records")
                 reports = directory.get_by_role("region", name="Reports")
                 expect(reports.get_by_role("link")).to_have_count(4)
                 for label in (
@@ -770,13 +843,19 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "Images",
                     "Important",
                     "Chronology",
+                    "Evidence chat",
+                ):
+                    expect(
+                        explore.get_by_role("link", name=label, exact=True)
+                    ).to_be_visible()
+                for label in (
                     "People",
                     "Vehicles",
                     "Repeated identifiers",
                     "Sighting groups",
                 ):
                     expect(
-                        directory.get_by_role("link", name=label, exact=True)
+                        records.get_by_role("link", name=label, exact=True)
                     ).to_be_visible()
                 navigation = page.get_by_role("navigation", name="Investigation")
                 navigation.get_by_role("link", name="Processing", exact=True).press(
@@ -836,17 +915,27 @@ class AnalysisBrowserTests(BrowserTestCase):
                 ):
                     page.set_viewport_size({"width": width, "height": height})
                     self._assert_reflow(page)
+                    primary = explore.bounding_box()
+                    self.assertIsNotNone(primary)
+                    for supporting in (records, reports):
+                        bounds = supporting.bounding_box()
+                        self.assertIsNotNone(bounds)
+                        self.assertLessEqual(
+                            primary["y"] + primary["height"], bounds["y"]
+                        )
                     for link in tool_links.all():
                         bounds = link.bounding_box()
                         self.assertIsNotNone(bounds)
                         self.assertGreaterEqual(bounds["width"], 44)
                         self.assertGreaterEqual(bounds["height"], 44)
                     self.capture(page, engine, f"analysis-overview-{label}")
-                page.get_by_role("link", name="Jump to latest records").press("Enter")
-                expect(latest).to_be_in_viewport()
+                header = page.locator(".case-tools-header")
+                expect(header.get_by_role("link")).to_have_text(
+                    ["Case settings", "Add evidence"]
+                )
+                latest.scroll_into_view_if_needed()
                 self.capture(page, engine, "case-tools-latest-reflow")
-                page.get_by_role("link", name="Jump to analysis methods").press("Enter")
-                expect(methods).to_be_in_viewport()
+                methods.scroll_into_view_if_needed()
                 self.capture(page, engine, "case-tools-methods-reflow")
                 trips = directory.get_by_role("link", name="Trips", exact=True)
                 trips.focus()

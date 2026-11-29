@@ -4,6 +4,7 @@ import json
 import math
 
 from core.analysis.errors import AnalysisError
+from core.parser_contract import valid_region
 
 MAX_RESULT_BYTES = 4 * 1024 * 1024
 
@@ -72,19 +73,8 @@ def validate_output(data, sources, *, operation=None, source_lengths=None):
                 type(anchor["page"]) is not int or not 1 <= anchor["page"] <= 100
             ):
                 raise AnalysisError("invalid_anchor")
-            if "region" in anchor:
-                region = anchor["region"]
-                if (
-                    not isinstance(region, list)
-                    or len(region) != 4
-                    or not all(
-                        type(x) in (int, float) and math.isfinite(x) and 0 <= x <= 1
-                        for x in region
-                    )
-                    or region[0] >= region[2]
-                    or region[1] >= region[3]
-                ):
-                    raise AnalysisError("invalid_anchor")
+            if "region" in anchor and not valid_region(anchor["region"]):
+                raise AnalysisError("invalid_anchor")
             if "start_seconds" in anchor or "end_seconds" in anchor:
                 start, end = anchor.get("start_seconds"), anchor.get("end_seconds")
                 if (

@@ -5,6 +5,7 @@
     <dl class="analysis-message-participants">{% for row in message.participants %}<div><dt>{{ row.label }}</dt><dd>{% include 'core/analysis/measurement_value.html' with row=row only %}</dd></div>{% endfor %}</dl>
     {% if message.source.attachment_label or message.source.derived %}<p class="muted">{{ message.source.attachment_label }}{% if message.source.derived %}{% if message.source.attachment_label %} · {% endif %}{{ message.source.derived_label }} · <a href="{{ message.source.original_url }}">Open original</a>{% endif %}</p>{% endif %}
     {% if message.text %}<div class="original-text analysis-finding-text">{{ message.text }}</div>{% endif %}
+    {% include 'core/analysis/citation_context_link.html' with link=message.source.context_link only %}
   </li>
   {% endfor %}
 </ol>

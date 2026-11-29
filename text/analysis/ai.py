@@ -180,16 +180,28 @@ def _candidate_citations(candidate, by_id, *, recover_unique):
         not isinstance(candidate, dict)
         or not isinstance(candidate.get("text"), str)
         or not 1 <= len(candidate["text"]) <= 4000
-        or not isinstance(candidate.get("citations"), list)
-        or not 1 <= len(candidate["citations"]) <= 10
     ):
+        raise ValidationError(
+            "A model suggestion lacks bounded source citations.",
+            code="model_suggestion_citations",
+        )
+    return validate_model_citations(
+        candidate.get("citations"), by_id, recover_unique=recover_unique
+    )
+
+
+def validate_model_citations(
+    citations, by_id, *, recover_unique=False, max_citations=10, max_quote_length=4000
+):
+    """Resolve exact, bounded model quotations against the selected originals."""
+    if not isinstance(citations, list) or not 1 <= len(citations) <= max_citations:
         raise ValidationError(
             "A model suggestion lacks bounded source citations.",
             code="model_suggestion_citations",
         )
     anchors = []
     quotes = []
-    for citation in candidate["citations"]:
+    for citation in citations:
         if not isinstance(citation, dict):
             raise ValidationError(
                 "A model citation is invalid.", code="model_citation_structure"
@@ -197,7 +209,11 @@ def _candidate_citations(candidate, by_id, *, recover_unique):
         source_id = citation.get("source_id")
         source = by_id.get(source_id) if isinstance(source_id, str) else None
         quote = citation.get("quote")
-        if source is None or not isinstance(quote, str) or not 1 <= len(quote) <= 4000:
+        if (
+            source is None
+            or not isinstance(quote, str)
+            or not 1 <= len(quote) <= max_quote_length
+        ):
             raise ValidationError(
                 "A model citation refers to unavailable text.",
                 code="model_citation_source",

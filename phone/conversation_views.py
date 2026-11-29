@@ -1,20 +1,29 @@
 """Read retained messages together without inventing native thread identity."""
 
+from datetime import UTC, date, datetime
 from urllib.parse import urlencode
 from uuid import UUID
 
+from django.contrib import messages as flash
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Max
 from django.db.models.functions import Greatest, Least
-from django.http import Http404
+from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_safe
+from django.utils import timezone
+from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.vary import vary_on_headers
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.errors import AnalysisError, error_message
 from core.evidence.queries import scoped_evidence
-from core.evidence.source_clocks import attach_message_dates, messages_on_recorded_day
+from core.evidence.source_clocks import (
+    attach_message_dates,
+    messages_on_recorded_day,
+    timestamp_records,
+)
 from people.models import Person
 from phone.conversation_analysis import (
     CONTEXT_PARAMETERS,
@@ -23,19 +32,88 @@ from phone.conversation_analysis import (
 from phone.conversation_sessions import attach_session_groups
 from phone.conversations import (
     conversation_list_page,
+    conversation_url,
     imported_contexts,
     matching_copy_groups,
     message_match_position,
     message_previews,
     pair_messages,
     pair_revision,
-    preceding_messages,
     timeline_messages,
 )
+from phone.daily_conversations import daily_messages, daily_overview
+from phone.daily_tasks import retry_daily_analysis
 from phone.forms import ConversationDayForm, ConversationSearchForm
 from phone.instance_views import conversation_instances
+from phone.screenshot_presentation import attach_screenshot_provenance
+from phone.transcript import (
+    preceding_transcript_messages,
+    transcript_days,
+    transcript_messages,
+)
 
 MESSAGES_PER_PAGE = 50
+
+
+def _transcript_page_number(timeline, row_id):
+    preceding = preceding_transcript_messages(timeline, row_id).count()
+    return preceding // MESSAGES_PER_PAGE + 1
+
+
+def _representative_id(message, contexts, groups):
+    native_id = contexts.filter(message=message).values("native_message_id")
+    group = groups.filter(native_message_id__in=native_id).values_list(
+        "representative", flat=True
+    )
+    return group.order_by("native_message_id").first() or message.pk
+
+
+def _attach_transcript_sources(
+    case, rows, contexts, groups, list_page, *, copies_id=None, copy_page=None
+):
+    visible_contexts = {
+        context.message_id: context
+        for context in contexts.filter(message_id__in=[row.pk for row in rows])
+        .select_related("source_document")
+        .only("message_id", "source_document__title", "source_row", "native_message_id")
+    }
+    visible_groups = groups.filter(
+        native_message_id__in={c.native_message_id for c in visible_contexts.values()}
+    )
+    group_sizes = {g["representative"]: g["copy_count"] for g in visible_groups}
+    evidence_params = {"conversation_list_page": list_page} if list_page > 1 else {}
+    for message in rows:
+        message.copy_count = group_sizes.get(message.timeline_id, 1)
+        message.imported_source = visible_contexts.get(message.pk)
+        evidence_args = (case.pk, "text-message", message.pk)
+        message.evidence_url = reverse(
+            "core:evidence:detail", args=evidence_args, query=evidence_params
+        )
+        if message.imported_source:
+            message.source_info_url = reverse(
+                "core:evidence:detail",
+                args=evidence_args,
+                query=evidence_params | {"info": "1"},
+                fragment="evidence-details-heading",
+            )
+            if message.copy_count > 1 and copies_id == str(message.timeline_id):
+                confirmed = groups.filter(
+                    native_message_id=message.imported_source.native_message_id
+                )
+                copies = (
+                    contexts.filter(
+                        native_message_id__in=confirmed.values("native_message_id")
+                    )
+                    .select_related("source_document")
+                    .only("source_document__title", "source_row", "message_id")
+                    .order_by(
+                        "source_document__title", "source_document_id", "source_row"
+                    )
+                )
+                message.copy_page = Paginator(copies, 25).get_page(copy_page)
+
+    attach_message_dates(case, rows)
+    attach_screenshot_provenance(case, rows)
 
 
 @product_login_required
@@ -82,8 +160,251 @@ def conversation_list(request, case_id):
     )
 
 
+def _comparison_day_form(case, current_pair_ids, requested_pair, current_days):
+    try:
+        first, second = requested_pair.split(",")
+        pair = tuple(sorted((UUID(first), UUID(second))))
+    except ValueError:
+        return None
+    if pair == current_pair_ids:
+        return None
+    messages = pair_messages(case, *pair)
+    if not messages.exists():
+        return None
+    contexts = imported_contexts(case, pair=pair)
+    timeline = timeline_messages(messages, contexts, matching_copy_groups(contexts))
+    form = ConversationDayForm(auto_id="compare_%s")
+    form.set_days(
+        sorted(
+            set(current_days).union(
+                transcript_days(transcript_messages(timeline, case))
+            )
+        )
+    )
+    return form
+
+
+def _nearest_timed_message(timeline, case, instant):
+    timed = timestamp_records(timeline, case, "text-message", "occurred_at").only(
+        "occurred_at"
+    )
+    after = timed.filter(occurred_at__gte=instant).order_by("occurred_at", "pk").first()
+    if after is not None and after.occurred_at == instant:
+        return after
+    before = (
+        timed.filter(occurred_at__lt=instant).order_by("-occurred_at", "pk").first()
+    )
+    if after is None or (
+        before is not None
+        and instant - before.occurred_at <= after.occurred_at - instant
+    ):
+        return before
+    return after
+
+
 @product_login_required
 @require_safe
+def conversation_compare_pane(request, case_id, first_person_id, second_person_id):
+    """Load one bounded transcript page at a logical message, clock, or calendar day."""
+    case = get_case(request.user, case_id)
+    first_id, second_id = sorted((first_person_id, second_person_id))
+    first = get_object_or_404(Person, case=case, pk=first_id)
+    second = get_object_or_404(Person, case=case, pk=second_id)
+    revision = pair_revision(case, first, second)
+    if "revision" in request.GET and request.GET["revision"] != revision:
+        return HttpResponse(status=409)
+
+    try:
+        focus = UUID(request.GET["focus"]) if "focus" in request.GET else None
+        day = date.fromisoformat(request.GET["day"]) if "day" in request.GET else None
+        instant = (
+            datetime.fromisoformat(request.GET["at"]) if "at" in request.GET else None
+        )
+        if instant is not None:
+            if instant.utcoffset() is None:
+                raise ValueError
+            instant = instant.astimezone(UTC)
+            day = day or timezone.localdate(instant)
+        if focus and (day or instant):
+            raise ValueError
+    except ValueError, OverflowError:
+        return HttpResponseBadRequest("Invalid comparison position.")
+
+    messages = pair_messages(case, first, second)
+    contexts = imported_contexts(case, pair=(first, second))
+    groups = matching_copy_groups(contexts)
+    timeline = timeline_messages(messages, contexts, groups)
+    transcript = transcript_messages(timeline, case)
+    anchor = None
+    match_id = None
+    match_kind = "none"
+    if focus:
+        anchor = get_object_or_404(messages.only("occurred_at"), pk=focus)
+        match_id = _representative_id(anchor, contexts, groups)
+        match_kind = "focus"
+    else:
+        if instant is not None:
+            anchor = _nearest_timed_message(timeline, case, instant)
+            if anchor is not None:
+                match_kind = "time"
+        if anchor is None and day is not None:
+            day_rows = (
+                messages_on_recorded_day(timeline, case, day)
+                if instant is not None or request.GET.get("recorded") == "1"
+                else transcript.filter(transcript_day=day)
+            )
+            anchor = day_rows.only("occurred_at").first()
+            if anchor is not None:
+                match_kind = "day"
+        if anchor is not None:
+            match_id = anchor.pk
+
+    page_number = request.GET.get("page")
+    if anchor is not None:
+        page_number = _transcript_page_number(transcript, match_id)
+    paginator = Paginator(
+        message_previews(transcript.select_related("sender", "recipient")),
+        MESSAGES_PER_PAGE,
+    )
+    if not paginator.count:
+        raise Http404("Conversation unavailable.")
+    page = paginator.get_page(page_number)
+    rows = list(page.object_list)
+    for row in rows:
+        row.timeline_id = row.pk
+    _attach_transcript_sources(
+        case,
+        rows,
+        contexts,
+        groups,
+        conversation_list_page(request.GET.get("list_page")),
+    )
+    page.object_list = rows
+    if revision != pair_revision(case, first, second) or (
+        match_id is not None and not any(row.pk == match_id for row in rows)
+    ):
+        return HttpResponse(status=409)
+    return render(
+        request,
+        "phone/conversation_compare_pane.html",
+        {
+            "case": case,
+            "first_person": first,
+            "second_person": second,
+            "conversation_url": reverse(
+                "phone:conversation_detail", args=(case.pk, first.pk, second.pk)
+            ),
+            "page_obj": page,
+            "conversation_revision": revision,
+            "match_id": match_id,
+            "match_kind": match_kind,
+        },
+    )
+
+
+def _daily_breakdown(request, case, first, second, day):
+    if first.pk == second.pk or ("day" in request.GET and day is None):
+        raise Http404("Daily breakdown not found.")
+    list_page = conversation_list_page(request.GET.get("list_page"))
+    query = {"tab": "daily"}
+    if list_page > 1:
+        query["list_page"] = list_page
+    context = case_context(case, request.user) | {
+        "first_person": first,
+        "second_person": second,
+        "daily_tab": True,
+        "daily_query": query,
+        "list_page": list_page,
+        "nav_section": "analysis",
+        "conversation_list_url": reverse(
+            "phone:conversation_list",
+            args=(case.pk,),
+            query={"page": list_page} if list_page > 1 else {},
+        ),
+    }
+    if day is None:
+        focus_day = None
+        if requested := request.GET.get("report_day"):
+            try:
+                focus_day = date.fromisoformat(requested)
+            except ValueError:
+                raise Http404("Daily report date not found.") from None
+        context.update(
+            daily_overview(
+                case, first, second, request.GET.get("page"), focus_day=focus_day
+            )
+        )
+    else:
+        zone = case.reporting_timezone or "UTC"
+        pair = (first, second)
+        contexts = imported_contexts(case, pair=pair)
+        groups = matching_copy_groups(contexts)
+        timeline = timeline_messages(pair_messages(case, *pair), contexts, groups)
+        selected = daily_messages(case, timeline, day)
+        page = Paginator(
+            message_previews(selected.select_related("sender", "recipient")),
+            MESSAGES_PER_PAGE,
+        ).get_page(request.GET.get("page"))
+        rows = list(page.object_list)
+        for message in rows:
+            message.timeline_id = message.pk
+            message.transcript_url = conversation_url(
+                case, message, list_page=list_page
+            )
+        with timezone.override(zone):
+            _attach_transcript_sources(case, rows, contexts, groups, list_page)
+        page.object_list = rows
+        return_page = conversation_list_page(request.GET.get("return_page"))
+        context.update(
+            page_obj=page,
+            daily_day=day,
+            daily_overview_query=query | {"page": return_page},
+            daily_query=query | {"day": day.isoformat(), "return_page": return_page},
+            reporting_timezone=zone,
+        )
+    return render(request, "phone/conversation_detail.html", context)
+
+
+@product_login_required
+@require_POST
+def retry_conversation_day(request, case_id, first_person_id, second_person_id):
+    case = get_case(request.user, case_id, edit=True)
+    people = sorted((first_person_id, second_person_id))
+    first = get_object_or_404(Person, case=case, pk=people[0])
+    second = get_object_or_404(Person, case=case, pk=people[1])
+    form = ConversationDayForm(request.POST)
+    if first.pk == second.pk or not form.is_valid():
+        raise Http404("Daily breakdown not found.")
+    day = form.cleaned_data["day"]
+    try:
+        queued = retry_daily_analysis(request.user, case.pk, first, second, day)
+    except AnalysisError as error:
+        flash.error(request, error_message(error.code))
+    else:
+        if queued:
+            flash.success(request, "Daily analysis queued.")
+        else:
+            flash.info(request, "There is no failed daily analysis to retry.")
+    query = {
+        "tab": "daily",
+        "page": conversation_list_page(request.POST.get("page")),
+    }
+    list_page = conversation_list_page(request.POST.get("list_page"))
+    if list_page > 1:
+        query["list_page"] = list_page
+    return redirect(
+        reverse(
+            "phone:conversation_detail",
+            args=(case.pk, first.pk, second.pk),
+            query=query,
+            fragment=f"daily-{day.isoformat()}",
+        )
+    )
+
+
+@product_login_required
+@require_safe
+@vary_on_headers("X-Pandect-Conversation-Page")
 def conversation_detail(request, case_id, first_person_id, second_person_id):
     case = get_case(request.user, case_id)
     first = get_object_or_404(Person, case=case, pk=first_person_id)
@@ -108,7 +429,9 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
                 "message_page",
                 "copies",
                 "copy_page",
+                "compare",
                 "day",
+                "return_page",
             )
             if request.GET.get(key)
         }
@@ -118,6 +441,8 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     day = day_form.cleaned_data["day"] if day_form.is_valid() else None
     if request.GET.get("tab") == "instances":
         return conversation_instances(request, case, first, second, day_form, day)
+    if request.GET.get("tab") == "daily":
+        return _daily_breakdown(request, case, first, second, day)
 
     search_form = ConversationSearchForm(request.GET if "q" in request.GET else None)
     query = search_form.cleaned_data["q"] if search_form.is_valid() else ""
@@ -127,7 +452,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     messages = pair_messages(case, *pair)
     contexts = imported_contexts(case, pair=pair)
     groups = matching_copy_groups(contexts)
-    timeline = timeline_messages(messages, contexts, groups)
+    timeline = transcript_messages(timeline_messages(messages, contexts, groups), case)
     visible_timeline = message_previews(
         timeline.select_related("sender", "recipient"), query
     )
@@ -165,35 +490,17 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         )
         if selected:
             # Rank the logical row, even when the URL names another retained copy.
-            native_id = contexts.filter(message=selected).values("native_message_id")
-            selected_group = (
-                groups.filter(native_message_id__in=native_id)
-                .order_by("native_message_id")
-                .first()
-            )
-            representative = (
-                selected_group["representative"] if selected_group else selected.pk
-            )
-            page_number = (
-                preceding_messages(timeline, selected, row_id=representative).count()
-                // MESSAGES_PER_PAGE
-                + 1
-            )
+            representative = _representative_id(selected, contexts, groups)
+            page_number = _transcript_page_number(timeline, representative)
         elif day is not None:
             day_message = (
-                messages_on_recorded_day(timeline, case, day)
-                .only("occurred_at")
-                .first()
+                timeline.filter(transcript_day=day).only("occurred_at").first()
             )
             anchor = day_message
         elif jump_to_match:
             anchor = match_message
         if anchor is not None:
-            page_number = (
-                preceding_messages(timeline, anchor, row_id=anchor.pk).count()
-                // MESSAGES_PER_PAGE
-                + 1
-            )
+            page_number = _transcript_page_number(timeline, anchor.pk)
         page = paginator.get_page(page_number)
         rows = list(page.object_list)
         for message in rows:
@@ -210,74 +517,40 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
                 selected = rows[target]
             else:
                 # Recheck membership before displaying a different original.
-                current = (
-                    groups.filter(native_message_id__in=native_id)
-                    .order_by("native_message_id")
-                    .first()
-                )
-                if not current or current["representative"] != representative:
+                if _representative_id(selected, contexts, groups) != representative:
                     continue
                 selected.timeline_id = representative
+                selected.transcript_day = rows[target].transcript_day
                 rows[target] = selected
             break
     else:
         raise Http404("Message unavailable. Reopen the conversation and try again.")
 
-    visible_contexts = {
-        context.message_id: context
-        for context in imported_contexts(
-            case, pair=pair, message_ids=[row.pk for row in rows]
-        )
-        .select_related("source_document")
-        .only("message_id", "source_document__title", "source_row", "native_message_id")
-    }
-    visible_groups = groups.filter(
-        native_message_id__in={c.native_message_id for c in visible_contexts.values()}
-    )
-    group_sizes = {g["representative"]: g["copy_count"] for g in visible_groups}
     list_page = conversation_list_page(request.GET.get("list_page"))
     search_params = {"list_page": list_page} if list_page > 1 else {}
     if request.GET.get("weak") == "1":
         search_params["weak"] = "1"
     if query:
         search_params.update(q=query, match=match_page.number)
-    evidence_params = {"conversation_list_page": list_page} if list_page > 1 else {}
-    for message in rows:
-        message.copy_count = group_sizes.get(message.timeline_id, 1)
-        message.imported_source = visible_contexts.get(message.pk)
-        evidence_args = (case.pk, "text-message", message.pk)
-        message.evidence_url = reverse(
-            "core:evidence:detail", args=evidence_args, query=evidence_params
-        )
-        if message.imported_source:
-            message.source_info_url = reverse(
-                "core:evidence:detail",
-                args=evidence_args,
-                query=evidence_params | {"info": "1"},
-                fragment="evidence-details-heading",
-            )
-            if message.copy_count > 1 and request.GET.get("copies") == str(
-                message.timeline_id
-            ):
-                confirmed = groups.filter(
-                    native_message_id=message.imported_source.native_message_id
-                )
-                copies = (
-                    contexts.filter(
-                        native_message_id__in=confirmed.values("native_message_id")
-                    )
-                    .select_related("source_document")
-                    .only("source_document__title", "source_row", "message_id")
-                    .order_by(
-                        "source_document__title", "source_document_id", "source_row"
-                    )
-                )
-                message.copy_page = Paginator(copies, 25).get_page(
-                    request.GET.get("copy_page")
-                )
-
-    attach_message_dates(case, rows)
+    _attach_transcript_sources(
+        case,
+        rows,
+        contexts,
+        groups,
+        list_page,
+        copies_id=request.GET.get("copies"),
+        copy_page=request.GET.get("copy_page"),
+    )
     page.object_list = rows
+    adjacent_page = request.headers.get("X-Pandect-Conversation-Page") == "1"
+    compare_day_form = None
+    if rows and not adjacent_page:
+        days = transcript_days(timeline)
+        day_form.set_days(days)
+        if requested_pair := request.GET.get("compare"):
+            compare_day_form = _comparison_day_form(
+                case, (first.pk, second.pk), requested_pair, days
+            )
     params = request.GET.copy()
     params.pop("q", None)
     params.pop("match", None)
@@ -297,6 +570,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         "page_obj": page,
         "selected_message": selected,
         "day_form": day_form,
+        "compare_day_form": compare_day_form,
         "day_message": day_message,
         "day_not_found": day is not None and day_message is None and selected is None,
         "search_form": search_form,
@@ -329,4 +603,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     context["conversation_revision"] = (
         revision if revision == pair_revision(case, *pair) else ""
     )
-    return render(request, "phone/conversation_detail.html", context)
+    template = "phone/conversation_detail.html"
+    if adjacent_page:
+        template += "#adjacent_page"
+    return render(request, template, context)

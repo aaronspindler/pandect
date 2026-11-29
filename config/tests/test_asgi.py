@@ -3,6 +3,7 @@
 import asyncio
 import json
 from hashlib import sha256
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -224,6 +225,48 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         response = json.loads(sent[1]["body"])
         item = DocumentEvidence.objects.get(pk=response["id"])
         self.assertEqual(item.sha256, sha256(original).hexdigest())
+
+    @override_settings(
+        PANDECT_MAX_FILE_BYTES=1024,
+        PANDECT_MAX_SCREENSHOT_BATCH_BYTES=1600,
+        DATA_UPLOAD_MAX_MEMORY_SIZE=512,
+    )
+    def test_screenshot_route_uses_its_own_aggregate_body_budget(self):
+        url = reverse("phone:screenshot_upload", args=[self.case.pk])
+
+        def multipart(size):
+            return encode_multipart(
+                BOUNDARY,
+                {
+                    "csrfmiddlewaretoken": "a" * 32,
+                    "submission_id": str(uuid4()),
+                    "app": "whatsapp",
+                    "files": [
+                        SimpleUploadedFile(f"capture-{index}.png", b"x" * size)
+                        for index in range(2)
+                    ],
+                },
+            )
+
+        encoded = multipart(700)
+        self.assertGreater(len(encoded), 1024 + 512)
+        with patch("phone.screenshot_views.start_import") as start:
+            start.return_value = SimpleNamespace(pk=uuid4())
+            sent, received = self.request(url, role="editor", chunks=[encoded])
+            self.assertEqual(received, [len(encoded)])
+            self.assertEqual(sent[0]["status"], 302)
+            self.assertEqual(
+                [file.size for file in start.call_args.args[2]], [700, 700]
+            )
+        oversized = multipart(900)
+        self.assertGreater(len(oversized), 1600 + 512)
+        sent, received = self.request(
+            url,
+            role="editor",
+            headers=[(b"content-length", str(len(oversized)).encode())],
+        )
+        self.assertEqual(sent[0]["status"], 413)
+        self.assertFalse(received)
 
     async def test_static_response_stops_on_disconnect_before_or_during_send(self):
         asset = self.media_root / "large.css"

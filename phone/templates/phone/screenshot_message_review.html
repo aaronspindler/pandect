@@ -1,0 +1,37 @@
+<div class="screenshot-review-grid">
+  <section aria-labelledby="screenshot-source-heading">
+    <h2 id="screenshot-source-heading">Source screenshot</h2>
+    <p><a href="{% url 'core:evidence:detail' case.pk 'image' selected.image.pk %}">{{ selected.image.title }}</a> · Message {{ selected.ordinal|add:"1" }}</p>
+    {% if selected.marked_preview %}{% include 'image/preview_region.html' with marked_preview=selected.marked_preview description='Message region in screenshot' only %}{% endif %}
+    {% if selected.raw_text %}<details class="disclosure"><summary>Extracted text</summary><p class="screenshot-source-text">{{ selected.raw_text }}</p></details>{% endif %}
+    {% if selected.time_label %}<p>Visible time text · {{ selected.time_label }}</p>{% endif %}
+    {% if selected.marked_time %}<details class="disclosure"><summary>Time in screenshot</summary>{% include 'image/preview_region.html' with marked_preview=selected.marked_time description='Time region in screenshot' only %}</details>{% endif %}
+  </section>
+  <section aria-labelledby="screenshot-message-heading">
+    <h2 id="screenshot-message-heading">{{ selected.state_label }}</h2>
+    {% if selected.reasons %}<ul>{% for reason in selected.reasons %}<li>{{ reason }}</li>{% endfor %}</ul>{% endif %}
+    {% if selected.message_id %}
+      <p class="screenshot-source-text">{{ selected.text }}</p>
+      <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' selected.message_id %}">Open saved message</a>
+    {% elif forms.message %}
+      <form method="post" class="form-layout" data-unsaved-form>
+        {% csrf_token %}{{ forms.message.revision }}
+        {% include 'ui/components/form_errors.html' with form=forms.message %}
+        {% for field in forms.message.visible_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
+        <div class="actions"><button class="button button-primary" type="submit" name="action" value="message">Save message review</button></div>
+      </form>
+    {% endif %}
+    {% if manual_pairs %}
+      <form method="get" class="form-layout">
+        <div class="field">
+          <label for="adjacent-message">Compare with a message in the next screenshot</label>
+          <select name="overlap" id="adjacent-message" required>
+            <option value="">Choose a message</option>
+            {% for pair in manual_pairs %}<option value="{{ pair.id }}">{{ pair.row.image.title }} · Message {{ pair.row.ordinal|add:"1" }} · {{ pair.row.text|truncatechars:90|default:'Unreadable message' }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="actions"><button class="button button-secondary" type="submit">Review possible overlap</button></div>
+      </form>
+    {% endif %}
+  </section>
+</div>

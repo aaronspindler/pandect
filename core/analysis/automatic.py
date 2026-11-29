@@ -88,6 +88,10 @@ def start_added_evidence_analysis(
     from core.analysis.reprocessing import analysis_scope
 
     case = get_case(actor, case_id, edit=True, lock=True)
+    if kind == "text-message":
+        from phone.daily_tasks import wake_case_daily_analysis
+
+        wake_case_daily_analysis(case.pk)
     submission_id = uuid5(
         NAMESPACE_URL,
         f"pandect:analysis-on-add:{case_id}:{kind}:{evidence_id}:{attachment_id}",

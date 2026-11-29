@@ -8,7 +8,7 @@
     {% else %}
     <div><dt>Recipient</dt><dd>{% if item.recipient_id %}<a href="{% url 'people:detail' case_id=case.pk person_id=item.recipient_id %}">{{ item.recipient }}</a>{% if call_import_row %} <span class="muted">(investigator link)</span>{% endif %}{% else %}{{ reported_recipient }}{% endif %}</dd></div>
     {% endif %}
-    <div><dt>{% if is_call %}Call started at{% else %}Sent at{% endif %}</dt><dd>{% if item.occurred_at %}{{ item.occurred_at|date:"d M Y, H:i:s T" }}{% else %}Not recorded{% endif %}</dd></div>
+    <div><dt>{% if is_call %}Call started at{% elif item.screenshot_provenance.estimated_date %}Estimated date{% elif item.screenshot_provenance.estimated_at %}Estimated sent time{% else %}Sent at{% endif %}</dt><dd>{% if item.screenshot_provenance.estimated_date %}<time datetime="{{ item.screenshot_provenance.estimated_date|date:'Y-m-d' }}">{{ item.screenshot_provenance.estimated_date|date:'j M Y' }}</time>{% elif item.screenshot_provenance.estimated_at %}<time datetime="{{ item.screenshot_provenance.estimated_at|date:'c' }}">{{ item.screenshot_provenance.estimated_at|date:'j M Y, H:i T' }}</time>{% elif item.occurred_at %}{{ item.occurred_at|date:"d M Y, H:i:s T" }}{% else %}Not recorded{% endif %}</dd></div>
     {% if is_call %}<div><dt>Reported duration</dt><dd>{{ item.duration|default_if_none:"Not recorded" }}</dd></div>{% endif %}
   </dl>
   {% if call_import_row and can_edit and not item.is_archived %}
@@ -18,6 +18,12 @@
   {% endif %}
   {% if not is_call %}<div class="section-header"><h3>Original message</h3>{% if conversation_url %}<a data-workspace-link class="record-link" href="{{ conversation_url }}">View in conversation</a>{% endif %}</div><div class="original-text">{{ item.body }}</div>{% endif %}
 </section>
+{% if item.screenshot_provenance %}
+<section aria-labelledby="screenshot-source-heading">
+  <h3 id="screenshot-source-heading">Screenshot sources</h3>
+  {% include 'phone/screenshot_source_details.html' with message=item only %}
+</section>
+{% endif %}
 {% if call_import_row %}
 <section aria-labelledby="call-export-heading">
   <h3 id="call-export-heading">Call history source</h3>

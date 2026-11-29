@@ -49,4 +49,4 @@ and vehicle/location copy. [Investigation workflows](marketing.md#investigation-
 Use **Case Tools** for the case landing screen and **Findings** for its findings
 view. Label fictional examples, keep setup requirements beside feature claims,
 and link to setup and the AGPL-3.0-only license when describing self-hosting.
-Refer to the Instagram monitor as an offline pilot. [License](../README.md#license) · [Instagram monitors](instagram-monitors.md)
+[License](../README.md#license)

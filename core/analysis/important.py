@@ -2,12 +2,11 @@
 
 from django.core.exceptions import ValidationError
 from django.http import Http404
-from django.urls import reverse
 
 from core.analysis.address_estimates import require_current_geocode_reviews
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row
-from core.analysis.navigation import finding_url
+from core.analysis.navigation import retained_finding_url
 from core.analysis.projection import is_timing_only
 from core.analysis.sightings import (
     review_outcome,
@@ -39,18 +38,6 @@ def has_available_citations(operation, finding, source_map):
         and bool(cited)
         and all(isinstance(key, str) and key in source_map for key in cited)
         and not unavailable_time_claim(operation, finding, source_map)
-    )
-
-
-def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=False):
-    if run.operation == "sighting_group":
-        return reverse(
-            "core:analysis:sighting_detail", args=[case_id, run.pk], query=history
-        )
-    if run.operation == "imessage_import":
-        history = (history or {}) | {"processing": "1"}
-    return finding_url(
-        case_id, run.pk, item_index, history=history, show_weak=show_weak
     )
 
 

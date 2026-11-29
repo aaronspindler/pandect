@@ -77,6 +77,20 @@ and queues deletion of the private search instance. Authorized users retain
 saved results, chats and source citations, and can still browse, import and run
 deterministic checks. Re-enabling requires current owner approval.
 
+## Conversation reporting timezone
+
+The case owner can select a named timezone under **Settings → Conversation
+reporting**. It defines the day boundaries for every investigator using
+**Daily breakdown**. Counts use UTC until the owner chooses a timezone.
+
+To analyze existing and future one-to-one conversations, the owner can enable
+**Automatically analyze daily conversations** and approve the message-session
+summary destination in External AI settings. Pandect sends message text,
+reported sender identifiers and source references through that route.
+Turning off automatic reports stops new daily requests. Case members keep
+access to counts and current saved reports. Disabling external AI or revoking
+the destination also stops new requests. See [Daily breakdown](evidence.md#daily-breakdown).
+
 ## Account settings
 
 The Account link opens email, password, and timezone settings. Verified secondary
@@ -204,9 +218,9 @@ deleting. Original evidence and saved extraction results remain in the case.
 ### Read-only inspection
 
 Staff with the model's view or change permission can search and inspect records
-in their accessible cases. Invitation and Instagram approval inspection also
-requires case ownership. Saved Evidence chats have an
-[owner-only delete action](#delete-an-evidence-chat) on the inspection page.
+in their accessible cases. Invitation inspection also requires case ownership.
+Saved Evidence chats have an [owner-only delete action](#delete-an-evidence-chat)
+on the inspection page.
 Use the case workflow for approvals, retries, edits, and current evidence.
 
 | Admin section | Records available for inspection |
@@ -215,15 +229,13 @@ Use the case workflow for approvals, retries, edits, and current evidence.
 | Core | Analysis batches, runs, results, findings, sources, reviews, request accounting, artifacts, and extraction metadata. Evidence chat, Important items, retained selections, and case search index metadata. |
 | Geo | Import batches, points of interest, and saved trip processing and provenance |
 | Phone | Communication context, conversation grouping, requests, and saved sessions. Call attachments appear on the associated call. |
-| Social media | Reported accounts, approved Instagram targets, monitors, checks, captures, and comparisons |
+| Social media | Reported accounts |
 
 These pages show status, identifiers, dates, and provenance where applicable.
 Open import rows, trip observations, and session messages in the linked case
 workflow. Read file contents, transcripts, and findings in their case readers.
-Invitation digests, private storage keys, Instagram sessions, model payloads, and
-search vectors are omitted from inspection. Personal Instagram connections are
-managed from account settings. Conversation pair revisions are internal processing
-state.
+Invitation digests, private storage keys, model payloads, and search vectors are
+omitted from inspection. Conversation pair revisions are internal processing state.
 
 Run the [worker diagnostics](background-tasks.md#failure-inspection-and-recovery)
 or [file cleanup recovery](evidence.md#private-storage-and-deletion) for operational issues.

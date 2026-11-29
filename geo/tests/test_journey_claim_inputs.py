@@ -288,7 +288,7 @@ class ComparisonInputTests(EvidenceViewTestMixin, TestCase):
         )
         group_link = next(
             link
-            for _, link in result.context["items"][0]["comparison_links"]
+            for _, link, _ in result.context["items"][0]["comparison_links"]
             if link.startswith(url)
         )
         group = self.client.get(group_link)

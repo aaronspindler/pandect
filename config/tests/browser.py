@@ -559,6 +559,7 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     "Add phone call",
                     "Add facetime",
                     "Import message CSV",
+                    "Import message screenshots",
                     "Import vehicle locations",
                 )
                 for label in methods:
@@ -585,7 +586,7 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     )
                     self.capture(page, engine, f"refined-add-evidence-{width}x{height}")
                 paths = page.get_by_role("navigation", name="Ways to add evidence")
-                import_link = paths.get_by_role("link", name="Import CSV")
+                import_link = paths.get_by_role("link", name="Import records")
                 import_link.press("Enter")
                 expect(page).to_have_url(re.compile(r"#import-records-heading$"))
                 expect(

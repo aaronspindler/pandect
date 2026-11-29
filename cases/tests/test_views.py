@@ -226,6 +226,99 @@ class CaseInterfaceTests(TestCase):
             | changes,
         )
 
+    def test_case_reporting_timezone_is_owner_only_and_requires_a_named_zone(self):
+        self.login()
+        settings = self.client.get(self.url("case_settings"))
+        self.assertContains(settings, "Conversation reporting · UTC (default)")
+        self.assertContains(settings, "existing and future one-to-one conversations")
+        action = self.url("case_reporting_timezone")
+        data = {"reporting_timezone": "America/Toronto", "expected_timezone": ""}
+        for actor, status in (
+            (self.viewer, 403),
+            (self.editor, 403),
+            (self.outsider, 404),
+        ):
+            with self.subTest(actor=actor):
+                self.login(actor)
+                self.assertEqual(self.client.post(action, data).status_code, status)
+        self.login()
+        self.assertEqual(self.client.get(action).status_code, 405)
+        for invalid in ("", "../etc/localtime", "Not/AZone"):
+            response = self.client.post(action, data | {"reporting_timezone": invalid})
+            self.assertTrue(response.context["reporting_timezone_form"].errors)
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.reporting_timezone, "")
+
+    def test_reporting_timezone_changes_guard_stale_edits_and_wake_analysis(self):
+        self.login()
+        self.case.external_ai_enabled = True
+        self.case.save(update_fields=("external_ai_enabled",))
+        action = self.url("case_reporting_timezone")
+        with patch("phone.daily_tasks.wake_case_daily_analysis") as wake:
+            self.assertRedirects(
+                self.client.post(action, {"reporting_timezone": "America/Toronto"}),
+                self.url("case_settings") + "#conversation-reporting",
+            )
+            wake.assert_not_called()
+            self.case.refresh_from_db()
+            self.assertEqual(self.case.reporting_timezone, "America/Toronto")
+            self.assertFalse(self.case.daily_reports_enabled)
+
+            data = {
+                "reporting_timezone": "Europe/London",
+                "expected_timezone": "",
+                "daily_reports_enabled": "on",
+            }
+            response = self.client.post(action, data)
+            self.assertContains(
+                response,
+                "The saved reporting timezone is now America/Toronto",
+                status_code=409,
+            )
+            form = response.context["reporting_timezone_form"]
+            self.assertEqual(form["reporting_timezone"].value(), "Europe/London")
+            wake.assert_not_called()
+            self.assertEqual(
+                self.client.post(
+                    action,
+                    data | {"expected_timezone": form["expected_timezone"].value()},
+                ).status_code,
+                302,
+            )
+            wake.assert_called_once_with(self.case.pk)
+        self.case.refresh_from_db()
+        self.assertEqual(self.case.reporting_timezone, "Europe/London")
+
+        self.assertTrue(self.case.daily_reports_enabled)
+        stale = {
+            "reporting_timezone": "Europe/London",
+            "expected_timezone": "Europe/London",
+        }
+        self.assertEqual(self.client.post(action, stale).status_code, 409)
+        self.assertEqual(
+            self.client.post(action, stale | {"expected_enabled": "True"}).status_code,
+            302,
+        )
+        self.case.refresh_from_db()
+        self.assertFalse(self.case.daily_reports_enabled)
+        self.assertTrue(self.case.external_ai_enabled)
+        self.assertEqual(self.case.reporting_timezone, "Europe/London")
+
+    @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
+    def test_approving_ai_for_a_case_with_reporting_timezone_wakes_analysis(self):
+        self.login()
+        self.case.reporting_timezone = "America/Toronto"
+        self.case.daily_reports_enabled = True
+        self.case.save(update_fields=("reporting_timezone", "daily_reports_enabled"))
+        with patch("phone.daily_tasks.wake_case_daily_analysis") as wake:
+            review = self.client.post(self.url("case_ai_settings"), self.ai_draft())
+            self.assertContains(
+                review, "automatic daily summaries and sentiment labels"
+            )
+            wake.assert_not_called()
+            self.assertEqual(self.ai_confirm(review).status_code, 302)
+            wake.assert_called_once_with(self.case.pk)
+
     @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
     def test_first_use_requires_owner_review_and_model_switch_needs_only_save(self):
         self.login()

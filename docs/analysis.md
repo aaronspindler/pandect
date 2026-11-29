@@ -17,10 +17,13 @@ For saved possible trips, use [Trips and the investigation map](maps.md).
 
 **Browse all findings** uses [Cloudflare AI Search](cloudflare-search.md) for
 keyword queries. Clear the query to browse by method, evidence type, exact
-evidence or person without hosted search. Pages contain 25 findings. Person filters use linked locations and cited communication
-participants. The evidence reader opens the exact-source filter. **Back to
-findings** restores the search, filters and page. **Mark important** saves the
-exact result in [Important](cases.md#important-items).
+evidence or person without hosted search. Pages contain 25 findings. Person
+filters use linked locations and cited communication participants. The evidence
+reader opens the exact-source filter. **View cited evidence** opens a finding
+at its citations. A row with one cited message or observation can also link
+directly to its conversation or trip. **Back to findings** restores the search,
+filters and page.
+**Mark important** saves the exact result in [Important](cases.md#important-items).
 
 The newest requested successful equivalent run supersedes earlier findings
 before filters apply, even if it found nothing. Equivalence includes method
@@ -183,10 +186,13 @@ at 200 values.
 Model findings show **AI suggestion**. The catalogue marks **AI-assisted run**
 when a run can combine suggestions and deterministic results. Citations show
 reported participant names, original quotations, export rows, and the provenance
-of transcripts, extractions, estimates and prior findings. Downloads retain saved
-wording and internal IDs. Historical OCR keeps its
-[visible structure](analysis-extraction.md#visible-structure-in-images), and
-plate findings keep source regions, private crops and score warnings.
+of transcripts, extractions, estimates and prior findings. **View cited evidence**
+near the finding title jumps to these links. **View in conversation** opens the
+cited text message in its direct conversation when available. **View trip** opens
+a saved trip that currently contains the cited vehicle observation. Each citation
+keeps its source link. Downloads retain saved wording and internal IDs.
+Historical OCR keeps its [visible structure](analysis-extraction.md#visible-structure-in-images),
+and plate findings keep source regions, private crops and score warnings.
 
 Spatial findings link reported coordinates, selected address estimates and lookup
 candidates to their sources. A saved run keeps the exact estimate it used and
@@ -374,7 +380,10 @@ quality require live qualification. See [OpenAI JSON output](https://developers.
 
 Workers AI uses `gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/workers-ai/MODEL`
 and sends its separate upstream token in `Authorization`. Text inference uses a
-4,096-token output allowance and temperature zero. Vision uses a gateway-stored OpenAI key and a Responses-compatible vision model.
+4,096-token output allowance and temperature zero. Vision uses a gateway-stored
+OpenAI key and a Responses-compatible vision model. Screenshot message
+extraction defaults to GPT-6 Luna. The case owner can select its model under
+**Settings → Models by task**.
 For Workers AI recording transcription, set the Cloudflare account, gateway and
 gateway token plus `PANDECT_AI_WORKERS_TOKEN` in web and worker. Use a Cloudflare
 API token with the account's Workers AI Read permission. Pandect checks the

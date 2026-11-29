@@ -8,7 +8,7 @@
   <nav class="actions evidence-intake-jumps" aria-label="Ways to add evidence">
     <a class="record-link" href="#upload-files-heading">Upload files</a>
     <a class="record-link" href="#add-record-heading">Add a record</a>
-    <a class="record-link" href="#import-records-heading">Import CSV</a>
+    <a class="record-link" href="#import-records-heading">Import records</a>
   </nav>
   <div class="evidence-intake">
   <section class="form-layout" aria-labelledby="upload-files-heading">
@@ -52,6 +52,7 @@
     <nav class="related-actions" aria-labelledby="import-records-heading">
       <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}">Import vehicle locations</a>
       <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}">Import message CSV</a>
+      <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}">Import message screenshots</a>
       <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}">Import call history CSV</a>
     </nav>
   </section>

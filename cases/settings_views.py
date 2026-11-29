@@ -1,19 +1,16 @@
 """Render Case Settings and handle case details and processing approvals."""
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
 from config.access import product_login_required
 from core.analysis.approval import case_approval_context, scope_description
-from socialmedia import instagram_connector, monitor_jobs
 
 from .analysis_settings import change_ai_settings, change_external_approval
-from .forms import CaseAISettingsForm, CaseForm
+from .forms import CaseAISettingsForm, CaseForm, CaseReportingTimezoneForm
 from .permissions import get_case
 from .responses import render_case
 
@@ -64,6 +61,7 @@ def _render_case_settings(
     form=None,
     latest_details=None,
     ai_settings_form=None,
+    reporting_timezone_form=None,
 ):
     invitations = list(case.invitations.all())
     return render_case(
@@ -75,14 +73,67 @@ def _render_case_settings(
         ai_settings_form=ai_settings_form
         if ai_settings_form is not None
         else CaseAISettingsForm(case=case),
+        reporting_timezone_form=reporting_timezone_form
+        if reporting_timezone_form is not None
+        else CaseReportingTimezoneForm(case=case),
         latest_details=latest_details,
         memberships=case.memberships.select_related("user").order_by("user__username"),
         pending_invitations=[item for item in invitations if item.is_pending],
         invitation_history=[item for item in invitations if not item.is_pending],
         external_analysis=case_approval_context(case, request.user),
-        instagram_scheduling_available=instagram_connector.scheduling_available(),
-        instagram_target_approved=monitor_jobs.target_approved(case.pk),
-        instagram_target=instagram_connector.PILOT_TARGET,
+    )
+
+
+@product_login_required
+@require_POST
+def case_reporting_timezone(request, case_id):
+    status = 200
+    with transaction.atomic():
+        case = get_case(request.user, case_id, owner=True, lock=True)
+        form = CaseReportingTimezoneForm(request.POST, case=case)
+        if form.is_valid():
+            if (
+                form.cleaned_data["expected_timezone"] != case.reporting_timezone
+                or form.cleaned_data["expected_enabled"] != case.daily_reports_enabled
+            ):
+                form.data = form.data.copy()
+                form.data["expected_timezone"] = case.reporting_timezone
+                form.data["expected_enabled"] = case.daily_reports_enabled
+                saved_zone = case.reporting_timezone or "UTC (default)"
+                saved_reports = "on" if case.daily_reports_enabled else "off"
+                form.add_error(
+                    None,
+                    f"The saved reporting timezone is now {saved_zone}. "
+                    f"Automatic reports are {saved_reports}. "
+                    "Review your choice, then save again.",
+                )
+                status = 409
+            else:
+                timezone_name = form.cleaned_data["reporting_timezone"]
+                enabled = form.cleaned_data["daily_reports_enabled"]
+                if (timezone_name, enabled) != (
+                    case.reporting_timezone,
+                    case.daily_reports_enabled,
+                ):
+                    case.reporting_timezone = timezone_name
+                    case.daily_reports_enabled = enabled
+                    case.save(
+                        update_fields=("reporting_timezone", "daily_reports_enabled")
+                    )
+                    if enabled and case.external_ai_enabled:
+                        from phone.daily_tasks import wake_case_daily_analysis
+
+                        wake_case_daily_analysis(case.pk)
+                messages.success(request, "Conversation reporting settings saved.")
+                return redirect(
+                    reverse(
+                        "cases:case_settings",
+                        args=(case.pk,),
+                        fragment="conversation-reporting",
+                    )
+                )
+    return _render_case_settings(
+        request, case, status=status, reporting_timezone_form=form
     )
 
 
@@ -158,28 +209,4 @@ def case_external_analysis(request, case_id):
         messages.success(request, "Geographic destinations approved for this case.")
     return redirect(
         reverse("cases:case_settings", args=(case_id,), fragment="ai-processing")
-    )
-
-
-@product_login_required
-@require_POST
-def case_instagram_monitoring(request, case_id):
-    action = request.POST.get("action")
-    if action not in {"approve", "revoke"}:
-        raise Http404("Case action not found.")
-    try:
-        monitor_jobs.set_target_approval(
-            request.user, case_id, approved=action == "approve"
-        )
-    except ValidationError as exc:
-        messages.error(request, " ".join(exc.messages))
-    else:
-        message = (
-            "Synthetic Instagram monitoring approved for this case."
-            if action == "approve"
-            else "Approval revoked. Scheduled checks have paused."
-        )
-        messages.success(request, message)
-    return redirect(
-        reverse("cases:case_settings", args=(case_id,), fragment="instagram-monitoring")
     )

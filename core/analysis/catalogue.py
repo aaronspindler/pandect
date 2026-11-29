@@ -21,7 +21,7 @@ from django.http import Http404
 
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import requires_inference
-from core.analysis.navigation import finding_url
+from core.analysis.navigation import citation_context_links, retained_finding_url
 from core.analysis.operations import OPERATIONS
 from core.analysis.presentation import participant_names, participant_text
 from core.analysis.projection import finding_values, is_timing_only
@@ -423,8 +423,16 @@ def resolved_findings(case, findings, *, with_content=False):
 def finding_rows(case, findings, *, show_weak=False, navigation=None):
     """Resolve only the page, without fetching canonical result payloads."""
     rows = []
+    single_citations = []
     for finding, run, cited_sources, warning in resolved_findings(case, findings):
         unavailable = not cited_sources
+        url = retained_finding_url(
+            case.pk,
+            run,
+            finding.item_index,
+            show_weak=show_weak or finding.weak,
+            history=navigation,
+        )
         row = {
             "id": finding.pk,
             "result_id": finding.result_id,
@@ -432,13 +440,7 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
             "label": "Finding unavailable" if unavailable else finding.label,
             "excerpt": "" if unavailable else finding.excerpt,
             "preview": "" if unavailable else finding.preview,
-            "url": finding_url(
-                case.pk,
-                run.pk,
-                finding.item_index,
-                show_weak=show_weak or finding.weak,
-                history=navigation,
-            ),
+            "url": url,
             "method": OPERATIONS[run.operation].label
             if run.operation in OPERATIONS
             else run.operation,
@@ -461,6 +463,15 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
             "sources": [],
         }
         if not unavailable:
+            if navigation is not None:
+                anchor = (
+                    "sighting-links"
+                    if run.operation == "sighting_group"
+                    else f"finding-evidence-{finding.item_index + 1}"
+                )
+                row["cited_evidence_url"] = f"{url.partition('#')[0]}#{anchor}"
+                if len(cited_sources) == 1:
+                    single_citations.append((row, cited_sources[0]))
             row["participant_names"] = (
                 participant_names(cited_sources) if row["uses_ai"] else {}
             )
@@ -509,6 +520,12 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
                         row["last_message_at"] = max(times)
             row["more_source_count"] = max(0, len(row["sources"]) - 1)
         rows.append(row)
+    if single_citations:
+        context_links = citation_context_links(
+            case, [source for _, source in single_citations]
+        )
+        for row, source in single_citations:
+            row["context_link"] = context_links.get(str(source.id))
     return rows
 
 

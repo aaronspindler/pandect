@@ -16,8 +16,6 @@ x-app-environment: &app_environment
   PANDECT_ALLOW_SIGNUPS: ${PANDECT_ALLOW_SIGNUPS:-true}
   PANDECT_TRUSTED_PROXY_COUNT: ${PANDECT_TRUSTED_PROXY_COUNT:-0}
   PANDECT_MEDIA_ROOT: ${PANDECT_MEDIA_ROOT:-/app/data/media}
-  PANDECT_INSTAGRAM_PILOT_URL: ${PANDECT_INSTAGRAM_PILOT_URL:-}
-  PANDECT_INSTAGRAM_PILOT_KEY: ${PANDECT_INSTAGRAM_PILOT_KEY:-}
   PANDECT_AI_ACCOUNT_ID: ${PANDECT_AI_ACCOUNT_ID:-}
   PANDECT_AI_GATEWAY_ID: ${PANDECT_AI_GATEWAY_ID:-}
   PANDECT_AI_GATEWAY_TOKEN: ${PANDECT_AI_GATEWAY_TOKEN:-}
@@ -113,46 +111,6 @@ services:
     depends_on:
       web:
         condition: service_healthy
-
-  instagram-pilot:
-    profiles: [instagram-pilot]
-    build: ./instagram_pilot
-    networks: [instagram]
-    read_only: true
-    tmpfs: ["/tmp:mode=1777,size=256m"]
-    shm_size: 256m
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    pids_limit: 256
-    mem_limit: 1g
-    cpus: 2
-    restart: unless-stopped
-    healthcheck:
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-
-  instagram-worker:
-    profiles: [instagram-pilot]
-    image: ${COMPOSE_PROJECT_NAME:-pandect}-app
-    environment: *app_environment
-    command: ["python", "manage.py", "db_worker", "--no-reload", "--queue-name", "instagram"]
-    restart: unless-stopped
-    stop_grace_period: 60s
-    volumes:
-      - app_data:/app/data
-    networks: [default, instagram]
-    depends_on:
-      web:
-        condition: service_healthy
-      instagram-pilot:
-        condition: service_healthy
-
-
-networks:
-  instagram:
-    internal: true
 
 volumes:
   postgres_data:

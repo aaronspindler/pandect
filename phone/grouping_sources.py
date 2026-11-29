@@ -4,7 +4,7 @@ from datetime import timedelta
 from hashlib import sha256
 
 from django.db import models
-from django.db.models import F, OuterRef, Q, Subquery, Value
+from django.db.models import Exists, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import (
     Concat,
     Left,
@@ -100,25 +100,38 @@ def checked_message(row, case):
     return row
 
 
+def unique_reply_contexts(contexts):
+    """Select native IDs with no known duplicate in the export or its retained rows."""
+    repeated = contexts.filter(
+        case_id=OuterRef("case_id"),
+        source_document_id=OuterRef("source_document_id"),
+        native_message_id=OuterRef("native_message_id"),
+    ).exclude(pk=OuterRef("pk"))
+    return (
+        contexts.exclude(native_message_id="")
+        .exclude(native_id_unique=False)
+        .exclude(Exists(repeated))
+    )
+
+
 def unique_reply_target(case, current):
     context = message_context(current)
     if not context or not context.reply_to_id:
         return None
-    # The identifier belongs to this export. An ambiguous identifier, including
-    # a duplicate later in the export, cannot identify which original is cited.
-    candidates = list(
-        CommunicationContext.objects.filter(
-            case=case,
-            source_document_id=context.source_document_id,
-            native_message_id=context.reply_to_id,
-            message__case=case,
-        )
-        .order_by()
-        .values_list("message_id", flat=True)[:2]
+    rows = CommunicationContext.objects.filter(
+        case=case,
+        source_document_id=context.source_document_id,
+        source_document__case=case,
+        message__case=case,
     )
-    if len(candidates) != 1:
-        return None
-    return candidates[0]
+    return (
+        unique_reply_contexts(rows)
+        .filter(
+            native_message_id=context.reply_to_id, source_sha256=context.source_sha256
+        )
+        .values_list("message_id", flat=True)
+        .first()
+    )
 
 
 def delayed_reply_peers(case, batch, anchors, minutes, available_characters):

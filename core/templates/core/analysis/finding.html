@@ -5,10 +5,11 @@
       {% if item.short_value %}<p class="muted">{% if item.ai_suggestion %}AI suggestion · {% endif %}{{ item.label }}</p>{% endif %}
     {% else %}<h3 id="finding-heading-{{ item.number }}">{% include 'core/analysis/finding_link.html' %}</h3>{% endif %}
   </header>
-  {% if focused_finding and important_action_url %}
-    {% if can_edit or important_marked or important_notes_url %}
-      <div class="actions">{% include 'core/important/reader_actions.html' %}</div>
-    {% endif %}
+  {% if focused_finding %}
+    <div class="actions analysis-finding-actions">
+      {% if has_cited_evidence %}<a class="button button-primary" href="#finding-evidence-{{ item.number }}">View cited evidence</a>{% endif %}
+      {% if important_action_url %}{% include 'core/important/reader_actions.html' %}{% endif %}
+    </div>
   {% endif %}
   {% if focused_finding and run.status != 'complete' %}<p><span class="badge" role="status">{{ run.get_status_display }}</span></p>{% endif %}
   {% if item.text or item.weak_ocr_text %}
@@ -21,9 +22,9 @@
     {% if item.citation_checked %}<p class="muted">The cited wording matches the retained source. Review the interpretation against the passage.</p>{% endif %}
     {% if run.operation == 'question_synthesis' %}<p><strong>Question</strong> · {{ data.question }}</p>{% endif %}
     {% partial measurements %}
-    {% if item.display_sources or item.messages or item.candidate_body or item.prior_finding_links or item.prepared_preview or item.preview or item.recording_url or item.reference_snapshot or map_points or layout.first_source or layout.source %}
+    {% if has_cited_evidence %}
     <section class="analysis-cited-evidence" aria-labelledby="finding-evidence-{{ item.number }}">
-      <h2 id="finding-evidence-{{ item.number }}">Cited evidence</h2>
+      <h2 id="finding-evidence-{{ item.number }}" tabindex="-1">Cited evidence</h2>
       {% partial sources %}
       {% partial media %}
       {% if item.messages %}{% include 'phone/analysis/message_rows.html' %}{% endif %}
@@ -76,7 +77,7 @@
   {% if item.display_sources %}
   <div{% if item.comparison_sources %} class="analysis-source-comparison"{% endif %}>
     {% if item.comparison_links %}
-      <ul class="source-list">{% for label,url in item.comparison_links %}<li><a class="record-link" href="{{ url }}">{{ label }}</a></li>{% endfor %}</ul>
+      <ul class="source-list">{% for label,url,context_link in item.comparison_links %}<li class="analysis-source-links"><a class="record-link" href="{{ url }}">{{ label }}</a>{% include 'core/analysis/citation_context_link.html' with link=context_link only %}</li>{% endfor %}</ul>
     {% else %}
       {% include 'core/analysis/finding_sources.html' with sources=item.display_sources %}
     {% endif %}

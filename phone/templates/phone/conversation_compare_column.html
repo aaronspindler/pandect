@@ -1,0 +1,8 @@
+<div class="conversation-compare-column" data-compare-column>
+  <h2 id="compare-{{ side }}-heading" data-compare-heading>{% if side == 'left' %}{{ first_person }}{% if first_person.pk != second_person.pk %} and {{ second_person }}{% endif %}{% else %}Second conversation{% endif %}</h2>
+  <div class="actions conversation-compare-feedback">
+    <span role="status" data-compare-error hidden></span>
+    <button type="button" class="button button-secondary" data-compare-retry hidden>Retry</button>
+  </div>
+  <section class="conversation-compare-scroll" data-compare-pane data-compare-scroll tabindex="0" aria-labelledby="compare-{{ side }}-heading"></section>
+</div>

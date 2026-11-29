@@ -10,8 +10,6 @@ from core.analysis.findings import case_highlights
 from core.analysis.operations import CASE_OPERATIONS
 from core.analysis.submission_views import operation_groups
 from core.evidence.collection import collection_context
-from socialmedia import instagram_connector
-from socialmedia.models import InstagramMonitor
 from ui.live import render_live
 
 
@@ -37,8 +35,6 @@ def index(request, case_id):
             )
             if context["can_edit"]
             else [],
-            "show_instagram_monitors": instagram_connector.scheduling_available()
-            or InstagramMonitor.objects.filter(case=case).exists(),
             "reports": (
                 ("calls", "Call patterns"),
                 ("vehicle-coverage", "Vehicle observation coverage"),

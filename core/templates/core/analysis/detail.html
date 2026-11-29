@@ -155,6 +155,7 @@
 
 {% partialdef import_controls %}
 {% if run.operation == 'imessage_import' %}<p><a class="record-link" href="{% url 'phone:imessage_review' case.pk run.pk %}">Review message import</a></p>{% endif %}
+{% if run.operation == 'screenshot_messages' and can_edit and not source_unavailable %}<p><a class="record-link" href="{% url 'phone:screenshot_review' case.pk run.pk %}">Review screenshot import</a></p>{% endif %}
 {% if result and run.operation == 'conversation_import' %}{% load import_checks %}{% import_checks 'messages' run.pk %}{% endif %}
 {% endpartialdef %}
 

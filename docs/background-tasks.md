@@ -1,7 +1,7 @@
 # Background-worker foundation
 
 Django's Tasks API and `django-tasks-db` use PostgreSQL for background work,
-including with `DEBUG=true`. The `default` queue handles most jobs. Pandect's
+including with `DEBUG=true`. Workers consume the `default` queue. Pandect's
 domain records own progress, authorization and recovery.
 
 Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
@@ -16,6 +16,17 @@ while other pairs and earlier publications stay available. **Summarize missing
 instances** retains the reviewed groups and route. Preparation queues at most
 ten instances at a time and uses bounded message ranges for long sessions.
 See [communication analysis](analysis-communications.md).
+
+Daily conversation analysis starts when the owner enables automatic daily
+reports, selects a reporting timezone and approves the text destination. The queue prepares up to 16 days per
+step and keeps up to two day deliveries in flight per case. A continuation
+resumes the history scan. Imports and evidence changes trigger reconciliation
+of changed pairs. Before each request and again before publication, the worker
+checks current case access, the approved route, and the source revision.
+Interrupted deliveries expire after two hours. **Processing** shows pending and
+running reports, current failures, and completed report history. Open the
+reported pair and date to see its counts and analysis. Owners and editors can
+retry a failed day in [Daily breakdown](evidence.md#daily-breakdown).
 
 ## Investigator progress and completed imports
 
@@ -47,6 +58,12 @@ overlaps return the import to review. Recover running imports only after the
 original worker has stopped. See [vehicle CSV imports](vehicle-location-imports.md)
 and [call history CSV imports](evidence.md#call-history-csv-import).
 
+Screenshot preparation checks the case's vision approval before each image
+request. Processing links to the saved review and offers a retry when
+preparation stops. Approving a set of ready messages queues analysis only for
+the messages saved in that approval. See
+[message screenshot imports](analysis-communications.md#message-screenshot-imports).
+
 ## Evidence chat recovery
 
 A queue delivery advances a turn in the Cloudflare investigation Worker. Django
@@ -62,17 +79,6 @@ provisions the private case instance, syncs bounded passages and records coverag
 Archiving and deletion invalidate local retrieval immediately. Disabling AI fences
 the active revision and queues remote cleanup. Recovery uses the durable instance
 record even after case deletion. See [hosted search](cloudflare-search.md).
-
-## Instagram monitor queue
-
-The optional [offline pilot](instagram-monitors.md) runs on the `instagram`
-queue in the same PostgreSQL database. Compose starts one dedicated
-`instagram-worker` with the `instagram-pilot` profile. Ordinary workers
-consume `default` so roster collection leaves capacity for evidence jobs.
-Each check shares one collection slot per personal connection and rechecks
-case access and target approval before capture and publication. A completed
-check schedules its successor in the same transaction. Processing shows
-case-scoped recovery. Live scheduling requires a qualified roster source.
 
 ## Saved vehicle trips
 
@@ -101,9 +107,8 @@ docker compose logs --tail 100 worker
 
 Workers share web's image, configuration and private volume. In development
 Compose, workers start after the migrated web service is healthy. Rebuild using
-[`make run`](development.md#first-run) with the active profiles so every worker
-can finish its current task. A regular `docker compose stop` limits shutdown to
-30 seconds for the default worker and 60 seconds for the Instagram worker.
+[`make run`](development.md#first-run) so workers can finish their current tasks.
+A regular `docker compose stop` gives workers 30 seconds to stop.
 In Dokploy, the singleton worker entrypoint applies pending migrations before it
 consumes queue work. Verify its preparation marker before activating the new web
 release. See [Dokploy deployment](operations.md#first-dokploy-deployment).
@@ -215,15 +220,13 @@ probes. Failed/abandoned rows remain inspectable.
 
 Review pruning with a dry run. These commands remove successful deliveries at
 least 14 days old and failed deliveries at least 30 days old. Without
-`--queue-name`, the command covers only the `default` queue. The example includes
-the Instagram queue so it also covers finished deliveries from a previously
-enabled pilot.
+`--queue-name`, the command covers only the `default` queue.
 
 ```sh
 docker compose exec web python manage.py prune_db_task_results \
-  --queue-name default,instagram --min-age-days 14 --failed-min-age-days 30 --dry-run
+  --min-age-days 14 --failed-min-age-days 30 --dry-run
 docker compose exec web python manage.py prune_db_task_results \
-  --queue-name default,instagram --min-age-days 14 --failed-min-age-days 30
+  --min-age-days 14 --failed-min-age-days 30
 ```
 
 Housekeeping is unscheduled and removes only finished results. Review queued/running

@@ -175,6 +175,10 @@
   text-decoration: underline;
 }
 
+.analysis-finding-rows .analysis-finding-link {
+  flex-wrap: wrap;
+}
+
 .analysis-findings-header {
   display: flex;
   flex-wrap: wrap;
@@ -229,6 +233,10 @@
   margin-bottom: .75rem;
 }
 
+.analysis-finding-actions:has(> *) {
+  margin-bottom: .75rem;
+}
+
 .analysis-finding-focused .analysis-finding-lead {
   max-width: 66ch;
   padding: 0;
@@ -276,6 +284,8 @@
 }
 
 .analysis-finding:target,
+.analysis-cited-evidence h2:target,
+#sighting-links:target,
 .analysis-metadata-table tr:target {
   scroll-margin-block: 1rem;
 }
@@ -443,6 +453,52 @@
 
 .analysis-history-filters .actions {
   align-items: center;
+}
+
+.findings-catalogue {
+  container: findings-catalogue / inline-size;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 1.5rem;
+}
+
+.catalogue-filters,
+.catalogue-results { width: 100%; min-width: 0; overflow-wrap: anywhere; }
+
+.catalogue-filters {
+  padding: 1rem;
+  background: var(--background);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+.catalogue-filter-heading { display: none; }
+.catalogue-filters .field { margin: 0; }
+.catalogue-query { display: flex; gap: .5rem; }
+.catalogue-query .button { flex: none; }
+.catalogue-filters > p { margin-block: .75rem 0; }
+.catalogue-filters summary {
+  color: var(--accent);
+  font-weight: 600;
+}
+.catalogue-fields { display: grid; gap: .75rem; }
+.catalogue-results-heading h2 { margin-bottom: .25rem; }
+.catalogue-results .analysis-highlights { margin-block: .75rem 0; }
+.catalogue-results .disclosure { margin-block: .5rem 0; }
+
+@container findings-catalogue (min-width: 52rem) {
+  .catalogue-filters { width: clamp(16rem, 24cqi, 20rem); padding: 1.25rem; }
+  .catalogue-results { flex: 1; }
+  .catalogue-filter-heading { display: flex; align-items: center; gap: .5rem; margin-bottom: 1rem; }
+  .catalogue-results .analysis-finding-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .catalogue-results .analysis-finding-link .actions { flex-direction: column; align-items: stretch; gap: .25rem; }
+
+  /* Use the same responsive native disclosure as the Evidence toolbar. */
+  @supports selector(::details-content) {
+    .catalogue-filters summary,
+    .catalogue-query .button { display: none; }
+    .catalogue-filters details::details-content { content-visibility: visible; }
+  }
 }
 
 .analysis-source-option {
@@ -676,12 +732,10 @@
 
 .case-tools-header {
   align-items: center;
-  justify-content: flex-start;
   gap: .5rem 2rem;
   margin-bottom: 0;
 }
 .case-tools-header h1 { margin: 0; }
-.case-tools-jumps { gap: 0 1.5rem; margin-inline-end: auto; }
 
 .case-tools-directory,
 .case-tools-methods {
@@ -690,7 +744,7 @@
   align-items: start;
 }
 .case-tools-directory {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   padding-block: 1.5rem;
 }
 .case-tools-methods {
@@ -711,12 +765,51 @@
   border-bottom: 1px solid var(--divider);
   font-weight: 550;
   overflow-wrap: anywhere;
-  break-inside: avoid;
 }
 .case-tools-links a:hover,
 .case-tools-latest tr:focus-within,
 .case-tools-latest tbody tr:hover { background: var(--background); }
-.case-tools-explore { columns: 2 7.5rem; column-gap: 1.5rem; }
+.case-tools-primary {
+  grid-column: 1 / -1;
+  padding-bottom: 1.5rem;
+  border-bottom: 1px solid var(--divider);
+}
+.case-tools-primary h2 {
+  align-items: center;
+  font-size: 1.5rem;
+  margin-bottom: 1rem;
+}
+.case-tools-explore {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: .75rem;
+}
+.case-tools-explore a {
+  display: flex;
+  align-items: flex-start;
+  gap: .75rem;
+  min-height: 44px;
+  padding: 1rem;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  background: var(--background);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.case-tools-explore a:is(:hover, :focus-visible) { background: var(--selected); }
+.case-tools-tile-title {
+  display: block;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: underline;
+}
+.case-tools-tile-description {
+  display: block;
+  margin-top: .25rem;
+  color: var(--secondary);
+  font-size: .875rem;
+}
 .case-tools-section {
   min-width: 0;
   padding-block: 1.25rem 1.5rem;

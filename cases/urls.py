@@ -21,14 +21,14 @@ urlpatterns = [
         name="case_ai_settings",
     ),
     path(
+        "<uuid:case_id>/settings/reporting-timezone/",
+        settings_views.case_reporting_timezone,
+        name="case_reporting_timezone",
+    ),
+    path(
         "<uuid:case_id>/settings/external-analysis/",
         settings_views.case_external_analysis,
         name="case_external_analysis",
-    ),
-    path(
-        "<uuid:case_id>/settings/instagram-monitoring/",
-        settings_views.case_instagram_monitoring,
-        name="case_instagram_monitoring",
     ),
     path("<uuid:case_id>/delete/", views.case_delete, name="case_delete"),
     path(

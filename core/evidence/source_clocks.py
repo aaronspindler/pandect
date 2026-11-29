@@ -5,7 +5,21 @@ from datetime import date
 from hashlib import sha256
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from django.db.models import Case, DateTimeField, Exists, F, OuterRef, Q, When
+from django.db.models import (
+    BooleanField,
+    Case,
+    DateField,
+    DateTimeField,
+    Exists,
+    F,
+    Func,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+    When,
+)
+from django.db.models.functions import Cast, Concat, Replace, TruncDate
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
@@ -81,6 +95,44 @@ def is_date_only_message(case, *, through=None):
     return Exists(contexts)
 
 
+def message_source_calendar_day(case):
+    """Read the literal ISO calendar or week date of a date-only CSV message."""
+    valid_calendar = Func(
+        F("raw_timestamp"),
+        Value("date"),
+        function="pg_input_is_valid",
+        output_field=BooleanField(),
+    )
+    week = Replace("raw_timestamp", Value("-"), Value(""))
+    week_with_day = Case(
+        When(raw_timestamp__regex=r"W[0-9]{2}$", then=Concat(week, Value("1"))),
+        default=week,
+    )
+    valid_week = Q(
+        raw_timestamp__regex=r"^[0-9]{4}-?W(0[1-9]|[1-4][0-9]|5[0-3])(-?[1-7])?$"
+    ) & ~Q(raw_timestamp__startswith="0000")
+    day = Case(
+        When(valid_calendar, then=Cast("raw_timestamp", DateField())),
+        When(
+            valid_week,
+            then=Func(
+                week_with_day,
+                Value('IYYY"W"IWID'),
+                function="to_date",
+                output_field=DateField(),
+            ),
+        ),
+        output_field=DateField(),
+    )
+    return Subquery(
+        _date_only_contexts(case)
+        .filter(primary_message_id=OuterRef("pk"))
+        .order_by()
+        .annotate(source_day=day)
+        .values("source_day")[:1]
+    )
+
+
 def message_event_clock(case, *, through=None):
     """Treat an imported calendar date as an unknown instant in queries."""
     return Case(
@@ -105,7 +157,7 @@ def message_event_time(message):
     return getattr(message, "occurred_at", None)
 
 
-def messages_on_recorded_day(queryset, case, day):
+def messages_on_recorded_day(queryset, case, day, *, tzinfo=None):
     # Imported date-only messages follow the source calendar day. Other
     # messages follow their reported time in the reader's selected timezone.
     year, week, weekday = day.isocalendar()
@@ -120,9 +172,34 @@ def messages_on_recorded_day(queryset, case, day):
     if weekday == 1:
         spellings.extend((dashed_week, compact_week))
     date_only = _date_only_contexts(case).filter(message_id=OuterRef("pk"))
+    bounds = local_date_range("occurred_at", start=day, end=day)
+    if tzinfo is not None:
+        queryset = queryset.alias(reporting_day=TruncDate("occurred_at", tzinfo=tzinfo))
+        del bounds["occurred_at__date__gte"], bounds["occurred_at__date__lte"]
+        bounds["reporting_day"] = day
     return queryset.filter(
-        Q(**local_date_range("occurred_at", start=day, end=day)) & ~Exists(date_only)
+        Q(**bounds) & ~Exists(date_only)
         | Exists(date_only.filter(raw_timestamp__in=spellings))
+    )
+
+
+def message_recorded_days(queryset, case, *, tzinfo=None, after=None, limit=None):
+    """Select only the requested page of distinct recorded calendar days."""
+    timed_day = TruncDate("occurred_at", tzinfo=tzinfo)
+    dated = queryset.annotate(day=message_recorded_day(case, timed_day)).exclude(
+        day=None
+    )
+    if after is not None:
+        dated = dated.filter(day__gt=after)
+    return list(dated.order_by("day").values_list("day", flat=True).distinct()[:limit])
+
+
+def message_recorded_day(case, timed_day):
+    # A malformed source calendar date must never become its placeholder instant.
+    return Case(
+        When(is_date_only_message(case), then=message_source_calendar_day(case)),
+        default=timed_day,
+        output_field=DateField(),
     )
 
 

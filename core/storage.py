@@ -3,10 +3,12 @@
 import hashlib
 import json
 import logging
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import partial
 from pathlib import PurePosixPath
+from stat import S_ISREG
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
@@ -16,7 +18,7 @@ from django.db import transaction
 from django.utils import timezone
 
 logger = logging.getLogger("core.storage")
-_staged_upload = ContextVar("pandect_staged_upload", default=None)
+_staged_uploads = ContextVar("pandect_staged_uploads", default=())
 
 
 def delete_original(storage, name):
@@ -107,6 +109,47 @@ def open_private_file(record, case_id):
     return original.storage.open(original.name, "rb")
 
 
+def local_source_path(source):
+    try:
+        return private_file(source.item, source.item.case_id).path
+    except NotImplementedError:
+        return None
+
+
+def file_identity(original, path):
+    """Identify an open file only when it is the original at the storage path."""
+    if path is None:
+        return None
+    try:
+        stat = os.fstat(original.fileno())
+        path_stat = os.stat(path)
+    except AttributeError, OSError, ValueError:
+        return None
+    if S_ISREG(stat.st_mode) and os.path.samestat(stat, path_stat):
+        fields = (
+            stat.st_dev,
+            stat.st_ino,
+            stat.st_size,
+            stat.st_mtime_ns,
+            stat.st_ctime_ns,
+        )
+        return hashlib.sha256(canonical_bytes(fields)).hexdigest()
+    return None
+
+
+def storage_identity(source):
+    from core.analysis.errors import AnalysisError
+
+    try:
+        path = local_source_path(source)
+        if path is None:
+            return None
+        with private_file(source.item, source.item.case_id).open("rb") as original:
+            return file_identity(original, path)
+    except (OSError, ValueError) as error:
+        raise AnalysisError("source_unavailable") from error
+
+
 def _measure_file(content):
     position = content.tell()
     digest = hashlib.sha256()
@@ -128,11 +171,11 @@ def staged_file_upload(upload, *, limit):
         yield None
         return
     measured = _measure_file(upload)
-    token = _staged_upload.set((upload, measured))
+    token = _staged_uploads.set((*_staged_uploads.get(), (upload, measured)))
     try:
         yield measured
     finally:
-        _staged_upload.reset(token)
+        _staged_uploads.reset(token)
 
 
 def file_integrity(original, declared_content_type=""):
@@ -140,12 +183,10 @@ def file_integrity(original, declared_content_type=""):
     if not original or original._committed:
         raise ValidationError({"file": "Supply a new named file, not a storage path."})
     content = original.file
-    staged = _staged_upload.get()
-    checksum, byte_size = (
-        staged[1]
-        if staged is not None and staged[0] is content
-        else _measure_file(content)
+    staged = next(
+        (value for upload, value in _staged_uploads.get() if upload is content), None
     )
+    checksum, byte_size = staged if staged is not None else _measure_file(content)
     if not byte_size:
         raise ValidationError({"file": "The original file cannot be empty."})
     return {

@@ -15,6 +15,10 @@ class ConversationPairRevision(models.Model):
     first_person_id = models.UUIDField()
     second_person_id = models.UUIDField()
     revision = models.UUIDField(default=uuid4)
+    daily_revision = models.UUIDField(null=True, editable=False)
+    daily_configuration = models.CharField(max_length=160, blank=True, db_default="")
+    daily_cursor = models.DateField(null=True)
+    daily_complete = models.BooleanField(db_default=False)
 
     class Meta:
         constraints = [
@@ -26,6 +30,50 @@ class ConversationPairRevision(models.Model):
 
     def __str__(self):
         return f"Conversation pair source revision {self.pk}"
+
+
+class DailyConversationReport(models.Model):
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending"
+        QUEUED = "queued", "Queued"
+        RUNNING = "running", "Running"
+        COMPLETE = "complete", "Complete"
+        INSUFFICIENT = "insufficient", "Insufficient evidence"
+        FAILED = "failed", "Failed"
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    pair = models.ForeignKey(
+        ConversationPairRevision, on_delete=models.CASCADE, related_name="daily_reports"
+    )
+    day = models.DateField()
+    configuration = models.CharField(max_length=160)
+    digest = models.CharField(max_length=64)
+    source_ids = models.JSONField(default=list)
+    source_count = models.PositiveBigIntegerField()
+    current = models.BooleanField(default=True)
+    status = models.CharField(max_length=16, choices=Status, default=Status.PENDING)
+    attempt = models.PositiveIntegerField(default=0)
+    execution = models.JSONField(default=dict)
+    result = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("pair", "day", "configuration", "digest"),
+                name="phone_daily_report_selection_once",
+            ),
+            models.UniqueConstraint(
+                fields=("pair", "day"),
+                condition=models.Q(current=True),
+                name="phone_daily_report_current",
+            ),
+        ]
+        indexes = [models.Index(fields=("case", "current", "status", "day"))]
+
+    def __str__(self):
+        return f"Daily conversation report {self.day}"
 
 
 class ConversationGrouping(models.Model):

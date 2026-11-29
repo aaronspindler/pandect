@@ -209,7 +209,11 @@ class CapabilityCatalogueTests(SimpleTestCase):
             self.assertEqual(REPORTS[name]["kinds"], ("vehicle-location",))
         self.assertEqual(
             set(IMPORTS),
-            {"imessage_import", "vehicle_locations"},
+            {"imessage_import", "screenshot_messages", "vehicle_locations"},
         )
         self.assertIn("text-message", IMPORTS["imessage_import"]["kinds"])
+        self.assertEqual(
+            IMPORTS["screenshot_messages"]["kinds"], ("image", "text-message")
+        )
+        self.assertEqual(IMPORTS["screenshot_messages"]["requirement"], MODEL)
         self.assertEqual(IMPORTS["vehicle_locations"]["kinds"], ("vehicle-location",))

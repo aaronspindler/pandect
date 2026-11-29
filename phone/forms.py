@@ -3,15 +3,20 @@ from uuid import uuid4
 from django import forms
 from django.conf import settings
 from django.template.defaultfilters import filesizeformat
+from django.utils.formats import date_format
 
 from core.evidence.forms import EvidenceForm, validate_file, validate_text
 
 
 class ConversationDayForm(forms.Form):
-    day = forms.DateField(
-        input_formats=["%Y-%m-%d"],
-        widget=forms.DateInput(attrs={"type": "date"}, format="%Y-%m-%d"),
-    )
+    day = forms.DateField(input_formats=["%Y-%m-%d"], widget=forms.Select)
+
+    def set_days(self, days):
+        self.has_dates = bool(days)
+        self.fields["day"].widget.choices = [
+            ("", "Choose a date"),
+            *((day.isoformat(), date_format(day, "j M Y")) for day in days),
+        ]
 
 
 class ConversationSearchForm(forms.Form):

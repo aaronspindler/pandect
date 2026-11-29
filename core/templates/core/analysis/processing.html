@@ -20,7 +20,7 @@
 {% endpartialdef %}
 {% partialdef activity inline %}
 <div id="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}">
-{% if message_reviews or import_reviews and not showing_import_reviews or failed_checks or failed_batches or failed_imports or failed_trips or failed_chat or search_needs_attention or call_imports_to_review %}
+{% if message_reviews or import_reviews and not showing_import_reviews or failed_daily or failed_checks or failed_batches or failed_imports or failed_trips or failed_chat or search_needs_attention or call_imports_to_review %}
 <section class="analysis-section" aria-labelledby="needs-attention-heading">
   <h2 id="needs-attention-heading">Needs attention</h2>
   {% if message_reviews %}<h3>Message imports ready for review</h3>
@@ -33,6 +33,9 @@
     <h3>Call history imports to review</h3>
     {% for item in call_imports_to_review %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
     <p><a class="record-link" href="{% querystring call_imports_page=1 %}#call-import-history">All call history imports</a></p>
+  {% endif %}
+  {% if failed_daily %}<h3>Failed daily conversation reports</h3>
+    {% for report in failed_daily %}{% partial daily_report %}{% endfor %}
   {% endif %}
   {% if failed_chat %}
     <h3>Stopped evidence chats</h3>
@@ -71,6 +74,13 @@
 {% endif %}
 <section class="analysis-section" aria-labelledby="in-progress-heading">
   <div class="section-header"><h2 id="in-progress-heading">In progress</h2>{% if active_runs.paginator.count %}<span class="muted">{{ active_runs.paginator.count }} check{{ active_runs.paginator.count|pluralize }}</span>{% endif %}</div>
+  {% if active_daily %}
+  <div id="active-daily-reports" data-workspace-region>
+    <h3>Daily conversation reports</h3>
+    {% for report in active_daily %}{% partial daily_report %}{% endfor %}
+    {% include 'ui/components/pagination.html' with page=active_daily label='Active daily report pages' query=request.GET parameter='active_daily_page' anchor='active-daily-reports' only %}
+  </div>
+  {% endif %}
   {% if active_chat %}
     <h3>Evidence chat</h3>
     {% for turn in active_chat %}
@@ -116,9 +126,8 @@
     {% for item in active_call_imports %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
     {% if more_active_call_imports %}<p><a class="record-link" href="{% querystring call_imports_page=1 %}#call-import-history">All call history imports</a></p>{% endif %}
   {% endif %}
-  {% if running_monitors %}<p><a href="{% url 'instagram:list' case.pk %}">{{ running_monitors }} Instagram monitor check{{ running_monitors|pluralize }} running</a></p>{% endif %}
   {% if search_pending %}<p><a class="record-link" href="#case-search-index-progress">View search indexing progress</a></p>{% endif %}
-  {% if not active_runs.paginator.count and not active_batches.paginator.count and not active_imports.paginator.count and not active_trips.paginator.count and not search_pending and not running_monitors and not active_chat and not active_call_imports %}<p class="muted" role="status">{% if batch and batch.scope.type != 'failed_retries' %}Checks for the selected batch appear below.{% elif history_filters.status == 'queued' or history_filters.status == 'running' %}Checks matching your status filter appear below.{% else %}Nothing is being processed right now.{% endif %}</p>{% endif %}
+  {% if not active_runs.paginator.count and not active_batches.paginator.count and not active_imports.paginator.count and not active_trips.paginator.count and not search_pending and not active_chat and not active_call_imports and not active_daily %}<p class="muted" role="status">{% if batch and batch.scope.type != 'failed_retries' %}Checks for the selected batch appear below.{% elif history_filters.status == 'queued' or history_filters.status == 'running' %}Checks matching your status filter appear below.{% else %}Nothing is being processed right now.{% endif %}</p>{% endif %}
 </section>
 </div>
 {% endpartialdef %}
@@ -212,12 +221,12 @@
   </div>
 </details>
 
-<div id="processing-other-history" data-live-region data-live-saved="{% if monitor_history or trip_history or import_history or call_import_history or batches %}true{% else %}false{% endif %}">
-{% if monitor_history.paginator.count %}
-<details data-workspace-region class="disclosure processing-disclosure" id="instagram-history"{% if request.GET.instagram_page %} open{% endif %}>
-  <summary>Instagram monitor history · {{ monitor_history.paginator.count }}</summary>
-  {% for check in monitor_history %}<a class="record-row" href="{% url 'instagram:detail' case.pk check.monitor_id %}"><div><strong>@{{ check.monitor.target }} · {{ check.get_status_display }}</strong><p>{% if check.monitor.source == 'synthetic' %}Synthetic check{% else %}Instagram check{% endif %} · {{ check.started_at|date:'j M Y, H:i T' }}{% if check.message %} · {{ check.message }}{% endif %}</p></div></a>{% endfor %}
-  {% include 'ui/components/pagination.html' with page=monitor_history label='Instagram check pages' query=request.GET parameter='instagram_page' anchor='instagram-history' only %}
+<div id="processing-other-history" data-live-region data-live-saved="{% if trip_history or import_history or call_import_history or batches or daily_history %}true{% else %}false{% endif %}">
+{% if daily_history.paginator.count %}
+<details data-workspace-region class="disclosure processing-disclosure" id="daily-history"{% if request.GET.daily_page %} open{% endif %}>
+  <summary>Daily conversation report history · {{ daily_history.paginator.count }}</summary>
+  {% for report in daily_history %}{% partial daily_report %}{% endfor %}
+  {% include 'ui/components/pagination.html' with page=daily_history label='Daily report history pages' query=request.GET parameter='daily_page' anchor='daily-history' only %}
 </details>
 {% endif %}
 {% if trip_history.paginator.count %}
@@ -270,3 +279,9 @@
 {% endblock %}
 
 {% partialdef live %}{% partial overview %}{% partial activity %}{% partial search_progress %}{% partial history %}{% partial analysis_runs %}{% endpartialdef %}
+
+{% partialdef daily_report %}
+  <a class="record-row" href="{% url 'phone:conversation_detail' case.pk report.pair.first_person_id report.pair.second_person_id %}?tab=daily&amp;report_day={{ report.day|date:'Y-m-d' }}#daily-{{ report.day|date:'Y-m-d' }}">
+    <div><strong>{{ report.first_person }} and {{ report.second_person }} · {{ report.day|date:'j M Y' }}</strong><p>{{ report.get_status_display }} · {{ report.source_count }} message{{ report.source_count|pluralize }}{% if not report.current %} · Earlier selection · Open current daily breakdown{% endif %}</p></div>
+  </a>
+{% endpartialdef %}

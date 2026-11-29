@@ -33,6 +33,7 @@ class GroupMessageEvidenceTests(EvidenceTestMixin, TestCase):
         return CommunicationContext(
             case=message.case,
             message=message,
+            primary_message=message,
             source_document=source,
             source_sha256=source.sha256,
             source_row=row,

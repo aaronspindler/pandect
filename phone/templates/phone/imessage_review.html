@@ -12,7 +12,7 @@
     <div>
       <h1>{% if published %}Messages imported{% else %}Review message CSV{% endif %}</h1>
       {% if published and not source_error %}
-        {% if publication_version == 2 %}<p role="status">{{ publication_metrics.created_rows }} new message{{ publication_metrics.created_rows|pluralize }} added{% if publication_metrics.reused_rows %} · {{ publication_metrics.reused_rows }} already retained{% endif %}{% if publication_metrics.unresolved_rows %} · {{ publication_metrics.unresolved_rows }} excluded{% if publication_metrics.date_excluded_rows %} for other reasons{% endif %}{% endif %}{% if publication_metrics.date_excluded_rows %} · {{ publication_metrics.date_excluded_rows }} outside date range{% endif %}</p>{% else %}<p role="status">{{ imported.paginator.count }} message{{ imported.paginator.count|pluralize }} retained for this import.</p>{% endif %}
+        {% if publication_version == 2 %}<p role="status">{{ publication_metrics.created_rows }} new message{{ publication_metrics.created_rows|pluralize }} added{% if publication_metrics.linked_rows %} · {{ publication_metrics.linked_rows }} existing message{{ publication_metrics.linked_rows|pluralize }} linked to this export{% endif %}{% if publication_metrics.reused_rows %} · {{ publication_metrics.reused_rows }} already retained{% endif %}{% if publication_metrics.unresolved_rows %} · {{ publication_metrics.unresolved_rows }} excluded{% if publication_metrics.date_excluded_rows %} for other reasons{% endif %}{% endif %}{% if publication_metrics.date_excluded_rows %} · {{ publication_metrics.date_excluded_rows }} outside date range{% endif %}</p>{% else %}<p role="status">{{ imported.paginator.count }} message{{ imported.paginator.count|pluralize }} retained for this import.</p>{% endif %}
       {% elif not final %}<p>Review the source and match its participants.</p>{% endif %}
     </div>
     {% if published and group_message_url %}<a class="button button-primary" href="{{ group_message_url }}">View retained message</a>
@@ -56,8 +56,8 @@
   {% if published %}
     {% if imported %}
     <details class="disclosure" id="imported-messages"{% if request.GET.messages_page or summary.is_group %} open{% endif %}>
-      <summary>{% if publication_version == 2 and not summary.is_group %}New messages{% else %}Retained messages{% endif %} · {{ imported.paginator.count }}</summary>
-      <ul class="import-results">{% for item in imported %}<li><a href="{% url 'core:evidence:detail' case.pk 'text-message' item.pk %}">{{ item.title }}</a>{% if item.is_archived %} · Archived{% endif %}</li>{% endfor %}</ul>
+      <summary>{% if publication_version == 2 and not summary.is_group and not publication_metrics.linked_rows %}New messages{% else %}Retained messages{% endif %} · {{ imported.paginator.count }}</summary>
+      <ul class="import-results">{% for item in imported %}<li><a href="{% url 'core:evidence:detail' case.pk 'text-message' item.pk %}{% if publication_metrics.linked_rows %}?source_context={{ item.source_context_id }}#imported-source-context{% endif %}">{% if publication_metrics.linked_rows %}Message from row {{ item.source_row }}{% else %}{{ item.title }}{% endif %}</a>{% if item.linked_existing %} · Linked to existing message{% endif %}{% if item.is_archived %} · Archived{% endif %}</li>{% endfor %}</ul>
       {% if imported.has_other_pages %}<nav class="pagination" aria-label="Imported message pages">{% if imported.has_previous %}<a class="button button-secondary" href="{% querystring messages_page=imported.previous_page_number %}#imported-messages">Previous messages</a>{% endif %}<span>Messages page {{ imported.number }} of {{ imported.paginator.num_pages }}</span>{% if imported.has_next %}<a class="button button-secondary" href="{% querystring messages_page=imported.next_page_number %}#imported-messages">Next messages</a>{% endif %}</nav>{% endif %}
     </details>
     {% endif %}

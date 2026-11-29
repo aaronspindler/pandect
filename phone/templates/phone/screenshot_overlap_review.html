@@ -1,0 +1,19 @@
+<div class="screenshot-review-grid">
+  {% for row in overlap_rows %}
+  <section aria-labelledby="overlap-image-{{ forloop.counter }}">
+    <h2 id="overlap-image-{{ forloop.counter }}"><a href="{% url 'core:evidence:detail' case.pk 'image' row.image.pk %}">{{ row.image.title }}</a></h2>
+    <p class="screenshot-source-text">{{ row.text }}</p>
+    {% if row.marked_preview %}{% include 'image/preview_region.html' with marked_preview=row.marked_preview description='Possible overlap region in screenshot' only %}{% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% if overlap.first.message_id or overlap.second.message_id %}
+  <p>{{ overlap.label }}.</p>
+{% else %}
+  <form method="post" class="form-layout" data-unsaved-form>
+    {% csrf_token %}{{ forms.match.revision }}
+    {% include 'ui/components/form_errors.html' with form=forms.match %}
+    {% include 'ui/components/form_field.html' with field=forms.match.decision only %}
+    <div class="actions"><button class="button button-primary" type="submit" name="action" value="match">Save overlap decision</button></div>
+  </form>
+{% endif %}

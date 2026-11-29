@@ -145,7 +145,7 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(result.context["back_to_analysis"], reader_url)
         passage_url = next(
             url
-            for label, url in result.context["items"][0]["comparison_links"]
+            for label, url, _ in result.context["items"][0]["comparison_links"]
             if label.startswith("Read passage")
         )
         passage = self.client.get(passage_url)

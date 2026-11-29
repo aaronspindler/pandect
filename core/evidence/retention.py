@@ -48,16 +48,16 @@ class EvidenceSubmission:
     duplicates: DuplicateReview | None = None
 
 
-def _duplicate_review(actor, case, kind, item, confirmation):
+def duplicate_review(actor, case, kind, checksum, confirmation=""):
     if kind not in (*FILE_KINDS, "text"):
         return None
-    identity = [str(case.pk), str(actor.pk), kind, item.sha256]
+    identity = [str(case.pk), str(actor.pk), kind, checksum]
     try:
         if signing.loads(confirmation, salt=DUPLICATE_SALT) == identity:
             return None
     except signing.BadSignature:
         pass
-    matches = list(duplicate_matches(case, item.sha256)[:11])
+    matches = list(duplicate_matches(case, checksum)[:11])
     if matches:
         return DuplicateReview(matches, signing.dumps(identity, salt=DUPLICATE_SALT))
     return None
@@ -109,8 +109,12 @@ def submit_evidence(actor, case_id, kind, data, files):
                         "This submission belongs to different material."
                     )
                 return EvidenceSubmission(form, item=previous)
-            duplicates = _duplicate_review(
-                actor, case, kind, form.instance, data.get("duplicate_confirmation", "")
+            duplicates = duplicate_review(
+                actor,
+                case,
+                kind,
+                form.instance.sha256,
+                data.get("duplicate_confirmation", ""),
             )
             if duplicates:
                 return EvidenceSubmission(form, duplicates=duplicates)
@@ -160,6 +164,10 @@ def refresh_archive_derivatives(case, actor, kind, item):
     from core.case_search.indexing import evidence_archive_changed
 
     evidence_archive_changed(case, actor, kind, item.pk, archived=item.is_archived)
+    if kind == "text-message":
+        from phone.daily_tasks import wake_case_daily_analysis
+
+        wake_case_daily_analysis(case.pk)
     if kind == "vehicle-location":
         from geo.trip_processing import invalidate_vehicle_trips
 

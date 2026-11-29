@@ -289,6 +289,43 @@ class EvidenceDeletionViewTests(EvidenceTestMixin, TestCase):
         )
         self.assertTrue(attachment.file.storage.exists(attachment.file.name))
 
+    def test_promote_active_export_ahead_of_an_older_archived_export(self):
+        message = self.create_evidence(KINDS["text-message"])
+        originals = []
+        for position in range(3):
+            document = self.create_evidence(
+                DocumentEvidence, title=f"Export {position}"
+            )
+            context = CommunicationContext.objects.create(
+                case=self.case,
+                message=message,
+                source_document=document,
+                source_sha256=document.sha256,
+                source_row=1,
+                source_start=0,
+                source_end=1,
+                parser_version="synthetic.v1",
+                timezone="UTC",
+                raw_sender="Synthetic account",
+                linked_existing=position > 0,
+            )
+            originals.append((document, context))
+        archived = originals[1][0]
+        DocumentEvidence.objects.filter(pk=archived.pk).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.owner,
+        )
+        plan = deletion.plan_deletion(originals[0][0], "document")
+        self.assertFalse(plan.blocker)
+        self.assertEqual(
+            plan.message_source_updates, [(message.pk, originals[2][1].pk)]
+        )
+        deletion.execute_deletion(plan, self.operator)
+        self.assertEqual(
+            message.communication_context.source_document_id, originals[2][0].pk
+        )
+
     def import_tree(self, count=2):
         original = self.create_evidence(
             DocumentEvidence,

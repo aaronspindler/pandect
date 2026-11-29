@@ -22,6 +22,7 @@ from cases.models import Case, CaseMembership
 from core.analysis.errors import AnalysisError
 from core.analysis.result_validation import validate_output
 from core.analysis.sources import Source
+from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
@@ -38,6 +39,7 @@ from phone.analysis.deterministic.imessage import (
     read_import_page,
     stage_import,
 )
+from phone.conversations import imported_contexts, matching_copy_groups
 from phone.models import CommunicationContext, TextMessageEvidence
 
 
@@ -203,6 +205,106 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(TextMessageEvidence.objects.count(), 2)
         self.assertEqual(CommunicationContext.objects.count(), 2)
         self.assertEqual(data["metrics"]["reused_rows"], 2)
+
+    def test_ambiguous_or_different_cross_export_rows_stay_separate(self):
+        first = self.source()
+        run, data = self.confirmed(first)
+        self.assertEqual(self.publish(run, data, first), 1)
+        for rows in (
+            ({}, {"Text": "Different text with the same ID"}),
+            ({"Message Date": "2026-07-29"},),
+            ({"Service": "SMS"},),
+            ({"Message ID": ""},),
+            ({"Type": "Outgoing"},),
+        ):
+            with (
+                self.subTest(rows=rows),
+                patch("phone.analysis.deterministic.imessage.BATCH_SIZE", 1),
+            ):
+                source = self.source(csv_content(*rows))
+                run, data = self.confirmed(source)
+                self.assertEqual(self.publish(run, data, source), len(rows))
+                self.assertFalse(
+                    source.item.communication_contexts.filter(
+                        linked_existing=True
+                    ).exists()
+                )
+
+    def test_overlap_requires_active_message_and_active_source(self):
+        for kind in ("document", "text-message"):
+            with self.subTest(kind=kind):
+                first = self.source(csv_content(**{"Message ID": kind}))
+                self.publish(*self.confirmed(first), first)
+                message = first.item.communication_contexts.get().message
+                set_evidence_archive(
+                    self.users["owner"],
+                    self.case.pk,
+                    kind,
+                    first.item.pk if kind == "document" else message.pk,
+                    archived=True,
+                )
+                second = self.source(
+                    csv_content(**{"Message ID": kind, "Status": "Delivered"})
+                )
+                self.assertEqual(self.publish(*self.confirmed(second), second), 1)
+                retained = second.item.communication_contexts.get().message
+                self.assertNotEqual(retained.pk, message.pk)
+                self.assertFalse(retained.is_archived)
+
+    def test_active_secondary_export_can_support_another_verified_overlap(self):
+        first = self.source()
+        self.publish(*self.confirmed(first), first)
+        message = first.item.communication_contexts.get().message
+        second = self.source(csv_content(Status="Delivered"))
+        self.assertEqual(self.publish(*self.confirmed(second), second), 0)
+        set_evidence_archive(
+            self.users["owner"], self.case.pk, "document", first.item.pk, archived=True
+        )
+
+        third = self.source(csv_content(Status="Read"))
+        self.assertEqual(self.publish(*self.confirmed(third), third), 0)
+        self.assertEqual(third.item.communication_contexts.get().message_id, message.pk)
+
+    def test_excluded_row_still_makes_native_id_ambiguous_in_either_import_order(self):
+        for repeated_first in (True, False):
+            native_id = f"shared-{repeated_first}"
+            repeated = csv_content({}, {"Text": ""}, **{"Message ID": native_id})
+            single = csv_content(**{"Message ID": native_id})
+            for content in (repeated, single) if repeated_first else (single, repeated):
+                source = self.source(content)
+                self.assertEqual(self.publish(*self.confirmed(source), source), 1)
+                context = source.item.communication_contexts.get()
+                self.assertEqual(context.native_id_unique, content == single)
+            contexts = imported_contexts(
+                self.case, pair=(self.person, self.correspondent)
+            )
+            self.assertFalse(
+                matching_copy_groups(contexts)
+                .filter(native_message_id=native_id)
+                .exists()
+            )
+
+    def test_unverified_historical_context_never_absorbs_a_new_export(self):
+        first = self.source()
+        self.publish(*self.confirmed(first), first)
+        first.item.communication_contexts.update(native_id_unique=None)
+        second = self.source(csv_content(Status="Delivered"))
+        self.assertEqual(self.publish(*self.confirmed(second), second), 1)
+        self.assertFalse(second.item.communication_contexts.get().linked_existing)
+
+    def test_linked_source_row_is_reused_on_retry(self):
+        first = self.source()
+        run, data = self.confirmed(first)
+        self.assertEqual(self.publish(run, data, first), 1)
+        second = self.source(csv_content(Status="Delivered"))
+        run, data = self.confirmed(second)
+        self.assertEqual(self.publish(run, data, second), 0)
+        self.assertEqual(data["metrics"]["linked_rows"], 1)
+        self.assertEqual(self.publish(run, data, second), 0)
+        self.assertEqual(data["metrics"]["linked_rows"], 0)
+        self.assertEqual(data["metrics"]["reused_rows"], 1)
+        self.assertEqual(TextMessageEvidence.objects.count(), 1)
+        self.assertEqual(CommunicationContext.objects.count(), 2)
 
     def test_group_publication_keeps_sender_mappings_and_one_source_destination(self):
         content = csv_content(

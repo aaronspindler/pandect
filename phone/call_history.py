@@ -28,6 +28,7 @@ SERVICE_PATTERN = re.compile(
 TIMESTAMP_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}")
 DURATION_PATTERN = re.compile(r"([0-9]{2}):([0-5][0-9]):([0-5][0-9])")
 NUMBER_PATTERN = re.compile(r"\+?[0-9(). -]{1,64}")
+NUMBER_SEPARATORS = str.maketrans("", "", "(). -")
 
 
 @dataclass
@@ -85,6 +86,19 @@ def _counterparty(raw):
         else:
             return value
     return ""
+
+
+def phone_match_key(value):
+    """Compare equivalent phone numbers while preserving reported values."""
+    value = value.strip()
+    if not NUMBER_PATTERN.fullmatch(value):
+        return ""
+    number = value.translate(NUMBER_SEPARATORS)
+    if len(number) == 10 and not number.startswith("+"):
+        return f"+1{number}"
+    if len(number) == 11 and number.startswith("1"):
+        return f"+{number}"
+    return "" if number == "+" else number
 
 
 def _parse_row(number, header, cells, zone):
