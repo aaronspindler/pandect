@@ -126,7 +126,7 @@ window.PandectPage((signal) => {
     heading: column.querySelector("[data-compare-heading]"),
     error: column.querySelector("[data-compare-error]"),
     retry: column.querySelector("[data-compare-retry]"),
-    revision: "", request: null, expectedScroll: null, recover: null, changed: false,
+    revision: "", request: null, previousTop: 0, expectedScroll: null, recover: null, changed: false,
   }));
   const [left, right] = panes;
   let driver = left;
@@ -455,6 +455,9 @@ window.PandectPage((signal) => {
     let received = 0;
     status.textContent = "Opening " + day + "…";
     for (const pane of panes) {
+      // A scroll event queued before submission can arrive while the jump is pending.
+      pane.previousTop = pane.scroll.scrollTop;
+      pane.expectedScroll = null;
       read(pane, {day}, page => {
         const row = findRow(page, page.dataset.anchor);
         move(pane, usePage(pane, page, row));
@@ -471,7 +474,6 @@ window.PandectPage((signal) => {
   }, {signal});
 
   for (const pane of panes) {
-    let previousTop = 0;
     pane.retry.addEventListener("click", () => pane.recover?.(), {signal});
     pane.scroll.addEventListener("wheel", event => {
       takeControl(pane);
@@ -488,8 +490,8 @@ window.PandectPage((signal) => {
     }, {signal});
     pane.scroll.addEventListener("scroll", () => {
       const position = pane.scroll.scrollTop;
-      const direction = Math.sign(position - previousTop);
-      previousTop = position;
+      const direction = Math.sign(position - pane.previousTop);
+      pane.previousTop = position;
       if (!direction || (pane.expectedScroll !== null && Math.abs(position - pane.expectedScroll) < 1)) return;
       pane.expectedScroll = null;
       takeControl(pane, true);

@@ -808,15 +808,17 @@ class ConversationBrowserTests(BrowserTestCase):
 
                 page.route(delayed, hold, times=2)
                 go = view.get_by_role("button", name="Go", exact=True)
-                # Neither clicking a message nor pressing Home at the top scrolls
-                # this pane. The other pane must still finish its pending jump.
-                right.press("Home")
-                page.wait_for_function(
-                    "pane => pane.scrollTop === 0", arg=right.element_handle()
-                )
+                # Submit before the browser delivers the scroll event. Clicking
+                # the message and pressing Home at the top must leave the jump pending.
                 field.select_option("2026-11-11")
                 with page.expect_request(delayed):
-                    go.press("Enter")
+                    view.locator("[data-compare-date-form]").evaluate(
+                        """(form, pane) => {
+                            pane.scrollTop = 0;
+                            form.requestSubmit();
+                        }""",
+                        arg=right.element_handle(),
+                    )
                 right.get_by_text(both.body, exact=True).click()
                 right.press("Home")
                 self.assertLessEqual(right.evaluate("pane => pane.scrollTop"), 1)
@@ -1425,6 +1427,13 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(old).to_be_visible()
                 page.get_by_role("link", name="Group this conversation").press("Enter")
                 page.get_by_role("button", name="Group messages").press("Enter")
+                expect(
+                    page.get_by_text(
+                        "Conversation grouping queued. Follow its progress "
+                        "in Processing.",
+                        exact=True,
+                    )
+                ).to_be_visible()
                 page.get_by_role("link", name="Processing", exact=True).press("Enter")
                 job = page.get_by_role("region", name="In progress").get_by_role(
                     "link", name=re.compile("conversation grouping", re.I)
