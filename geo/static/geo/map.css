@@ -57,3 +57,9 @@
 .observation-map .observation-marker-candidate span { border-radius:0; rotate:45deg; }
 .observation-map .observation-marker-candidate b { rotate:-45deg; }
 .observation-map .observation-marker-group span { border-style:double; border-width:4px; }
+
+.trip-overview { display:grid; align-items:start; gap:1.5rem; }
+.trip-results { min-width:0; }
+@media (min-width:70rem) {
+  .trip-overview { grid-template-columns:minmax(0, 1fr) minmax(0, 1.1fr); }
+}

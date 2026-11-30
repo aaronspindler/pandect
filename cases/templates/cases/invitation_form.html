@@ -1,7 +1,8 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Invite collaborator{% else %}Change invitation access{% endif %}{% endblock %}
 {% block content %}
-<p class="breadcrumb"><a href="{% url 'cases:case_settings' case.pk %}">Back to case settings</a></p>
+<div class="form-layout">
+<p class="breadcrumb"><a class="back-link" href="{{ settings_return }}">Back to case settings</a></p>
 <div class="page-header">
 <div>
 <h1>
@@ -20,7 +21,8 @@
 <button class="button button-primary" type="submit">
 {% if creating %}Send invitation{% else %}Save and send invitation{% endif %}
 </button>
-<a class="button" href="{% url 'cases:case_settings' case.pk %}">Cancel</a>
+<a class="button" href="{{ settings_return }}">Cancel</a>
 </div>
 </form>
+</div>
 {% endblock %}

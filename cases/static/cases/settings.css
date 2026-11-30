@@ -1,0 +1,64 @@
+.cases-list-header .actions {
+  gap: .75rem 1rem;
+}
+
+.case-list-filters #case-query {
+  min-width: 0;
+}
+
+.case-settings > .page-header {
+  border-block-end: 0;
+  margin-block-end: 0;
+  padding-block-end: .25rem;
+}
+
+.case-settings-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 1rem;
+  border-block-end: 1px solid var(--divider);
+}
+
+.case-settings-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: .875rem;
+}
+
+.case-settings #case-collaborators {
+  margin-block-start: 1rem;
+  padding-block-start: 0;
+  border-block-start: 0;
+}
+
+.case-settings #case-invitations {
+  margin-block-start: 1.5rem;
+}
+
+.case-settings-empty {
+  padding-block: .5rem;
+}
+
+.case-settings .record-row > div:first-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.case-settings .disclosure {
+  margin-block: .75rem;
+}
+
+.case-settings :is(section, details, .record-row)[id] {
+  scroll-margin-block-start: 1rem;
+}
+
+@media (max-width: 30rem) {
+  .case-settings :is(.section-header, .row-actions) {
+    gap: .5rem;
+  }
+
+  .case-settings .row-actions {
+    justify-content: start;
+  }
+}

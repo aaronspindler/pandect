@@ -36,7 +36,7 @@ class CapabilityCatalogueTests(SimpleTestCase):
             with self.subTest(kind=group["kind"]):
                 self.assertTrue(group["formats"])
                 self.assertTrue(group["intake"])
-                self.assertTrue(group["prerequisites"])
+                self.assertTrue(group["description"])
 
     def test_shared_reference_lists_every_capability_once_with_correct_inputs(self):
         sections = catalogue_context()["capability_sections"]
@@ -70,21 +70,32 @@ class CapabilityCatalogueTests(SimpleTestCase):
         html = response.content.decode()
         self.assertNotIn("iMessage HTML", html)
         self.assertNotIn("CSV or HTML", html)
-        self.assertIn('href="#formats">Jump to supported formats &amp; limits', html)
+        self.assertIn('href="#formats">See file types and limits', html)
+        self.assertContains(response, 'id="case-chat-example"', count=1)
+        self.assertContains(response, 'id="case-chat-source"', count=1)
         for section in catalogue_context()["capability_sections"]:
             for row in section["rows"]:
                 with self.subTest(category=section["id"], method=row["id"]):
                     anchor = f"{section['id']}-{row['id']}"
                     self.assertEqual(html.count(f'id="{anchor}"'), 1)
-                    start = html.index(f'id="{anchor}"')
+                    start = html.index(f'<div class="catalogue-method" id="{anchor}">')
                     end = html.index("</details>", start)
                     method_html = html[start:end]
-                    self.assertIn("<summary", method_html)
-                    self.assertIn(escape(row["label"]), method_html)
+                    label = escape(row["label"])
+                    self.assertInHTML(
+                        f'<summary aria-label="How it works for {label}">'
+                        "How it works</summary>",
+                        method_html,
+                    )
+                    self.assertIn(label, method_html)
                     self.assertIn(escape(row["description"]), method_html)
-                    self.assertIn(escape(row["detail"]), method_html)
+                    self.assertLess(
+                        method_html.index(escape(row["example"])),
+                        method_html.index("<details>"),
+                    )
+                    self.assertIn(escape(row["setup"]), method_html)
+                    self.assertIn(escape(row["limit"]), method_html)
                     self.assertIn(escape(row["requirement"]), method_html)
-                    self.assertIn(escape(row["short_requirement"]), method_html)
                     for evidence in row["evidence_types"]:
                         self.assertInHTML(
                             f'<a href="#{evidence["kind"]}">{evidence["label"]}</a>',
@@ -110,16 +121,30 @@ class CapabilityCatalogueTests(SimpleTestCase):
                 self.assertCountEqual(
                     [item["kind"] for item in profiles], family["kinds"]
                 )
-                selected = [
-                    item["id"]
-                    for item in response.context["evidence_families"]
-                    if item["selected"]
-                ]
-                self.assertEqual(selected, [family["id"]])
+                self.assertContains(
+                    response,
+                    f'aria-current="page">{escape(family["label"])}</a>',
+                )
                 sections = {
                     section["id"]: section["rows"]
                     for section in response.context["capability_sections"]
                 }
+                count = sum(len(rows) for rows in sections.values())
+                unit = "tool" if count == 1 else "tools"
+                self.assertContains(response, f"<strong>{count} {unit}</strong>")
+                self.assertContains(response, 'href="#case-chat-example"', count=1)
+                for selected, url_name, anchor in (
+                    (
+                        "communications",
+                        "investigation_communications",
+                        "conversation-comparison",
+                    ),
+                    ("locations", "investigation_vehicle_location", "trip-map"),
+                ):
+                    href = f'href="{reverse(f"marketing:{url_name}")}#{anchor}"'
+                    self.assertContains(
+                        response, href, count=int(family["id"] in ("", selected))
+                    )
                 for category, inventory in (
                     ("analysis", ANALYSES),
                     ("reports", REPORTS),
@@ -166,6 +191,9 @@ class CapabilityCatalogueTests(SimpleTestCase):
             response.context["capability_sections"],
             catalogue_context()["capability_sections"],
         )
+        self.assertContains(
+            response, "This kind of record is unavailable. Showing all tools."
+        )
         self.assertNotContains(response, value)
         self.assertNotContains(response, escape(value))
 
@@ -197,7 +225,7 @@ class CapabilityCatalogueTests(SimpleTestCase):
                 else:
                     expected = INCLUDED
                 self.assertEqual(row["requirement"], expected)
-                self.assertTrue(row["detail"])
+                self.assertTrue(row["setup"])
 
     def test_pattern_reports_and_supported_imports_are_covered(self):
         self.assertEqual(set(REPORTS), set(REPORT_NAMES))

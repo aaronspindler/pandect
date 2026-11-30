@@ -1,0 +1,8 @@
+{% load marketing_links %}
+{% if links %}
+  <div class="textlinks">
+    {% for link in links %}
+      <a class="textlink" href="{% marketing_link link %}">{{ link.label }} <span aria-hidden="true">→</span></a>
+    {% endfor %}
+  </div>
+{% endif %}

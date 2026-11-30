@@ -947,10 +947,17 @@ def cite(case, locator, start, quote, *, include_archived=False, read=None):
             query={"passage": f"{start}-{end}"},
             fragment="cited-passage",
         )
-    return {
+    citation = {
         "quote": quote,
         "start": start,
         "end": end,
         "url": url,
         "label": window["label"],
     }
+    if locator["surface"] == "original" and locator["kind"] == "text-message":
+        original_url = reverse(
+            "core:evidence:detail", args=[case.pk, "text-message", locator["pk"]]
+        )
+        if url != original_url:
+            citation["original_url"] = original_url
+    return citation

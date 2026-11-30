@@ -9,12 +9,19 @@
 </header>
 {% include 'ui/components/form_errors.html' with form=search_form %}
 {% if search_form.q.errors %}<div id="case-query-errors">{{ search_form.q.errors }}</div>{% endif %}
-<details class="case-search-filters"{% if search_form.errors %} open{% endif %}>
+{% if notice %}<div class="notice case-search-notice" role="status"><p>{{ notice }}</p><a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a></div>
+{% elif index.status != 'ready' %}<div class="notice case-search-notice"><p>{{ index.label }}</p><a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a></div>
+{% elif not case_search_query and not search_form.errors %}
+  <section class="case-search-start" aria-labelledby="search-start-heading">
+    <h2 id="search-start-heading">Find a passage in this case</h2>
+    <p>Enter a name, a place, or a phrase you remember, such as <em>north entrance</em>. Use the results to open the matching source.</p>
+  </section>
+{% endif %}
+<details class="case-search-filters"{% if search_form.errors or filters_applied %} open{% endif %}>
   <summary>Filter passages</summary>
   <div class="case-search-filter-fields">{% for field in search_form %}{% if field.name != 'q' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>
-  <button type="submit" form="case-search" class="button button-secondary">Apply filters</button>
+  <button type="submit" form="case-search" class="button button-secondary">Apply filters</button>{% if filters_applied or search_form.errors %} <a class="button button-secondary" href="{% url 'core:search:results' case.pk %}{% querystring q=case_search_query type=None start=None end=None %}">Clear filters</a>{% endif %}
 </details>
-{% if notice %}<p role="status">{{ notice }}</p>{% elif index.status != 'ready' %}<p>{{ index.label }} <a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Indexing status</a></p>{% endif %}
 {% if case_search_query and not notice and not search_form.errors %}
 <section aria-labelledby="passages-heading">
   <h2 id="passages-heading">Ranked passages</h2>
@@ -22,7 +29,7 @@
     <p>{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned. Case Search shows up to {{ result_limit }} per search.</p>
     {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
   {% else %}
-    <p>This search returned no verified passages.</p>
+    <div class="empty-state"><h3>No verified passages found</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>
   {% endif %}
 </section>
 {% endif %}

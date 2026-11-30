@@ -33,6 +33,42 @@
   margin-bottom:.25rem;
 }
 
+@container collection-toolbar (max-width:44rem) {
+  .evidence-packet-link {
+    flex-basis:100%;
+  }
+  .evidence-list-toolbar .case-summary {
+    margin-block:.25rem .75rem;
+  }
+  .evidence-list-toolbar .case-summary-grid {
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:0 .75rem;
+  }
+  .evidence-list-toolbar .case-summary-card {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    gap:.25rem;
+    align-items:center;
+    padding:.175rem 0;
+    min-height:0;
+    border:0;
+    border-bottom:1px solid var(--divider);
+    border-radius:0;
+    background:transparent;
+  }
+  .evidence-list-toolbar .case-summary-card dt {
+    order:0;
+    overflow-wrap:anywhere;
+  }
+  .evidence-list-toolbar .case-summary-card dd {
+    font-size:.875rem;
+    line-height:1.25;
+  }
+  .evidence-list-toolbar .case-summary-card .icon {
+    display:none;
+  }
+}
+
 .workspace-page .evidence-search {
   display:block;
   max-width:48rem;
@@ -332,6 +368,13 @@
   gap:.5rem;
 }
 
+#cited-passage {
+  color:var(--text);
+  background:var(--selected);
+  text-decoration:underline 2px var(--accent);
+  text-underline-offset:.12em;
+}
+
 .evidence-task-actions {
   margin:-.5rem 0 1.5rem;
 }
@@ -621,7 +664,7 @@
   .evidence-reader {
     overflow:auto;
   }
-  .evidence-reader .back-link {
+  .evidence-reader .back-link[data-collection-context] {
     display:none;
   }
 }
@@ -657,6 +700,17 @@
 }
 
 @media(max-width:47.999rem) {
+  .workspace-page .evidence-reader-header {
+    padding-bottom:.75rem;
+    margin-bottom:1rem;
+  }
+  .evidence-task-actions {
+    gap:.375rem .5rem;
+    margin-bottom:1rem;
+  }
+  .evidence-task-actions .button {
+    padding-inline:.625rem;
+  }
   .workspace-page .evidence-reader-header>div:first-child {
     flex-basis:100%;
   }

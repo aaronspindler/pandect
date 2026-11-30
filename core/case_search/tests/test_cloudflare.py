@@ -2,6 +2,7 @@ from datetime import timedelta
 from threading import Event
 from time import monotonic
 from unittest.mock import MagicMock, patch
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 from uuid import uuid4
 
@@ -19,6 +20,8 @@ from core.case_search.tests.fixtures import CONFIG, indexed
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import PointOfInterest
+from people.models import Person
+from phone.models import TextMessageEvidence
 from socialmedia.models import SocialAccount
 from text.models import TextEvidence
 
@@ -488,7 +491,8 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.return_value = self.response
         self.login("viewer")
         response = self.client.get(
-            reverse("core:search:results", args=[self.case.pk]), {"q": "café"}
+            reverse("core:search:results", args=[self.case.pk]),
+            {"q": "café", "type": "text"},
         )
         self.assertContains(response, "1 ranked passage returned.")
         self.assertContains(response, "Case Search shows up to 30 per search.")
@@ -496,6 +500,92 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(
             response, f'href="{evidence}" data-workspace-link>Browse case evidence'
         )
+        passage_url = response.context["rows"][0]["url"]
+        self.assertTrue(passage_url.endswith("#cited-passage"))
+        reader = self.client.get(passage_url)
+        self.assertContains(reader, "Back to case search")
+        self.assertEqual(
+            reader.context["citation_back_url"],
+            reverse(
+                "core:search:results",
+                args=[self.case.pk],
+                query={"q": "café", "type": "text"},
+            ),
+        )
+        self.assertContains(reader, '<mark id="cited-passage"', count=1)
+
+        self.login("editor")
+        reader = self.client.get(passage_url)
+        mark = self.client.post(
+            reader.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": reader.context["important_reader_return"],
+            },
+        )
+        self.assertEqual(mark["Location"], passage_url)
+        marked_reader = self.client.get(mark["Location"])
+        notes = self.client.get(marked_reader.context["important_notes_url"])
+        self.assertEqual(notes.context["source_url"], passage_url)
+        self.assertContains(notes, ">Cancel</a>")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_quick_matches_return_to_case_search_after_marking_important(self, request):
+        self.setup_item()
+        request.return_value = self.response
+        self.login("editor")
+        response = self.client.get(
+            reverse("core:search:suggestions", args=[self.case.pk]), {"q": " café "}
+        )
+        [match] = response.json()["results"]
+        self.assertEqual(set(match), {"title", "label", "url"})
+        self.assertTrue(match["url"].endswith("#cited-passage"))
+        reader = self.client.get(match["url"])
+        mark = self.client.post(
+            reader.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": reader.context["important_reader_return"],
+            },
+        )
+        self.assertEqual(mark["Location"], match["url"])
+        marked = self.client.get(mark["Location"])
+        self.assertEqual(
+            marked.context["citation_back_url"],
+            reverse("core:search:results", args=[self.case.pk], query={"q": "café"}),
+        )
+
+    def test_direct_message_reader_returns_to_filtered_case_search(self):
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Dispatch message",
+            body="The harbour gate was closed.",
+            sender=self.person,
+            recipient=Person.objects.create(case=self.case, first_name="Recipient"),
+        )
+        origin = reverse(
+            "core:search:results",
+            args=[self.case.pk],
+            query={"q": "harbour gate", "type": "text-message"},
+        )
+        self.login("viewer")
+        with indexed(self.case, [("original", "text-message", message.pk)]):
+            [row] = self.client.get(origin).context["rows"]
+        self.assertTrue(row["url"].endswith(f"#message-{message.pk}"))
+        reader = self.client.get(row["url"])
+        self.assertEqual(reader.context["selected_message"].pk, message.pk)
+        self.assertEqual(reader.context["citation_back_url"], origin)
+        self.assertContains(reader, ">Back to case search</a>")
+
+        citation = urlsplit(row["url"])
+        [token] = parse_qs(citation.query)["source_return"]
+        self.assertEqual(reader.context["transcript_query"]["source_return"], token)
+        page = self.client.get(citation.path, {"page": 1, "source_return": token})
+        self.assertEqual(page.context["citation_back_url"], origin)
+        forged = self.client.get(citation.path, {"source_return": f"{token}x"})
+        self.assertNotIn("citation_back_url", forged.context)
+        self.assertNotIn("source_return", forged.context["transcript_query"])
 
     @patch("core.case_search.cloudflare.request")
     def test_global_search_uses_only_current_memberships_and_owner_approvals(

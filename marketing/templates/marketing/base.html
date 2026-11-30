@@ -20,20 +20,20 @@
   <link rel="apple-touch-icon" sizes="180x180" href="{{ share_image }}">
   <link rel="stylesheet" href="{% static 'ui/primitives.css' %}">
   <link rel="stylesheet" href="{% static 'marketing/marketing.css' %}">
+  {% block extra_css %}{% endblock %}
+  <script src="{% static 'marketing/figures.js' %}" defer></script>
 </head>
-<body class="marketing"{% if request.resolver_match.url_name == 'home' %} itemscope itemtype="https://schema.org/WebSite"{% endif %}>
-  {% if request.resolver_match.url_name == 'home' %}
+<body class="marketing"{% if page_copy.id == 'home' %} itemscope itemtype="https://schema.org/WebSite"{% endif %}>
+  {% if page_copy.id == 'home' %}
     <meta itemprop="name" content="Pandect">
-    <link itemprop="url" href="{{ canonical_url }}">
+    <meta itemprop="url" content="{{ canonical_url }}">
   {% endif %}
   <a class="skip-link" href="#main-content">Skip to content</a>
   <header class="marketing-header wrap">
     <a class="wordmark" href="{% url 'marketing:home' %}" aria-label="Pandect">{% include 'ui/components/brand.html' %}</a>
-    <nav class="marketing-nav" aria-label="Main navigation">
-      <a href="{% url 'marketing:home' %}" {% if request.resolver_match.url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
-      <a href="{% url 'marketing:investigations' %}" {% if request.resolver_match.url_name == 'investigations' %}aria-current="page"{% endif %}>Investigations</a>
-      <a href="{% url 'marketing:evidence' %}" {% if request.resolver_match.url_name == 'evidence' %}aria-current="page"{% endif %}>Evidence &amp; analysis</a>
-      <a href="{% url 'marketing:trust' %}" {% if request.resolver_match.url_name == 'trust' %}aria-current="page"{% endif %}>Trust</a>
+    <nav aria-label="Main navigation">
+      <a href="{% url 'marketing:evidence' %}"{% if page_copy.id == 'features' %} aria-current="page"{% endif %}>Features</a>
+      <a href="{% url 'marketing:investigations' %}"{% if page_copy.id == 'examples' %} aria-current="page"{% endif %}>Examples</a>
       {% if user.is_authenticated %}
         <a class="account-link" href="{% url 'cases:case_list' %}">Open workspace</a>
       {% else %}
@@ -41,23 +41,41 @@
       {% endif %}
     </nav>
   </header>
-  <main id="main-content" tabindex="-1">
+  <main class="wrap" id="main-content" tabindex="-1">
     {% block content %}{% endblock %}
   </main>
-  <footer class="marketing-footer wrap">
-    <div class="footer-brand">
-      <a class="wordmark" href="{% url 'marketing:home' %}" aria-label="Pandect">{% include 'ui/components/brand.html' %}</a>
-      <p>Open-source investigation software.<br>Grounded in your evidence.</p>
-    </div>
+  <footer class="marketing-footer wrap" id="self-hosting-heading">
     <nav aria-label="Footer navigation">
-      <a href="{% url 'marketing:home' %}" {% if request.resolver_match.url_name == 'home' %}aria-current="page"{% endif %}>Overview</a>
-      <a href="{% url 'marketing:investigations' %}" {% if request.resolver_match.url_name == 'investigations' %}aria-current="page"{% endif %}>Investigations</a>
-      <a href="{% url 'marketing:evidence' %}" {% if request.resolver_match.url_name == 'evidence' %}aria-current="page"{% endif %}>Evidence &amp; analysis</a>
-      <a href="{% url 'marketing:trust' %}" {% if request.resolver_match.url_name == 'trust' %}aria-current="page"{% endif %}>Trust</a>
-      <a href="{% url 'marketing:roadmap' %}" {% if request.resolver_match.url_name == 'roadmap' %}aria-current="page"{% endif %}>Roadmap</a>
-      <a href="https://github.com/aaronspindler/pandect/blob/main/docs/README.md">Self-hosting docs <span aria-hidden="true">↗</span></a>
-      <a href="https://github.com/aaronspindler/pandect">Source on GitHub <span aria-hidden="true">↗</span></a>
+      <div class="footer-investigations">
+        <h2>Types of investigations</h2>
+        <ul>
+          {% for name, guide in investigation_guides.items %}
+            <li><a href="{% url 'marketing:'|add:name %}"{% if page_copy.id == guide.id %} aria-current="page"{% endif %}>{{ guide.nav_label }}</a></li>
+          {% endfor %}
+        </ul>
+      </div>
+      <div>
+        <h2>Using Pandect</h2>
+        <ul>
+          <li><a href="{% url 'marketing:first_case' %}"{% if page_copy.id == 'first-case' %} aria-current="page"{% endif %}>Your first case</a></li>
+          <li><a href="{% url 'marketing:share_records' %}"{% if page_copy.id == 'share-records' %} aria-current="page"{% endif %}>Share selected records</a></li>
+        </ul>
+      </div>
+      <div>
+        <h2>About Pandect</h2>
+        <ul>
+          <li><a href="{% url 'marketing:trust' %}"{% if page_copy.id == 'trust' %} aria-current="page"{% endif %}>Trust</a></li>
+          <li><a href="{% url 'marketing:roadmap' %}"{% if page_copy.id == 'roadmap' %} aria-current="page"{% endif %}>Roadmap</a></li>
+          <li><a id="self-hosting" href="https://github.com/aaronspindler/pandect">Open source on GitHub <span aria-hidden="true">↗</span></a></li>
+        </ul>
+      </div>
     </nav>
+    <p>Open-source software for working with your records.</p>
   </footer>
+  <dialog class="figure-viewer" aria-labelledby="viewer-title">
+    <header><h2 id="viewer-title"></h2><form method="dialog"><button autofocus>Close</button></form></header>
+    <p id="viewer-help">Scroll to inspect the full-size image.</p>
+    <div class="viewer-scroll" tabindex="0" role="region" aria-label="Full-size image" aria-describedby="viewer-help"><img alt=""></div>
+  </dialog>
 </body>
 </html>

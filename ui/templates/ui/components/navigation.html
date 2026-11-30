@@ -1,12 +1,21 @@
-{% load static %}
+{% load static workspace %}
+{% if case %}{% workspace_destination request.resolver_match nav_section as destination %}{% endif %}
 <aside class="app-navigation" aria-label="{% if case %}Case navigation{% else %}Application navigation{% endif %}">
   <a class="app-rail-brand" href="{% url 'cases:case_list' %}" aria-label="Pandect" data-tooltip="Pandect" title="Pandect">
-    <picture><source srcset="{% static 'ui/brand/symbol-ivory.png' %}" media="(prefers-color-scheme: dark)"><img src="{% static 'ui/brand/symbol-oxblood.png' %}" alt="" width="32" height="48"></picture>
+    <picture><source media="(min-width:80rem) and (prefers-color-scheme: dark)" srcset="{% static 'ui/brand/logo-ivory.png' %}"><source media="(min-width:80rem)" srcset="{% static 'ui/brand/logo-oxblood.png' %}"><source srcset="{% static 'ui/brand/symbol-ivory.png' %}" media="(prefers-color-scheme: dark)"><img src="{% static 'ui/brand/symbol-oxblood.png' %}" alt="" width="32" height="48"></picture>
     <span class="wordmark-fallback" aria-hidden="true">Pandect</span>
   </a>
   <nav class="app-rail-links" aria-label="Investigation">
-    <a class="app-rail-link" href="{% url 'cases:case_list' %}" aria-label="All cases" data-tooltip="All cases" title="All cases"{% if not case and request.resolver_match.namespace == 'cases' %} aria-current="page"{% endif %}>{% include 'ui/components/icon.html' with name='folder' %}<span class="app-rail-label">All cases</span></a>
+    <a class="app-rail-link case-switch" href="{% url 'cases:case_list' %}" aria-label="All cases" data-tooltip="All cases" title="All cases"{% if request.resolver_match.view_name == 'cases:case_list' %} aria-current="page"{% endif %}>{% include 'ui/components/icon.html' with name='folder' %}<span class="app-rail-label">All cases</span></a>
     {% if case %}{% include "cases/case_navigation.html" %}{% endif %}
   </nav>
-  <a class="app-rail-link app-rail-account" href="{% url 'account_email' %}" aria-label="Account" {% if request.resolver_match.url_name == 'account_email' or request.resolver_match.url_name == 'account_change_password' or request.resolver_match.url_name == 'account_timezone' or request.resolver_match.url_name == 'account_logout' %}aria-current="page" {% endif %}data-tooltip="Account · {{ user.get_full_name|default:user.username }}{% if case_role %} · {{ case_role|capfirst }}{% endif %}" title="Account · {{ user.get_full_name|default:user.username }}{% if case_role %} · {{ case_role|capfirst }}{% endif %}"><span class="avatar" aria-hidden="true">{{ user.username|slice:':2'|upper }}</span><span class="app-rail-label">Account</span></a>
+  {% if case %}
+    {% workspace_shortcuts as shortcuts %}
+    <nav class="case-shortcuts" aria-label="Case destinations">
+      {% for route,label,icon in shortcuts %}
+      <a class="app-rail-link" id="rail-{{ route|slugify }}" href="{% url route case.pk %}{% if route == 'core:evidence:chronology' %}?view=day{% endif %}"{% if route == 'geo:case_map' or route == 'core:chat:list' %} data-workspace-document{% endif %}{% if route == destination %} aria-current="location"{% endif %}>{% include 'ui/components/icon.html' with name=icon %}<span>{{ label }}</span></a>
+      {% endfor %}
+    </nav>
+  {% endif %}
+  <a class="app-rail-link app-rail-account" href="{% url 'account_email' %}{% if account_case_location and case %}?return_to={{ account_case_location|urlencode:'' }}{% elif account_directory_location %}?return_to={{ account_directory_location|urlencode:'' }}{% endif %}" aria-label="Account"{% if request.resolver_match.view_name == 'cases:case_list' %} data-directory-account{% endif %}{% if account_case_location and case %} data-return-filters="{{ account_return_filters }}" data-reader-selectors="{{ account_reader_selectors }}"{% endif %} {% if request.resolver_match.url_name == 'account_email' or request.resolver_match.url_name == 'account_change_password' or request.resolver_match.url_name == 'account_set_password' or request.resolver_match.url_name == 'account_timezone' or request.resolver_match.url_name == 'account_logout' %}aria-current="page" {% endif %}data-tooltip="Account · {{ user.get_full_name|default:user.username }}{% if case_role %} · {{ case_role|capfirst }}{% endif %}" title="Account · {{ user.get_full_name|default:user.username }}{% if case_role %} · {{ case_role|capfirst }}{% endif %}"><span class="avatar" aria-hidden="true">{{ user.username|slice:':2'|upper }}</span><span class="app-rail-label">Account</span></a>
 </aside>

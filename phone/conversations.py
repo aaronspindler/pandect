@@ -137,12 +137,12 @@ def imported_contexts(case, *, pair=None, message_ids=None):
 def matching_copy_groups(contexts):
     """One native ID, one exact original and at most one row in each export."""
     return (
-        contexts.exclude(native_message_id__regex=r"^\s*$")
+        contexts.filter(native_id_unique__isnull=True)
+        .exclude(native_message_id__regex=r"^\s*$")
         .order_by()
         .values("native_message_id")
         .annotate(
             copy_count=Count("pk"),
-            checked_rows=Count("native_id_unique"),
             export_count=Count("source_document_id", distinct=True),
             original_count=Count("message__sha256", distinct=True),
             dated_count=Count("message__occurred_at"),
@@ -161,9 +161,6 @@ def matching_copy_groups(contexts):
         .filter(
             # A blank legacy service cannot make a WhatsApp ID comparable.
             Q(whatsapp_count=0) | Q(whatsapp_count=F("copy_count")),
-            # New imports already link verified overlaps during publication.
-            # Preserve the display grouping for older, separately saved copies.
-            checked_rows=0,
             copy_count__gt=1,
             export_count=F("copy_count"),
             original_count=1,
@@ -175,7 +172,8 @@ def matching_copy_groups(contexts):
 
 def timeline_messages(messages, contexts, groups):
     copies = contexts.filter(
-        native_message_id__in=groups.values("native_message_id")
+        native_id_unique__isnull=True,
+        native_message_id__in=groups.values("native_message_id"),
     ).values("message_id")
     visible = ~Q(pk__in=copies) | Q(pk__in=groups.values("representative"))
     # Keep this check in the same SQL snapshot as the timeline. With no copy

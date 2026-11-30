@@ -8,7 +8,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 from django.conf import settings
@@ -375,11 +375,11 @@ class AnalysisBrowserTests(BrowserTestCase):
                 content = finding.inner_text()
                 self.assertLess(content.index(suggestion), content.index(quote))
                 self.assertEqual(content.count(quote), 1)
-                expect(
-                    finding.get_by_role(
-                        "link", name="Imported message · Export row 7", exact=True
-                    )
-                ).to_have_attribute("href", sources[0].original_url)
+                source_link = finding.get_by_role(
+                    "link", name="Imported message · Export row 7", exact=True
+                ).get_attribute("href")
+                self.assertEqual(urlsplit(source_link).path, sources[0].original_url)
+                self.assertIn("source_return", parse_qs(urlsplit(source_link).query))
                 expect(
                     finding.get_by_text(
                         "Selected 1 of 1 newly imported messages", exact=False
@@ -833,8 +833,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                 ).to_have_count(0)
                 directory = page.get_by_role("navigation", name="Explore case")
                 explore = directory.get_by_role("region", name="Explore evidence")
-                records = directory.get_by_role("region", name="Case records")
-                reports = directory.get_by_role("region", name="Reports")
+                records = page.get_by_role("region", name="Case records")
+                reports = page.get_by_role("region", name="Reports")
                 expect(reports.get_by_role("link")).to_have_count(4)
                 for label in (
                     "Findings",
@@ -930,9 +930,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                         self.assertGreaterEqual(bounds["height"], 44)
                     self.capture(page, engine, f"analysis-overview-{label}")
                 header = page.locator(".case-tools-header")
-                expect(header.get_by_role("link")).to_have_text(
-                    ["Case settings", "Add evidence"]
-                )
+                expect(header.get_by_role("link")).to_have_text(["Add evidence"])
                 latest.scroll_into_view_if_needed()
                 self.capture(page, engine, "case-tools-latest-reflow")
                 methods.scroll_into_view_if_needed()

@@ -148,6 +148,19 @@ class CaseInterfaceTests(TestCase):
         self.assertContains(response, 'aria-label="Search cases"')
         self.assertContains(response, "Clear filters", count=1)
 
+    def test_create_case_cancel_returns_to_filtered_case_list(self):
+        self.login()
+        parameters = {"q": self.case.name, "ownership": "owned", "page": 1}
+        create_url = reverse("cases:case_create", query=parameters)
+        case_list_url = reverse("cases:case_list", query=parameters)
+        self.assertContains(
+            self.client.get(case_list_url), create_url.replace("&", "&amp;")
+        )
+        self.assertContains(
+            self.client.post(create_url, {"name": ""}),
+            case_list_url.replace("&", "&amp;"),
+        )
+
     @override_settings(**(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False}))
     def test_case_owner_approves_current_destinations_and_can_revoke(self):
         self.login()
@@ -1212,7 +1225,10 @@ class CaseInterfaceTests(TestCase):
             self.url("membership_edit", self.case.pk, self.editor_membership.pk),
             {"role": "viewer"},
         )
-        self.assertEqual(response.status_code, 302)
+        self.assertRedirects(
+            response,
+            self.url("case_settings") + f"#collaborator-{self.editor_membership.pk}",
+        )
         self.editor_membership.refresh_from_db()
         self.assertEqual(self.editor_membership.role, "viewer")
         self.client.post(

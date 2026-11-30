@@ -14,11 +14,12 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.services import case_run
+from core.evidence.navigation import import_intake_url
 from core.evidence.queries import scoped_evidence
 from core.models import AnalysisRun
 from image.previews import marked_preview_region
 from people.models import Person
-from phone.analysis.screenshot_messages import OPERATION
+from phone.analysis.screenshot_messages import OPERATION, screenshot_limit
 from phone.conversations import conversation_url
 from phone.screenshot_forms import (
     ScreenshotMatchForm,
@@ -90,7 +91,9 @@ def screenshot_upload(request, case_id):
         ):
             return limited
         status = 400
-        if getattr(request, "evidence_upload_too_large", False):
+        if getattr(request, "screenshot_upload_too_many_files", False):
+            form.add_error("files", f"Choose up to {screenshot_limit()} screenshots.")
+        elif getattr(request, "evidence_upload_too_large", False):
             form.add_error("files", "Choose screenshots within the displayed limits.")
         elif set(request.FILES) - {"files"}:
             form.add_error("files", "Choose images through the Screenshots field.")
@@ -135,7 +138,12 @@ def screenshot_upload(request, case_id):
         request,
         "phone/screenshot_upload.html",
         case_context(case, request.user)
-        | {"form": form, "duplicates": duplicates, "nav_section": "evidence"},
+        | {
+            "form": form,
+            "duplicates": duplicates,
+            "nav_section": "evidence",
+            "back_url": import_intake_url(request, case.pk),
+        },
         status=status,
     )
 
@@ -256,18 +264,24 @@ def _review_context(request, case, review, row, match):
     run = review["run"]
     status_filter = request.GET.get("state", "")
     rows = review["rows"]
-    first_message_id = next(
-        (candidate["message_id"] for candidate in rows if candidate.get("message_id")),
-        None,
-    )
+    message_ids = [
+        candidate["message_id"] for candidate in rows if candidate["message_id"]
+    ]
     conversation = None
-    if first_message_id:
-        selector = (
-            scoped_evidence(case, "text-message")
-            .filter(pk=first_message_id, is_archived=False)
-            .first()
+    if message_ids:
+        active_messages = {
+            str(pk): message
+            for pk, message in (
+                scoped_evidence(case, "text-message")
+                .filter(is_archived=False)
+                .in_bulk(message_ids)
+            ).items()
+        }
+        selector = next(
+            (active_messages[key] for key in message_ids if key in active_messages),
+            None,
         )
-        if selector:
+        if selector is not None:
             conversation = conversation_url(case, selector, open_details=False)
     for candidate in rows:
         candidate["state_label"] = _ROW_STATES.get(candidate["state"], "Needs review")

@@ -1,9 +1,10 @@
 {% extends 'core/evidence_chat/base.html' %}
 {% block title %}Matching records · {{ case.name }}{% endblock %}
 {% block chat_content %}
+<div class="chat-reply-page">
 <a class="back-link" href="{% url 'core:chat:reply' case.pk thread.pk turn.pk %}">Back to reply</a>
 <header class="page-header"><h1>Matching records</h1></header>
-<p>{{ turn.question }}</p>
+<blockquote class="chat-selection-question">{{ turn.question }}</blockquote>
 <p>{{ selection.coverage.matched }} record{{ selection.coverage.matched|pluralize }} matched the recorded filters.
 {% if selection.count_day %}Records with missing or imprecise times are listed for coverage and excluded from the dated total.{% endif %}</p>
 <dl class="metadata-list">{% for label, value in filters %}<dt>{{ label }}</dt><dd>{{ value }}</dd>{% endfor %}</dl>
@@ -14,9 +15,11 @@
 {% if group == 'weeks' %}<p>Weeks begin on Monday in {{ turn.plan.timezone|default:"UTC" }}. Only precise recorded times enter the weekly totals.</p>{% endif %}
 {% if page %}
 {% if group %}
+<div class="chat-selection-table" tabindex="0" role="region" aria-label="Matching records by {{ group_label|lower }}">
 <table><caption>Matching records by {{ group_label|lower }}</caption>
 <thead><tr><th>{% if group == 'weeks' %}Week beginning{% else %}{{ group_label }}{% endif %}</th><th>Records</th></tr></thead>
 <tbody>{% for item in page %}<tr><th scope="row">{% if item.url %}<a href="{{ item.url }}">{{ item.label }}</a>{% else %}{{ item.label }}{% endif %}</th><td>{{ item.count }}</td></tr>{% endfor %}</tbody></table>
+</div>
 {% else %}
 <ol class="record-list" start="{{ page.start_index }}">
 {% for item in page %}<li class="record-row"><div>
@@ -27,4 +30,5 @@
 {% endif %}
 {% include 'ui/components/pagination.html' with page=page label='Matching record pages' query=request.GET only %}
 {% else %}<p>No records in this selection.</p>{% endif %}
+</div>
 {% endblock %}

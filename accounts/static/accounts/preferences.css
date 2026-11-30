@@ -1,0 +1,61 @@
+.auth-page.app-page .main-content {
+  padding-block: 1.5rem 2rem;
+}
+
+.account-controls {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  column-gap: .75rem;
+  margin-block-end: 1.5rem;
+  border-block-end: 1px solid var(--divider);
+}
+
+.account-controls .account-nav {
+  column-gap: .75rem;
+  margin: 0;
+  border: 0;
+}
+
+.account-sign-out {
+  flex: none;
+}
+
+.account-heading {
+  border-block-end: 1px solid var(--divider);
+}
+
+.account-email-list .record-row {
+  overflow-wrap: anywhere;
+}
+
+.account-email-list .record-row {
+  align-items: start;
+}
+
+.auth-page .account-email-list form {
+  margin: 0;
+}
+
+.account-email-list form .actions:empty {
+  display: none;
+}
+
+.account-add-email {
+  margin-block-start: 1.5rem;
+}
+
+@media (max-width: 29rem) {
+  .account-controls {
+    display: block;
+  }
+  .account-controls .account-nav {
+    column-gap: clamp(.25rem, 2vw, .75rem);
+    border-block-end: 1px solid var(--divider);
+  }
+  .account-sign-out {
+    display: flex;
+    width: max-content;
+    margin-inline-start: auto;
+  }
+}

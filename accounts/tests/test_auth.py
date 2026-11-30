@@ -1,6 +1,7 @@
 import hashlib
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -81,6 +82,273 @@ class AuthenticationTests(TestCase):
             EmailAddress.objects.filter(user=self.user, email=self.user.email).exists()
         )
         self.assertTrue(EmailAddress.objects.filter(pk=secondary.pk).exists())
+
+    def test_account_preferences_preserve_the_case_return_path(self):
+        self.client.force_login(self.user)
+        case = Case.objects.create(owner=self.user, name="Synthetic return context")
+        case_url = reverse(
+            "core:evidence:list", args=(case.pk,), query={"q": "Van", "page": 2}
+        )
+        email_url = reverse("account_email", query={"return_to": case_url})
+        timezone_url = reverse("account_timezone", query={"return_to": case_url})
+        password_url = reverse("account_change_password", query={"return_to": case_url})
+        for url in (email_url, timezone_url, password_url):
+            with self.subTest(url=url):
+                self.assertContains(
+                    self.client.get(url),
+                    'href="' + case_url.replace("&", "&amp;") + '">Back to case',
+                )
+        self.assertRedirects(
+            self.client.post(
+                email_url, {"action_add": "", "email": "alias@example.com"}
+            ),
+            email_url,
+        )
+        self.assertRedirects(
+            self.client.post(timezone_url, {"timezone": "America/Toronto"}),
+            timezone_url,
+        )
+        self.assertRedirects(
+            self.client.post(
+                password_url,
+                {
+                    "oldpassword": self.password,
+                    "password1": "synthetic-new-horse-313!",
+                    "password2": "synthetic-new-horse-313!",
+                    "next": case_url,
+                },
+            ),
+            case_url,
+            fetch_redirect_response=False,
+        )
+
+    def test_account_returns_to_the_filtered_case_directory(self):
+        self.client.force_login(self.user)
+        Case.objects.bulk_create(
+            [
+                Case(owner=self.user, name=f"Harbour synthetic case {number}")
+                for number in range(26)
+            ]
+        )
+        cases = reverse("cases:case_list")
+        account = reverse("account_email")
+        self.assertContains(
+            self.client.get(cases), f'href="{account}" aria-label="Account"'
+        )
+        directory = reverse(
+            "cases:case_list", query={"q": "Harbour", "ownership": "owned", "page": 2}
+        )
+        account_with_return = reverse("account_email", query={"return_to": directory})
+        response = self.client.get(f"{directory}&unknown=omit-from-account-return")
+        self.assertContains(
+            response, f'href="{account_with_return}" aria-label="Account"'
+        )
+        self.assertNotContains(response, "omit-from-account-return")
+        self.assertContains(
+            self.client.get(account_with_return),
+            f'href="{directory.replace("&", "&amp;")}">Back to all cases',
+        )
+
+    def test_password_setup_returns_to_case_for_account_without_a_password(self):
+        self.user.set_unusable_password()
+        self.user.save(update_fields=["password"])
+        self.client.force_login(self.user)
+        case = Case.objects.create(owner=self.user, name="Synthetic password setup")
+        destination = reverse("core:analysis:index", args=(case.pk,))
+        email_url = reverse("account_email", query={"return_to": destination})
+        set_password = reverse("account_set_password", query={"return_to": destination})
+        self.assertContains(self.client.get(email_url), f'href="{set_password}"')
+        self.assertContains(
+            self.client.get(set_password), f'name="next" value="{destination}"'
+        )
+        password = "synthetic-password-setup-472!"
+        self.assertRedirects(
+            self.client.post(
+                set_password,
+                {"password1": password, "password2": password, "next": destination},
+            ),
+            destination,
+        )
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.check_password(password))
+
+    def test_case_return_ignores_an_external_destination(self):
+        self.client.force_login(self.user)
+        self.assertNotContains(
+            self.client.get(
+                reverse("account_email"), {"return_to": "//other.example/cases/"}
+            ),
+            "Back to case",
+        )
+
+    def test_case_return_omits_unrecognized_origin_and_payload_parameters(self):
+        self.client.force_login(self.user)
+        case = Case.objects.create(owner=self.user, name="Synthetic query filtering")
+        path = reverse("core:analysis:index", args=(case.pk,))
+        unsafe_parameters = {
+            "from_person": "forged-origin",
+            "token": "secret-token",
+            "next": "external.example",
+        }
+        response = self.client.get(path, unsafe_parameters)
+        account_link = reverse("account_email", query={"return_to": path})
+        self.assertContains(response, f'href="{account_link}"')
+        for value in unsafe_parameters.values():
+            self.assertNotContains(response, value)
+
+    def test_reader_return_accepts_only_selectors_for_its_route(self):
+        self.client.force_login(self.user)
+        case_id, first, second = uuid4(), uuid4(), uuid4()
+        params = {
+            "message": str(first),
+            "instance": str(second),
+            "match": "2",
+            "compare": f"{first},{second}",
+            "sources_page": "3",
+            "document_page": "4",
+            "passage": "10-19",
+            "audio_interval": "0.5,1.0",
+            "audio_attachment": str(second),
+            "source_return": "opaque",
+            "next": "//other.example",
+        }
+        for route, args, keys in (
+            (
+                "phone:conversation_detail",
+                [case_id, first, second],
+                ("message", "instance", "match", "compare"),
+            ),
+            ("geo:trip_detail", [case_id, first], ("sources_page",)),
+            ("core:evidence:detail", [case_id, "document", first], ("document_page",)),
+            ("core:evidence:detail", [case_id, "text", first], ("passage",)),
+            (
+                "core:evidence:detail",
+                [case_id, "phone-call", first],
+                ("audio_interval", "audio_attachment"),
+            ),
+            ("core:evidence:detail", [case_id, "audio", first], ("audio_interval",)),
+            ("core:analysis:index", [case_id], ()),
+        ):
+            with self.subTest(route=route, args=args):
+                destination = reverse(route, args=args, query=params)
+                response = self.client.get(
+                    reverse("account_email"), {"return_to": destination}
+                )
+                expected = reverse(
+                    route, args=args, query={key: params[key] for key in keys}
+                )
+                self.assertEqual(response.context["account_return"], expected)
+                malformed = reverse(
+                    route, args=args, query={key: "not-a-selector" for key in keys}
+                )
+                response = self.client.get(
+                    reverse("account_email"), {"return_to": malformed}
+                )
+                self.assertEqual(
+                    response.context["account_return"], reverse(route, args=args)
+                )
+
+    def test_account_preserves_only_bounded_pagers_for_each_workspace(self):
+        self.client.force_login(self.user)
+        case_id, record = uuid4(), uuid4()
+        for route, args, pager in (
+            ("core:analysis:processing", (case_id,), "batches_page"),
+            ("core:analysis:processing", (case_id,), "imports_page"),
+            ("core:analysis:report", (case_id, "calls"), "pair_page"),
+            ("core:evidence:chronology", (case_id,), "originals_page"),
+            ("core:evidence:detail", (case_id, "text-message", record), "thread_page"),
+            ("core:analysis:detail", (case_id, record), "layout_page"),
+            ("people:writing_style", (case_id, record), "writing_page"),
+        ):
+            with self.subTest(route=route, pager=pager):
+                for value in ("3", "-1", "１２", "1234567890", "opaque"):
+                    origin = reverse(
+                        route,
+                        args=args,
+                        query={
+                            pager: value,
+                            "unknown_page": "2",
+                            "page": "invalid",
+                            "token": "opaque",
+                        },
+                    )
+                    expected = reverse(
+                        route, args=args, query={pager: value} if value == "3" else {}
+                    )
+                    response = self.client.get(
+                        reverse("account_email"), {"return_to": origin}
+                    )
+                    self.assertEqual(response.context["account_return"], expected)
+
+    def test_account_preserves_processing_review_and_batch_selections(self):
+        self.client.force_login(self.user)
+        case_id, batch_id = uuid4(), uuid4()
+        for selector, value in (
+            ("reviews", "messages"),
+            ("imports", "review"),
+            ("batch", str(batch_id)),
+        ):
+            with self.subTest(selector=selector):
+                processing = reverse(
+                    "core:analysis:processing",
+                    args=[case_id],
+                    query={selector: value},
+                    fragment="processing-history",
+                )
+                account = reverse("account_email", query={"return_to": processing})
+                self.assertEqual(
+                    self.client.get(account).context["account_return"], processing
+                )
+                for route, selection in (
+                    ("core:analysis:processing", "invalid"),
+                    ("core:analysis:index", value),
+                ):
+                    path = reverse(route, args=[case_id])
+                    response = self.client.get(
+                        reverse("account_email"),
+                        {"return_to": f"{path}?{selector}={selection}"},
+                    )
+                    self.assertEqual(response.context["account_return"], path)
+
+    def test_wrong_account_invitee_can_switch_accounts_and_resume(self):
+        self.client.force_login(self.user)
+        invitee = get_user_model().objects.create_user(
+            username="invited-colleague",
+            email="invited-colleague@example.com",
+            password=self.password,
+        )
+        EmailAddress.objects.create(
+            user=invitee, email=invitee.email, verified=True, primary=True
+        )
+        case = Case.objects.create(owner=self.user, name="Synthetic account switch")
+        token = "synthetic-account-switch"
+        CaseInvitation.objects.create(
+            case=case,
+            email=invitee.email,
+            invited_by=self.user,
+            token_digest=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        invitation = reverse("invitation_accept", args=(token,))
+        wrong_account = self.client.get(invitation)
+        logout = reverse("account_logout", query={"next": invitation})
+        self.assertContains(wrong_account, logout, status_code=403)
+        self.assertContains(self.client.get(logout), "Switch accounts")
+        response = self.client.post(
+            reverse("account_logout"), {"next": invitation}, follow=True
+        )
+        self.assertEqual(response.redirect_chain[-1], (reverse("account_login"), 302))
+        self.assertRedirects(
+            self.client.post(
+                reverse("account_login"),
+                {"login": invitee.email, "password": self.password},
+            ),
+            invitation,
+        )
+        self.assertContains(self.client.get(invitation), "Accept invitation")
+        self.assertFalse(
+            CaseMembership.objects.filter(case=case, user=invitee).exists()
+        )
 
     def test_incorrect_password_does_not_create_session(self):
         response = self.client.post(

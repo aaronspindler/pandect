@@ -1,0 +1,304 @@
+{
+  "personal-timelines": {
+    "id": "personal-timelines",
+    "nav_label": "Personal timelines",
+    "title": "Which came first on moving night?",
+    "intro": "Two people in the same household remember unloading the van and closing the storage unit. Their shared messages seem to put those events in reverse order. Moving night was the night the clocks went back.",
+    "seo_title": "Build a personal timeline across a clock change · Pandect",
+    "seo_description": "Follow a fictional household move through two messages and a key receipt. See how the UTC offsets explain which message came first.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the moving file",
+        "paras": ["The household kept its chat export and the storage office’s email about the key. All three entries are dated 1 November 2026 in Toronto."],
+        "rows": [
+          {"label": "Household chat.csv · row 14", "text": "2026-11-01 01:52:00-04:00. “The last box is off the van.”"},
+          {"label": "Household chat.csv · row 15", "text": "2026-11-01 01:08:00-05:00. “I’ve closed the storage unit. I’ll take the key back in the morning.”"},
+          {"label": "Key receipt.eml · message body", "text": "8:16 a.m. (UTC−5). “We received the storage key this morning.”"}
+        ]
+      },
+      {
+        "title": "Read the hour that happened twice",
+        "paras": [
+          "In Conversations, open the message about the last box and follow its source back to row 14. Do the same for the message about closing the unit. The clock reached 1 a.m. twice that night. The offset at the end of each timestamp tells you which hour it was.",
+          "In Chronology, open Recorded chronology for 1 November and select Show UTC times. The messages read 05:52 and 06:08 UTC. The message about closing the unit came 16 minutes after the one about the last box."
+        ],
+        "links": [{"label": "Follow a message back to its export", "route": "marketing:investigation_communications"}]
+      },
+      {
+        "title": "Where the key receipt fits",
+        "paras": ["The receipt confirms the office reported having the key that morning. Its 8:16 send time tells you when the office wrote. The exact handover time and the minute the unit was closed are still open."]
+      }
+    ],
+    "links": [
+      {"label": "See tools for messages and calls", "route": "marketing:evidence", "query": {"type": "communications"}},
+      {"label": "Share a timeline with its sources", "route": "marketing:share_records"}
+    ]
+  },
+  "workplace-incidents": {
+    "id": "workplace-incidents",
+    "nav_label": "Workplace incidents",
+    "title": "How long was the stockroom freezer warm?",
+    "intro": "The opening team has two high readings, a handover message and a repair entry. A supervisor wants to know what the shift record establishes about the freezer before describing the incident.",
+    "seo_title": "Review a workplace incident from shift records · Pandect",
+    "seo_description": "Read a fictional freezer log alongside a shift update and a repair entry. Distinguish a recorded reading from the time spent above an alert level.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the shift file",
+        "paras": ["The supervisor is reviewing the opening shift on 8 September 2026. Times use UTC. The opening sheet gives the team’s alert level as −15 °C."],
+        "rows": [
+          {"label": "Opening sheet.pdf · page 1, first two readings", "text": "06:45, −18.4 °C. At 07:00 the same display reads −10.2 °C."},
+          {"label": "Shift messages.csv · row 18", "text": "07:08. “The display is showing minus ten. We’re moving the trays to the spare freezer.”"},
+          {"label": "Opening sheet.pdf · page 1, next two readings", "text": "07:15, −11.0 °C. At 07:30 the display reads −18.1 °C."},
+          {"label": "Maintenance sheet.pdf · page 2", "text": "08:10. “Door closer adjusted.”"}
+        ]
+      },
+      {
+        "title": "Check what each person recorded",
+        "paras": [
+          "Open page 1 of the opening sheet and read the four entries down the freezer column. Two readings exceed the team’s alert level, 15 minutes apart. The readings on either side fall below it.",
+          "Read the 07:08 message in its conversation. It records the team starting a move. If you need the time the last tray reached the spare freezer, that message leaves the question open."
+        ],
+        "links": [{"label": "See how Pandect reads a PDF page", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-native_text"}]
+      },
+      {
+        "title": "Write the handover from the readings",
+        "paras": ["The display was above the alert level at 07:00 and 07:15 and back below it by the 07:30 check. There is no continuous temperature record between those entries. The maintenance note records an adjustment at 08:10 and gives no diagnosis of the earlier readings."]
+      }
+    ],
+    "links": [
+      {"label": "Compare reported and collected times", "route": "marketing:investigation_incidents", "fragment": "chronology-day"},
+      {"label": "Prepare an incident handover", "route": "marketing:share_records"}
+    ]
+  },
+  "vehicle-and-fleet": {
+    "id": "vehicle-and-fleet",
+    "nav_label": "Vehicle and fleet",
+    "title": "Did the van make the parts pickup window?",
+    "intro": "Dispatch booked a half-hour collection. One entry for the parts depot reached the fleet system after the window closed. The coordinator has the original vehicle export and the counter receipt to check what happened.",
+    "seo_title": "Check a fleet pickup against dispatch records · Pandect",
+    "seo_description": "Use a fictional dispatch window, vehicle log and pickup slip to compare observation and receipt times and see what identifies the vehicle.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the dispatch file",
+        "paras": ["The coordinator is reviewing the fleet’s service van records for 14 September 2026. The dispatch sheet, export and counter receipt use UTC."],
+        "rows": [
+          {"label": "Dispatch sheet.pdf · page 1", "text": "“Service van. Collect pump gasket from the parts depot, 08:30–09:00.”"},
+          {"label": "Asset Location.csv · row 12", "text": "Service van. Reported place “Workshop”. Created 08:35, received 08:36."},
+          {"label": "Asset Location.csv · row 17", "text": "Service van. Reported place “Parts depot”. Created 08:48, received 09:17."},
+          {"label": "Counter receipt.pdf · page 1", "text": "“Pump gasket handed over, 08:54.” The vehicle field is blank."}
+        ]
+      },
+      {
+        "title": "Use the clock that belongs to the question",
+        "paras": ["When reviewing the Asset Location import, confirm the export timezone and the vehicle assigned to these rows. Open row 17. Its Created Time places the reported depot observation at 08:48, inside the window. Its Received Time tells you the record arrived 29 minutes later."],
+        "links": [{"label": "Inspect the vehicle import and its source rows", "route": "marketing:evidence", "query": {"type": "locations"}, "fragment": "imports-vehicle_locations"}]
+      },
+      {
+        "title": "What can dispatch close out?",
+        "paras": ["The log places a reported observation for the assigned van at the depot during the window. The counter separately recorded a gasket handover six minutes later. To confirm which van took the part, dispatch would need a collection record that identifies it. The two place readings also leave the route between them open."],
+        "links": [{"label": "See what a possible trip shows", "route": "marketing:investigation_vehicle_location", "fragment": "trip-map"}]
+      }
+    ],
+    "links": [{"label": "Review the coverage of a vehicle log", "route": "marketing:evidence", "query": {"type": "locations"}, "fragment": "reports-vehicle-coverage"}]
+  },
+  "property-claims": {
+    "id": "property-claims",
+    "nav_label": "Property claims",
+    "title": "What does the ceiling repair estimate cover?",
+    "intro": "A resident is gathering records about a stain on the study ceiling. The inspection report describes the room in May. A photo received in October shows the stain, and a repair estimate puts a price on some of the work.",
+    "seo_title": "Organize photos and estimates for a property claim · Pandect",
+    "seo_description": "Follow a fictional ceiling stain through an inspection, a photo and an estimate. Check the original description, the missing capture date and the quoted work.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the repair file",
+        "paras": ["The resident kept the inspection, a photo and an estimate for the same room. The estimate uses Canadian dollars."],
+        "rows": [
+          {"label": "Inspection report.pdf · page 4", "text": "12 May 2026. “Study ceiling: paint intact. No staining noted.”"},
+          {"label": "Ceiling.jpg · original photo", "text": "A brown ring is visible beside the study vent. The resident received the image on 3 October at 14:10 UTC. The image supplies no capture time."},
+          {"label": "Repair estimate.pdf · page 2", "text": "5 October 2026. “Replace 1.2 m² of ceiling board and repaint: $360. Investigation of the moisture source excluded.”"}
+        ]
+      },
+      {
+        "title": "Give the photo the date you actually have",
+        "paras": ["Open the original photo beside its image metadata. Its details give no capture time. In Chronology, the 3 October entry marked Collected records when the image arrived. Read it alongside the May inspection before describing when anyone first noticed the stain."],
+        "links": [{"label": "Inspect a photo with an unknown capture time", "route": "marketing:investigation_incidents", "fragment": "chronology-day"}]
+      },
+      {
+        "title": "Keep the exclusion with the price",
+        "paras": ["Open page 2 and take the sentence about the moisture source with the $360 line. Together they describe a quoted surface repair. A diagnosis could explain the stain. A final invoice would show what the resident was billed."],
+        "links": [{"label": "Read a passage on its original PDF page", "route": "marketing:home", "query": {"example": "documents"}, "fragment": "home-invitation-reader"}]
+      }
+    ],
+    "links": [{"label": "Share the inspection, photo reference and quote", "route": "marketing:share_records"}]
+  },
+  "consumer-disputes": {
+    "id": "consumer-disputes",
+    "nav_label": "Consumer disputes",
+    "title": "Which part of the return was credited?",
+    "intro": "A shopper bought a desk lamp and a shade, returned the lamp and later saw a small credit on the card statement. Before contacting the shop, the shopper wants to check the three amounts and the item named on the return.",
+    "seo_title": "Match a return receipt to a card credit · Pandect",
+    "seo_description": "Compare a fictional order, an itemized return receipt and a card statement. Find the amount that still needs an explanation from the shop.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the return file",
+        "paras": ["The shopper kept the order email, return receipt and August card statement. All amounts are in Canadian dollars and include tax."],
+        "rows": [
+          {"label": "Order confirmation.eml · order summary", "text": "4 August 2026. “Desk lamp $72.00. Shade $18.00. Total $90.00.”"},
+          {"label": "Return receipt.pdf · page 1", "text": "12 August. “Item received: desk lamp, quantity 1.” The receipt gives no refund amount."},
+          {"label": "August statement.pdf · page 2", "text": "18 August. “Merchant credit $18.00.” The entry gives no item or return reference."}
+        ]
+      },
+      {
+        "title": "Follow the item as well as the amount",
+        "paras": ["Open the order email and compare the two item prices with the return receipt. The receipt names the $72 lamp. The $18 credit equals the price of the shade. The statement gives no description that would connect that credit to either item."],
+        "links": [{"label": "Inspect the text of an email or receipt", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-native_text"}]
+      },
+      {
+        "title": "Ask about the $54 difference",
+        "paras": ["If the credit was for the returned lamp, it was $54 less than the lamp’s listed price. A useful question for the shop is “Which item and return did the $18 credit apply to, and how was it calculated?” An itemized credit memo could answer both parts."],
+        "links": [{"label": "Share the relevant lines from the three records", "route": "marketing:share_records"}]
+      }
+    ],
+    "links": [{"label": "Explore tools for documents and text", "route": "marketing:evidence", "query": {"type": "documents"}}]
+  },
+  "public-records": {
+    "id": "public-records",
+    "nav_label": "Public records",
+    "title": "Which bookmobile visits did the board move?",
+    "intro": "An agenda proposes moving every October bookmobile stop. A bulletin repeats the proposal. A reader checking where to go on the second Tuesday needs the decision the board adopted.",
+    "seo_title": "Trace a public proposal to the adopted minutes · Pandect",
+    "seo_description": "Read a fictional agenda, bulletin, adopted minutes and service notice. Trace repeated wording to its source and check which October stop changed.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the public meeting file",
+        "paras": ["The reader saved the papers for the September library board meeting and the service notice issued a week later."],
+        "rows": [
+          {"label": "Draft agenda.pdf · page 5", "text": "14 September 2026, proposed motion. “Move all October bookmobile visits to the east entrance.”"},
+          {"label": "Staff bulletin.txt · line 7", "text": "15 September. “On the agenda: Move all October bookmobile visits to the east entrance.”"},
+          {"label": "Adopted minutes.pdf · page 3", "text": "18 September, motion as amended. “Use the east entrance on 6 October only. All other October visits remain at the west entrance.”"},
+          {"label": "October service notice.pdf · page 1", "text": "25 September. “6 October: east entrance. 13, 20 and 27 October: west entrance.”"}
+        ]
+      },
+      {
+        "title": "Read the sentence around the match",
+        "paras": ["Use Find repeated wording on the bulletin and the text extracted from the draft agenda. The nine-word proposal appears in both. Open the matched passage in the bulletin and include the words “On the agenda” when you quote it. They tell the reader what stage the proposal had reached."],
+        "links": [{"label": "Find matching passages in two records", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-copied_text"}]
+      },
+      {
+        "title": "Check the date against the adopted motion",
+        "paras": ["Page 3 of the adopted minutes narrows the change to one visit. The later service notice names 13 October, the second Tuesday, at the west entrance. Those sources establish the advertised stop. To say where the vehicle actually stopped that day, you would need a record of the visit."],
+        "links": [{"label": "Follow another detail across public sources", "route": "marketing:investigation_osint"}]
+      }
+    ],
+    "links": [{"label": "Share the adopted wording with its page reference", "route": "marketing:share_records"}]
+  },
+  "infidelity": {
+    "id": "infidelity",
+    "nav_label": "Infidelity",
+    "title": "Did Lee and Rowan meet again?",
+    "intro": "Lee told Jules the affair with Rowan had ended. When the spare key came up later, Jules understood that Lee and Rowan had met to return it. Before asking Lee about it, Jules wants to check what the messages and the reception desk’s receipt actually say.",
+    "seo_title": "Infidelity investigation using messages and a receipt · Pandect",
+    "seo_description": "Follow a fictional couple’s messages and a key receipt to check whether they document another meeting after an affair.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "The messages and the key receipt",
+        "paras": ["Jules has their own conversation with Lee and a receipt Lee forwarded from the building’s reception desk. All times are local to Toronto in May 2026."],
+        "rows": [
+          {"label": "Messages.csv · row 41 · Jules · 6 May, 7:10 p.m.", "text": "“If Rowan gets in touch again, will you tell me that day?”"},
+          {"label": "Messages.csv · row 42 · Lee · 6 May, 7:14 p.m.", "text": "“Yes. Even if it’s just about getting their things back.”"},
+          {"label": "Messages.csv · row 57 · Lee · 12 May, 12:35 p.m.", "text": "“Rowan texted this morning about the spare key. I said I’d leave it at reception.”"},
+          {"label": "Desk receipt.eml · original message body · 12 May, 5:42 p.m.", "text": "“Item received: sealed key envelope. Held at front desk for collection.” The collection field is blank."}
+        ]
+      },
+      {
+        "title": "Read the question that came before “Yes”",
+        "paras": ["In Conversations, open Jules and Lee’s exchange on 6 May. Read rows 41 and 42 together. Lee’s “Yes” answers a specific request to tell Jules about contact that same day. Jules can mark the reply as Important and keep the question beside it when quoting the exchange."],
+        "links": [{"label": "Read a reply alongside the original question", "route": "marketing:investigation_communications"}]
+      },
+      {
+        "title": "Check how far the receipt takes you",
+        "paras": ["Read Lee’s 12:35 p.m. message beside the forwarded email in Evidence. Lee described a plan to leave the key at reception. At 5:42 p.m. the desk recorded receiving a key envelope. The receipt names neither the person who left it nor anyone who collected it.", "Jules can now ask, “I remember this as the day you saw Rowan. The message says you heard from them, and the desk took an envelope. Did you also meet in person?” The records give Jules a reason for that specific question and leave the answer open."],
+        "links": [{"label": "Read a passage in an original email", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-native_text"}]
+      }
+    ],
+    "links": [{"label": "See who can read a case", "route": "marketing:trust", "fragment": "access"}]
+  },
+  "child-support": {
+    "id": "child-support",
+    "nav_label": "Child support",
+    "title": "What did the April support transfer cover?",
+    "intro": "One parent has a bank deposit for $712.50 and a separate note about $37.50 for swimming lessons. Before entering both in the family’s payment record, they want to check how much actually arrived.",
+    "seo_title": "Trace a payment and an expense in a child support investigation · Pandect",
+    "seo_description": "Use a fictional receipt, a message between parents and a bank entry to check whether a swimming reimbursement was included in an April support payment.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the April payment file",
+        "paras": ["The receiving parent kept the receipt, their conversation with the other parent and their own bank statement. The amounts are in Canadian dollars."],
+        "rows": [
+          {"label": "Swim receipt.pdf · page 1 · 3 April 2026", "text": "“Spring swim lessons · paid $75.00 · balance $0.00.”"},
+          {"label": "Parent messages.csv · row 18 · 4 April", "text": "“I’ll send the $675 for April support and my $37.50 half of swimming together tomorrow.”"},
+          {"label": "April statement.pdf · page 2 · 5 April", "text": "“Transfer received +$712.50.” The entry has no payment memo."}
+        ]
+      },
+      {
+        "title": "Match the deposit to the message",
+        "paras": ["Open page 2 of the statement in Evidence and check the posted amount. Then open the 4 April message in Conversations and follow it back to row 18. Half the $75 receipt is $37.50. Added to the $675 mentioned in the message, that comes to the exact amount deposited."],
+        "links": [{"label": "See how to check the original message", "route": "marketing:investigation_communications"}]
+      },
+      {
+        "title": "Record one deposit with two parts",
+        "paras": ["A note for April could read “One deposit received, $712.50. The sender described it as $675 for April support plus $37.50 for swimming.” Entering the swimming amount again as a second receipt would count the same $37.50 twice.", "The bank entry records the amount received. The parents’ message supplies the intended split. These three records leave the balance for any other month open."],
+        "links": [{"label": "Share the payment lines and leave out unrelated transactions", "route": "marketing:share_records"}]
+      }
+    ],
+    "links": [{"label": "See the tools for documents and text", "route": "marketing:evidence", "query": {"type": "documents"}}]
+  },
+  "spousal-support": {
+    "id": "spousal-support",
+    "nav_label": "Spousal support",
+    "title": "Why was June’s take-home pay higher?",
+    "intro": "While reviewing income for a spousal support discussion, two former spouses notice that June’s pay was higher than May’s. The person who earned it shares three monthly payslips so they can check whether regular pay changed.",
+    "seo_title": "Compare payslips in a spousal support investigation · Pandect",
+    "seo_description": "Compare fictional monthly payslips to separate regular earnings, a one-time award and the amount taken home before a spousal support discussion.",
+    "sections": [
+      {
+        "id": "records",
+        "heading_id": "workflow-heading",
+        "title": "Inside the three payslips",
+        "paras": ["The excerpts come from the pay summary on page 1 of each payslip. Each covers one full month in 2026. All amounts are in Canadian dollars."],
+        "rows": [
+          {"label": "May payslip.pdf · page 1", "text": "“Regular earnings $3,800.00 · gross $3,800.00 · deductions $880.00 · net $2,920.00.”"},
+          {"label": "June payslip.pdf · page 1", "text": "“Regular earnings $3,800.00 · one-time referral award $600.00 · gross $4,400.00 · deductions $1,000.00 · net $3,400.00.”"},
+          {"label": "July payslip.pdf · page 1", "text": "“Regular earnings $3,800.00 · gross $3,800.00 · deductions $880.00 · net $2,920.00.”"}
+        ]
+      },
+      {
+        "title": "Read the earnings line before comparing deposits",
+        "paras": ["In Evidence, open each PDF to page 1. Check that the summaries cover the same length of time and use the current month’s column. The regular earnings line reads $3,800 on all three slips. Only June lists the $600 referral award."],
+        "links": [{"label": "See how to read and cite a PDF page", "route": "marketing:home", "query": {"example": "documents"}, "fragment": "home-invitation-reader"}]
+      },
+      {
+        "title": "Explain the $480 change in take-home pay",
+        "paras": ["June’s gross pay was $600 higher than May’s. Deductions rose by $120, leaving $480 more in take-home pay. In July, both regular earnings and take-home pay matched May’s figures.", "Someone reviewing the figures can cite June’s award line alongside the two surrounding months. The slips describe pay during those three months. Future earnings and the amount of support due remain separate questions."],
+        "links": [{"label": "Prepare excerpts from the three payslips", "route": "marketing:share_records"}]
+      }
+    ],
+    "links": [{"label": "Explore document reading tools", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-native_text"}]
+  }
+}

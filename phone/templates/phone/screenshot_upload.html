@@ -2,7 +2,7 @@
 {% block title %}Import message screenshots · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{% url 'core:evidence:bulk_create' case.pk %}#import-records-heading">Back to Add evidence</a>
+  <a class="back-link" href="{{ back_url }}">Back to Add evidence</a>
   <header class="page-header">
     <div><h1>Import message screenshots</h1><p>Choose screenshots of one direct chat from a phone.</p></div>
   </header>
@@ -24,7 +24,7 @@
     </div>
     {% endfor %}
     <p>Preparation sends image previews to the case’s approved Cloudflare vision route. The originals stay in Evidence.</p>
-    <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button></div>
+    <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>
 {% endblock %}

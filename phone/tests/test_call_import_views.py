@@ -42,6 +42,26 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
     def upload_url(self):
         return reverse("phone:call_history_upload", args=[self.case.pk])
 
+    def test_source_review_retains_its_filtered_intake_return(self):
+        self.login("editor")
+        response = self.client.post(
+            self.upload_url() + "?type=text&page=2&from=intake",
+            {
+                "submission_id": uuid4(),
+                "file": SimpleUploadedFile("calls.csv", call_history_csv(), "text/csv"),
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        source_review = self.client.get(response.url)
+        back = reverse(
+            "core:evidence:create",
+            args=[self.case.pk],
+            query={"type": "text", "page": "2"},
+            fragment="import-records-heading",
+        )
+        self.assertEqual(source_review.context["back_url"], back)
+        self.assertContains(source_review, "Back to Add evidence")
+
     def review_url(self, batch, query=""):
         return (
             reverse("phone:call_history_review", args=[self.case.pk, batch.pk]) + query

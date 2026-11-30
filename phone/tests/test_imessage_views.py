@@ -1202,10 +1202,15 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             message_csv({"Reactions": '<script>alert("x")</script>'})
         )
         document = DocumentEvidence.objects.get()
-        page = self.client.get(self.upload_url() + f"?document={document.pk}")
+        entry_url = self.upload_url() + f"?document={document.pk}"
+        source_url = reverse(
+            "core:evidence:detail", args=[self.case.pk, "document", document.pk]
+        )
+        page = self.client.get(entry_url)
         self.assertEqual(page.context["form"]["document"].value(), document.pk)
+        self.assertEqual(page.context["back_url"], source_url)
         invalid = self.client.post(
-            self.upload_url(),
+            entry_url,
             {
                 "submission_id": str(uuid4()),
                 "document": str(document.pk),
@@ -1215,6 +1220,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(invalid.status_code, 400)
         self.assertIn("confirm_timezone", invalid.context["form"].errors)
         self.assertIn("timezone", invalid.context["form"].errors)
+        self.assertEqual(invalid.context["back_url"], source_url)
         both = self.client.post(
             self.upload_url(),
             {
@@ -1248,6 +1254,38 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             self.client.get(self.upload_url() + f"?document={foreign.pk}").status_code,
             404,
         )
+
+    def test_replacing_an_archived_csv_origin_accepts_an_independent_upload(self):
+        self.login("editor")
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Former source",
+            file=SimpleUploadedFile(
+                "former.csv", message_csv({"Text": "Former message"})
+            ),
+        )
+        entry = self.upload_url() + f"?document={document.pk}"
+        self.assertEqual(self.client.get(entry).status_code, 200)
+        self.assertEqual(
+            self.client.post(
+                self.url("archive", document, kind="document")
+            ).status_code,
+            302,
+        )
+        self.assertEqual(self.client.get(entry).status_code, 404)
+        response = self.client.post(
+            entry,
+            {
+                "submission_id": str(uuid4()),
+                "file": SimpleUploadedFile("replacement.csv", message_csv()),
+                "timezone": "UTC",
+                "confirm_timezone": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        run = AnalysisRun.objects.get(operation="imessage_import")
+        self.assertNotEqual(run.inputs[0]["evidence_id"], str(document.pk))
 
     def test_invalid_confirmation_preserves_draft_and_source_removal_hides_rows(self):
         preview = self.prepare()

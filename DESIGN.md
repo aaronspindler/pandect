@@ -71,8 +71,9 @@ system-font text in forced colors and the standalone arch on ivory for app icons
 ## Marketing identity
 
 Public pages introduce an investigation tool through evidence, analysis, and
-source attribution. Use a crisp technical layout: confident typography, aligned columns,
-numbered sections, fine rules, and structured evidence illustrations. Keep the
+source attribution. Start with a familiar question and show the records that can
+answer it. Use confident typography, aligned columns, fine rules, and product
+illustrations. Keep the
 arch identity prominent; avoid surveillance imagery, fake terminal output,
 decorative network graphs, and generic claims about discovering truth.
 
@@ -85,15 +86,17 @@ decorative network graphs, and generic claims about discovering truth.
 - Build hierarchy with fine rules, grids, and open space. Use modest `0.25–0.5rem`
   corners and restrained background patterns. Do not use decorative motion,
   glass effects, or nested panels without a clear grouping purpose.
-- Static evidence showcases may use an ink surface (`#10262C`) in either theme,
-  with primary text `#EDF4F5`, secondary text `#B0C1C5`, and teal `#8BD5C4`.
-  Keep fictional labels, source attribution, and relevant uncertainty visible.
-  Illustrations explain current capabilities; they are not live case material or
-  interactive demonstrations. Do not draw controls that appear operable.
-- Give Overview, Evidence & analysis, Trust, and Roadmap a common header, footer,
-  heading treatment, and section rhythm. Adapt the content structure to the
-  page's task: product story, capability directory, processing choices, or future
-  work. Preserve direct links to formats, requirements, and source documentation.
+- Use reviewed illustrations of the product with fictional records. Give each
+  screen a plain-language caption, accessible image description, and full-size
+  link. Place source and citation actions beside the illustration. Keep recorded
+  facts, missing details and optional external processing clear.
+- Share the header, footer, heading treatment, and section rhythm across the
+  public pages. Lead the homepage with Conversations, then Vehicle locations and
+  Documents. Put Features and Examples in the main navigation. Keep Trust,
+  Roadmap, and the open-source link in the footer. Group footer links to the
+  practical guides and each investigation type. Open investigation guides with
+  a fictional case and readable source excerpts, then show how to check the
+  records and what the result leaves open.
 - Catalogue methods retain visible outcomes and setup requirements, with native
   disclosures for detail. Filters and links work without JavaScript. Clearly
   separate available capabilities from planned and exploratory work; never imply
@@ -111,8 +114,9 @@ Investigator screens use case navigation, a compact record list, and a substanti
 reader. These density requirements apply to the investigator workspace;
 public pages follow the marketing identity above.
 
-- At `64rem` and above, all investigator screens share a `7rem` labeled navigation
-  rail. Below `64rem`, use compact top navigation. Below `48rem`, stack fields and
+- At `80rem` and above, use a `12.5rem` sidebar with labeled links to case
+  destinations. From `64rem` to `80rem`, keep the `7rem` rail for All cases,
+  Case Tools, Evidence, Processing, and Account. Below `64rem`, use compact top navigation. Below `48rem`, stack fields and
   supporting metadata. Keep navigation labels visible at every width, wrapping
   the navigation onto its own row when needed.
 - From `72rem` wide and `36rem` tall, selected evidence uses a fluid record list

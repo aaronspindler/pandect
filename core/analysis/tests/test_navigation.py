@@ -1,5 +1,7 @@
 """Exact extraction versions, source ranges, review indices and native links."""
 
+import re
+from html import unescape
 from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import UUID, uuid4
@@ -495,6 +497,17 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
             self.detail_url(extraction) + "?page=1&finding=2#finding-2",
         )
         self.assertContains(response, "0.5–1.0 seconds")
+        original_link = re.search(r'href="([^"]+)">Open original</a>', response.text)
+        self.assertIsNotNone(original_link)
+        original_url = unescape(original_link[1])
+        self.assertTrue(original_url.endswith(f"#attachment-{addition.pk}"))
+        original = self.client.get(original_url)
+        self.assertContains(original, "#t=0.5,1.0")
+        self.assertContains(original, "Back to finding")
+        account = self.client.get(reverse("account_email"), {"return_to": original_url})
+        back_url = account.context["account_return"]
+        self.assertNotIn("source_return", back_url)
+        self.assertContains(self.client.get(back_url), "#t=0.5,1.0")
         addition.refresh_from_db()
         self.assertEqual(addition.transcript, "Separately supplied transcript")
 

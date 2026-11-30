@@ -403,6 +403,71 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertIn("private", cache_directives)
                 self.assertIn("no-store", cache_directives)
 
+    def test_intake_returns_to_the_same_case_collection_and_selection(self):
+        self.login("editor")
+        original = self.text()
+        source = self.url("detail", original)
+        filters = {"type": "text", "page": "2"}
+        origin = {
+            **filters,
+            "from_kind": "text",
+            "from_evidence": str(original.pk),
+            "next": "https://example.com/",
+        }
+        intake = self.client.get(self.url("create"), origin)
+        cancel = f"{source}?type=text&page=2#evidence-reader"
+        self.assertEqual(intake.context["cancel_url"], cancel)
+        self.assertNotIn("next", intake.context["intake_url"])
+        manual = self.client.get(self.url("create"), {**origin, "kind": "text"})
+        self.assertEqual(manual.context["cancel_url"], cancel)
+        alternate = reverse(
+            "core:evidence:create",
+            args=[self.case.pk],
+            query={
+                **filters,
+                "from_kind": "text",
+                "from_evidence": original.pk,
+                "kind": "document",
+            },
+        )
+        self.assertContains(manual, alternate.replace("&", "&amp;"))
+        self.assertEqual(self.client.get(alternate).context["cancel_url"], cancel)
+        intake_parameters = {
+            key: value for key, value in origin.items() if key != "next"
+        }
+        return_to_intake = reverse(
+            "core:evidence:create",
+            args=[self.case.pk],
+            query=intake_parameters,
+            fragment="import-records-heading",
+        )
+        for route, from_marker in (
+            ("geo:vehicle_import_upload", True),
+            ("phone:imessage_upload", False),
+            ("phone:screenshot_upload", False),
+            ("phone:call_history_upload", True),
+        ):
+            with self.subTest(route=route):
+                upload = reverse(
+                    route,
+                    args=[self.case.pk],
+                    query=intake_parameters
+                    | ({"from": "intake"} if from_marker else {}),
+                )
+                self.assertContains(intake, f'href="{upload.replace("&", "&amp;")}"')
+                self.assertEqual(
+                    self.client.get(upload).context["back_url"], return_to_intake
+                )
+        self.assertEqual(
+            self.client.get(return_to_intake).context["cancel_url"], cancel
+        )
+        query = "type=text&page=2"
+        saved = self.client.post(f"{self.url('create')}?{query}", self.payload("text"))
+        self.assertEqual(saved.status_code, 302)
+        self.assertEqual(urlsplit(saved["Location"]).query, query)
+        reader = self.client.get(saved["Location"])
+        self.assertEqual(reader.context["list_url"], f"{self.url('list')}?{query}")
+
     def test_viewer_and_unrelated_users_cannot_mutate(self):
         item = self.text()
         for role, status in (("viewer", 403), ("outsider", 404)):

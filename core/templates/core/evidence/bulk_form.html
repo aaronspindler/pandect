@@ -1,9 +1,11 @@
 {% extends "ui/base.html" %}
+{% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/evidence-intake.css' %}">{% endblock %}
 {% block title %}Add evidence · {{ case.name }}{% endblock %}
 {% block extra_js %}{% include 'core/evidence/assets.html' only %}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{% url 'core:evidence:list' case_id=case.pk %}">Back to evidence</a>
+  <a class="back-link" href="{{ cancel_url }}">{% if intake_params.from_evidence %}Back to selected evidence{% else %}Back to evidence{% endif %}</a>
   <header class="page-header"><h1>Add evidence</h1></header>
   <nav class="actions evidence-intake-jumps" aria-label="Ways to add evidence">
     <a class="record-link" href="#upload-files-heading">Upload files</a>
@@ -13,13 +15,13 @@
   <div class="evidence-intake">
   <section class="form-layout" aria-labelledby="upload-files-heading">
   <h2 id="upload-files-heading" tabindex="-1">Upload files</h2>
-  <p data-bulk-fallback class="notice">Bulk uploads need browser support and JavaScript. You can always <a href="{% url 'core:evidence:create' case_id=case.pk %}?kind=document">add one file at a time</a>.</p>
-  <form method="post" action="{% url 'core:evidence:create' case_id=case.pk %}" enctype="multipart/form-data" class="form-layout bulk-upload-form" data-bulk-upload data-max-file-bytes="{{ max_file_bytes }}" data-max-batch-files="{{ max_batch_files }}" hidden>
+  <p data-bulk-fallback class="notice">Bulk uploads need browser support and JavaScript. You can always <a href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="document" %}">add one file at a time</a>.</p>
+  <form method="post" action="{{ intake_url }}" enctype="multipart/form-data" class="form-layout bulk-upload-form" data-bulk-upload data-max-file-bytes="{{ max_file_bytes }}" data-max-batch-files="{{ max_batch_files }}" hidden>
     {% csrf_token %}
     <div class="field bulk-file-picker">
       <label for="id_file" data-file-label>Select files</label>
       <input type="file" id="id_file" name="file" multiple aria-describedby="id_file_helptext">
-      <div class="help-text" id="id_file_helptext">Select or drop documents, images, and audio here. Up to {{ max_batch_files }} files per batch, {{ max_file_bytes|filesizeformat }} each.</div>
+      <div class="help-text" id="id_file_helptext">Choose documents, images, or audio, or drop them here. Up to {{ max_batch_files }} files per batch, {{ max_file_bytes|filesizeformat }} each.</div>
     </div>
     <details class="bulk-shared-details">
     <summary>Shared source details <span class="optional">Optional</span></summary>
@@ -36,24 +38,26 @@
       <p role="status" data-upload-status>No files selected.</p>
       <div data-upload-entries></div>
     </section>
-    <div class="actions" data-upload-actions hidden><button class="button button-primary" type="submit" disabled>Upload files</button><a class="button button-secondary" href="{% url 'core:evidence:create' case_id=case.pk %}" data-new-batch hidden>Start another batch</a></div>
+    <div class="actions" data-upload-actions hidden><button class="button button-primary" type="submit" disabled>Upload files</button><a class="button button-secondary" href="{{ intake_url }}" data-new-batch hidden>Start another batch</a></div>
   </form>
   </section>
   <div class="evidence-intake-methods">
   <section class="content-section form-layout evidence-entry-methods" aria-labelledby="add-record-heading">
     <h2 id="add-record-heading" tabindex="-1">Add a record</h2>
-    <nav class="related-actions" aria-labelledby="add-record-heading">
-      <a class="record-link" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=text">Add text</a>
-      {% for kind,label in manual_kinds %}<a class="record-link" href="{% url 'core:evidence:create' case_id=case.pk %}?kind={{ kind }}">Add {{ label|lower }}</a>{% endfor %}
+    <p class="muted">Paste text or enter an individual communication or location.</p>
+    <nav class="evidence-intake-links" aria-labelledby="add-record-heading">
+      <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="text" %}">Add text</a>
+      {% for kind,label in manual_kinds %}<a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind=kind %}">{% if kind == "facetime" %}Add FaceTime call{% else %}Add {{ label|lower }}{% endif %}</a>{% endfor %}
     </nav>
   </section>
   <section class="content-section form-layout evidence-entry-methods" aria-labelledby="import-records-heading">
     <h2 id="import-records-heading" tabindex="-1">Import records</h2>
-    <nav class="related-actions" aria-labelledby="import-records-heading">
-      <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}">Import vehicle locations</a>
-      <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}">Import message CSV</a>
-      <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}">Import message screenshots</a>
-      <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}">Import call history CSV</a>
+    <p class="muted">Use a CSV export or message screenshots.</p>
+    <nav class="evidence-intake-links" aria-labelledby="import-records-heading">
+      <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import vehicle locations</a>
+      <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params %}">Import message CSV</a>
+      <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}{% querystring intake_params %}">Import message screenshots</a>
+      <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import call history CSV</a>
     </nav>
   </section>
   </div>

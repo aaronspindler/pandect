@@ -154,8 +154,9 @@
           const disclosure = active.closest("details[data-live-keep-focus]");
           if (!disclosure) continue;
           const next = fresh.querySelector(`#${CSS.escape(disclosure.id)}`);
+          const focusAttribute = active.hasAttribute("data-live-focus-key") ? "data-live-focus-key" : "href";
           nextFocus = next ? [...next.querySelectorAll("a[href]")].find(link =>
-            link.getAttribute("href") === active.getAttribute("href")) || next.querySelector(":scope > summary") : region;
+            link.getAttribute(focusAttribute) === active.getAttribute(focusAttribute)) || next.querySelector(":scope > summary") : region;
         }
         const disclosures = new Map([...region.querySelectorAll("details")].map(item => [disclosureKey(item), item.open]));
         for (const item of fresh.querySelectorAll("details")) {

@@ -6,6 +6,7 @@
 {% endblock %}
 {% block content %}
 {% if important_back_url %}<a class="back-link" href="{{ important_back_url }}">Back to Important</a>
+{% elif citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>
 {% else %}<a class="back-link" href="{{ back_to_analysis }}">{{ back_label }}</a>{% endif %}
 {% if run.status == 'queued' or run.status == 'running' %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef live inline %}

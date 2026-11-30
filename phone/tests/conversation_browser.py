@@ -111,6 +111,40 @@ class ConversationBrowserTests(BrowserTestCase):
             },
         )
 
+    def test_account_returns_to_selected_message_and_match(self):
+        target = self.messages[1]
+        for engine in self.engines:
+            for javascript in (False, True):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.sign_in(page, self.viewer)
+                    page.goto(
+                        self.live_server_url + self.reader_path + "?q=harbour&match=2"
+                    )
+                    row = page.locator(f"#message-{target.pk}")
+                    row.locator("[data-message-select]").press("Enter")
+                    expect(row.locator("[data-message-select]")).to_have_attribute(
+                        "aria-current", "true"
+                    )
+                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Back to case", exact=True).press(
+                        "Enter"
+                    )
+                    expect(row.locator("[data-message-select]")).to_have_attribute(
+                        "aria-current", "true"
+                    )
+                    expect(page.get_by_label("Search messages")).to_have_value(
+                        "harbour"
+                    )
+                    expect(
+                        page.get_by_text("Match 2 of 54", exact=True)
+                    ).to_be_visible()
+
     def test_daily_breakdown_pages_and_opens_the_exact_day_without_javascript(self):
         Case.objects.filter(pk=self.case.pk).update(
             reporting_timezone="America/Toronto"
@@ -256,7 +290,12 @@ class ConversationBrowserTests(BrowserTestCase):
                         + "?kind=text-message",
                     )
                     expect(upload).to_have_attribute(
-                        "href", reverse("phone:imessage_upload", args=(case.pk,))
+                        "href",
+                        reverse(
+                            "phone:imessage_upload",
+                            args=(case.pk,),
+                            query={"from": "conversations"},
+                        ),
                     )
                     for width, height in ((1440, 900), (390, 844), (320, 844)):
                         page.set_viewport_size({"width": width, "height": height})
@@ -267,11 +306,16 @@ class ConversationBrowserTests(BrowserTestCase):
                             width + 1,
                         )
                         self.capture(page, engine, f"entry-actions-{state}-{width}")
+                    upload.click()
+                    page.get_by_role("link", name="Cancel").click()
+                    expect(
+                        page.get_by_role("heading", name="Conversations", exact=True)
+                    ).to_be_visible()
 
-    def open_comparison(self, page, anchor, other_name):
+    def open_comparison(self, page, anchor, other_name, *, reader_query=""):
         page.goto(
             f"{self.live_server_url}{self.reader_path}?focus={anchor.pk}"
-            f"#message-{anchor.pk}"
+            f"{reader_query}#message-{anchor.pk}"
         )
         row = page.locator(f"#message-{anchor.pk}")
         row.evaluate(
@@ -340,7 +384,12 @@ class ConversationBrowserTests(BrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page, self.viewer)
-                left, right = self.open_comparison(page, self.messages[25], "Casey")
+                left, right = self.open_comparison(
+                    page,
+                    self.messages[25],
+                    "Casey",
+                    reader_query="&q=message&match=2&weak=1",
+                )
                 self.expect_comparison_anchor(page, 0, self.messages[25])
                 self.expect_comparison_anchor(page, 1, other[25])
                 expect(left).to_contain_text("Synthetic message export")
@@ -386,6 +435,11 @@ class ConversationBrowserTests(BrowserTestCase):
                 )
                 expect(right).to_be_focused()
                 page.get_by_role("button", name="End comparison").click()
+                expect(page.get_by_label("Search messages", exact=True)).to_have_value(
+                    "message"
+                )
+                self.assertIn("match=2", page.url)
+                self.assertIn("weak=1", page.url)
                 expect(
                     page.locator(f"#message-{self.messages[12].pk}")
                 ).to_be_in_viewport()
@@ -801,7 +855,9 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.evaluate("window.rail = document.querySelector('.app-navigation')")
                 page.evaluate("window.search = document.getElementById('case-search')")
-                page.get_by_role("link", name="Conversations", exact=True).click()
+                page.get_by_role("main").get_by_role(
+                    "link", name="Conversations", exact=True
+                ).click()
                 page.locator(f'a[href="{self.reader_path}"]').click()
                 panel = page.locator("[data-message-panel]")
                 page.locator("[data-message-select]").first.click()
@@ -809,7 +865,9 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.go_back()
                 expect(panel).to_be_hidden()
                 page.get_by_role("link", name="Case Tools", exact=True).click()
-                page.get_by_role("link", name="Chronology", exact=True).click()
+                page.get_by_role("main").get_by_role(
+                    "link", name="Chronology", exact=True
+                ).click()
                 expect(
                     page.get_by_role("heading", name="Daily timeline")
                 ).to_be_visible()
@@ -894,7 +952,9 @@ class ConversationBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
-                page.get_by_role("link", name="Conversations", exact=True).click()
+                page.get_by_role("main").get_by_role(
+                    "link", name="Conversations", exact=True
+                ).click()
                 expect(
                     page.get_by_role("heading", name="Conversations", exact=True)
                 ).to_be_visible()
@@ -969,10 +1029,12 @@ class ConversationBrowserTests(BrowserTestCase):
                     target.body
                 )
                 self.assert_reflow(page, 390)
+                expect(page.get_by_label("Search messages", exact=True)).to_be_hidden()
                 self.capture(page, engine, "mobile-message-details")
                 panel.get_by_role("link", name="Back to messages").press("Enter")
                 expect(panel).to_be_hidden()
                 expect(target_link).to_be_in_viewport()
+                expect(page.get_by_label("Search messages", exact=True)).to_be_visible()
                 self.assertNotIn("source", parse_qs(urlsplit(page.url).query))
 
     def evidence_path(self, message):
@@ -1364,8 +1426,8 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Group this conversation").press("Enter")
                 page.get_by_role("button", name="Group messages").press("Enter")
                 page.get_by_role("link", name="Processing", exact=True).press("Enter")
-                job = page.get_by_role(
-                    "link", name=re.compile("^Grouping conversation")
+                job = page.get_by_role("region", name="In progress").get_by_role(
+                    "link", name=re.compile("conversation grouping", re.I)
                 )
                 job.press("Enter")
                 progress = page.locator("#processing-batch-progress")

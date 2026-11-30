@@ -4,10 +4,29 @@
   const driver = document.querySelector("[data-workspace-status]");
   if (!caseId || !driver || !window.htmx) return;
   const root = document.body.dataset.workspaceRoot;
-  const navLinks = ["[data-workspace-link]", ".app-rail-links a", ".case-context", ".case-tools-directory a",
+  const navLinks = ["[data-workspace-link]", ".app-rail-links a", ".case-shortcuts a", ".case-context", ".case-tools-directory a",
     ".case-tools-latest a", ".collection-row", ".evidence-row", ".evidence-match-link", ".analysis-finding-link",
     ".image-gallery-link", ".back-link", ".breadcrumb a", ".case-search-option", "[data-collection-kind] .record-link", ".pagination a", "[data-collection-pagination] a"].join(",");
   const currentUrl = () => new URL(location.href);
+  const accountLink = document.querySelector(".app-rail-account");
+
+  function syncAccountReturn() {
+    if (!accountLink?.hasAttribute("data-return-filters")) return;
+    const accountFilters = new Set(accountLink.dataset.returnFilters.split(" "));
+    const selectors = JSON.parse(accountLink.dataset.readerSelectors || "{}");
+    const current = currentUrl();
+    const query = new URLSearchParams([...current.searchParams].filter(
+      ([name, value]) => value.length <= 500 && (accountFilters.has(name) ||
+        (Object.hasOwn(selectors, name) && new RegExp("^(?:" + selectors[name] + ")$").test(value)))
+    ));
+    const anchor = /^#[a-zA-Z0-9_-]{1,100}$/.test(current.hash) ? current.hash : "";
+    const destination = current.pathname + (query.size ? "?" + query : "") + anchor;
+    const accountUrl = new URL(accountLink.href);
+    accountUrl.searchParams.set("return_to", destination);
+    accountLink.href = accountUrl.href;
+  }
+  window.addEventListener("hashchange", syncAccountReturn);
+  syncAccountReturn();
   let revision = 0;
   let accessLost = false;
   let renderedUrl = location.href;
@@ -26,6 +45,7 @@
     }
     renderedIndex = history.state?.workspaceIndex || 0;
     renderedUrl = location.href;
+    syncAccountReturn();
   }
   function cancelVisit() {
     revision++;
@@ -82,14 +102,25 @@
     document.body.className = page.body.className;
     // Keep the rail in the document and synchronize its role and current link.
     for (const link of oldRail.querySelectorAll("a")) {
-      const incoming = [...freshRail.querySelectorAll("a")].find(candidate => candidate.href === link.href);
+      const incoming = link === accountLink
+        ? freshRail.querySelector(".app-rail-account")
+        : [...freshRail.querySelectorAll("a")].find(candidate => candidate.href === link.href);
       if (!incoming) continue;
+      if (link === accountLink && incoming.hasAttribute("data-return-filters")) {
+        link.dataset.returnFilters = incoming.dataset.returnFilters;
+        link.dataset.readerSelectors = incoming.dataset.readerSelectors || "{}";
+      }
       if (incoming.hasAttribute("aria-current")) link.setAttribute("aria-current", incoming.getAttribute("aria-current"));
       else link.removeAttribute("aria-current");
       if (incoming.dataset.tooltip) link.dataset.tooltip = incoming.dataset.tooltip;
     }
     useUrl(url, restore);
     swap(oldMain, page.getElementById("main-content"));
+    const search = document.getElementById("case-search");
+    if (search && new URL(search.action).pathname === url.pathname) {
+      const incomingQuery = page.getElementById("case-search-query");
+      if (incomingQuery) search.elements.q.value = incomingQuery.value;
+    }
     const versions = page.getElementById("case-activity-versions");
     if (versions) document.querySelector(".case-header").prepend(versions);
     document.dispatchEvent(new Event("pandect:navigated"));

@@ -7,7 +7,9 @@ collaboration, invitations, and settings.
 
 With a verified account, choose **All cases → Create case** and enter a name.
 You become the owner. Opening, creating or joining a case leads to **Case Tools**,
-with links to case workspaces, reports and **Latest records**. Owners and
+with links to case workspaces, reports and **Latest records**. The case list
+shows your role and any saved description alongside each name. **Cancel** on
+**Create case** returns to the filtered list you came from. Owners and
 editors can **Add evidence** and set up methods directly. Owners can open
 **Case settings** from the header. **Case details** shows the owner, your role,
 case dates and any saved description.
@@ -49,8 +51,9 @@ deletion removes all case marks and notes.
 
 ## Case settings
 
-Settings leads with collaborators and invitations. Owners open **Rename case**
-to edit the name. Stale edits reopen the form and show the draft beside newer
+Settings leads with collaborators and invitations. Role and invitation forms
+return to the relevant part of settings. Owners open **Rename case** to edit
+the name. Stale edits reopen the form and show the draft beside newer
 values for **Save reviewed changes**.
 **Delete this case → Delete case** opens a named confirmation listing affected
 records, including archived evidence. There is no in-app undo; user accounts
@@ -93,7 +96,14 @@ the destination also stops new requests. See [Daily breakdown](evidence.md#daily
 
 ## Account settings
 
-The Account link opens email, password, and timezone settings. Verified secondary
+The Account link opens email, password, and timezone settings. When you open it
+from a case, **Back to case** restores its filters and page, including the current
+page of a Processing history section or report. Readers also retain a
+selected conversation message or search match, a trip observation page, a
+document page, a cited text passage, or a recording interval. From a
+filtered case list, **Back to all cases** restores the list filters and page.
+**Sign out**
+opens a separate confirmation. Verified secondary
 addresses offer **Make primary**; unverified addresses offer **Resend verification**.
 Removing secondary addresses requires confirmation. Address changes follow
 allauth's verification/authorization rules.
@@ -126,8 +136,9 @@ Mail failure retains an actionable pending invitation: check SMTP before resendi
 Pending/failed invitations remain visible; accepted/revoked records appear under
 **Invitation history**. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
 Unavailable invitations explain the needed recovery. Email-management and account-
-switching actions appear for an invited-email mismatch; expired/revoked links ask
-for a new invitation instead.
+switching actions appear for an invited-email mismatch. Signing in with another
+account resumes the invitation. For expired or revoked links, ask the case owner
+for a new invitation.
 
 Records retain token digests. Sessions may retain continuation URLs: treat them
 as secrets and never log them. Acceptance rechecks expiry, revocation, verified

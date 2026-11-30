@@ -1,6 +1,8 @@
 """Case and source access for the shared chat and Important readers."""
 
+import re
 from datetime import timedelta
+from html import unescape
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +17,8 @@ from core.analysis.errors import AnalysisError
 from core.evidence_chat import ai, corpus
 from core.models import ChatSource, ChatTurn, EvidenceChat, ImportantItem
 from core.tests.testing import EvidenceViewTestMixin
+from people.models import Person
+from phone.models import TextMessageEvidence
 
 
 class ChatViewTests(EvidenceViewTestMixin, TestCase):
@@ -55,7 +59,7 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.login("viewer")
         self.assertContains(self.client.get(self.index), turn.question)
         self.assertContains(self.client.get(url), "Queued")
-        self.assertNotContains(self.client.get(url), "Ask follow-up")
+        self.assertNotContains(self.client.get(url), 'name="question"')
         self.assertEqual(self.client.post(url, self.form_data).status_code, 403)
         self.login("owner")
         foreign = reverse("core:chat:detail", args=[self.case.pk, uuid4()])
@@ -66,6 +70,81 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.login("editor")
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.post(self.index, self.form_data).status_code, 404)
+
+    def test_starters_prefill_an_editable_draft_only_in_their_context(self):
+        start = self.client.get(self.index, {"starter": "find"}).context
+        self.assertEqual(
+            [item.key for item in start["question_starters"]],
+            ["find", "timeline", "compare"],
+        )
+        self.assertEqual(
+            start["form"]["question"].value(), start["question_starters"][0].question
+        )
+        unknown = self.client.get(self.index, {"starter": "context"}).context
+        self.assertIsNone(unknown["form"]["question"].value())
+        self.assertFalse(EvidenceChat.objects.exists())
+        invalid = self.client.post(
+            self.index + "?starter=find", self.form_data | {"route": "stale"}
+        )
+        self.assertEqual(
+            invalid.context["form"]["question"].value(), self.form_data["question"]
+        )
+        turn = self._ask()
+        detail = reverse("core:chat:detail", args=[self.case.pk, turn.chat_id])
+        pending = self.client.get(detail, {"starter": "context"}).context
+        self.assertNotIn("question_starters", pending)
+        self.assertIsNone(pending["form"]["question"].value())
+        ChatTurn.objects.filter(pk=turn.pk).update(status=ChatTurn.Status.COMPLETE)
+        follow_up = self.client.get(detail, {"starter": "context"}).context
+        self.assertEqual(
+            [item.key for item in follow_up["question_starters"]],
+            ["context", "uncertainty"],
+        )
+        self.assertEqual(
+            follow_up["form"]["question"].value(),
+            follow_up["question_starters"][0].question,
+        )
+        with patch.object(
+            ai,
+            "turn_execution",
+            side_effect=AnalysisError("external_processing_not_approved"),
+        ):
+            unavailable = self.client.get(detail, {"starter": "context"}).context
+        self.assertNotIn("question_starters", unavailable)
+        self.assertIsNone(unavailable["form"]["question"].value())
+        self.login("viewer")
+        viewer = self.client.get(detail, {"starter": "context"}).context
+        self.assertNotIn("form", viewer)
+        self.assertNotIn("question_starters", viewer)
+        self.assertEqual(ChatTurn.objects.count(), 1)
+
+    def test_reply_returns_to_actual_transcript_page_with_ordinal_gaps(self):
+        turn = self._ask()
+        turns = ChatTurn.objects.bulk_create(
+            ChatTurn(
+                case=self.case,
+                chat_id=turn.chat_id,
+                asked_by=self.users["editor"],
+                ordinal=ordinal,
+                question=f"Follow-up {ordinal}",
+                submission_id=uuid4(),
+                status=ChatTurn.Status.COMPLETE,
+            )
+            for ordinal in range(20, 30)
+        )
+        for target, page in ((turns[-2], 1), (turns[-1], 2)):
+            reply = reverse(
+                "core:chat:reply", args=[self.case.pk, turn.chat_id, target.pk]
+            )
+            expected = reverse(
+                "core:chat:detail",
+                args=[self.case.pk, turn.chat_id],
+                query={"page": page},
+                fragment=f"turn-{target.pk}",
+            )
+            self.assertEqual(
+                self.client.get(reply).context["conversation_url"], expected
+            )
 
     def test_new_questions_use_active_evidence_even_with_an_old_form(self):
         self.assertNotContains(self.client.get(self.index), 'name="include_archived"')
@@ -158,7 +237,9 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         )
         older_url = reverse("core:chat:detail", args=[self.case.pk, in_case[0].pk])
         older = self.client.get(older_url)
-        self.assertContains(older, f'href="{older_url}" aria-current="page"')
+        self.assertContains(
+            older, f'href="{older_url}#latest-turn" aria-current="page"'
+        )
         with CaptureQueriesContext(connection) as queries:
             partial = self.client.get(url, headers={"X-Pandect-Live": "1"})
         self.assertEqual(partial.headers["X-Pandect-Live"], "1")
@@ -200,6 +281,56 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.login("outsider")
         self.assertIsNone(snapshot(self.other_case)["chat_progress"])
 
+    def test_direct_message_citation_returns_to_its_reply(self):
+        source = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Dispatch message",
+            body="The harbour gate was closed.",
+            sender=self.person,
+            recipient=Person.objects.create(case=self.case, first_name="Recipient"),
+        )
+        locator = next(
+            row
+            for row in corpus.discover(self.case, False)
+            if row["pk"] == str(source.pk)
+        )
+        turn = self._ask()
+        ChatSource.objects.create(
+            case=self.case,
+            turn=turn,
+            key=locator["key"],
+            record_key=locator["record_key"],
+            locator=locator,
+            evidence_id=source.pk,
+            evidence_kind="text-message",
+        )
+        turn.status = ChatTurn.Status.COMPLETE
+        turn.answer = {
+            "claims": [
+                {
+                    "text": source.body,
+                    "citations": [
+                        {
+                            "key": locator["key"],
+                            "quote": source.body,
+                            "start": 0,
+                            "end": len(source.body),
+                        }
+                    ],
+                }
+            ]
+        }
+        turn.save(update_fields=["status", "answer"])
+        reply = reverse("core:chat:reply", args=[self.case.pk, turn.chat_id, turn.pk])
+        response = self.client.get(reply)
+        match = re.search(r'href="([^"]+)" aria-label="Reference 1:', response.text)
+        self.assertIsNotNone(match)
+        reader = self.client.get(unescape(match[1]))
+        self.assertEqual(reader.context["selected_message"].pk, source.pk)
+        self.assertEqual(reader.context["citation_back_url"], reply)
+        self.assertContains(reader, ">Back to reply</a>")
+
     def test_marks_and_notes_validate_the_whole_reply(self):
         source = self.text()
         locator = next(
@@ -238,7 +369,26 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         reply = reverse("core:chat:reply", args=[self.case.pk, turn.chat_id, turn.pk])
         mark = reverse("core:important:mark_reply", args=[self.case.pk, turn.pk])
         important = reverse("core:important:list", args=[self.case.pk])
-        self.assertContains(self.client.get(reply), "Reference 1")
+        response = self.client.get(reply)
+        self.assertContains(response, "Reference 1")
+        match = re.search(r'href="([^"]+)" aria-label="Reference 1:', response.text)
+        self.assertIsNotNone(match)
+        original_url = unescape(match[1])
+        original = self.client.get(original_url)
+        self.assertContains(
+            original,
+            '<mark id="cited-passage" tabindex="-1">Original</mark>',
+            html=True,
+        )
+        self.assertEqual(original.context["citation_back_url"], reply)
+        marked = self.client.post(
+            original.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": original.context["important_reader_return"],
+            },
+        )
+        self.assertEqual(marked["Location"], original_url)
         self.assertRedirects(self.client.post(mark, {"action": "mark"}), reply)
         saved = ImportantItem.objects.get(chat_turn=turn)
         notes = reverse("core:important:notes", args=[self.case.pk, saved.pk])

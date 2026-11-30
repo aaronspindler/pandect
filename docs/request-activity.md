@@ -21,8 +21,10 @@ history by IP or complete versioned fingerprint, optionally with UTC dates.
 Retention has no scheduled expiry.
 
 The 30-day summary estimates returning browser configurations using eligible
-public HTML requests on at least two UTC dates. It counts fingerprint versions
-separately, shows missing signals, and can include automated requests.
+public HTML requests on at least two UTC dates. The eligible pages include
+the marketing guides listed in the sitemap. The sample packet and invitation
+are excluded. The summary counts fingerprint versions separately, shows
+missing signals, and can include automated requests.
 
 ## Set up the hosted service
 

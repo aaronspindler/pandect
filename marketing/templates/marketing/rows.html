@@ -1,0 +1,7 @@
+{% if rows %}
+  <dl class="sourcerows">
+    {% for row in rows %}
+      <div class="item"><dt>{{ row.label }}</dt><dd>{{ row.text }}</dd></div>
+    {% endfor %}
+  </dl>
+{% endif %}

@@ -1,5 +1,7 @@
-"""Read a verified saved answer after external AI is disabled."""
+"""Exercise saved Evidence Chat reading and question submission."""
 
+import re
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.utils import timezone
@@ -7,9 +9,11 @@ from playwright.sync_api import expect
 
 from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
+from core.evidence_chat import ai
 from core.evidence_chat.checkpoints import evidence_versions, source_row
 from core.evidence_chat.corpus import discover
 from core.models import ChatTurn, EvidenceChat
+from phone.models import TextMessageEvidence
 from text.models import TextEvidence
 
 
@@ -64,7 +68,197 @@ class ChatBrowserTests(BrowserTestCase):
         )
         source_row(self.turn, loc, "context").save()
 
+    def mock_question_route(self):
+        self.enterContext(
+            patch.object(
+                ai,
+                "turn_execution",
+                return_value=(
+                    {
+                        "location": "external",
+                        "backend": "gateway",
+                        "provider": "workers-ai",
+                        "model": "@cf/mock/synthetic",
+                    },
+                    "revision",
+                ),
+            )
+        )
+
+    def test_question_idea_is_editable_before_sending_with_or_without_javascript(self):
+        self.mock_question_route()
+        tools_url = self.url("core:analysis:index", case_id=self.case.pk)
+        for browser in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(browser=browser, javascript=javascript),
+                    self.browser_page(browser, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.sign_in(page)
+                    page.goto(tools_url)
+                    page.get_by_role("main").get_by_role(
+                        "link", name="Evidence chat", exact=True
+                    ).press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Evidence chat", exact=True)
+                    ).to_be_visible()
+                    initial_questions = self.db(ChatTurn.objects.count)
+                    page.get_by_role("link", name="Find a passage").press("Enter")
+                    question = page.get_by_role("textbox", name="Question")
+                    expect(question).to_have_value(
+                        re.compile(
+                            r"Which messages or passages mention a change of plans\?"
+                        )
+                    )
+                    expect(question).to_be_focused()
+                    self.assertEqual(self.db(ChatTurn.objects.count), initial_questions)
+                    text = f"Which record names the driver? {browser} {javascript}"
+                    question.fill(text)
+                    page.get_by_role("button", name="Send", exact=True).press("Enter")
+                    expect(page).to_have_url(re.compile(r"#turn-[a-f0-9-]+$"))
+                    expect(
+                        page.get_by_role("region", name="Conversation").get_by_role(
+                            "heading", name=text, exact=True
+                        )
+                    ).to_be_in_viewport()
+                    self.assertEqual(
+                        self.db(ChatTurn.objects.count), initial_questions + 1
+                    )
+                    self.assertTrue(
+                        self.db(ChatTurn.objects.filter(question=text).exists)
+                    )
+
+                    if javascript:
+                        page.goto(self.url("core:chat:list", case_id=self.case.pk))
+                        page.get_by_role("link", name="Driver at North Quay").press(
+                            "Enter"
+                        )
+                        expect(page).to_have_url(re.compile(r"#latest-turn$"))
+                        page.evaluate(
+                            "document.documentElement.style.fontSize = '200%'"
+                        )
+                        transcript = page.get_by_role("region", name="Conversation")
+                        expect(
+                            transcript.get_by_role("heading", name=self.turn.question)
+                        ).to_be_in_viewport()
+                        self.assertGreater(
+                            transcript.evaluate("(element) => element.clientHeight"),
+                            240,
+                        )
+
+    def test_rejected_follow_up_keeps_draft_and_error_when_live_reply_finishes(self):
+        self.mock_question_route()
+        quotes = ("The gate was closed.", "The truck waited.")
+        source = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Dispatch message",
+            body=" ".join(quotes),
+            sender=self.case.people.create(first_name="Dispatcher"),
+            recipient=self.case.people.create(first_name="Driver"),
+        )
+        locator = next(
+            r for r in discover(self.case, False) if r["pk"] == str(source.pk)
+        )
+        source_row(self.turn, locator, "context").save()
+        self.turn.answer = {
+            "claims": [
+                {
+                    "text": source.body,
+                    "citations": [
+                        {
+                            "key": locator["key"],
+                            "start": source.body.index(quote),
+                            "end": source.body.index(quote) + len(quote),
+                            "quote": quote,
+                        }
+                        for quote in quotes
+                    ],
+                }
+            ],
+        }
+        self.turn.save(update_fields=["answer"])
+        conversation = self.url(
+            "core:chat:detail", case_id=self.case.pk, chat_id=self.turn.chat_id
+        )
+        for browser in self.engines:
+            with (
+                self.subTest(browser=browser),
+                self.browser_page(browser) as (
+                    context,
+                    page,
+                ),
+            ):
+                self.sign_in(page)
+                page.goto(conversation)
+                draft = "Which other receipts record the driver?"
+                question = page.get_by_role("textbox", name="Follow-up question")
+                question.fill(draft)
+                competing = f"Which receipt lists a plate? {browser}"
+                other = context.new_page()
+                try:
+                    other.goto(conversation)
+                    other.get_by_role("textbox", name="Follow-up question").fill(
+                        competing
+                    )
+                    other.get_by_role("button", name="Send", exact=True).click()
+                    expect(other).to_have_url(re.compile(r"#turn-[a-f0-9-]+$"))
+                finally:
+                    other.close()
+                page.bring_to_front()
+                page.get_by_role("button", name="Send", exact=True).click()
+                error = page.get_by_role("alert").get_by_text(
+                    "Wait for the current reply before asking a follow-up."
+                )
+                expect(error).to_be_visible()
+                expect(question).to_have_value(draft)
+                turn = page.get_by_role("article", name=competing)
+                expect(turn.get_by_text("Queued", exact=True)).to_be_visible()
+                sources = page.locator(f"#sources-{self.turn.pk}")
+                sources.locator("summary").press("Enter")
+                quoted_message = (
+                    sources.locator("li")
+                    .filter(has_text=quotes[1])
+                    .get_by_role("link")
+                    .first
+                )
+                quoted_message.focus()
+                expect(quoted_message).to_be_focused()
+                self.db(
+                    ChatTurn.objects.filter(
+                        chat_id=self.turn.chat_id, question=competing
+                    ).update,
+                    status=ChatTurn.Status.FAILED,
+                    error_code="chat_interrupted",
+                )
+                expect(turn.get_by_text("Needs attention", exact=True)).to_be_visible(
+                    timeout=25000
+                )
+                expect(quoted_message).to_be_focused()
+                expect(question).to_have_value(draft)
+                expect(error).to_be_visible()
+                self.assertFalse(
+                    self.db(ChatTurn.objects.filter(question=draft).exists)
+                )
+                self.assertEqual(self.db(EvidenceChat.objects.count), 1)
+
     def test_offline_reader_opens_exact_source_with_javascript_disabled(self):
+        ChatTurn.objects.bulk_create(
+            ChatTurn(
+                case=self.case,
+                chat_id=self.turn.chat_id,
+                ordinal=ordinal,
+                asked_by=self.owner,
+                question=f"Follow-up {ordinal}",
+                submission_id=uuid4(),
+                status=ChatTurn.Status.COMPLETE,
+                answer={"clarification": "Which receipt should I inspect?"},
+            )
+            for ordinal in range(2, 12)
+        )
         for browser in self.engines:
             with (
                 self.subTest(browser=browser),
@@ -94,3 +288,9 @@ class ChatBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Dispatch receipt", exact=True)
                 ).to_be_visible()
+                page.go_back()
+                page.get_by_role("link", name="Back to conversation").press("Enter")
+                expect(page).to_have_url(re.compile(rf"\?page=1#turn-{self.turn.pk}$"))
+                expect(
+                    page.get_by_role("heading", name=self.turn.question)
+                ).to_be_in_viewport()

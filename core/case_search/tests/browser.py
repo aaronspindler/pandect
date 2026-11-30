@@ -2,8 +2,10 @@
 
 from playwright.sync_api import expect
 
-from cases.models import Case
+from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase
+from core.case_search.tests.fixtures import indexed
+from text.models import TextEvidence
 
 
 class CaseSearchBrowserTests(BrowserTestCase):
@@ -32,3 +34,91 @@ class CaseSearchBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Evidence", exact=True)
                 ).to_be_visible()
+
+    def test_intake_processing_search_and_important_round_trip(self):
+        self.owner = self.make_user("case-owner")
+        editor = self.make_user("case-editor")
+        viewer = self.make_user("case-viewer")
+        for engine in self.engines:
+            case = Case.objects.create(owner=self.owner, name=f"Gate records {engine}")
+            CaseMembership.objects.create(case=case, user=editor, role="editor")
+            CaseMembership.objects.create(case=case, user=viewer, role="viewer")
+            with self.subTest(engine=engine), indexed(case, []) as publish:
+                for actor in (self.owner, editor, viewer):
+                    with self.browser_page(
+                        engine, java_script_enabled=actor == self.owner
+                    ) as (_, page):
+                        self.sign_in(page, actor)
+                        page.locator(".collection-row").filter(
+                            has_text=case.name
+                        ).press("Enter")
+                        tools = page.get_by_role("main")
+                        expect(
+                            tools.get_by_role("heading", name="Case Tools", exact=True)
+                        ).to_be_visible()
+                        add = tools.get_by_role("link", name="Add evidence", exact=True)
+                        author = editor if actor == viewer else actor
+                        title = f"Gate register from {author.username}"
+                        time = "08:12" if author == self.owner else "09:17"
+                        original = f"At {time} the courier signed the gate register."
+                        if actor != viewer:
+                            add.press("Enter")
+                            page.get_by_role("link", name="Add text", exact=True).press(
+                                "Enter"
+                            )
+                            page.get_by_label("Title", exact=True).fill(title)
+                            page.get_by_label("Original text", exact=True).fill(
+                                original
+                            )
+                            page.get_by_role(
+                                "button", name="Save text", exact=True
+                            ).press("Enter")
+                            expect(
+                                page.get_by_role("heading", name=title)
+                            ).to_be_visible()
+                            source = self.db(
+                                TextEvidence.objects.get, case=case, title=title
+                            )
+                            self.db(publish, [("original", "text", source.pk)])
+                        else:
+                            expect(add).to_have_count(0)
+                        navigation = page.get_by_role(
+                            "navigation", name="Investigation"
+                        )
+                        navigation.get_by_role("link", name="Processing").press("Enter")
+                        expect(
+                            page.get_by_role("heading", name="Needs attention")
+                        ).to_be_visible()
+                        search = page.get_by_role("search", name="Case-wide search")
+                        search.get_by_label("Search this case").fill("courier")
+                        search.get_by_role("button", name="Find in this case").press(
+                            "Enter"
+                        )
+                        hits = page.get_by_role("region", name="Ranked passages")
+                        result = hits.get_by_role("link").filter(has_text=title)
+                        expect(result).to_be_visible()
+                        search_url = page.url
+                        result.press("Enter")
+                        expect(page.locator("#cited-passage")).to_contain_text(original)
+                        mark = page.get_by_role(
+                            "button", name="Mark important", exact=True
+                        )
+                        if actor != viewer:
+                            mark.press("Enter")
+                            expect(page.locator("#cited-passage")).to_contain_text(
+                                original
+                            )
+                            expect(
+                                page.get_by_role("link", name="Notes", exact=True)
+                            ).to_be_visible()
+                        else:
+                            expect(mark).to_have_count(0)
+                            expect(
+                                page.get_by_role("link", name="Add note", exact=True)
+                            ).to_have_count(0)
+                        self.capture(page, engine, f"source-return-{actor.username}")
+                        page.get_by_role("link", name="Back to case search").press(
+                            "Enter"
+                        )
+                        expect(page).to_have_url(search_url)
+                        expect(result).to_be_visible()

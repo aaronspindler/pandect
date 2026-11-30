@@ -18,6 +18,7 @@ from django.views.decorators.vary import vary_on_headers
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import (
     attach_message_dates,
@@ -61,7 +62,9 @@ def _transcript_page_number(timeline, row_id):
 
 
 def _representative_id(message, contexts, groups):
-    native_id = contexts.filter(message=message).values("native_message_id")
+    native_id = contexts.filter(message=message, native_id_unique__isnull=True).values(
+        "native_message_id"
+    )
     group = groups.filter(native_message_id__in=native_id).values_list(
         "representative", flat=True
     )
@@ -102,7 +105,8 @@ def _attach_transcript_sources(
                 )
                 copies = (
                     contexts.filter(
-                        native_message_id__in=confirmed.values("native_message_id")
+                        native_id_unique__isnull=True,
+                        native_message_id__in=confirmed.values("native_message_id"),
                     )
                     .select_related("source_document")
                     .only("source_document__title", "source_row", "message_id")
@@ -433,7 +437,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
                 "day",
                 "return_page",
             )
-            if request.GET.get(key)
+            if key != "source_return" and request.GET.get(key)
         }
         return redirect(url + (f"?{urlencode(params)}" if params else ""))
 
@@ -528,6 +532,9 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
 
     list_page = conversation_list_page(request.GET.get("list_page"))
     search_params = {"list_page": list_page} if list_page > 1 else {}
+    citation = citation_navigation_context(request)
+    if citation:
+        search_params["source_return"] = request.GET["source_return"]
     if request.GET.get("weak") == "1":
         search_params["weak"] = "1"
     if query:
@@ -554,6 +561,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     params = request.GET.copy()
     params.pop("q", None)
     params.pop("match", None)
+    params.pop("source_return", None)
     params.update(search_params)
     if anchor is not None or (target_value and not selected_value):
         params["page"] = page.number
@@ -565,6 +573,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         query={"page": list_page} if list_page > 1 else {},
     )
     context = case_context(case, request.user) | {
+        **citation,
         "first_person": first,
         "second_person": second,
         "page_obj": page,

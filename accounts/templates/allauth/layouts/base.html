@@ -1,5 +1,27 @@
 {% extends 'ui/base.html' %}
+{% load static %}
 {% block title %}{% block head_title %}Account{% endblock %}{% endblock %}
 {% block body_class %}auth-page{% endblock %}
-{% block before_content %}{% if user.is_authenticated %}<nav class="account-nav" aria-label="Account settings"><a href="{% url 'account_email' %}"{% if request.resolver_match.url_name == 'account_email' %} aria-current="page"{% endif %}>Email addresses</a><a href="{% url 'account_change_password' %}"{% if request.resolver_match.url_name == 'account_change_password' %} aria-current="page"{% endif %}>Password</a><a href="{% url 'account_timezone' %}"{% if request.resolver_match.url_name == 'account_timezone' %} aria-current="page"{% endif %}>Timezone</a><a href="{% url 'account_logout' %}"{% if request.resolver_match.url_name == 'account_logout' %} aria-current="page"{% endif %}>Sign out</a></nav>{% endif %}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'accounts/preferences.css' %}">{% endblock %}
+{% block before_content %}
+  {% if user.is_authenticated %}
+    {% with route=request.resolver_match.url_name %}
+      {% if account_invitation and route == 'account_email' %}
+        <a class="back-link" href="{{ account_invitation }}">Back to invitation</a>
+      {% elif account_return %}
+        <a class="back-link" href="{{ account_return }}">{% if account_return_is_directory %}Back to all cases{% else %}Back to case{% endif %}</a>
+      {% endif %}
+      {% if route != 'account_logout' %}
+        <div class="account-controls">
+          <nav class="account-nav" aria-label="Account settings">
+            <a href="{% url 'account_email' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}"{% if route == 'account_email' %} aria-current="page"{% endif %}>Email addresses</a>
+            <a href="{% if user.has_usable_password %}{% url 'account_change_password' %}{% else %}{% url 'account_set_password' %}{% endif %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}"{% if route == 'account_change_password' or route == 'account_set_password' %} aria-current="page"{% endif %}>Password</a>
+            <a href="{% url 'account_timezone' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}"{% if route == 'account_timezone' %} aria-current="page"{% endif %}>Timezone</a>
+          </nav>
+          <a class="back-link account-sign-out" href="{% url 'account_logout' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}">Sign out</a>
+        </div>
+      {% endif %}
+    {% endwith %}
+  {% endif %}
+{% endblock %}
 {% block extra_js %}{% block extra_body %}{% endblock %}{% endblock %}

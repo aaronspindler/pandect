@@ -16,6 +16,7 @@ from django.core.files.base import ContentFile
 from django.db import close_old_connections, connection, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase
+from django.urls import reverse
 from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case, CaseMembership
@@ -291,6 +292,42 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         second = self.source(csv_content(Status="Delivered"))
         self.assertEqual(self.publish(*self.confirmed(second), second), 1)
         self.assertFalse(second.item.communication_contexts.get().linked_existing)
+
+    def test_later_export_keeps_historical_transcript_copies_grouped(self):
+        legacy_ids = set()
+        for status in ("Read", "Delivered"):
+            source = self.source(csv_content(Status=status))
+            self.publish(*self.confirmed(source), source)
+            source.item.communication_contexts.update(native_id_unique=None)
+            legacy_ids.add(source.item.communication_contexts.get().message_id)
+        self.login("owner")
+        url = reverse(
+            "phone:conversation_detail",
+            args=[self.case.pk, *sorted((self.person.pk, self.correspondent.pk))],
+        )
+        before = self.client.get(url).context["page_obj"].object_list
+        self.assertEqual(len(before), 1)
+        representative = before[0].pk
+
+        source = self.source(csv_content(Status="Sent"))
+        self.assertEqual(self.publish(*self.confirmed(source), source), 1)
+        new_message = source.item.communication_contexts.get().message_id
+        after = self.client.get(url).context["page_obj"].object_list
+        self.assertEqual(
+            {row.pk: row.copy_count for row in after},
+            {representative: 2, new_message: 1},
+        )
+        selected = self.client.get(url, {"message": new_message}).context[
+            "selected_message"
+        ]
+        self.assertEqual(selected.timeline_id, new_message)
+        copies = (
+            self.client.get(url, {"copies": representative})
+            .context["page_obj"]
+            .object_list
+        )
+        group = next(row.copy_page for row in copies if row.pk == representative)
+        self.assertEqual({context.message_id for context in group}, legacy_ids)
 
     def test_linked_source_row_is_reused_on_retry(self):
         first = self.source()

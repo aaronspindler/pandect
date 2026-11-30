@@ -2,8 +2,8 @@
 {% block title %}{% if editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %} · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{% if editing %}{{ cancel_url }}{% else %}{% url 'core:evidence:create' case_id=case.pk %}{% endif %}">{% if editing %}Back to evidence{% else %}Back to add evidence{% endif %}</a>
-  <header class="page-header"><div><h1>{% if editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %}</h1>{% if not editing %}<p>Supported checks run automatically. Results appear in Findings.</p>{% endif %}</div></header>
+  <a class="back-link" href="{% if editing %}{{ cancel_url }}{% else %}{{ intake_url }}{% endif %}">{% if editing %}Back to evidence{% else %}Back to add evidence{% endif %}</a>
+  <header class="page-header"><div><h1>{% if editing %}Edit evidence details{% else %}Add {{ kind_label|lower }}{% endif %}</h1>{% if not editing and kind == 'text' %}<p>Paste the source text as received, such as an email or interview transcript. Add where it came from under Source details.</p>{% endif %}</div></header>
   {% partialdef dialog inline %}
   {% if conflict %}<section class="notice" aria-labelledby="latest-saved-details"><h2 id="latest-saved-details">Review newer saved details</h2><p>Your changes are preserved below. Compare them with these saved values before saving.</p><dl class="metadata-grid">{% for label,value in latest_details %}<div><dt>{{ label }}</dt><dd>{{ value|default_if_none:"Not recorded"|default:"Not recorded"|linebreaksbr }}</dd></div>{% endfor %}</dl></section>{% endif %}
   {% if not editing %}
@@ -26,7 +26,7 @@
       <div class="disclosure-body">{% for field in form.additional_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}</div>
     </details>
     {% if not editing and is_file or not editing and is_call %}<p class="muted">Your browser may require you to select the file again after a validation error. Other entered details are retained.</p>{% endif %}
-    <div class="actions form-actions"><button class="button button-primary" type="submit"{% if duplicates %} name="duplicate_confirmation" value="{{ duplicates.confirmation }}"{% endif %}>{% if duplicates %}Add duplicate anyway{% elif conflict %}Save reviewed changes{% elif editing %}Save changes{% elif is_communication %}Save {{ kind_label|lower }}{% elif kind == 'text' %}Save text{% elif is_file %}Upload file{% else %}Save location{% endif %}</button><a data-dialog-cancel class="button button-secondary" href="{% if editing %}{{ cancel_url }}{% else %}{% url 'core:evidence:list' case_id=case.pk %}{% endif %}">Cancel</a></div>
+    <div class="actions form-actions"><button class="button button-primary" type="submit"{% if duplicates %} name="duplicate_confirmation" value="{{ duplicates.confirmation }}"{% endif %}>{% if duplicates %}Add duplicate anyway{% elif conflict %}Save reviewed changes{% elif editing %}Save changes{% elif is_communication %}Save {{ kind_label|lower }}{% elif kind == 'text' %}Save text{% elif is_file %}Upload file{% else %}Save location{% endif %}</button><a data-dialog-cancel class="button button-secondary" href="{{ cancel_url }}">Cancel</a></div>
   </form>
   {% endpartialdef %}
   {% if not editing %}
@@ -34,7 +34,7 @@
     <details class="disclosure">
       <summary>Change type</summary>
       <nav class="disclosure-body related-actions" aria-label="Other evidence types">
-        {% for value,label in kind_choices %}{% if value != kind %}<a class="record-link" href="{% url 'core:evidence:create' case_id=case.pk %}?kind={{ value }}">{{ label }}</a>{% endif %}{% endfor %}
+        {% for value,label in kind_choices %}{% if value != kind %}<a class="record-link" href="{% url 'core:evidence:create' case_id=case.pk %}{% querystring intake_params kind=value %}">{{ label }}</a>{% endif %}{% endfor %}
       </nav>
     </details>
     {% if is_communication or not is_file and kind != 'text' %}

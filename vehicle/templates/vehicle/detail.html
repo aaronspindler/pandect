@@ -7,6 +7,17 @@
 <p class="breadcrumb"><a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a></p>
 <div class="page-header"><div><p class="eyebrow">Vehicle</p>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ vehicle }}</h1>{% endpartialdef %}<p class="help-text">Identifiers and associations unverified</p></div>{% if can_edit %}<div class="actions"><a data-quick-form class="button button-secondary" href="{% url 'vehicle:edit' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit vehicle</a><a class="button button-secondary" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?vehicle={{ vehicle.pk }}">Import vehicle locations</a><a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=vehicle-location&amp;vehicle={{ vehicle.pk }}">Add a location</a></div>{% endif %}</div>
 {% if not can_edit %}<p class="notice">You have viewer access to this vehicle record.</p>{% endif %}
+{% partialdef details inline %}<div id="record-details" data-record-part>
+{% if vehicle.color or vehicle.license_plate or vehicle.vin %}
+<section class="content-section" aria-labelledby="vehicle-heading"><h2 id="vehicle-heading">Vehicle details</h2>
+  <dl class="metadata-grid">
+    {% if vehicle.color %}<div><dt>Color</dt><dd>{{ vehicle.color }}</dd></div>{% endif %}
+    {% if vehicle.license_plate %}<div><dt>License plate</dt><dd>{{ vehicle.license_plate }}</dd></div>{% endif %}
+    {% if vehicle.vin %}<div><dt>VIN</dt><dd>{{ vehicle.vin }}</dd></div>{% endif %}
+  </dl>
+</section>
+{% else %}<p class="muted">No identifiers or color recorded.</p>{% endif %}
+</div>{% endpartialdef %}
 <section class="content-section" aria-labelledby="locations-heading">
   <h2 id="locations-heading">Reported locations</h2>
   {% if latest_observation %}
@@ -41,18 +52,6 @@
 {% include 'geo/analysis/trips.html' with hide_vehicle=True %}
 </section>
 {% endpartialdef %}
-{% partialdef details inline %}<div id="record-details" data-record-part>
-{% if vehicle.color or vehicle.license_plate or vehicle.vin %}
-<section class="content-section" aria-labelledby="vehicle-heading"><h2 id="vehicle-heading">Vehicle details</h2>
-  <dl class="metadata-grid">
-    {% if vehicle.color %}<div><dt>Color</dt><dd>{{ vehicle.color }}</dd></div>{% endif %}
-    {% if vehicle.license_plate %}<div><dt>License plate</dt><dd>{{ vehicle.license_plate }}</dd></div>{% endif %}
-    {% if vehicle.vin %}<div><dt>VIN</dt><dd>{{ vehicle.vin }}</dd></div>{% endif %}
-  </dl>
-</section>
-{% else %}<p class="muted">No identifiers or color recorded.</p>{% endif %}
-</div>{% endpartialdef %}
-
 
 <details class="disclosure">
 <summary>Record details</summary>

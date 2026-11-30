@@ -1,34 +1,27 @@
 {% extends "ui/base.html" %}
+{% load static %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
 {% block title %}Prepare evidence packet · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
   <header class="page-header"><div><h1>Prepare evidence packet</h1><p>Choose case evidence. You’ll review what each exhibit discloses before downloading.</p></div></header>
   {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
-  <section class="form-layout" aria-labelledby="selected-sources-heading">
-    <h2 id="selected-sources-heading">Selected sources ({{ selected_sources|length }} of {{ limit }})</h2>
-    {% if not can_add_sources %}<p>Remove a selected source to add a different one.</p>{% endif %}
-    {% if selected_sources %}
-    <form method="post">
-      {% csrf_token %}
-      <ol>
-        {% for source in selected_sources %}
-        <li><a class="record-link" href="{{ source.url }}">{{ source.title }}</a> · {{ source.label }} <button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet">Remove</button></li>
-        {% endfor %}
-      </ol>
-    </form>
-    <a class="button button-primary" href="{% url 'core:evidence:packet_review' case.pk %}?selection={{ selection|urlencode }}">Prepare exhibits</a>
-    {% else %}<p class="muted">Choose sources from the evidence below.</p>{% endif %}
-  </section>
-  <section class="form-layout content-section" aria-labelledby="pick-sources-heading">
-    <h2 id="pick-sources-heading">Case evidence</h2>
-    <form method="get" role="search" aria-label="Find sources">
+  <nav class="actions packet-picker-jumps" aria-label="Packet sections">
+    <a class="record-link" href="#pick-sources-heading">Case evidence</a>
+    <a class="record-link" href="#selected-sources-heading">Selected sources ({{ selected_sources|length }})</a>
+  </nav>
+  <div class="packet-picker">
+  <section class="packet-sources" aria-labelledby="pick-sources-heading">
+    <h2 id="pick-sources-heading" tabindex="-1">Case evidence</h2>
+    <form method="get" class="packet-filters" role="search" aria-label="Find sources">
       {% if selection %}<input type="hidden" name="selection" value="{{ selection }}">{% endif %}
       <div class="field"><label for="packet-query">Search evidence</label><input id="packet-query" name="q" type="search" maxlength="200" value="{{ query }}"></div>
       <div class="field"><label for="packet-type">Evidence type</label><select id="packet-type" name="type"><option value="">All types</option>{% for value,label in kind_choices %}<option value="{{ value }}"{% if selected_kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-      <button class="button button-secondary" type="submit">Apply filters</button>
+      <div class="actions"><button class="button button-secondary" type="submit">Apply filters</button>{% if query or selected_kind %}<a class="record-link" href="{{ clear_filters_url }}">Clear filters</a>{% endif %}</div>
     </form>
-    {% if rows %}
+    {% if search_notice %}{% include "ui/components/search_notice.html" %}
+    {% elif rows %}
       {% if can_add_from_page %}<form method="post">{% csrf_token %}{% endif %}
         <ul class="record-list">
           {% for row in rows %}
@@ -51,5 +44,21 @@
       <p>{% if query or selected_kind %}No active evidence matches your filters.{% else %}There’s no active evidence in this case.{% endif %}</p>
     {% endif %}
   </section>
+  <section class="packet-selected" aria-labelledby="selected-sources-heading">
+    <h2 id="selected-sources-heading" tabindex="-1">Selected sources ({{ selected_sources|length }} of {{ limit }})</h2>
+    {% if not can_add_sources %}<p>Remove a selected source to add a different one.</p>{% endif %}
+    {% if selected_sources %}
+    <p><a class="button button-primary" href="{% url 'core:evidence:packet_review' case.pk %}?selection={{ selection|urlencode }}">Prepare exhibits</a></p>
+    <form method="post">
+      {% csrf_token %}
+      <ol class="packet-selected-list">
+        {% for source in selected_sources %}
+        <li><div><a class="record-link" href="{{ source.url }}">{{ source.title }}</a><small class="muted">{{ source.label }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet">Remove</button></li>
+        {% endfor %}
+      </ol>
+    </form>
+    {% else %}<p class="muted">Choose records from Case evidence and select Add selected sources.</p>{% endif %}
+  </section>
+  </div>
 </div>
 {% endblock %}

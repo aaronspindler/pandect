@@ -1,5 +1,5 @@
 {% load l10n %}
-<a class="record-row analysis-history-row" href="{% url 'core:analysis:detail' case.pk run.pk %}{{ history_suffix }}">
+<a class="record-row analysis-history-row" href="{% if message_review and run.operation == 'screenshot_messages' %}{% url 'phone:screenshot_review' case.pk run.pk %}{% else %}{% url 'core:analysis:detail' case.pk run.pk %}{{ history_suffix }}{% endif %}">
   <div>
     <strong>{{ run.source_title }}</strong>
     <p>{{ run.label }}</p>

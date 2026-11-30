@@ -5,12 +5,8 @@
 <div class="detail-layout">
   <div class="page-header">
     <div><h1>Chronology</h1><p class="help-text">Explicit timestamps from retained evidence. Displayed in {{ display_timezone }}.</p></div>
-    <nav class="actions" aria-label="Chronology views">
-      <a data-workspace-link class="button button-secondary" href="{% url 'core:evidence:chronology' case.pk %}?view=day">Daily timeline</a>
-      <a class="button button-secondary" href="{% querystring view='unplaced' page=None category=None vehicle=None start=None end=None clock=None %}">Unplaced evidence and time claims</a>
-      <a class="button button-secondary" href="{% querystring view='references' page=None category=None vehicle=None start=None end=None clock=None %}">Extracted date references</a>
-    </nav>
   </div>
+  {% include 'core/evidence/_chronology_views.html' with active='recorded' %}
   <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if filters_applied %} · Applied{% endif %}</summary><div class="disclosure-body">
     <form method="get" class="filter-form" aria-label="Filter chronology">
       <p class="help-text">Date ranges apply to recorded timestamps in {{ account_timezone }}.</p>

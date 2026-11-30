@@ -2,7 +2,6 @@
 {% block title %}Import call history CSV · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  {% url 'core:evidence:create' case_id=case.pk as back_url %}
   <a class="back-link" href="{{ back_url }}">Back to Add evidence</a>
   <header class="page-header"><div>
     <h1>Import call history CSV</h1>

@@ -40,8 +40,33 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("navigation", name="Evidence pages")
                 ).to_have_count(0)
+                selected = page.get_by_role(
+                    "heading", name="Selected sources (1 of 12)"
+                )
+                sources = page.get_by_role("heading", name="Case evidence")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                self.assertGreater(
+                    selected.bounding_box()["x"], sources.bounding_box()["x"]
+                )
+                page.get_by_label("Evidence type").select_option("image")
+                page.get_by_role("button", name="Apply filters").press("Enter")
+                expect(selected).to_be_visible()
+                page.get_by_role("link", name="Clear filters").press("Enter")
+                expect(page.get_by_label("Evidence type")).to_have_value("")
+                expect(selected).to_be_visible()
                 self.capture(page, engine, "packet-selection-desktop")
                 page.set_viewport_size({"width": 390, "height": 844})
+                self.assertGreater(
+                    selected.bounding_box()["y"], sources.bounding_box()["y"]
+                )
+                jump = page.get_by_role("link", name="Selected sources (1)")
+                expect(jump).to_be_visible()
+                jump.press("Enter")
+                expect(selected).to_be_in_viewport()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth - innerWidth"),
+                    1,
+                )
                 self.capture(page, engine, "packet-selection-mobile")
                 page.get_by_role("link", name="Prepare exhibits").click()
                 page.get_by_label("Packet title").fill("Review copy")

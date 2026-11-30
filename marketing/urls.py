@@ -19,6 +19,14 @@ urlpatterns = [
         views.page,
         name="investigation_vehicle_location",
     ),
+    path("examples/invitation.pdf", views.invitation, name="invitation"),
+    path("examples/dinner-packet.html", views.sample_packet, name="sample_packet"),
+    path("getting-started/", views.page, name="first_case"),
+    path("sharing-records/", views.page, name="share_records"),
+    *[
+        path(f"investigations/{guide['id']}/", views.page, name=name)
+        for name, guide in views.INVESTIGATION_GUIDES.items()
+    ],
     path("product/", views.product, name="product"),
     path("roadmap/", views.page, name="roadmap"),
     path("trust/", views.page, name="trust"),

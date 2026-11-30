@@ -28,7 +28,9 @@ window.PandectPage((signal) => {
 
   function singleUrl(anchor) {
     const url = new URL(location.pathname, location.origin);
-    if (params.has("list_page")) url.searchParams.set("list_page", params.get("list_page"));
+    for (const key of ["list_page", "q", "match", "weak"]) {
+      if (params.has(key)) url.searchParams.set(key, params.get(key));
+    }
     if (anchor) {
       url.searchParams.set("focus", anchor);
       url.hash = "message-" + anchor;

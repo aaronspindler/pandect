@@ -19,6 +19,13 @@ from geo.poi_forms import PointOfInterestDeleteForm, PointOfInterestForm
 from people.models import Person
 
 
+def _workspace_context(request, case, origin):
+    return {
+        **case_context(case, request.user),
+        "nav_section": "people" if "from_person" in origin else "trips",
+    }
+
+
 def _navigation(case, values, person_id=None):
     """Resolve the originating case view independently of the saved association."""
     from_person = values.get("from_person", "")
@@ -86,7 +93,7 @@ def poi_detail(request, case_id, poi_id):
         request,
         "geo/poi_detail.html",
         {
-            **case_context(case, request.user),
+            **_workspace_context(request, case, origin),
             "poi": poi,
             "back_url": back_url,
             "back_label": back_label,
@@ -154,7 +161,7 @@ def poi_save(request, case_id, poi_id=None):
         request,
         "geo/poi_form.html",
         {
-            **case_context(case, request.user),
+            **_workspace_context(request, case, origin),
             "form": form,
             "poi": poi,
             "creating": not poi_id,
@@ -193,7 +200,7 @@ def poi_delete(request, case_id, poi_id):
         request,
         "geo/poi_delete.html",
         {
-            **case_context(case, request.user),
+            **_workspace_context(request, case, origin),
             "poi": poi,
             "form": form,
             "back_url": back_url,

@@ -1,6 +1,7 @@
 {% extends "ui/base.html" %}
 {% block title %}Create case{% endblock %}
 {% block content %}
+<div class="form-layout">
 <div class="page-header">
 <div>
 <h1>Create case</h1>
@@ -11,7 +12,8 @@
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-primary" type="submit">Create case</button>
-<a class="button" href="{% url 'cases:case_list' %}">Cancel</a>
+<a class="button" href="{{ case_list_url }}">Cancel</a>
 </div>
 </form>
+</div>
 {% endblock %}

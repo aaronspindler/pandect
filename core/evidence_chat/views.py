@@ -24,8 +24,10 @@ from core.models.chat import ChatTurn, EvidenceChat
 from ui.live import render_live
 
 from . import activity, services
-from .forms import QuestionForm
+from .forms import FIRST_QUESTIONS, FOLLOW_UP_QUESTIONS, QuestionForm
 from .search_scope import review_restart_code
+
+TURNS_PER_PAGE = 10
 
 
 def _route_context(case, *, turn=None):
@@ -147,7 +149,9 @@ def chat(request, case_id, chat_id=None):
     if context["can_edit"]:
         context.update(_route_context(case))
         form = QuestionForm(
-            request.POST if writing else None, initial={"route": context["route_token"]}
+            request.POST if writing else None,
+            initial={"route": context["route_token"]},
+            follow_up=thread is not None,
         )
         if writing and form.is_valid():
             try:
@@ -195,6 +199,20 @@ def chat(request, case_id, chat_id=None):
         )
         .order_by("-last_asked_at", "-pk")
     )
+    active_turn = (
+        bool(thread)
+        and thread.turns.filter(
+            case=case, status__in=(ChatTurn.Status.QUEUED, ChatTurn.Status.RUNNING)
+        ).exists()
+    )
+    if context.get("route_token") and not active_turn:
+        starters = FOLLOW_UP_QUESTIONS if thread else FIRST_QUESTIONS
+        context["question_starters"] = starters
+        if request.method == "GET" and (key := request.GET.get("starter")):
+            for starter in starters:
+                if starter.key == key:
+                    form.initial["question"] = starter.question
+                    break
     if thread is None:
         context["page_obj"] = Paginator(chats, 25).get_page(request.GET.get("page"))
         return render(request, "core/evidence_chat/index.html", context)
@@ -212,12 +230,9 @@ def chat(request, case_id, chat_id=None):
         )
         .order_by("ordinal")
     )
-    paginator = Paginator(turns, 10)
+    paginator = Paginator(turns, TURNS_PER_PAGE)
     page = paginator.get_page(request.GET.get("page") or paginator.num_pages)
     rows = [_row(request, case, turn) for turn in page]
-    active_turn = turns.filter(
-        status__in=(ChatTurn.Status.QUEUED, ChatTurn.Status.RUNNING)
-    ).exists()
     context.update(
         thread=thread,
         rows=rows,
@@ -292,7 +307,14 @@ def reply(request, case_id, chat_id, turn_id):
     case = get_case(request.user, case_id)
     turn = _get_turn(case, chat_id, turn_id)
     row = _row(request, case, turn)
+    preceding = turn.chat.turns.filter(case=case, ordinal__lt=turn.ordinal).count()
     context = case_context(case, request.user) | {
+        "conversation_url": reverse(
+            "core:chat:detail",
+            args=[case.pk, turn.chat_id],
+            query={"page": preceding // TURNS_PER_PAGE + 1},
+            fragment=f"turn-{turn.pk}",
+        ),
         "thread": turn.chat,
         "turn": turn,
         "row": row,
@@ -308,6 +330,12 @@ def reply(request, case_id, chat_id, turn_id):
         if turn.mode == "full":
             context["matches_page"] = services.match_page(
                 turn, request.GET.get("page", 1)
+            )
+            context["matches_citation_origin"] = reverse(
+                "core:chat:reply",
+                args=[case.pk, chat_id, turn_id],
+                query={"page": context["matches_page"].number},
+                fragment="matches",
             )
         if turn.gaps:
             context["gaps_page"] = services.gap_page(

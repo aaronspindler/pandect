@@ -1,8 +1,10 @@
 """Real parser subprocesses over generated, non-investigation file bytes."""
 
 import io
+import re
 import signal
 import zlib
+from html import unescape
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -239,8 +241,13 @@ class ScannedUploadTests(EvidenceViewTestMixin, TestCase):
         )
         finding = self.client.get(finding_url)
         original = self.url("detail", document, kind="document") + "?document_page=2"
-        self.assertContains(finding, original + "#document-preview")
-        self.assertContains(self.client.get(original), "Page 2 of 2")
+        citation = re.search(
+            rf'href="({re.escape(original)}(?:&amp;[^"]+)?#document-preview)"',
+            finding.text,
+        )
+        self.assertIsNotNone(citation)
+        cited_page = unescape(citation[1])
+        self.assertContains(self.client.get(cited_page), "Page 2 of 2")
         self.login("outsider")
         self.assertEqual(self.client.get(finding_url).status_code, 404)
-        self.assertEqual(self.client.get(original).status_code, 404)
+        self.assertEqual(self.client.get(cited_page).status_code, 404)

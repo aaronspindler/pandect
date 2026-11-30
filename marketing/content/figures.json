@@ -1,0 +1,94 @@
+{
+  "conversations": {
+    "title": "Read two conversations side by side",
+    "alt": "Pandect’s comparison view with Sam and Jo on the left and Mia and Lee on the right. The closest message in the second conversation is two minutes later.",
+    "lead": "On a wide screen, keep Sam and Jo’s dinner plans open while you read Mia and Lee’s book club exchange. Pandect lines up the closest recorded message times.",
+    "caption": "Mia’s 7:14 p.m. message comes two minutes after Sam’s 7:12 p.m. message. Each conversation has its own participants and sources. Timing alone cannot tell you whether the exchanges are related.",
+    "anchor": "conversation-comparison",
+    "link_label": "See two conversations side by side",
+    "image": "marketing/examples/conversation-comparison.webp",
+    "width": 2152,
+    "height": 828
+  },
+  "vehicle_locations": {
+    "title": "Read a possible trip on the map",
+    "alt": "Map of eight selected address estimates for a fictional harbour service van. Arrows follow the observations in time order, and a break marks an unresolved address. The legend distinguishes four speed bands, including unavailable speed.",
+    "lead": "This separate fictional van log has nine readings. Eight addresses have a selected location estimate. The arrows follow the readings in time order. Each line’s colour and pattern show the speed recorded at the next point.",
+    "caption": "At 09:04 UTC the log gives 42 km/h and a northeast heading. The 09:06 address has no selected estimate, so the line breaks. The 09:08 reading has no speed. The route and speed between readings remain unknown.",
+    "anchor": "trip-map",
+    "link_label": "See how to read the trip map",
+    "image": "marketing/examples/trip-map.webp",
+    "width": 1560,
+    "height": 1026
+  },
+  "documents": {
+    "anchor": "invitation-reader",
+    "title": "Read page 2 of the invitation",
+    "lead": "Open the dinner invitation in Pandect and check the wording on the page it came from.",
+    "caption": "Page 2 says, “Dinner starts at 6 p.m. in the garden room.” The invitation gives a time and a place. It leaves open who attended.",
+    "alt": "Pandect’s PDF reader showing page 2 of 3 in Invitation.pdf. The dinner starts at 6 p.m. in the garden room.",
+    "link_label": "See the invitation in Pandect",
+    "pdf_label": "Open the original invitation (PDF)",
+    "download_label": "Download the three-page invitation",
+    "image": "marketing/examples/invitation-reader.webp",
+    "width": 1512,
+    "height": 1286
+  },
+  "screenshot_overlap": {
+    "anchor": "screenshot-overlap",
+    "title": "Is this the same message twice?",
+    "lead": "Jo’s reply appears at the bottom of one phone screenshot and near the top of the next. Compare the highlighted words in both originals.",
+    "caption": "Both highlights read “Let me check my shift.” If you approve them as one message, both images stay linked to it. You can keep the messages separate or leave the decision open.",
+    "alt": "Two fictional phone screenshots with Jo’s reply highlighted in each. The review offers choices to treat them as the same message, keep them separate, or leave the suggestion in review.",
+    "link_label": "See how to review overlapping screenshots",
+    "setup": "Preparing the suggested matches uses external AI through Cloudflare. The case owner approves that service first.",
+    "image": "marketing/examples/screenshot-overlap.webp",
+    "width": 2368,
+    "height": 1684
+  },
+  "chronology": {
+    "anchor": "chronology-day",
+    "title": "Which happened first?",
+    "lead": "On 14 October, a message reports a blocked service gate at 10:04 a.m. The same morning, a photo reaches the person keeping the records at 10:20 a.m. Both times are UTC.",
+    "caption": "The timeline labels the photo “Collected.” That tells you when it was received. Its capture time is still unknown.",
+    "alt": "A chronological view of 14 October 2026 places the gate message at 10:04 UTC and Gate.jpg at 10:20 UTC as Collected.",
+    "link_label": "See the message and photo in time order",
+    "source": {
+      "anchor": "chronology-source",
+      "title": "Check the photo’s time",
+      "link_label": "Open the photo details",
+      "lead": "Open the metadata finding for Gate.jpg to check whether the image gives a capture time.",
+      "caption": "The image metadata lists the capture time as “Unknown.” The 10:20 entry tells you when the photo arrived. The records leave open when the pallet first blocked the gate.",
+      "alt": "Pandect’s metadata result for Gate.jpg lists the capture time candidate as Unknown and the raw capture time as Not supplied.",
+      "image": "marketing/examples/chronology-source.webp",
+      "width": 1320,
+      "height": 1138
+    },
+    "image": "marketing/examples/chronology-day.webp",
+    "width": 1360,
+    "height": 720
+  },
+  "case_chat": {
+    "anchor": "case-chat-example",
+    "title": "Did we actually agree on Friday?",
+    "lead": "Ask Case Chat a question in your own words. This fictional exchange shows how to check the answer against what each person said.",
+    "caption": "Sam suggested Friday. Jo replied, “Let me check my shift.” The two messages leave the dinner date open.",
+    "alt": "A fictional Case Chat answer about the proposed dinner change with numbered references to Sam’s question and Jo’s reply.",
+    "link_label": "See a Case Chat answer and its sources",
+    "setup": "New answers use owner-approved Cloudflare AI and search. This example uses a fictional saved reply.",
+    "source": {
+      "anchor": "case-chat-source",
+      "title": "Read Jo’s original reply",
+      "link_label": "Open citation 2 · Jo’s reply",
+      "lead": "Follow the second citation back to the message it quotes.",
+      "caption": "Jo wrote “Let me check my shift.” The message was sent at 7:18 p.m. Toronto time on 5 November 2026 and comes from row 9 of Messages.csv.",
+      "alt": "Jo’s message reading “Let me check my shift.” with its recorded time and link to the original source.",
+      "image": "marketing/examples/case-chat-source.webp",
+      "width": 1280,
+      "height": 796
+    },
+    "image": "marketing/examples/case-chat.webp",
+    "width": 1432,
+    "height": 1242
+  }
+}

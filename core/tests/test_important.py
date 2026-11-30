@@ -1,5 +1,8 @@
 """Case-scoped marks and attributed notes on retained evidence and findings."""
 
+import re
+from html import unescape
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from allauth.account.models import EmailAddress
@@ -7,6 +10,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, ImportantItem, ImportantNote
@@ -243,6 +247,55 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
                 response = self.client.get(url)
                 self.assertContains(response, "04/03/26")
                 self.assertContains(response, "Date candidate")
+
+    def test_finding_citation_returns_through_mark_and_preserves_catalogue_filters(
+        self,
+    ):
+        source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Invoice correspondence",
+            body="The invoice says 04/03/26.",
+        )
+        run, result = self.run_entities(source)
+        item_index = next(
+            index
+            for index, item in enumerate(result.data["items"])
+            if item["label"] == "Date candidate"
+        )
+        finding = finding_url(
+            self.case.pk,
+            run.pk,
+            item_index,
+            history={"return_findings": "method=entities&page=2"},
+        )
+        response = self.client.get(finding)
+        match = re.search(
+            r'href="([^"]+source_return=[^"]+)">Invoice correspondence', response.text
+        )
+        self.assertIsNotNone(match)
+        original_url = unescape(match[1])
+        original = self.client.get(original_url)
+        self.assertContains(
+            original,
+            '<mark id="cited-passage" tabindex="-1">04/03/26</mark>',
+            html=True,
+        )
+        self.assertContains(original, "Back to finding")
+        finding_back = original.context["citation_back_url"]
+        self.assertEqual(
+            parse_qs(urlsplit(finding_back).query)["return_findings"],
+            ["method=entities&page=2"],
+        )
+        marked = self.client.post(
+            original.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": original.context["important_reader_return"],
+            },
+        )
+        self.assertEqual(marked["Location"], original_url)
+        self.assertContains(self.client.get(marked["Location"]), "Back to finding")
 
     def test_exact_finding_survives_rerun_and_withholds_unavailable_content(self):
         source = TextEvidence.objects.create(

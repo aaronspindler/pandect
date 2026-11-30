@@ -174,7 +174,10 @@ def process_run(run_id):
             data, import_rows, import_source_marker = stage_import(sources, parameters)
         else:
             if run.operation == SCREENSHOT_MESSAGES:
+                from phone.screenshot_imports import published_screenshot_images
+
                 kwargs["report_progress"] = report_progress
+                kwargs["reviewed_images"] = published_screenshot_images(run)
             data = operation.function(sources, parameters, **kwargs)
         stage = "validation"
         if not isinstance(data, dict):

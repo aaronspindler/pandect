@@ -3,14 +3,16 @@
 from unittest.mock import patch
 from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
 from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
+from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
@@ -98,6 +100,19 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
 
     def test_native_batch_review_saves_one_overlap_and_leaves_other_rows_held(self):
         run_id = self.prepare()
+        processing_url = reverse("core:analysis:processing", args=[self.case.pk])
+        processing = self.client.get(processing_url)
+        self.assertEqual(
+            [run.pk for run in processing.context["message_reviews"]], [run_id]
+        )
+        self.assertContains(processing, f'href="{self.review(run_id)}"')
+        pending = self.client.get(processing_url, {"reviews": "messages"})
+        self.assertEqual([run.pk for run in pending.context["page_obj"]], [run_id])
+        self.login("viewer")
+        self.assertNotContains(
+            self.client.get(processing_url), f'href="{self.review(run_id)}"'
+        )
+        self.login("editor")
         analysis_url = reverse("core:analysis:detail", args=(self.case.pk, run_id))
         self.assertRedirects(self.client.get(analysis_url), self.review(run_id))
         self.assertContains(
@@ -168,6 +183,13 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
             self.assertRedirects(
                 self.client.post(self.review(run_id), approval), self.review(run_id)
             )
+        self.assertEqual(
+            [
+                run.pk
+                for run in self.client.get(processing_url).context["message_reviews"]
+            ],
+            [run_id],
+        )
         message = TextMessageEvidence.objects.get(case=self.case)
         self.assertEqual(message.body, OVERLAP_TEXT)
         self.assertEqual(message.sender, self.person)
@@ -211,6 +233,20 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
                 case=self.case, time_source_id=original_time.pk
             ).exists()
         )
+        self.assertEqual(self.client.get(processing_url).context["message_reviews"], [])
+        remaining = TextMessageEvidence.objects.exclude(pk=message.pk).get(
+            case=self.case
+        )
+        set_evidence_archive(
+            self.users["editor"],
+            self.case.pk,
+            "text-message",
+            message.pk,
+            archived=True,
+        )
+        response = self.client.get(self.review(run_id))
+        self.assertContains(response, "View conversation")
+        self.assertIn(f"focus={remaining.pk}", response.context["conversation_url"])
 
     def test_duplicate_intake_can_reuse_and_explicitly_retain_separate_originals(self):
         initial = self.prepare()
@@ -347,3 +383,29 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertFalse(ImageEvidence.objects.filter(case=self.case).exists())
+
+    def test_native_screenshot_count_overflow_renders_the_form(self):
+        self.client = Client(enforce_csrf_checks=True)
+        self.login("editor")
+        self.assertEqual(self.client.get(self.upload()).status_code, 200)
+        limit = settings.PANDECT_MAX_SCREENSHOT_FILES
+        response = self.client.post(
+            self.upload(),
+            {
+                "csrfmiddlewaretoken": self.client.cookies[
+                    settings.CSRF_COOKIE_NAME
+                ].value,
+                "submission_id": uuid4(),
+                "app": "imessage",
+                "files": [
+                    SimpleUploadedFile(f"capture-{index}.png", b"synthetic image")
+                    for index in range(limit + 1)
+                ],
+            },
+        )
+        self.assertContains(
+            response, f"Choose up to {limit} screenshots.", status_code=400
+        )
+        self.assertIn("files", response.context["form"].errors)
+        self.assertFalse(ImageEvidence.objects.filter(case=self.case).exists())
+        self.assertFalse(AnalysisRun.objects.filter(case=self.case).exists())

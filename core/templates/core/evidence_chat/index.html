@@ -1,12 +1,29 @@
 {% extends 'core/evidence_chat/workspace.html' %}
 {% block title %}Evidence chat · {{ case.name }}{% endblock %}
 {% block chat_main %}
-<a class="record-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>
-<section class="chat-start" aria-labelledby="chat-heading">
+<header class="chat-heading">
+  <h1>Evidence chat</h1>
+  {% if route_token or form.is_bound %}<a class="chat-history-shortcut record-link" href="#saved-chats">Saved chats</a>{% endif %}
+</header>
+{% if route_token or form.is_bound %}
+<section class="chat-start chat-reading-column" aria-labelledby="chat-start-heading">
   <div class="chat-intro">
-    <h1 id="chat-heading">Evidence chat</h1>
-    {% if can_edit %}<p class="muted">Ask about this case’s evidence and follow the sources in each reply.</p>{% endif %}
+    <span class="chat-intro-icon">{% include 'ui/components/icon.html' with name='message' %}</span>
+    <h2 id="chat-start-heading">What would you like to find?</h2>
+    <p>Ask about the active evidence in this case. Follow citations back to the original records.</p>
   </div>
-  {% if can_edit %}{% include 'core/evidence_chat/composer.html' %}{% endif %}
+  {% if question_starters %}
+  <section class="chat-examples" aria-labelledby="question-ideas-heading">
+    <h3 id="question-ideas-heading">Try a question</h3>
+    {% include 'core/evidence_chat/starters.html' %}
+  </section>
+  {% endif %}
+  {% include 'core/evidence_chat/composer.html' %}
 </section>
+{% else %}
+<div class="chat-read-intro">
+  {% if can_edit %}{% include 'core/evidence_chat/composer.html' %}
+  {% else %}<p>You can read the chats shared with this case. Owners and editors can ask questions.</p>{% endif %}
+</div>
+{% endif %}
 {% endblock %}

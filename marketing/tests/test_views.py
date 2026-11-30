@@ -2,12 +2,14 @@ from html.parser import HTMLParser
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
+import pypdfium2
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import AnonymousUser
+from django.core.handlers.wsgi import WSGIHandler
 from django.templatetags.static import static
 from django.test import RequestFactory, SimpleTestCase, TestCase, override_settings
-from django.urls import resolve, reverse
+from django.urls import get_script_prefix, resolve, reverse, set_script_prefix
 
 from cases.models import Case, CaseMembership
 from text.models import TextEvidence
@@ -19,14 +21,32 @@ NAVIGATION_PAGES = {
     "roadmap": "/roadmap/",
     "investigations": "/investigations/",
 }
+PRACTICAL_PAGES = {
+    "first_case": "/getting-started/",
+    "share_records": "/sharing-records/",
+}
+INVESTIGATION_GUIDES = {
+    "guide_personal_timelines": "/investigations/personal-timelines/",
+    "guide_workplace_incidents": "/investigations/workplace-incidents/",
+    "guide_vehicle_and_fleet": "/investigations/vehicle-and-fleet/",
+    "guide_property_claims": "/investigations/property-claims/",
+    "guide_consumer_disputes": "/investigations/consumer-disputes/",
+    "guide_public_records": "/investigations/public-records/",
+    "guide_infidelity": "/investigations/infidelity/",
+    "guide_child_support": "/investigations/child-support/",
+    "guide_spousal_support": "/investigations/spousal-support/",
+}
 PUBLIC_PAGES = {
     **NAVIGATION_PAGES,
     "investigation_incidents": "/investigations/incidents/",
     "investigation_osint": "/investigations/osint/",
     "investigation_communications": "/investigations/communications/",
     "investigation_vehicle_location": "/investigations/vehicle-location/",
+    **PRACTICAL_PAGES,
+    **INVESTIGATION_GUIDES,
 }
 PUBLIC_ORIGIN = "https://public.example.test"
+PACKET_PATH = "/examples/dinner-packet.html"
 
 
 class SearchMarkup(HTMLParser):
@@ -156,11 +176,13 @@ class MarketingSearchTests(SimpleTestCase):
                     self.assertContains(
                         response, '<meta itemprop="name" content="Pandect">', html=True
                     )
-                    self.assertContains(
-                        response,
-                        f'<link itemprop="url" href="{PUBLIC_ORIGIN}/">',
-                        html=True,
-                    )
+                    markup = SearchMarkup(response.content.decode())
+                    urls = [
+                        attrs.get("href", attrs.get("content"))
+                        for _, attrs in markup.elements
+                        if attrs.get("itemprop") == "url"
+                    ]
+                    self.assertEqual(urls, [f"{PUBLIC_ORIGIN}/"])
                 else:
                     self.assertNotContains(
                         response, 'itemtype="https://schema.org/WebSite"'
@@ -177,6 +199,111 @@ class MarketingSearchTests(SimpleTestCase):
             f'<meta property="og:url" content="{PUBLIC_ORIGIN}{path}">',
         ):
             self.assertContains(response, tag, html=True)
+
+    def test_home_examples_are_public_views_of_one_canonical_page(self):
+        path = reverse("marketing:home")
+        for value, selected in (
+            ("", "conversations"),
+            ("conversations", "conversations"),
+            ("vehicle-locations", "vehicle-locations"),
+            ("documents", "documents"),
+            ("unknown-example", "conversations"),
+        ):
+            with self.subTest(value=value):
+                response = self.client.get(path, {"example": value})
+                self.assertEqual(response.status_code, 200)
+                markup = SearchMarkup(response.content.decode())
+                self.assertTrue(markup.attributes("section", "id", selected))
+                self.assertEqual(
+                    markup.attributes("link", "rel", "canonical")[0]["href"],
+                    PUBLIC_ORIGIN + path,
+                )
+
+    def test_internal_content_links_preserve_the_wsgi_mount(self):
+        self.addCleanup(set_script_prefix, get_script_prefix())
+        application = WSGIHandler()
+        factory = RequestFactory(HTTP_HOST="alternate.example.test")
+        prefix = "/pandect"
+        expected_content_links = {
+            "/": "/investigations/communications/",
+            "/?example=documents": "/evidence/?type=documents#analysis-native_text",
+            "/evidence/?type=communications": "/investigations/communications/",
+            "/getting-started/": "/examples/invitation.pdf#page=2",
+            "/sharing-records/": PACKET_PATH,
+        }
+        for path in dict.fromkeys((*PUBLIC_PAGES.values(), *expected_content_links)):
+            with self.subTest(path=path):
+                request = factory.get(path, SCRIPT_NAME=prefix)
+                response = application(request.environ, lambda status, headers: None)
+                self.addCleanup(response.close)
+                self.assertEqual(response.status_code, 200)
+                markup = SearchMarkup(response.content.decode())
+                hrefs = {
+                    attrs["href"]
+                    for tag, attrs in markup.elements
+                    if tag == "a" and "href" in attrs
+                }
+                self.assertIn("https://github.com/aaronspindler/pandect", hrefs)
+                for href in hrefs:
+                    if href.startswith("/") and not href.startswith("/static/"):
+                        self.assertTrue(href.startswith(prefix + "/"), href)
+                if path in expected_content_links:
+                    self.assertIn(prefix + expected_content_links[path], hrefs)
+
+    def test_invitation_links_to_its_cited_page_and_downloads_the_original(self):
+        path = reverse("marketing:invitation")
+        page = self.client.get(reverse("marketing:home"), {"example": "documents"})
+        links = SearchMarkup(page.content.decode())
+        self.assertTrue(links.attributes("a", "href", path + "#page=2"))
+        self.assertTrue(links.attributes("a", "href", path + "?download=1"))
+
+        bodies = []
+        for url in (path, path + "?download=1"):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "application/pdf")
+            bodies.append(
+                b"".join(response.streaming_content)
+                if response.streaming
+                else response.content
+            )
+        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertEqual(bodies[0], bodies[1])
+        with pypdfium2.PdfDocument(bodies[0]) as pdf:
+            self.assertEqual(len(pdf), 3)
+            self.assertIn(
+                "Dinner starts at 6 p.m. in the garden room.",
+                pdf[1].get_textpage().get_text_range(),
+            )
+        self.assertEqual(self.client.head(path).status_code, 200)
+        self.assertEqual(self.client.post(path).status_code, 405)
+
+    def test_sharing_guide_opens_a_standalone_three_exhibit_packet(self):
+        guide = self.client.get(PRACTICAL_PAGES["share_records"])
+        (link,) = SearchMarkup(guide.content.decode()).attributes(
+            "a", "href", PACKET_PATH
+        )
+        self.assertNotIn("download", link)
+        response = self.client.get(PACKET_PATH)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"].split(";")[0], "text/html")
+        self.assertNotIn("attachment", response.get("Content-Disposition", ""))
+        html = response.content.decode()
+        self.assertIn("fictional", html.casefold())
+        markup = SearchMarkup(html)
+        exhibits = {f"exhibit-{number}" for number in range(1, 4)}
+        self.assertEqual(
+            {attrs.get("id") for tag, attrs in markup.elements if tag == "article"},
+            exhibits,
+        )
+        self.assertEqual(
+            {attrs["href"] for _, attrs in markup.elements if "href" in attrs},
+            {"#" + exhibit for exhibit in exhibits},
+        )
+        (policy,) = markup.attributes("meta", "http-equiv", "Content-Security-Policy")
+        self.assertIn("default-src 'none'", policy["content"])
+        self.assertEqual(self.client.head(PACKET_PATH).status_code, 200)
+        self.assertEqual(self.client.post(PACKET_PATH).status_code, 405)
 
 
 class MarketingPageTests(TestCase):
@@ -211,9 +338,13 @@ class MarketingPageTests(TestCase):
                 html = response.content.decode()
                 header = html.split("<header", 1)[1].split("</header>", 1)[0]
                 footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
-                for path in NAVIGATION_PAGES.values():
+                for nav in ("home", "evidence", "investigations"):
+                    self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', header)
+                for nav in ("trust", "roadmap"):
+                    self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', footer)
+                for path in (*PRACTICAL_PAGES.values(), *INVESTIGATION_GUIDES.values()):
                     self.assertIn(f'href="{path}"', footer)
-                self.assertIn('href="/investigations/"', header)
+                    self.assertNotIn(f'href="{path}"', header)
                 self.assertNotIn(reverse("marketing:roadmap"), header)
                 self.assertNotIn(reverse("marketing:product"), html)
                 self.assertNotIn('href="/hosting/"', html)
@@ -250,13 +381,21 @@ class MarketingPageTests(TestCase):
         PANDECT_GEOCODER_URL="",
         PANDECT_MAP_CONTEXT_URL="",
     )
-    def test_catalogue_renders_without_case_queries_or_configured_services(self):
-        request = RequestFactory().get(reverse("marketing:evidence"))
-        request.user = AnonymousUser()
-        request.resolver_match = resolve(request.path)
-        with self.assertNumQueries(0):
-            response = request.resolver_match.func(request)
-        self.assertEqual(response.status_code, 200)
+    def test_public_pages_render_without_case_queries_or_configured_services(self):
+        for path in (
+            *self.pages.values(),
+            PACKET_PATH,
+            "/?example=documents",
+            "/?example=vehicle-locations",
+            "/evidence/?type=communications",
+        ):
+            with self.subTest(path=path):
+                request = RequestFactory().get(path)
+                request.user = AnonymousUser()
+                request.resolver_match = resolve(request.path)
+                with self.assertNumQueries(0):
+                    response = request.resolver_match.func(request)
+                self.assertEqual(response.status_code, 200)
 
     def test_public_pages_never_include_private_case_material(self):
         users = [None, self.owner]
@@ -275,9 +414,9 @@ class MarketingPageTests(TestCase):
             self.client.logout()
             if user:
                 self.client.force_login(user)
-            for name in self.pages:
-                with self.subTest(user=str(user), page=name):
-                    response = self.client.get(reverse(f"marketing:{name}"))
+            for path in (*self.pages.values(), PACKET_PATH):
+                with self.subTest(user=str(user), path=path):
+                    response = self.client.get(path)
                     for private_value in (
                         self.case.name,
                         str(self.case.pk),

@@ -1,7 +1,7 @@
 {% extends 'core/analysis/base.html' %}
 {% block title %}Report · {{ case.name }}{% endblock %}
 {% block content %}
-<a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>
+<a class="back-link" href="{% url 'core:analysis:index' case.pk %}#analysis-reports">Back to Case Tools</a>
 <header class="page-header">
   <div>
     <h1>{% if name == 'calls' %}Call patterns{% elif name == 'vehicle-coverage' %}Vehicle observation coverage{% elif name == 'vehicle-speed' %}Vehicle speed and heading{% else %}Exact file duplicates{% endif %}</h1>
@@ -27,6 +27,13 @@
   {% if name == 'duplicates' and data.items %}<p class="muted">Identical files may be copies of the same source.</p>{% endif %}
   {% if data.warnings %}<ul class="notice analysis-notes">{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
 </section>
+{% if data.items %}
+<nav class="section-nav report-navigation" aria-label="Report sections">
+  {% if data.pair_page %}<a href="#report-pairs">Participant pairs</a>{% endif %}
+  {% if data.primary_measurements %}<a href="#report-totals">Totals</a>{% endif %}
+  <a href="#report-records">{% if name == 'duplicates' %}Matching files{% else %}Records{% endif %}</a>
+</nav>
+{% endif %}
 {% if data.pair_page %}<section class="analysis-section" aria-labelledby="report-pairs"><h2 id="report-pairs" tabindex="-1">Calls by participant pair</h2><table class="analysis-metadata-table"><thead><tr><th scope="col">Reported participants</th><th scope="col">Calls</th></tr></thead><tbody>{% for pair in data.pair_page %}<tr><th scope="row">{{ pair.label }}</th><td>{{ pair.count }}</td></tr>{% endfor %}</tbody></table>{% include 'ui/components/pagination.html' with page=data.pair_page label='Participant pair pages' query=request.GET parameter='pair_page' anchor='report-pairs' item_label='pairs' only %}</section>{% endif %}
 {% if data.primary_measurements %}<section class="analysis-section" aria-labelledby="report-totals">
   <h2 id="report-totals" tabindex="-1">Report totals</h2>

@@ -15,9 +15,9 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.evidence.form_registry import evidence_form
 from core.evidence.forms import SOURCE_FIELDS
+from core.evidence.navigation import intake_params, list_params
 from core.evidence.responses import (
     SAVE_UNCONFIRMED,
-    detail_url,
     error_response,
 )
 from core.evidence.retention import (
@@ -36,7 +36,11 @@ from core.evidence.types import (
 
 
 def _created_response(request, case, kind, item, *, created):
-    url = detail_url(case, kind, item)
+    url = reverse(
+        "core:evidence:detail",
+        args=[case.pk, kind, item.pk],
+        query=list_params(request),
+    )
     if wants_json(request):
         return JsonResponse(
             {"type": kind, "id": str(item.pk), "detail_url": url},
@@ -70,11 +74,30 @@ def _duplicate_context(case, item, review):
     }
 
 
+def _intake_navigation(request, case):
+    params = intake_params(request)
+    if "from_evidence" in params:
+        cancel_url = reverse(
+            "core:evidence:detail",
+            args=[case.pk, params["from_kind"], params["from_evidence"]],
+            query=list_params(request),
+            fragment="evidence-reader",
+        )
+    else:
+        cancel_url = reverse("core:evidence:list", args=[case.pk], query=params)
+    return {
+        "cancel_url": cancel_url,
+        "intake_url": reverse("core:evidence:create", args=[case.pk], query=params),
+        "intake_params": params,
+    }
+
+
 def _add_files(request, case):
     form = evidence_form("document")(
         kind="document", instance=KINDS["document"](case=case, uploaded_by=request.user)
     )
     context = case_context(case, request.user) | {
+        **_intake_navigation(request, case),
         "shared_fields": [form[name] for name in SOURCE_FIELDS],
         "max_batch_files": settings.PANDECT_MAX_BATCH_FILES,
         "max_file_bytes": settings.PANDECT_MAX_FILE_BYTES,
@@ -217,6 +240,7 @@ def create(request, case_id):
             else None,
         )
     context = case_context(case, request.user) | {
+        **_intake_navigation(request, case),
         "form": form,
         "duplicates": duplicates,
         "kind": kind,

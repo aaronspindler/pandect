@@ -222,6 +222,32 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     self.assertIsNone(page.evaluate("window.pandectInjected"))
                     browser.close()
 
+    def test_account_returns_to_second_trip_observation_page(self):
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                browser = getattr(playwright, engine).launch()
+                for javascript in (False, True):
+                    with self.subTest(engine=engine, javascript=javascript):
+                        context = browser.new_context(java_script_enabled=javascript)
+                        self.authenticate(context)
+                        self.mock_tiles(context, [])
+                        page = context.new_page()
+                        page.goto(self.detail_url)
+                        page.get_by_role("link", name="Next observations").press(
+                            "Enter"
+                        )
+                        first = page.locator(".map-location-list > li").first
+                        expect(first).to_contain_text("50 Example Street")
+                        page.get_by_role("link", name="Account", exact=True).press(
+                            "Enter"
+                        )
+                        page.get_by_role("link", name="Back to case", exact=True).press(
+                            "Enter"
+                        )
+                        expect(first).to_contain_text("50 Example Street")
+                        context.close()
+                browser.close()
+
     def test_complete_trip_keyboard_sources_and_responsive_layouts(self):
         speed_colors = ["18,100,94", "33,83,173", "165,59,27", "86,99,109"]
         with sync_playwright() as playwright:
@@ -240,7 +266,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 )
                 home = reverse("core:analysis:index", args=(self.case.pk,))
                 page.goto(self.live_server_url + home)
-                page.get_by_role("link", name="Trips", exact=True).press("Enter")
+                page.get_by_role("main").get_by_role(
+                    "link", name="Trips", exact=True
+                ).press("Enter")
                 expect(page.locator("[data-case-map]")).to_have_attribute(
                     "data-trip-complete", "true"
                 )

@@ -4,11 +4,11 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'phone/conversations.css' %}">{% endblock %}
 {% block body_class %}conversation-page{% endblock %}
 {% block content %}
-<a data-workspace-link class="record-link" href="{{ conversation_list_url }}" data-compare-single>All conversations</a>
+{% if citation_back_url %}<a data-workspace-link class="back-link" href="{{ citation_back_url }}" data-compare-single>{{ citation_back_label }}</a>{% else %}<a data-workspace-link class="back-link" href="{{ conversation_list_url }}" data-compare-single>All conversations</a>{% endif %}
 <header class="page-header conversation-header">
   <div><h1>{{ first_person }}{% if first_person.pk != second_person.pk %} and {{ second_person }}{% endif %}</h1><p class="muted">Messages grouped by reported participants. Retained exports may overlap.</p></div>
 </header>
-<nav class="conversation-tabs" aria-label="Conversation views">
+<nav class="section-nav" data-compare-single aria-label="Conversation views">
   <a data-workspace-link href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}"{% if not instances_tab and not daily_tab %} aria-current="page"{% endif %}>Messages</a>
   <a data-workspace-link href="?tab=instances{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if instances_tab %} aria-current="page"{% endif %}>Sessions &amp; summaries</a>
   {% if first_person.pk != second_person.pk %}<a data-workspace-link href="?tab=daily{% if list_page > 1 %}&amp;list_page={{ list_page }}{% endif %}"{% if daily_tab %} aria-current="page"{% endif %}>Daily breakdown</a>{% endif %}
@@ -22,6 +22,7 @@
 <form data-workspace-form method="get" action="{{ request.path }}#conversation-search-result" class="conversation-search-form">
   {% if list_page > 1 %}<input type="hidden" name="list_page" value="{{ list_page }}">{% endif %}
   {% if request.GET.weak == '1' %}<input type="hidden" name="weak" value="1">{% endif %}
+  {% if transcript_query.source_return %}<input type="hidden" name="source_return" value="{{ transcript_query.source_return }}">{% endif %}
   <div class="conversation-tool-controls">
     <div class="field">
       <label for="{{ search_form.q.id_for_label }}">{{ search_form.q.label }}</label>
@@ -43,6 +44,7 @@
   {% if instance_query.contains %}<input type="hidden" name="contains" value="{{ instance_query.contains }}">{% endif %}
   {% if list_page > 1 %}<input type="hidden" name="list_page" value="{{ list_page }}">{% endif %}
   {% if not instances_tab and request.GET.weak == '1' %}<input type="hidden" name="weak" value="1">{% endif %}
+  {% if transcript_query.source_return %}<input type="hidden" name="source_return" value="{{ transcript_query.source_return }}">{% endif %}
   {% if page_obj.number > 1 %}<input type="hidden" name="page" value="{{ page_obj.number }}">{% endif %}
   {% get_current_timezone as display_timezone %}
   <div class="conversation-tool-controls">

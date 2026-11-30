@@ -1,16 +1,21 @@
 {% extends "ui/base.html" %}
 {% load static %}
 {% block title %}Case settings · {{ case.name }}{% endblock %}
-{% block extra_head %}<link rel="stylesheet" href="{% static 'cases/ai-settings.css' %}">{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'cases/ai-settings.css' %}"><link rel="stylesheet" href="{% static 'cases/settings.css' %}">{% endblock %}
 {% block extra_js %}<script src="{% static 'cases/ai-settings.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="detail-layout">
+<div class="detail-layout case-settings">
 <div class="page-header">
 <div>
 <h1>Case settings</h1>
 </div>
 </div>
-<section class="content-section" aria-labelledby="collaborators-heading">
+<nav class="case-settings-links" aria-label="Settings sections">
+  <a href="#rename-case">Rename case</a>
+  <a href="#conversation-reporting">Reporting</a>
+  <a href="#ai-processing">AI processing</a>
+</nav>
+<section class="content-section" id="case-collaborators" aria-labelledby="collaborators-heading">
 <div class="section-header">
 <div>
 <h2 id="collaborators-heading">Collaborators</h2>
@@ -26,7 +31,7 @@
 <span class="status">Owner</span>
 </div>
 {% for membership in memberships %}
-<div class="record-row">
+<div class="record-row" id="collaborator-{{ membership.pk }}">
 <div>
 <strong>{{ membership.user.get_username }}</strong>
 <p class="muted">{{ membership.user.email }} · {{ membership.get_role_display }}</p>
@@ -37,16 +42,15 @@
 </div>
 </div>
 {% empty %}
-<p class="muted">Only you have access.</p>
+<p class="muted case-settings-empty">No collaborators yet.</p>
 {% endfor %}
 </div>
 </section>
-{% if pending_invitations %}
-<section class="content-section" aria-labelledby="invitations-heading">
+<section class="content-section" id="case-invitations" aria-labelledby="invitations-heading">
 <h2 id="invitations-heading">Invitations</h2>
 <div class="record-list">
 {% for invitation in pending_invitations %}
-<div class="record-row">
+<div class="record-row" id="invitation-{{ invitation.pk }}">
 <div>
 <strong>{{ invitation.email }}</strong>
 <p class="muted">{{ invitation.get_role_display }} · {% with status=invitation.status %}{{ status }}{% if status == 'Expired' %} on {% else %} · expires {% endif %}<time datetime="{{ invitation.expires_at|date:'c' }}">{{ invitation.expires_at|date:"j M Y, H:i T" }}</time>{% endwith %}
@@ -63,10 +67,10 @@
 </div>
 {% endif %}
 </div>
+{% empty %}
+<p class="muted case-settings-empty">No pending invitations.</p>
 {% endfor %}
 </div>
-</section>
-{% endif %}
 {% if invitation_history %}
 <details class="disclosure">
 <summary>Invitation history ({{ invitation_history|length }})</summary>
@@ -77,6 +81,7 @@
 </div>
 </details>
 {% endif %}
+</section>
 <details class="disclosure" id="rename-case"{% if form.errors %} open{% endif %}>
 <summary>Rename case</summary>
 <div class="disclosure-body">
@@ -93,7 +98,7 @@
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-primary" type="submit">{% if latest_details %}Save reviewed changes{% else %}Save changes{% endif %}</button>
-<a class="button" href="{% url 'core:analysis:index' case.pk %}">Cancel</a>
+<a class="button" href="{% url 'cases:case_settings' case.pk %}#rename-case">Cancel</a>
 {% if form.errors %}
 <a class="button" href="{% url 'cases:case_settings' case.pk %}">Reload saved details</a>
 {% endif %}
@@ -116,7 +121,7 @@
 </div>
 </details>
 {% include 'cases/ai_settings.html' %}
-<details class="disclosure">
+<details class="disclosure" id="case-retention">
 <summary>Delete this case</summary>
 <div class="disclosure-body">
 <p class="prose">Permanently remove this case, its people, vehicles, and all retained evidence, including archived originals. There is no in-app undo.</p>

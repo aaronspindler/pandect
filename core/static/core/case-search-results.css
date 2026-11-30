@@ -1,3 +1,5 @@
+.case-search-notice,.case-search-start { max-width:65ch; margin-bottom:1.5rem; }
+.case-search-notice p { margin-top:0; }
 .case-search-filters { margin-bottom:1.5rem; }
 .case-search-filters summary {
   min-height:44px;

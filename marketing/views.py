@@ -1,57 +1,51 @@
+import json
+from datetime import date
+from pathlib import Path
+
 from django.conf import settings
 from django.http import HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-from .catalogue import catalogue_context
+from core.evidence.packet_output import PacketExhibit, render_packet
 
-PAGE_METADATA = {
-    "home": (
-        "Open-source investigation software",
-        "Pandect is self-hostable investigation software for organizing evidence in "
-        "private cases, collaborating, and tracing findings to sources.",
-    ),
-    "evidence": (
-        "Evidence types and analysis tools",
-        "Explore Pandect's tools for documents, images, recordings, messages, "
-        "call records, and locations. Check supported formats and setup requirements.",
-    ),
-    "investigations": (
-        "Investigation workflows",
-        "See how investigators use Pandect for incidents, open-source intelligence, "
-        "communications, and vehicle and location evidence.",
-    ),
-    "investigation_incidents": (
-        "Incident investigation software",
-        "Bring incident records, photos, messages, and location observations into "
-        "a private case. Review recorded activity alongside evidence collection times.",
-    ),
-    "investigation_osint": (
-        "Open-source intelligence (OSINT) investigations",
-        "Organize collected public sources in a private case, record source URLs, "
-        "and review repeated identifiers against the evidence.",
-    ),
-    "investigation_communications": (
-        "Communications investigation software",
-        "Review supported iMessage and WhatsApp exports alongside call records and "
-        "transcripts. Trace conversations and call patterns to their sources.",
-    ),
-    "investigation_vehicle_location": (
-        "Vehicle and location investigation software",
-        "Review reported locations, import supported vehicle location CSVs, "
-        "and trace possible trips to the observations that support them.",
-    ),
-    "trust": (
-        "Case privacy and evidence integrity",
-        "Learn how Pandect controls case access, preserves original evidence, "
-        "and lets case owners approve configured external processing.",
-    ),
-    "roadmap": (
-        "Project roadmap",
-        "See what's planned for Pandect, including managed hosting, and what "
-        "the open-source investigation project is exploring.",
-    ),
+from .catalogue import catalogue_context
+from .invitation import invitation_pdf
+
+CONTENT = Path(__file__).with_name("content")
+
+
+def load_content(filename):
+    return json.loads((CONTENT / filename).read_text(encoding="utf-8"))
+
+
+PAGES = load_content("pages.json")
+PRACTICAL_GUIDES = load_content("practical-guides.json")
+INVESTIGATION_GUIDES = {
+    f"guide_{slug.replace('-', '_')}": guide
+    for slug, guide in load_content("investigation-guides.json").items()
+}
+FIGURES = load_content("figures.json")
+
+PUBLIC_PAGES = {
+    "home": PAGES["home"],
+    "evidence": PAGES["features"],
+    "investigations": PAGES["examples"],
+    "investigation_communications": PAGES["conversations"],
+    "investigation_vehicle_location": PAGES["vehicle-locations"],
+    "investigation_incidents": PAGES["incidents"],
+    "investigation_osint": PAGES["osint"],
+    "trust": PAGES["trust"],
+    "roadmap": PAGES["roadmap"],
+    "first_case": PRACTICAL_GUIDES["first-case"],
+    "share_records": PRACTICAL_GUIDES["share-records"],
+    **INVESTIGATION_GUIDES,
+}
+WALKTHROUGH_FIGURES = {
+    "conversations": ["conversations", "screenshot_overlap"],
+    "vehicle-locations": ["vehicle_locations"],
+    "incidents": ["chronology"],
 }
 
 
@@ -62,16 +56,60 @@ def public_url(name):
 @require_safe
 def page(request):
     name = request.resolver_match.url_name
-    title, description = PAGE_METADATA[name]
+    content = PUBLIC_PAGES[name]
     context = {
-        "page_title": f"{title} · Pandect",
-        "page_description": description,
+        "page_copy": content,
+        "page_title": content["seo_title"],
+        "page_description": content["seo_description"],
         "canonical_url": public_url(name),
         "public_origin": settings.PANDECT_PUBLIC_ORIGIN,
+        "figures": FIGURES,
+        "investigation_guides": INVESTIGATION_GUIDES,
     }
-    if name == "evidence":
+    if name == "home":
+        demos = content["sections"]
+        selected = request.GET.get("example")
+        demo = next((item for item in demos if item["id"] == selected), demos[0])
+        context["active_demo"] = {
+            **demo,
+            "figure": FIGURES[demo["id"].replace("-", "_")],
+        }
+        template = "marketing/home.html"
+    elif name == "evidence":
         context.update(catalogue_context(request.GET.get("type", "")))
-    return render(request, f"marketing/{name}.html", context)
+        template = "marketing/evidence.html"
+    else:
+        context["walk_figures"] = [
+            FIGURES[key] for key in WALKTHROUGH_FIGURES.get(content["id"], [])
+        ]
+        template = "marketing/story.html"
+    return render(request, template, context)
+
+
+@require_safe
+def sample_packet(request):
+    packet = PRACTICAL_GUIDES["share-records"]["sample_packet"]
+    exhibits = [
+        PacketExhibit(
+            title=item["title"],
+            excerpt=item["excerpt"],
+            date=date.fromisoformat(item["date"]) if item["date"] else None,
+            kind=item["kind"],
+            citation=item["citation"],
+        )
+        for item in packet["exhibits"]
+    ]
+    return HttpResponse(render_packet(packet["title"], exhibits))
+
+
+@require_safe
+def invitation(request):
+    disposition = "attachment" if request.GET.get("download") == "1" else "inline"
+    return HttpResponse(
+        invitation_pdf(),
+        content_type="application/pdf",
+        headers={"Content-Disposition": f'{disposition}; filename="Invitation.pdf"'},
+    )
 
 
 @require_safe
@@ -84,7 +122,7 @@ def sitemap(request):
     return render(
         request,
         "marketing/sitemap.xml",
-        {"locations": [public_url(name) for name in PAGE_METADATA]},
+        {"locations": [public_url(name) for name in PUBLIC_PAGES]},
         content_type="application/xml",
     )
 

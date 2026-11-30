@@ -1,51 +1,60 @@
 {% extends 'marketing/base.html' %}
+{% load marketing_links static %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
-<section class="marketing-hero home-intro wrap" aria-labelledby="home-heading">
-  <div>
-    <h1 id="home-heading">Open-source <em>investigation software</em></h1>
-    <p class="lead">Pandect gives investigators a private workspace to organize evidence, collaborate with invited viewers and editors, and trace findings to their sources.</p>
-    <div class="hero-actions">
-      <a class="marketing-button" href="{% url 'marketing:evidence' %}">Explore capabilities <span aria-hidden="true">→</span></a>
-      <a class="text-link" href="#analysis">See it in practice <span aria-hidden="true">→</span></a>
+<article class="marketing-home">
+  <header class="hero" id="available">
+    <h1 id="home-heading">{{ page_copy.title }}</h1>
+    <p>{{ page_copy.intro }}</p>
+  </header>
+  <p class="preview-note">{{ page_copy.preview_note }}</p>
+  <div id="analysis">
+    <nav class="tabs demo-tabs" id="examples" aria-label="Featured tools">
+      {% for demo in page_copy.sections %}
+        <a href="{% url 'marketing:home' %}{% if not forloop.first %}?example={{ demo.id }}{% endif %}#examples"
+           {% if demo.id == active_demo.id %}aria-current="true"{% else %}id="{{ demo.id }}"{% endif %}>{{ demo.tab_label }}</a>
+      {% endfor %}
+    </nav>
+  </div>
+  <section class="home-demo" id="{{ active_demo.id }}" aria-labelledby="workflow-heading">
+    <div class="demo-story">
+      <h2 id="workflow-heading">{{ active_demo.title }}</h2>
+      {% for paragraph in active_demo.paras %}<p class="demo-intro">{{ paragraph }}</p>{% endfor %}
+      <div class="demo-actions">
+        {% for link in active_demo.links %}
+          <a class="{% if forloop.first %}textlink demo-primary{% else %}demo-secondary{% endif %}" href="{% marketing_link link %}">{{ link.label }}{% if forloop.first %} <span aria-hidden="true">→</span>{% endif %}</a>
+        {% endfor %}
+        <a class="demo-secondary" href="#home-{{ active_demo.figure.anchor }}">{{ active_demo.figure.link_label }}</a>
+      </div>
+      <div class="demo-record">
+        <p class="demo-label">{{ active_demo.example_label }}</p>
+        <div class="demo-card">
+          <h3 id="analysis-heading">{{ active_demo.result_heading }}</h3>
+          <p class="demo-date">{{ active_demo.result_caption }}</p>
+          {% include 'marketing/rows.html' with rows=active_demo.rows|slice:'2:' only %}
+          <p class="demo-reading">{{ active_demo.interpretation }}</p>
+          <details class="demo-origin">
+            <summary>{{ active_demo.source_disclosure }}</summary>
+            <h4>{{ active_demo.source_heading }}</h4>
+            <p>{{ active_demo.source_caption }}</p>
+            {% include 'marketing/rows.html' with rows=active_demo.rows|slice:':2' only %}
+          </details>
+        </div>
+      </div>
     </div>
-    <p class="intro-note">Core case work needs no AI credentials.</p>
+    <div class="demo-screen">
+      {% include 'marketing/figure.html' with figure=active_demo.figure figure_id='home-'|add:active_demo.figure.anchor heading_level='h3' only %}
+    </div>
+  </section>
+  <div class="home-links">
+    {% include 'marketing/links.html' with links=page_copy.links only %}
   </div>
-  {% include 'marketing/workspace.html' %}
-</section>
-<div class="capability-strip wrap" role="group" aria-label="Workspace capabilities">
-  <span>{% include 'ui/components/icon.html' with name='folder' %} Case-scoped access</span>
-  <span>{% include 'ui/components/icon.html' with name='files' %} Preserved originals</span>
-  <span>{% include 'ui/components/icon.html' with name='search' %} Source-linked findings</span>
-  <span>{% include 'ui/components/icon.html' with name='users' %} Shared investigation</span>
-</div>
-<section class="marketing-section wrap" id="available" aria-labelledby="workflow-heading">
-  <div class="section-heading heading-with-aside">
-    <div><p class="section-label">01 / The workflow · Available now</p><h2 id="workflow-heading">Organize and review a case</h2></div>
-  </div>
-  <div class="principles">
-    <article><span class="step-number" aria-hidden="true">01 {% include 'ui/components/icon.html' with name='stack' %}</span><h3>Collect evidence</h3><p>Keep files, messages, and reported locations alongside the people and vehicles in a private case.</p></article>
-    <article><span class="step-number" aria-hidden="true">02 {% include 'ui/components/icon.html' with name='search' %}</span><h3>Trace findings to evidence</h3><p>Follow findings, recorded chronology, and possible trips to their sources. Case owners can enable configured Cloudflare search to find related passages.</p></article>
-    <article><span class="step-number" aria-hidden="true">03 {% include 'ui/components/icon.html' with name='users' %}</span><h3>Collaborate in one case</h3><p>Case owners can invite viewers to inspect evidence and editors to add or update case material.</p></article>
-  </div>
-  <div class="hero-actions">
-    <a class="text-link" href="{% url 'marketing:investigations' %}">Explore investigation workflows <span aria-hidden="true">→</span></a>
-  </div>
-</section>
-{% include 'marketing/analysis_examples.html' %}
-<section class="availability-section" id="configured-services" aria-labelledby="limits">
-  <div class="marketing-section wrap split-section">
-    <div><h2 id="limits">Analysis requirements and privacy</h2></div>
-    <div><p>Supported formats and optional services vary by method. Check the catalogue for input limits and setup requirements.</p><div class="hero-actions"><a class="text-link" href="{% url 'marketing:evidence' %}#requirements">Analysis setup requirements <span aria-hidden="true">→</span></a><a class="text-link" href="{% url 'marketing:trust' %}#processing">Evidence processing and privacy <span aria-hidden="true">→</span></a></div></div>
-  </div>
-</section>
-<section class="marketing-section wrap split-section" id="self-hosting" aria-labelledby="self-hosting-heading">
-  <div><h2 id="self-hosting-heading">Can I self-host Pandect?</h2></div>
-  <div>
-    <p>You can run Pandect on your own infrastructure under the AGPL-3.0-only license. The project provides setup instructions for local use and an operations guide for hosted deployments.</p>
-    <div class="hero-actions">
-      <a class="text-link" href="https://github.com/aaronspindler/pandect/blob/main/README.md#get-started">Set up Pandect <span aria-hidden="true">↗</span></a>
-      <a class="text-link" href="https://github.com/aaronspindler/pandect/blob/main/LICENSE">Read the AGPL-3.0-only license <span aria-hidden="true">↗</span></a>
+  <div class="home-tasks">{% include 'marketing/links.html' with links=page_copy.tasks only %}</div>
+  <div id="configured-services">
+    <div class="textlinks" id="limits">
+      <a class="textlink" href="{% url 'marketing:evidence' %}#requirements">Analysis setup requirements</a>
+      <a class="textlink" href="{% url 'marketing:trust' %}#processing">Evidence processing and privacy</a>
     </div>
   </div>
-</section>
+</article>
 {% endblock %}
