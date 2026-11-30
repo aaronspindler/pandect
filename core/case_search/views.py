@@ -2,12 +2,13 @@
 
 from datetime import date, datetime, time, timedelta
 from time import monotonic
+from uuid import UUID
 
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
-from django.http import Http404, JsonResponse
+from django.http import Http404, HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -19,7 +20,7 @@ from core.evidence.citation_navigation import citation_link
 
 from .cloudflare import check_deadline
 from .hosted import NOTICES, HostedSearchError, hits
-from .indexing import prepare_case_search, search_index_status
+from .indexing import nudge_case_search, prepare_case_search, search_index_status
 from .material import kind_label
 from .sources import TYPE_CHOICES
 
@@ -243,6 +244,28 @@ def all_cases(request):
             "result_limit": CROSS_CASE_RESULT_LIMIT,
         },
     )
+
+
+@product_login_required
+@require_POST
+def nudge(request, case_id):
+    case = get_case(request.user, case_id, edit=True)
+    try:
+        token = UUID(request.POST.get("token", ""))
+    except ValueError:
+        return HttpResponseBadRequest("Invalid indexing delivery.")
+    try:
+        queued = nudge_case_search(case, request.user, token)
+    except HostedSearchError as exc:
+        messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
+    else:
+        messages.info(
+            request,
+            "Search indexing queued from its last saved position."
+            if queued
+            else "No interrupted indexing work was found.",
+        )
+    return redirect("core:analysis:processing", case_id=case.pk)
 
 
 @product_login_required

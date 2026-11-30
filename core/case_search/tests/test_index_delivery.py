@@ -1,5 +1,6 @@
 import json
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Lock, get_ident
 from unittest.mock import patch
@@ -8,12 +9,15 @@ from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
+from django.db import connections, transaction
+from django.tasks import TaskResultStatus
 from django.test import TransactionTestCase
 from django.utils import timezone
 from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
 from core.case_search import cloudflare, lifecycle, material
+from core.case_search.indexing import nudge_case_search
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
@@ -70,6 +74,84 @@ class HostedIndexDeliveryTests(TransactionTestCase):
     @staticmethod
     def response(item, status="completed"):
         return {"key": item.filename, "id": item.remote_id, "status": status}
+
+    @patch("core.case_search.cloudflare.request")
+    def test_nudge_recovers_a_missing_delivery_and_looks_up_its_upload_by_key(
+        self, request
+    ):
+        (pending,) = self.stage_passages(1)
+        self.index.phase, self.index.cursor = 2, uuid4()
+        self.index.save(update_fields=["phase", "cursor"])
+        cursor = self.index.cursor
+        token = self.index.token
+
+        self.assertTrue(nudge_case_search(self.case, self.owner, token))
+        self.assertFalse(nudge_case_search(self.case, self.owner, token))
+        self.index.refresh_from_db()
+        self.assertNotEqual(self.index.token, token)
+        self.assertEqual((self.index.phase, self.index.cursor), (2, cursor))
+        self.assertTrue(self.index.provisioned)
+        self.assertEqual(DBTaskResult.objects.ready().count(), 1)
+        self.assertEqual(
+            lifecycle.sync_index.call(str(self.index.pk), str(token)), "superseded"
+        )
+        request.assert_not_called()
+
+        remote_id = pending.pk.hex
+        request.return_value = [
+            {"key": pending.filename, "id": remote_id, "status": "completed"}
+        ]
+        self.deliver()
+        request.assert_called_once()
+        self.assertEqual(
+            request.call_args.args[1:],
+            ("GET", f"/items?source=builtin&key={pending.filename}"),
+        )
+        pending.refresh_from_db()
+        self.assertEqual((pending.status, pending.remote_id), ("completed", remote_id))
+
+    def test_nudge_keeps_delayed_and_recently_claimed_deliveries(self):
+        delay_until = timezone.now() + timedelta(minutes=10)
+        lifecycle.enqueue(self.index, run_after=delay_until)
+        token = self.index.token
+        delivery = DBTaskResult.objects.get(
+            task_path=lifecycle.sync_index.module_path,
+            args_kwargs__args=[str(self.index.pk), str(token)],
+        )
+
+        self.assertFalse(nudge_case_search(self.case, self.owner, token))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.run_after, delay_until)
+        DBTaskResult.objects.filter(pk=delivery.pk).update(
+            status=TaskResultStatus.RUNNING, started_at=timezone.now()
+        )
+        self.assertFalse(nudge_case_search(self.case, self.owner, token))
+        self.index.refresh_from_db()
+        self.assertEqual(self.index.token, token)
+        self.assertEqual(DBTaskResult.objects.count(), 1)
+
+        DBTaskResult.objects.filter(pk=delivery.pk).update(
+            started_at=timezone.now() - timedelta(minutes=10)
+        )
+        self.assertTrue(nudge_case_search(self.case, self.owner, token))
+        self.index.refresh_from_db()
+        self.assertNotEqual(self.index.token, token)
+        self.assertEqual(DBTaskResult.objects.ready().count(), 1)
+
+    def test_nudge_does_not_wait_for_a_running_step_to_release_the_index(self):
+        token = self.index.token
+
+        def nudge():
+            try:
+                return nudge_case_search(self.case, self.owner, token)
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool, transaction.atomic():
+            HostedSearchIndex.objects.select_for_update().get(pk=self.index.pk)
+            self.assertFalse(pool.submit(nudge).result(timeout=10))
+        self.index.refresh_from_db()
+        self.assertEqual(self.index.token, token)
 
     @patch("core.case_search.cloudflare.request")
     def test_archive_resumes_failed_index_and_removes_receipt_first(self, request):

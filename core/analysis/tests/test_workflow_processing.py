@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
@@ -21,6 +21,8 @@ from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import selection
 from core.analysis.worker import process_run
+from core.case_search import cloudflare
+from core.case_search.tests.fixtures import CONFIG
 from core.models import (
     AnalysisResult,
     AnalysisRun,
@@ -553,18 +555,28 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                     self.assertContains(response, "Cloudflare AI Search indexing")
                 for label in ("Awaiting upload", "Indexing at Cloudflare", "Indexed"):
                     self.assertContains(response, label)
+                self.assertNotContains(response, "Nudge indexing")
+
+        for role in ("owner", "editor"):
+            self.login(role)
+            for headers in ({}, {"X-Pandect-Live": "1"}):
+                with self.subTest(role=role, headers=headers):
+                    response = self.client.get(self.processing_url(), headers=headers)
+                    self.assertContains(response, "Nudge indexing")
+                    self.assertContains(response, f'name="token" value="{index.token}"')
 
         HostedSearchIndex.objects.filter(pk=index.pk).update(
             status="failed", error_code="search_item_failed"
         )
+        self.login("viewer")
         self.assertNotContains(
             self.client.get(self.processing_url()), "Resume indexing"
         )
         for role in ("owner", "editor"):
             self.login(role)
-            self.assertContains(
-                self.client.get(self.processing_url()), "Resume indexing"
-            )
+            response = self.client.get(self.processing_url())
+            self.assertContains(response, "Resume indexing")
+            self.assertNotContains(response, "Nudge indexing")
         CaseMembership.objects.filter(
             case=self.case, user=self.users["viewer"]
         ).delete()
@@ -573,6 +585,55 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(
             revoked, 'id="case-search-index-progress"', status_code=404
         )
+
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
+    def test_search_nudge_checks_current_access_delivery_and_destination(self):
+        self.case.external_ai_enabled = True
+        self.case.external_analysis_approval = {
+            "hosted_search": cloudflare.destination()
+        }
+        self.case.save(
+            update_fields=["external_ai_enabled", "external_analysis_approval"]
+        )
+        index = HostedSearchIndex.objects.create(
+            case_key=self.case.pk,
+            revision=self.case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
+        )
+        other_index = HostedSearchIndex.objects.create(
+            case_key=self.other_case.pk, revision=self.other_case.external_ai_revision
+        )
+        url = reverse("core:search:nudge", args=[self.case.pk])
+        redirect = self.processing_url()
+        token = index.token
+        payload = {"token": token}
+
+        for role, expected in (("viewer", 403), ("outsider", 404)):
+            with self.subTest(role=role):
+                self.login(role)
+                self.assertEqual(self.client.post(url, payload).status_code, expected)
+
+        self.login("owner")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertRedirects(
+            self.client.post(url, {"token": other_index.token}), redirect
+        )
+        with self.settings(
+            PANDECT_CLOUDFLARE_SEARCH=CONFIG | {"namespace": "different"}
+        ):
+            self.assertRedirects(self.client.post(url, payload), redirect)
+        index.refresh_from_db()
+        self.assertEqual(index.token, token)
+
+        self.login("editor")
+        self.assertRedirects(self.client.post(url, payload), redirect)
+        index.refresh_from_db()
+        self.assertNotEqual(index.token, token)
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["editor"]
+        ).delete()
+        self.assertEqual(self.client.post(url, {"token": index.token}).status_code, 404)
 
     def test_message_preparation_progress_uses_the_case_batch_scope(self):
         batch = CaseAnalysisBatch.objects.create(

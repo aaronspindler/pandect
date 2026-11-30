@@ -115,6 +115,11 @@ indexing and failures. Current sources can produce several passages, so the
 passage count can grow during preparation. The panel shows the last available
 Cloudflare status and identifies previously indexed passages under recheck.
 
+If progress appears stuck, case owners and editors can select **Nudge
+indexing**. Pandect resumes interrupted background work from its last saved
+position. Work already queued or underway continues on its existing schedule.
+Allow time for Cloudflare to finish indexing passages it has already received.
+
 Archiving evidence queues the removal of its indexed passages and rechecks
 indexed derivatives before unrelated uploads. Archiving also restarts a failed
 active index. Canonical verification excludes archived originals during cleanup.

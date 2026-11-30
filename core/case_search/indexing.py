@@ -1,17 +1,22 @@
 """Case processing status and publication hooks for the Cloudflare search outbox."""
 
+from datetime import timedelta
 from itertools import batched
 
 from django.db import transaction
 from django.db.models import Count, Max, Q
+from django.tasks import TaskResultStatus
 from django.utils import timezone
+from django_tasks_db.models import DBTaskResult
 
 from cases.permissions import get_case, require_verified_email
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 
 from .hosted import NOTICES, authorize
-from .lifecycle import changed, enqueue, reconcile
+from .lifecycle import changed, enqueue, reconcile, sync_index
 from .material import source_count, surfaces
+
+CLAIM_GRACE = timedelta(minutes=5)
 
 
 def add_sources(case_id, source, ids):
@@ -103,6 +108,45 @@ def search_index_status(case, *, count_passages=True):
         "can_retry": status == "failed",
         "token": index.token if index else None,
     }
+
+
+@transaction.atomic
+def nudge_case_search(case, actor, token):
+    case = get_case(actor, case.pk, edit=True, lock=True)
+    require_verified_email(actor)
+    if not case.external_ai_enabled:
+        return False
+    # Workers hold this lock throughout each step, including provider requests.
+    index = (
+        HostedSearchIndex.objects.select_for_update(skip_locked=True)
+        .filter(
+            case_key=case.pk,
+            retired=False,
+            revision=case.external_ai_revision,
+            token=token,
+            status="queued",
+        )
+        .first()
+    )
+    if not index:
+        return False
+    authorize(case, index)
+    if DBTaskResult.objects.filter(
+        Q(status=TaskResultStatus.READY)
+        | Q(
+            status=TaskResultStatus.RUNNING,
+            started_at__gte=timezone.now() - CLAIM_GRACE,
+        ),
+        task_path=sync_index.module_path,
+        args_kwargs={"args": [str(index.pk), str(index.token)], "kwargs": {}},
+    ).exists():
+        return False
+    # A lost delivery may have uploaded successfully before its receipt committed.
+    HostedSearchItem.objects.filter(source__index=index, status="queued").update(
+        status="recover"
+    )
+    enqueue(index)
+    return True
 
 
 @transaction.atomic

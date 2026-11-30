@@ -380,7 +380,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
             lifecycle.prepare_window(self.case, source)
             item = HostedSearchItem.objects.get(source=source)
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.sign_in(page)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
                 panel = page.locator("#case-search-index")
                 summary = panel.locator(":scope > summary")
@@ -390,15 +390,27 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 )
                 expect(source_total).to_be_visible()
                 expect(panel.get_by_text("Awaiting upload", exact=True)).to_be_visible()
+                nudge = panel.get_by_role("button", name="Nudge indexing")
+                nudge.focus()
+                expect(nudge).to_be_focused()
+                nudge.press("Enter")
+                expect(
+                    page.get_by_text(
+                        "Search indexing queued from its last saved position."
+                    )
+                ).to_be_in_viewport()
+                self.db(index.refresh_from_db)
                 summary.focus()
                 with patch.object(
                     cloudflare,
                     "request",
-                    return_value={
-                        "key": item.filename,
-                        "id": item.pk.hex,
-                        "status": "running",
-                    },
+                    return_value=[
+                        {
+                            "key": item.filename,
+                            "id": item.pk.hex,
+                            "status": "running",
+                        }
+                    ],
                 ) as request:
                     self.assertEqual(
                         self.db(

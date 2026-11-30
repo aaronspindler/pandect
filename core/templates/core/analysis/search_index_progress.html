@@ -40,4 +40,10 @@
   {% csrf_token %}
   <button class="button button-secondary" type="submit">Resume indexing</button>
 </form>
+{% elif can_edit and search_index.status == 'queued' %}
+<form method="post" action="{% url 'core:search:nudge' case.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="token" value="{{ search_index.token }}">
+  <button class="button button-secondary" type="submit">Nudge indexing</button>
+</form>
 {% endif %}
