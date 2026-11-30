@@ -228,6 +228,7 @@ def prepare_addresses(generation_id, token):
             _database_limits()
             case = _authorize(generation, lock=True, geocode=True)
             _, current = _current(generation, geocode=True)
+            from geo.address_assessments import queue_saved_assessments
             from geo.map_geocoding import (
                 address_estimates,
                 local_geocoder_ready,
@@ -299,6 +300,7 @@ def prepare_addresses(generation_id, token):
                     }
                 )
             address_estimates(case, rows)
+            queue_saved_assessments(case, current.geocode_requested_by, rows)
             queue_addresses(current.geocode_requested_by, case, rows)
             if handled:
                 current.geocode_cursor = handled[-1].ordinal

@@ -28,7 +28,7 @@ from core.analysis.execution import (
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.test_openai_gateway import AUTO_OPENAI, OPENAI
 from geo.models import PersonLocationEvidence
-from geo.tests.testing import LOCAL_GEOCODER
+from geo.tests.testing import EXTERNAL_GEOCODER
 from people.models import Person
 from phone.models import PhoneCallEvidence
 from text.models import TextEvidence
@@ -161,7 +161,7 @@ class CaseInterfaceTests(TestCase):
             case_list_url.replace("&", "&amp;"),
         )
 
-    @override_settings(**(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False}))
+    @override_settings(**EXTERNAL_GEOCODER)
     def test_case_owner_approves_current_destinations_and_can_revoke(self):
         self.login()
         settings = self.url("case_settings")
@@ -722,9 +722,7 @@ class CaseInterfaceTests(TestCase):
         self.assertFalse(self.case.external_ai_enabled)
         self.assertFalse(self.case.external_analysis_approval)
 
-    @override_settings(
-        PANDECT_AI_GATEWAY={}, **(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False})
-    )
+    @override_settings(PANDECT_AI_GATEWAY={}, **EXTERNAL_GEOCODER)
     def test_geographic_approval_does_not_enable_external_ai_backend(self):
         self.login()
         settings = self.client.get(self.url("case_settings"))

@@ -21,6 +21,21 @@ from geo.coordinates import coordinate
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_LOOKUPS = 25
 
+ADDRESS_COMPONENTS = (
+    "house_number",
+    "road",
+    "pedestrian",
+    "city",
+    "town",
+    "village",
+    "municipality",
+    "state",
+    "ISO3166-2-lvl4",
+    "country_code",
+    "postcode",
+    "unit",
+)
+
 
 def _search_query(address):
     """Express an imported Canadian country code as a Nominatim filter."""
@@ -54,9 +69,10 @@ class Geocoder:
             30, max(1, getattr(settings, "PANDECT_GEOCODER_TIMEOUT", 10))
         )
         parsed = urlsplit(self.endpoint)
+        schemes = {"http", "https"} if settings.PANDECT_GEOCODER_LOCAL else {"https"}
         if (
             not self.endpoint
-            or parsed.scheme not in {"http", "https"}
+            or parsed.scheme not in schemes
             or not parsed.hostname
             or parsed.username
             or parsed.password
@@ -151,6 +167,17 @@ class Geocoder:
                     raise GeocodingError("geocoder_invalid_response") from None
                 if bounding[0] > bounding[1]:
                     raise GeocodingError("geocoder_invalid_response")
+            components = candidate.get("address")
+            facts = (
+                {
+                    key: value
+                    for key in ADDRESS_COMPONENTS
+                    if isinstance(value := components.get(key), str)
+                    and 0 < len(value) <= 256
+                }
+                if isinstance(components, dict) and coordinates is None
+                else {}
+            )
             candidates.append(
                 {
                     "latitude": latitude,
@@ -167,6 +194,12 @@ class Geocoder:
                         f"{str(candidate.get('osm_id', ''))[:30]}"
                     ),
                     "licence": str(candidate.get("licence", self.attribution))[:2_000],
+                    **({"address_components": facts} if coordinates is None else {}),
+                    **(
+                        {"object_type": category[:64]}
+                        if facts and isinstance(category := candidate.get("type"), str)
+                        else {}
+                    ),
                 }
             )
         return candidates
@@ -267,8 +300,7 @@ def geocode_locations(sources, parameters, *, client=None, authorize=None):
                 location_item(
                     f"Geocode candidate {index + 1}",
                     (
-                        "Derived estimate requiring investigator review before "
-                        "downstream use. A returned position may be a centroid or"
+                        "Derived estimate. A returned position may be a centroid or"
                         " nearby map object, not a measured observation."
                     ),
                     members,
@@ -309,7 +341,7 @@ def geocode_locations(sources, parameters, *, client=None, authorize=None):
                 "Geocoding submits selected location data to the "
                 "operator-configured service. Match granularity is not positional"
                 " accuracy; reverse lookup identifies a nearby indexed object. "
-                "Review candidates individually before use."
+                "Saved spatial analysis uses investigator-selected estimates."
             )
         ],
         outcome="insufficient"

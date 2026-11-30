@@ -14,6 +14,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
 from core.evidence.deletion import CHANGED, execute_deletion
 from core.models import AnalysisRun, SavedSelection
@@ -30,6 +31,7 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
         self.operator = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=None
         )
+        verify_test_email(self.operator)
         self.membership = CaseMembership.objects.create(
             case=self.case, user=self.operator
         )
@@ -110,6 +112,7 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
             with self.subTest(user=user):
                 user.is_staff = True
                 user.save(update_fields=["is_staff"])
+                verify_test_email(user)
                 user.user_permissions.set(
                     Permission.objects.filter(content_type__app_label="text")
                 )

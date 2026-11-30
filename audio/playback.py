@@ -15,7 +15,9 @@ def playback_response(request, item, *, kind="audio", attachment=None):
         )
     except AnalysisError as error:
         response = HttpResponse(
-            playback_message(error), status=422, content_type="text/plain"
+            playback_message(error),
+            status=503 if error.code == "preview_busy" else 422,
+            content_type="text/plain",
         )
     else:
         total = len(content)

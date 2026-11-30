@@ -56,6 +56,17 @@ urlpatterns = [
         instance_summary_views.instance_summary,
         name="instance_summary",
     ),
+    path(
+        "imessage/html/new/",
+        imessage_views.imessage_upload,
+        {"source_format": "html"},
+        name="imessage_html_upload",
+    ),
+    path(
+        "imessage/<uuid:run_id>/images/",
+        imessage_views.imessage_image_upload,
+        name="imessage_image_upload",
+    ),
     path("imessage/new/", imessage_views.imessage_upload, name="imessage_upload"),
     path(
         "imessage/analysis/<uuid:batch_id>/",

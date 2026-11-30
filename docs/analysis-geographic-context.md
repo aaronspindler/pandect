@@ -65,7 +65,7 @@ Use identical web/worker settings:
 
 | Variable | Meaning |
 | --- | --- |
-| `PANDECT_MAP_CONTEXT_URL` | Full Overpass interpreter endpoint, e.g. `https://maps.example.test/api/interpreter`. Empty disables lookup. |
+| `PANDECT_MAP_CONTEXT_URL` | Full Overpass interpreter endpoint, e.g. `https://maps.example.test/api/interpreter`. External destinations require HTTPS. Operator-controlled private services may use HTTP. Empty disables lookup. |
 | `PANDECT_MAP_CONTEXT_LOCAL` | Default `false`; set `true` only for an operator-controlled service. |
 | `PANDECT_MAP_CONTEXT_NAME` | Required human-readable source name. |
 | `PANDECT_MAP_CONTEXT_VERSION` | Required dataset/version identifier. |

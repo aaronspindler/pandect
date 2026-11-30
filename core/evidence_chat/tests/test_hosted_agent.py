@@ -29,7 +29,7 @@ from core.evidence_chat import (
     services,
 )
 from core.evidence_chat.usage import interaction_usage
-from core.models import AnalysisRun, HostedSearchIndex, HostedSearchItem
+from core.models import AnalysisRun, ChatTurn, HostedSearchIndex, HostedSearchItem
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
@@ -276,6 +276,100 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(turn.mode, "full")
         self.assertEqual(turn.reviewed, 1)
         self.assertEqual(turn.plan["matched_records"], 1)
+        turn.plan.pop("explicit_population_review")
+        turn.save(update_fields=["plan"])
+        self.assertIsNotNone(services.inspect_turn(turn))
+
+    def test_model_can_request_confirmation_without_widening_the_review(self):
+        source = self.record("A retained dispatch note.")
+        self.record("A separate evidence record.")
+        for question in (
+            "Who wrote the dispatch note?",
+            "Review every record in the cited excerpt.",
+        ):
+            with (
+                self.subTest(question=question),
+                patch("core.case_search.hosted.search", return_value=[(source, 0)]),
+                patch.object(ai, "infer", return_value=self.decision("full_review")),
+            ):
+                turn = self.ask(question)
+                self.assertEqual(self.call(turn, "start").status_code, 200)
+                turn = self.claim(turn)
+                decision = self.call(turn, "model", instructions="Check the note.")
+                self.assertEqual(decision.status_code, 200)
+                self.assertEqual(
+                    self.call(turn, "act", decision=decision.json()).status_code, 200
+                )
+                turn.refresh_from_db()
+                self.assertEqual(
+                    (turn.status, turn.mode), ("complete", "clarification")
+                )
+                self.assertIn("Full review:", turn.answer["clarification"])
+                self.assertNotIn("explicit_population_review", turn.plan)
+                self.assertEqual(
+                    list(turn.sources.values_list("key", flat=True)), [source["key"]]
+                )
+
+    def test_explicit_message_review_pins_the_population_and_budget(self):
+        self.record("A dispatch note outside the message review.")
+        self.retained_message_clocks()
+        turn = self.ask("Review all messages: Describe the recorded communications.")
+        self.assertEqual(self.call(turn, "start").status_code, 200)
+        turn = self.claim(turn)
+        self.assertTrue(turn.plan["explicit_population_review"])
+        self.assertEqual(turn.mode, "full")
+        self.assertEqual(
+            list(turn.sources.values_list("evidence_kind", flat=True)),
+            ["text-message", "text-message"],
+        )
+        large_review = chat_usage.ORDINARY_LIMITS[1] + 1
+        self.assertEqual(
+            chat_usage.reserve(turn, "review", large_review).turn_id, turn.pk
+        )
+
+    def test_conflicting_explicit_types_request_clarification_before_review(self):
+        turn = self.ask("Review all messages: Find type:document records.")
+        self.assertEqual(self.call(turn, "start").status_code, 200)
+        turn.refresh_from_db()
+        self.assertEqual((turn.status, turn.mode), ("complete", "clarification"))
+        self.assertFalse(turn.sources.exists())
+        self.assertFalse(turn.model_usage)
+
+    def test_invalid_full_review_filters_do_not_widen_scope(self):
+        self.record("A retained dispatch note.")
+        for scope, expected in (
+            ("type:documents", "Which record type"),
+            ("on:2026-11-31", "Which calendar date"),
+            ("from:2026-1-01", "Which calendar date"),
+        ):
+            with self.subTest(scope=scope):
+                turn = self.ask(f"Full review: Summarize notes {scope}.")
+                self.assertEqual(self.call(turn, "start").status_code, 200)
+                turn.refresh_from_db()
+                self.assertEqual(
+                    (turn.status, turn.mode), ("complete", "clarification")
+                )
+                self.assertIn(expected, turn.answer["clarification"])
+                self.assertFalse(turn.sources.exists())
+                self.assertFalse(turn.model_usage)
+
+    def test_unconfirmed_saved_review_cannot_resume_or_reserve_budget(self):
+        from core.evidence_chat.search_scope import FULL_REVIEW_VERSION
+
+        turn = self.ask()
+        turn.plan.update(stage="review", review_version=FULL_REVIEW_VERSION)
+        ChatTurn.objects.filter(pk=turn.pk).update(mode="full", plan=turn.plan)
+        with self.assertRaises(AnalysisError) as blocked:
+            chat_usage.reserve(turn, "review", 100)
+        self.assertEqual(blocked.exception.code, "chat_review_intent_required")
+
+        with patch("core.evidence_chat.hosted_agent.build_opener") as transport:
+            jobs.process_turn(turn.pk, turn.delivery_token)
+        transport.assert_not_called()
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, "failed")
+        self.assertEqual(turn.error_code, "chat_review_intent_required")
+        self.assertFalse(turn.model_usage)
 
     def test_explicit_scope_rechecks_search_and_does_not_reuse_prior_prose(self):
         allowed = self.record(

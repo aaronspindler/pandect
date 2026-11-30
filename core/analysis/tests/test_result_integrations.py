@@ -19,9 +19,11 @@ from PIL import Image
 
 from cases.models import Case, CaseMembership
 from core.analysis.address_estimates import set_address_estimate
+from core.analysis.approval import approve_scopes, pending_scopes
 from core.analysis.catalogue import project_result
 from core.analysis.errors import AnalysisError
 from core.analysis.estimate_dependencies import verified_estimate_uses
+from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
@@ -43,7 +45,7 @@ from core.models import (
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
-from geo.tests.testing import LOCAL_GEOCODER
+from geo.tests.testing import EXTERNAL_GEOCODER
 from image.models import ImageEvidence
 
 
@@ -550,7 +552,7 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(len(response.context["rows"]), 0)
 
-    @override_settings(**(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False}))
+    @override_settings(**EXTERNAL_GEOCODER)
     def geocode_fixture(self):
         location = LocationEvidence.objects.create(
             case=self.case,
@@ -597,6 +599,16 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         tile_origin = "https://tiles.example.test"
         url = self.analysis_url("detail", run) + "?page=1&finding=1"
         self.login("viewer")
+        response = self.client.get(url)
+        self.assertNotIn(tile_origin, response["Content-Security-Policy"])
+        self.assertNotContains(response, "data-observation-map")
+        self.assertFalse(response.context["position_map_available"])
+
+        approve_scopes(
+            self.case,
+            self.users["owner"],
+            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
+        )
         response = self.client.get(url)
         self.assertContains(response, "Selected observation positions")
         self.assertIn(tile_origin, response["Content-Security-Policy"])

@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case, CaseMembership
 from core.evidence.form_registry import ORIGINAL_FIELDS
 from core.evidence.types import COMMUNICATION_KINDS, FILE_KINDS, KINDS, LOCATION_KINDS
@@ -39,6 +40,7 @@ class EvidenceAdminTests(TestCase):
         cls.superuser = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=None
         )
+        verify_test_email(cls.superuser)
         cls.case = Case.objects.create(owner=cls.owner, name="Shared investigation")
         cls.other_case = Case.objects.create(owner=cls.outsider, name="Hidden case")
         cls.membership = CaseMembership.objects.create(
@@ -71,6 +73,7 @@ class EvidenceAdminTests(TestCase):
     @staticmethod
     def staff(username):
         user = get_user_model().objects.create_user(username=username, is_staff=True)
+        verify_test_email(user)
         user.user_permissions.set(
             Permission.objects.filter(
                 content_type__app_label__in=(

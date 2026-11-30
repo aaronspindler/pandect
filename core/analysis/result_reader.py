@@ -2,7 +2,6 @@
 
 from urllib.parse import urlsplit, urlunsplit
 
-from django.conf import settings
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.urls import reverse
@@ -271,8 +270,7 @@ def retained_result_context(
         "run_suffix": query_suffix(run_query),
         "map_points": map_points,
         "position_plot": len({(p["latitude"], p["longitude"]) for p in map_points}) > 1,
-        "position_map_available": bool(settings.PANDECT_MAP_TILE_URL)
-        and any(point["plottable"] for point in map_points),
+        "position_map_available": any(point["plottable"] for point in map_points),
         "data": result.data,
         "metrics": measurement_formatter(
             result.data.get("metrics", {}),

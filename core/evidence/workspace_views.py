@@ -27,6 +27,7 @@ from core.evidence.types import (
     READER_TEMPLATES,
 )
 from core.important.reader import reader_context as important_reader_context
+from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
 from image.previews import image_preview
 from ui.dialogs import render_record, wants_record
@@ -213,6 +214,12 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             ),
         )
     )
+    if kind == "image":
+        from phone.message_images import image_message_sources
+
+        context["image_message_sources"] = image_message_sources(
+            case, item, request.GET.get("message_source_page")
+        )
     if kind in COMMUNICATION_KINDS:
         from phone.conversations import conversation_list_page
         from phone.presentation import reader_context
@@ -265,10 +272,13 @@ def preview(request, case_id, kind, evidence_id):
     item = get_evidence(case, kind, evidence_id)
     try:
         content = image_preview(item, thumbnail=request.GET.get("size") == "thumbnail")
-    except AnalysisError, OSError, ValueError:
+    except (AnalysisError, OSError, ValueError) as error:
+        busy = getattr(error, "code", None) == "preview_busy"
         response = HttpResponse(
-            "Image preview unavailable. Download the original to inspect it.",
-            status=422,
+            PREVIEW_BUSY_MESSAGE
+            if busy
+            else "Image preview unavailable. Download the original to inspect it.",
+            status=503 if busy else 422,
             content_type="text/plain",
         )
     else:

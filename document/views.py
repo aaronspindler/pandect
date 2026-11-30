@@ -24,7 +24,9 @@ def page(request, case_id, evidence_id, page):
         content = base64.b64decode(parsed["image"], validate=True)
     except AnalysisError as error:
         response = HttpResponse(
-            preview_message(error), status=422, content_type="text/plain"
+            preview_message(error),
+            status=503 if error.code == "preview_busy" else 422,
+            content_type="text/plain",
         )
     else:
         response = HttpResponse(content, content_type="image/jpeg")

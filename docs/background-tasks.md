@@ -35,7 +35,9 @@ preparation batch and each of its checks count separately. Trip preparation and
 address lookup count as one generation. Cancelled and superseded work remains
 in history outside the four totals.
 
-- **Pending** includes queued jobs and imports that need preparation or review.
+- **Pending** includes queued jobs, unresolved trip address checks, and imports
+  that need preparation or review. Repeated observations sharing one address
+  check count together.
   Preparation batches and search indexing can also be doing work under their
   stored queued state.
 - **Processing** shows work with a running state and available progress.
@@ -106,8 +108,13 @@ then prepares the replacement.
 
 Address lookups use separate continuations of up to 25 distinct addresses.
 Trips remain available while lookup runs, and estimate changes refresh the map
-without rebuilding trips. See [trip rules](analysis-locations.md#automatic-vehicle-trips)
-and [map lookups](maps.md#local-address-lookup).
+without rebuilding trips. Finished private lookups can produce a trip address
+assessment. With an eligible local address register, a clear local match after
+an empty response can trigger one automatic retry. If the worker stops after
+reserving this request, Processing reports the interrupted check under **Failed**.
+An owner or editor can open the original lookup and run it again to start a new
+attempt. See [trip rules](analysis-locations.md#automatic-vehicle-trips) and
+[map lookups](maps.md#local-address-lookup).
 
 ## Startup and diagnostics
 

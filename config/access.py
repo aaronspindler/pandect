@@ -1,12 +1,18 @@
 """Authentication gate for investigator views, including enhanced uploads."""
 
+from asyncio import wait_for
 from functools import wraps
 
 from asgiref.sync import async_to_sync
 from django.conf import settings
-from django.contrib import messages
+from django.contrib import admin, messages
 from django.contrib.auth.views import redirect_to_login
-from django.http import HttpResponse, HttpResponseBadRequest, JsonResponse
+from django.http import (
+    HttpResponse,
+    HttpResponseBadRequest,
+    HttpResponseNotAllowed,
+    JsonResponse,
+)
 from django.shortcuts import redirect
 from django.utils.deprecation import MiddlewareMixin
 
@@ -17,6 +23,14 @@ from core.evidence.uploads import (
     admin_accepts_file,
     request_file_limit,
 )
+
+FORM_BODY_LIMIT = 256 * 1024
+LARGE_TEXT_FORMS = {
+    "core:evidence:create",
+    "phone:add_attachment",
+    "phone:imessage_review",
+}
+AGENT_CALLBACK = "core:chat:agent_callback"
 
 
 def wants_json(request):
@@ -73,30 +87,55 @@ def product_login_required(view):
 
 
 class ProductUploadAccessMiddleware(MiddlewareMixin):
-    """Check upload permissions before receiving and parsing multipart bodies."""
+    """Authorize and bound request bodies before receiving or parsing them."""
 
     def process_view(self, request, view_func, view_args, view_kwargs):
-        multipart = (
-            request.method == "POST" and request.content_type == "multipart/form-data"
-        )
-        if multipart and getattr(view_func, "product_login_required", False):
+        body = getattr(request, "scope", {}).get("pandect.body")
+        writes = request.method == "POST"
+        multipart = writes and request.content_type == "multipart/form-data"
+        match = request.resolver_match
+        if match.app_name == "marketing" or match.view_name == "health":
+            if request.method not in {"GET", "HEAD"}:
+                return HttpResponseNotAllowed(("GET", "HEAD"))
+            return None
+        if request.method in {"GET", "HEAD", "OPTIONS", "TRACE"}:
+            return None
+        private = writes and getattr(view_func, "product_login_required", False)
+        if private and (multipart or body is not None):
             if denied := product_access_response(request):
                 return denied
-        match = request.resolver_match
         allow_files = (
             multipart and match.app_name == "admin" and admin_accepts_file(request)
         )
-        body = getattr(request, "scope", {}).get("pandect.body")
         if body is None:
             return None
         if multipart and match.view_name in CASE_FILE_FORMS:
             get_case(request.user, view_kwargs["case_id"], edit=True)
             allow_files = True
 
-        # Each upload route has a bounded file budget in addition to its form data.
-        limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
+        limit = min(FORM_BODY_LIMIT, settings.DATA_UPLOAD_MAX_MEMORY_SIZE)
+        if writes and match.view_name == AGENT_CALLBACK:
+            from core.evidence_chat.hosted_agent import MAX_BODY, callback_authority
+
+            if callback_authority(request, **view_kwargs) is None:
+                return HttpResponse(status=403)
+            if request.content_type != "application/json":
+                return HttpResponse(status=413)
+            limit = min(limit, MAX_BODY)
+            private = True
+        elif writes and match.app_name == "admin":
+            private = allow_files or admin.site.has_permission(request)
+            if private:
+                limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
+        elif private and not allow_files and match.view_name in LARGE_TEXT_FORMS:
+            if request.content_type in {
+                "application/x-www-form-urlencoded",
+                "multipart/form-data",
+            }:
+                get_case(request.user, view_kwargs["case_id"], edit=True)
+                limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         if allow_files:
-            limit += request_file_limit(match)
+            limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE + request_file_limit(match)
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (
             not length.isascii() or not length.isdecimal() or len(length) > 20
@@ -104,10 +143,24 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             return HttpResponseBadRequest()
         if length and int(length) > limit:
             return self.too_large(request)
+        if not writes:
+            return None
+        if not body.admit(private=private):
+            return HttpResponse(
+                "The server is busy receiving requests. Try again shortly.",
+                status=503,
+                content_type="text/plain",
+                headers={"Retry-After": "2"},
+            )
         try:
-            received = async_to_sync(body.load)(limit, allow_files=allow_files)
+            received = async_to_sync(wait_for)(
+                body.load(limit, allow_files=allow_files),
+                timeout=180 if private else 30,
+            )
         except ConnectionAbortedError:
             return HttpResponseBadRequest()
+        except TimeoutError:
+            return HttpResponse(status=408)
         if received is None:
             return self.too_large(request)
         if length and int(length) != received:

@@ -2,15 +2,15 @@
   "first-case": {
     "id": "first-case",
     "title": "Your first case",
-    "intro": "Did Sam and Jo settle on Friday? Start with their two messages. Then open a separate dinner invitation to see how to check a quotation against the page it came from.",
+    "intro": "Follow a warehouse safety review from the Dispatch messages to the document that says who can reopen Bay 4.",
     "seo_title": "Your first case · Pandect",
-    "seo_description": "Create a private case, check a message against its original CSV row and find a quotation on page 2 of a fictional dinner invitation.",
+    "seo_description": "Create a private case, check a message against its original CSV row, then cite the reopening condition on page 2 of a fictional safety hold notice.",
     "sections": [
       {
         "id": "create-case",
-        "title": "Create a case for the dinner plans",
+        "title": "Create a case for the Bay 4 review",
         "paras": [
-          "With a verified account, open All cases and choose Create case. A name like “Dinner plans” is enough. You own the new case and can choose whom to invite later.",
+          "With a verified account, open All cases and choose Create case. Name it “North Quay · Bay 4 safety hold”. You own the new case and can choose whom to invite later.",
           "Case Tools opens when you create the case. Choose Add evidence. You can follow the examples on this page before adding anything of your own."
         ]
       },
@@ -24,16 +24,16 @@
         "rows": [
           {
             "label": "Messages.csv · Row 5 · Sam · 7:12 p.m. Toronto (UTC−5)",
-            "text": "“Could we move dinner to Friday?”"
+            "text": "“Can the crew use Bay 4 on Friday?”"
           },
           {
             "label": "Messages.csv · Row 9 · Jo · 7:18 p.m. Toronto (UTC−5)",
-            "text": "“Let me check my shift.”"
+            "text": "“Only after Safety signs the release.”"
           }
         ],
         "links": [
           {
-            "label": "Read Sam and Jo’s exchange",
+            "label": "Read the Bay 4 exchange",
             "route": "marketing:investigation_communications"
           }
         ]
@@ -50,17 +50,17 @@
         "id": "check-page",
         "title": "Find the sentence on page 2",
         "paras": [
-          "You can try this step with Invitation.pdf below. To add your own copy, choose Add evidence, then Upload files. Keep the invitation as a Document and open the saved file in Evidence.",
-          "In Page number, enter 2 and choose Go to page. Under “Dinner in the garden room”, the page reads “Dinner starts at 6 p.m. in the garden room.” Cite it as Invitation.pdf, page 2 of 3."
+          "You can practice with Safety hold notice.pdf below. In your case, choose Add evidence, then Upload files. Keep the notice as a Document and open the saved file in Evidence.",
+          "In Page number, enter 2 and choose Go to page. Under “Reopening condition”, the page reads “Bay 4 remains closed until Safety signs the release.” Cite it as Safety hold notice.pdf, page 2 of 3."
         ],
         "links": [
           {
-            "label": "Open page 2 of the fictional invitation",
-            "route": "marketing:invitation",
+            "label": "Open page 2 of the safety hold notice",
+            "route": "marketing:safety_notice",
             "fragment": "page=2"
           },
           {
-            "label": "See the invitation in Pandect",
+            "label": "See the notice in Pandect",
             "route": "marketing:home",
             "query": {"example": "documents"},
             "fragment": "home-invitation-reader"
@@ -71,7 +71,7 @@
         "id": "what-you-found",
         "title": "What can you say now?",
         "paras": [
-          "Sam suggested Friday. Jo said they would check their shift. The invitation gives a time and room for a dinner. It gives no date tying it to their exchange. Whether they agreed on Friday or attended remains open."
+          "Sam asked about Friday. Jo’s reply and the hold notice both require a signed release. To establish who cleared the work and when, look for that release in the incident file and the dispatch record showing when it reached the crew."
         ]
       }
     ],
@@ -90,7 +90,7 @@
   "share-records": {
     "id": "share-records",
     "title": "Share selected records",
-    "intro": "Someone asks what the dinner records actually say. Prepare a short packet with the two messages and one passage from the invitation. The reader can open it without a Pandect account.",
+    "intro": "The safety lead asks what the records say about reopening Bay 4. Prepare a short packet with the two messages and the relevant passage from the safety hold notice. The reviewer can open it without a Pandect account.",
     "seo_title": "Share selected records · Pandect",
     "seo_description": "Choose the records, check the excerpts against their sources and see what a reader receives in a downloadable evidence packet.",
     "sections": [
@@ -98,7 +98,7 @@
         "id": "select-sources",
         "title": "Choose what the reader needs",
         "paras": [
-          "As the case owner or an editor, open Evidence and choose Prepare evidence packet. Select Sam’s imported message, Jo’s imported reply and the saved Invitation.pdf from your case. Choose Add selected sources, check the list and choose Prepare exhibits.",
+          "As the case owner or an editor, open Evidence and choose Prepare evidence packet. Select Sam’s imported message, Jo’s imported reply and the saved Safety hold notice.pdf from your case. Choose Add selected sources, check the list and choose Prepare exhibits.",
           "You can select up to 12 active records across searches and pages. Each selected record gets its own exhibit. For these three, the two message records are enough to quote the exchange."
         ]
       },
@@ -114,20 +114,20 @@
         "id": "packet-preview",
         "title": "What the reader sees",
         "paras": [
-          "Open “Dinner plans in three records · Fictional example” to read the same kind of file a recipient gets. The Exhibit index links to each entry. The Chronology lists both messages on 5 November 2026 and places the undated invitation last."
+          "Open “Bay 4 safety hold · Fictional example” to see what a recipient gets. The Exhibit index links to each excerpt. The Chronology places the notice and both messages on 5 November 2026. The notice gives an issue date only."
         ],
         "rows": [
           {
-            "label": "Exhibit 1 · Sam suggests Friday",
-            "text": "“Could we move dinner to Friday?” The reader can trace Sam’s question to Messages.csv, row 5."
+            "label": "Exhibit 1 · Dispatch asks about Friday",
+            "text": "“Can the crew use Bay 4 on Friday?” Check the original question in Messages.csv, row 5."
           },
           {
-            "label": "Exhibit 2 · Jo will check their shift",
-            "text": "The preparer marked Jo’s reply as Unresolved material. Row 9 leaves the dinner date open."
+            "label": "Exhibit 2 · Safety requires a release",
+            "text": "The preparer marked Jo’s reply as Unresolved material. Row 9 states the condition and leaves the sign-off time open."
           },
           {
-            "label": "Exhibit 3 · Dinner time and room",
-            "text": "The excerpt cites page 2 of Invitation.pdf. The invitation gives no date linking it to the messages."
+            "label": "Exhibit 3 · The reopening condition in writing",
+            "text": "The excerpt cites page 2 of Safety hold notice.pdf. Page 1 supplies the issue date."
           }
         ],
         "links": [
@@ -148,28 +148,28 @@
       }
     ],
     "sample_packet": {
-      "title": "Dinner plans in three records · Fictional example",
+      "title": "Bay 4 safety hold · Fictional example",
       "exhibits": [
         {
-          "title": "Sam suggests Friday",
-          "excerpt": "Could we move dinner to Friday?",
+          "title": "Dispatch asks about Friday",
+          "excerpt": "Can the crew use Bay 4 on Friday?",
           "kind": "Source excerpt",
           "citation": "Messages.csv, row 5 · Sam · 7:12 p.m. Toronto time (UTC−5).",
           "date": "2026-11-05"
         },
         {
-          "title": "Jo will check their shift",
-          "excerpt": "Let me check my shift.",
+          "title": "Safety requires a release",
+          "excerpt": "Only after Safety signs the release.",
           "kind": "Unresolved material",
           "citation": "Messages.csv, row 9 · Jo · 7:18 p.m. Toronto time (UTC−5).",
           "date": "2026-11-05"
         },
         {
-          "title": "Dinner time and room",
-          "excerpt": "Dinner starts at 6 p.m. in the garden room.",
+          "title": "The reopening condition in writing",
+          "excerpt": "Bay 4 remains closed until Safety signs the release.",
           "kind": "Source excerpt",
-          "citation": "Invitation.pdf, page 2 of 3, “Dinner in the garden room”.",
-          "date": null
+          "citation": "Safety hold notice.pdf, page 2 of 3, “Reopening condition”. Issue date on page 1.",
+          "date": "2026-11-05"
         }
       ]
     },

@@ -207,6 +207,8 @@ def case_external_analysis(request, case_id):
         messages.success(request, "External analysis approval revoked for this case.")
     elif outcome == "geographic_approved":
         messages.success(request, "Geographic destinations approved for this case.")
+    elif outcome == "tiles_approved":
+        messages.success(request, "Background map provider approved for this case.")
     return redirect(
         reverse("cases:case_settings", args=(case_id,), fragment="ai-processing")
     )

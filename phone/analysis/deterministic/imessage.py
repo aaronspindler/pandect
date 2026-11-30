@@ -6,7 +6,8 @@ import hashlib
 import io
 import json
 import re
-from datetime import UTC, date
+from datetime import date, timedelta
+from itertools import groupby
 from tempfile import TemporaryFile
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -14,9 +15,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import CharField, Count, F, Min, Q, Value
-from django.db.models.fields.json import KT
-from django.db.models.functions import Cast, Coalesce
+from django.db.models import F, Q
+from django.db.models.functions import Lower
 from django.utils.dateparse import parse_datetime
 
 from cases.permissions import get_case
@@ -27,7 +27,6 @@ from core.csv_import import (
     BoundedCSVStream,
     CSVByteLimitExceeded,
     CSVRecordLimitExceeded,
-    utc_candidates,
 )
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN
@@ -40,14 +39,24 @@ from core.storage import (
     storage_identity,
 )
 from people.models import Person
+from phone.analysis.deterministic import message_html
 from phone.message_csv import (
+    HTML_PARSER_VERSION,
     IMESSAGE_PARSER_VERSION,
     WHATSAPP_PARSER_VERSION,
+    canonical_message_uuid,
+    imported_message_time,
+    interpret_message_time,
     source_row_description,
 )
-from phone.models import CommunicationContext, TextMessageEvidence
+from phone.models import (
+    CommunicationContext,
+    MessageImageAttachment,
+    TextMessageEvidence,
+)
 
 PARSER_VERSION = IMESSAGE_PARSER_VERSION
+IMESSAGE_FORMATS = (IMESSAGE_PARSER_VERSION, HTML_PARSER_VERSION)
 DATE_BOUND_FIELDS = ("start_date", "end_date")
 OUTSIDE_DATE_RANGE = "Message Date falls outside the selected date range."
 SYSTEM_NOTIFICATION = "System notification with no participant attribution."
@@ -126,6 +135,10 @@ CONTEXT_FIELDS = (
 )
 # Only authored review reasons may enter retained results or downloads.
 ROW_REVIEW_REASONS = {
+    message_html.AMBIGUOUS,
+    message_html.LOCATION,
+    message_html.MISSING_IMAGE,
+    message_html.UNSUPPORTED,
     SYSTEM_NOTIFICATION,
     MISSING_GROUP_SENDER,
     "Unsupported message Type; choose Incoming or Outgoing.",
@@ -159,25 +172,6 @@ def _text_limit():
 
 def import_file_limit():
     return min(settings.PANDECT_MAX_FILE_BYTES, MAX_FILE_BYTES)
-
-
-def _timestamp(raw, zone):
-    if not raw:
-        return None
-    try:
-        value = parse_datetime(raw)
-    except ValueError as error:
-        raise ValueError("Message Date is missing or invalid.") from error
-    if value is None:
-        raise ValueError("Message Date is missing or invalid.")
-    if value.tzinfo is not None:
-        return value.astimezone(UTC)
-    candidates = utc_candidates(value, zone)
-    if len(candidates) != 1:
-        raise ValueError(
-            "Message Date is ambiguous or does not exist in this timezone."
-        )
-    return candidates.pop()
 
 
 def _sender_key(identifier):
@@ -229,12 +223,25 @@ def _people(parameters, case, *, roles=None):
     return people
 
 
-def _raw_rows(source, *, review=None, checkpoint=None):
+def _raw_rows(source, *, source_format=None, review=None, checkpoint=None):
     """Yield logical records with their profile and verify file integrity at EOF."""
     if source.item.byte_size > import_file_limit():
         raise AnalysisError("imessage_import_limit")
     try:
         with private_file(source.item, source.item.case_id).open("rb") as original:
+            if source_format == "html":
+                bounded = BoundedCSVStream(original, byte_limit=import_file_limit())
+                with io.BufferedReader(bounded) as binary:
+                    for row in message_html.html_rows(
+                        binary, headers=HEADERS, byte_limit=import_file_limit()
+                    ):
+                        yield (*row, HTML_PARSER_VERSION)
+                if (
+                    bounded.digest.hexdigest() != source.item.sha256
+                    or bounded.size != source.item.byte_size
+                ):
+                    raise AnalysisError("imessage_source_changed")
+                return
             path = local_source_path(source) if review is not None else None
             byte_offset = None
             offset, number = 0, 1
@@ -320,6 +327,19 @@ def _raw_rows(source, *, review=None, checkpoint=None):
         raise AnalysisError("source_unavailable") from error
 
 
+def _check_date(event, zone, date_bounds):
+    start_date, end_date = date_bounds
+    if not (start_date or end_date):
+        return
+    if event is None:
+        raise ValueError("Message Date is required when limiting the import by date.")
+    export_date = event.astimezone(zone).date()
+    if (start_date and export_date < start_date) or (
+        end_date and export_date > end_date
+    ):
+        raise ValueError(OUTSIDE_DATE_RANGE)
+
+
 def _row(
     source,
     number,
@@ -369,7 +389,7 @@ def _row(
         "recipient_role": recipient_role,
         "raw_sender": raw_sender,
         "raw_recipient": "",
-        "raw_timestamp": raw["Message Date"],
+        "raw_timestamp": raw.get("HTML timestamp", raw["Message Date"]),
         "native_message_id": raw["Message ID"],
         "native_thread_id": "",
         "reply_to_id": raw["Replying to"],
@@ -385,16 +405,38 @@ def _row(
         "source_context": {
             "format": parser_version,
             "raw_fields": {
-                name: value for name, value in raw.items() if name != "Text"
+                name: value
+                for name, value in raw.items()
+                if name != "Text" and not name.startswith("HTML ")
             },
         },
     }
+    is_html = parser_version == HTML_PARSER_VERSION
+    if is_html:
+        values["attachments"] = raw["HTML attachments"]
+        values["source_context"]["parts"] = raw["HTML parts"]
+        for label in (
+            "HTML receipt",
+            "HTML reply anchor",
+            "HTML reply IDs",
+            "HTML location event",
+        ):
+            if raw.get(label):
+                values["source_context"]["raw_fields"][label] = raw[label]
     try:
+        if is_html and raw["HTML reason"]:
+            # Apply the investigator's selected dates to report-only entries too.
+            if any(date_bounds):
+                event = interpret_message_time(raw["Message Date"], zone)
+                _check_date(event, zone, date_bounds)
+            raise ValueError(raw["HTML reason"])
         if system_notification:
             raise ValueError(SYSTEM_NOTIFICATION)
         if direction not in {"Incoming", "Outgoing"}:
             raise ValueError("Unsupported message Type; choose Incoming or Outgoing.")
-        if not raw["Text"]:
+        if not raw["Text"] and not (
+            is_html and any(a["path"] for a in values["attachments"])
+        ):
             raise ValueError(
                 "No message text; attachment references remain in the export."
             )
@@ -413,20 +455,10 @@ def _row(
             )
         ):
             raise ValueError("A source identifier or timestamp exceeds 255 characters.")
-        event = _timestamp(raw["Message Date"], zone)
+        event = interpret_message_time(raw["Message Date"], zone)
         occurred_at = event.isoformat() if event is not None else None
         values["occurred_at"] = occurred_at
-        start_date, end_date = date_bounds
-        if start_date or end_date:
-            if event is None:
-                raise ValueError(
-                    "Message Date is required when limiting the import by date."
-                )
-            export_date = event.astimezone(zone).date()
-            if (start_date and export_date < start_date) or (
-                end_date and export_date > end_date
-            ):
-                raise ValueError(OUTSIDE_DATE_RANGE)
+        _check_date(event, zone, date_bounds)
         if is_group and direction == "Incoming" and not sender_role:
             raise ValueError(MISSING_GROUP_SENDER)
         if people is not None:
@@ -438,16 +470,27 @@ def _row(
                 "occurred_at": occurred_at,
             }
     except (ValueError, TypeError, OverflowError) as error:
-        values["unresolved_reason"] = next(
-            (reason for reason in ROW_REVIEW_REASONS if reason == str(error)),
-            "Message fields could not be interpreted; review the source row.",
+        reason = str(error)
+        values["unresolved_reason"] = (
+            reason
+            if reason in ROW_REVIEW_REASONS
+            else "Message fields could not be interpreted; review the source row."
         )
     return {
         "label": ("Excluded message" if "unresolved_reason" in values else "Message")
         + f" row {number}",
         "text": raw["Text"],
         "source_ids": [str(source.id)],
-        "anchors": [source.anchor(source_row=number, csv_start=start, csv_end=end)],
+        "anchors": [
+            source.anchor(
+                source_row=number,
+                **(
+                    {"html_start": start, "html_end": end}
+                    if is_html
+                    else {"csv_start": start, "csv_end": end}
+                ),
+            )
+        ],
         "values": values,
     }
 
@@ -494,16 +537,25 @@ def _date_scope(parameters):
     return date_parameters, date_bounds
 
 
-def _message_id_digest(native_id):
-    return hashlib.blake2b(native_id.encode(), digest_size=16).digest()
+def _message_uuid_key(native_id, parser_version):
+    return (
+        canonical_message_uuid(native_id)
+        if parser_version in IMESSAGE_FORMATS
+        else None
+    )
 
 
-def _source_shape(source, *, check_repeats):
+def _message_id_digest(native_id, parser_version):
+    key = _message_uuid_key(native_id, parser_version) or native_id
+    return hashlib.blake2b(key.encode(), digest_size=16).digest()
+
+
+def _source_shape(source, *, check_repeats, source_format=None):
     """Classify verified source bytes before applying any row or date filters."""
     first_identifier = ""
     is_group = False
     seen, repeated = set(), set()
-    for _, _, _, raw, _ in _raw_rows(source):
+    for _, _, _, raw, parser_version in _raw_rows(source, source_format=source_format):
         if not is_group and raw["Type"] == "Incoming":
             identifier = raw["Sender ID"]
             if identifier.strip():
@@ -520,7 +572,7 @@ def _source_shape(source, *, check_repeats):
             and len(native_id) <= 255
             and native_id.strip()
         ):
-            digest = _message_id_digest(native_id)
+            digest = _message_id_digest(native_id, parser_version)
             if digest in seen:
                 repeated.add(digest)
             else:
@@ -541,7 +593,21 @@ def _stream_rows(source, parameters, state):
     )
     if type(limit) is not int or not 0 < limit <= 1024 * 1024:
         raise AnalysisError("imessage_invalid_confirmation")
-    is_group, repeated_ids = _source_shape(source, check_repeats=phase == "import")
+    source_format = parameters.get("source_format")
+    if source_format not in (None, "html"):
+        raise AnalysisError("imessage_invalid_confirmation")
+    is_html = source_format == "html"
+    if (
+        is_html
+        and phase == "import"
+        and not re.fullmatch(
+            r"[0-9a-f]{64}", str(parameters.get("attachment_manifest_sha256", ""))
+        )
+    ):
+        raise AnalysisError("imessage_invalid_confirmation")
+    is_group, repeated_ids = _source_shape(
+        source, check_repeats=phase == "import", source_format=source_format
+    )
     people = (
         _people(parameters, source.item.case, roles=None if is_group else ROLES)
         if phase == "import"
@@ -573,7 +639,13 @@ def _stream_rows(source, parameters, state):
     requires_account = False
     review = state.get("review")
     checkpoints = []
-    for number, start, end, raw, parser_version in _raw_rows(source, review=review):
+    image_paths = {}
+    path_bytes = 0
+    if is_html:
+        metrics["unavailable_attachments"] = 0
+    for number, start, end, raw, parser_version in _raw_rows(
+        source, source_format=source_format, review=review
+    ):
         if (
             review
             and (byte_start := review["byte_start"]) is not None
@@ -631,6 +703,16 @@ def _stream_rows(source, parameters, state):
         )
         metrics["source_rows"] += 1
         reason = item["values"].get("unresolved_reason")
+        if is_html and reason != OUTSIDE_DATE_RANGE:
+            for attachment in item["values"]["attachments"]:
+                path = attachment["path"]
+                if not path:
+                    metrics["unavailable_attachments"] += 1
+                elif not reason and path not in image_paths:
+                    image_paths[path] = None
+                    path_bytes += len(path.encode("utf-8"))
+                    if len(image_paths) > 10000 or path_bytes > 512 * 1024:
+                        raise AnalysisError("imessage_import_limit")
         if reason == OUTSIDE_DATE_RANGE:
             metrics["date_excluded_rows"] += 1
         elif reason:
@@ -648,7 +730,8 @@ def _stream_rows(source, parameters, state):
                 native_id = values["native_message_id"]
                 item["native_id_unique"] = bool(
                     native_id.strip()
-                    and _message_id_digest(native_id) not in repeated_ids
+                    and _message_id_digest(native_id, parser_version)
+                    not in repeated_ids
                 )
         _update_digest(digest, item)
         yield item
@@ -660,6 +743,8 @@ def _stream_rows(source, parameters, state):
         )
         if people is not None and set(people) != set(message_import_roles(summary)):
             raise AnalysisError("imessage_invalid_confirmation")
+    if is_html:
+        summary["image_paths"] = sorted(image_paths)
     summary["interpretation_sha256"] = digest.hexdigest()
     expected = parameters.get("_imessage_interpretation_sha256")
     if expected is not None and expected != summary["interpretation_sha256"]:
@@ -827,20 +912,26 @@ def prepare_import(sources, parameters, *, publication=None):
             publication.write(canonical_bytes(row) + b"\n")
     unresolved = state["metrics"]["unresolved_rows"]
     chat_type = "group chat" if state["imessage"].get("is_group") else "direct chat"
+    is_html = parameters.get("source_format") == "html"
+    profile = "HTML" if is_html else "CSV"
     data = output(
-        "Prepared message CSV rows for participant and timezone review."
+        f"Prepared message {profile} rows for participant and timezone review."
         if parameters.get("phase", "preview") == "preview"
-        else "Prepared confirmed CSV messages for atomic publication.",
+        else f"Prepared confirmed {profile} messages for atomic publication.",
         metrics=state["metrics"],
         warnings=[
-            "The original CSV remains the retained source. Text preserves the "
+            "Message text and attachment references come from the retained HTML."
+            if is_html
+            else "The original CSV remains the retained source. Text preserves the "
             "decoded CSV Text field; attachments are references and are never "
             "opened or fetched.",
             f"Confirm that this is one {chat_type}. Source labels do not verify "
             "identity or establish group membership. Edited/deleted markers do "
             "not recover earlier content.",
         ],
-        outcome="partial" if unresolved else "complete",
+        outcome="partial"
+        if unresolved or state["metrics"].get("unavailable_attachments")
+        else "complete",
     )
     data["imessage"] = state["imessage"]
     if retain_samples:
@@ -869,17 +960,25 @@ def stage_import(sources, parameters):
 
 
 def _unpublished(data):
-    return {
-        key: value
-        for key, value in data.items()
-        if key not in {"import_publication_version", "metrics"}
-    } | {
-        "metrics": {
-            key: value
-            for key, value in data["metrics"].items()
-            if key not in {"created_rows", "reused_rows", "linked_rows"}
-        }
-    }
+    expected = data.copy()
+    expected.pop("import_publication_version", None)
+    metrics = expected["metrics"] = data["metrics"].copy()
+    for field in ("created_rows", "reused_rows", "linked_rows"):
+        metrics.pop(field, None)
+    if "omitted_image_only_rows" in metrics:
+        omitted = metrics.pop("omitted_image_only_rows")
+        metrics["unresolved_rows"] -= omitted
+        metrics["ready_rows"] += omitted
+        metrics["unavailable_attachments"] -= metrics.pop("missing_local_attachments")
+        expected["outcome"] = (
+            "partial"
+            if metrics["unresolved_rows"] or metrics["unavailable_attachments"]
+            else "complete"
+        )
+        expected["imessage"] = data["imessage"].copy()
+        expected["imessage"].pop("missing_image_paths", None)
+        expected["imessage"].pop("retained_archived_rows", None)
+    return expected
 
 
 def _publication_batches(rows):
@@ -919,54 +1018,100 @@ def _create_people(case, people, contexts):
         person.save()
 
 
-def _matching_messages(case, source, parser_version, keys):
-    if not keys:
-        return {}
-    match_keys = Q()
-    for native_id, service, digest in keys:
-        match_keys |= Q(
-            native_message_id=native_id, service=service, message__sha256=digest
+def _same_observation(context, proposed, fields):
+    observed = imported_message_time(context)
+    if observed is None or proposed.occurred_at is None:
+        return False
+    new_fields = fields["source_context"]["raw_fields"]
+    prior_fields = context.source_context.get("raw_fields", {})
+    service = fields["account_identifiers"]["service"]
+    prior_service = context.account_identifiers.get("service", "")
+    if context.parser_version == fields["parser_version"]:
+        return (
+            observed == proposed.occurred_at
+            and prior_service == service
+            and prior_fields.get("Type", new_fields["Type"]) == new_fields["Type"]
         )
-    matches = (
+    if prior_fields.get("Type") != new_fields["Type"]:
+        return False
+    if prior_service and service and prior_service != service:
+        return False
+    tolerance = timedelta(seconds=2 if new_fields["Type"] == "Incoming" else 0)
+    return abs(observed - proposed.occurred_at) <= tolerance
+
+
+def _matching_messages(case, source, parser_version, pending):
+    candidates = {
+        native_id: (message, fields)
+        for native_id, message, fields, _ in pending
+        if native_id is not None
+    }
+    if not candidates:
+        return {}
+    versions = (
+        IMESSAGE_FORMATS if parser_version in IMESSAGE_FORMATS else (parser_version,)
+    )
+    folded = {key for key in candidates if _message_uuid_key(key, parser_version)}
+    contexts = (
         CommunicationContext.objects.filter(
             case=case,
             source_document__case=case,
             source_sha256=F("source_document__sha256"),
             source_document__is_archived=False,
             native_id_unique=True,
+            parser_version__in=versions,
             message__in=scoped_evidence(case, "text-message").filter(
                 is_archived=False, recipient__isnull=False
             ),
-            parser_version=parser_version,
+        )
+        .alias(folded_native_id=Lower("native_message_id"))
+        .filter(
+            Q(native_message_id__in=candidates.keys() - folded)
+            | Q(folded_native_id__in=folded)
         )
         .exclude(source_document=source.item)
         .exclude(raw_timestamp="")
         .exclude(raw_timestamp__regex=DATE_ONLY_MESSAGE_PATTERN)
-        .annotate(
-            service=Coalesce(
-                KT("account_identifiers__service"), Value(""), output_field=CharField()
-            ),
-        )
-        .filter(match_keys)
-        .order_by()
-        .values("native_message_id", "message__sha256", "service")
-        .annotate(
-            count=Count("message_id", distinct=True),
-            matched=Min(Cast("message_id", CharField())),
-        )
-        .filter(count=1)
-        .values_list("native_message_id", "service", "message__sha256", "matched")
+        .select_related("message")
+        .order_by("folded_native_id", "message_id", "native_message_id")
+        .iterator(chunk_size=32)
     )
-    return {
-        (native_id, service, digest): UUID(match)
-        for native_id, service, digest, match in matches
-    }
+    matches = {}
+    for (native_id, message_id), observations in groupby(
+        contexts,
+        lambda context: (
+            _message_uuid_key(context.native_message_id, context.parser_version)
+            or context.native_message_id,
+            context.message_id,
+        ),
+    ):
+        proposed, fields = candidates[native_id]
+        for observation in observations:
+            retained = observation.message
+            if (
+                str(retained.sender_id) != str(proposed.sender_id)
+                or str(retained.recipient_id) != str(proposed.recipient_id)
+                or retained.body != proposed.body
+                or retained.occurred_at is None
+                or abs(retained.occurred_at - proposed.occurred_at)
+                > timedelta(seconds=2)
+                or not _same_observation(observation, proposed, fields)
+            ):
+                break
+        else:
+            # A second qualifying message makes the match ambiguous.
+            matches[native_id] = None if native_id in matches else message_id
+    return matches
 
 
-def apply_import(run, data, sources, *, publication=None, source_marker=None):
+def apply_import(
+    run, data, sources, *, publication=None, source_marker=None, originals=None
+):
     """Publish bounded batches atomically; any failure rolls back the import."""
     if not transaction.get_connection().in_atomic_block:
-        raise RuntimeError("Message CSV publication requires a transaction.")
+        raise RuntimeError("Message publication requires a transaction.")
+    if originals is None and run.parameters.get("source_format") == "html":
+        raise RuntimeError("HTML publication requires rollback tracking for originals.")
     case = get_case(run.requested_by, run.case_id, edit=True, lock=True)
     if (
         run.operation != "imessage_import"
@@ -1005,7 +1150,7 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
         or preview.inputs[0].get("sha256") != source.item.sha256
         or any(
             run.parameters.get(field) != preview.parameters.get(field)
-            for field in ("timezone", *DATE_BOUND_FIELDS)
+            for field in ("timezone", "source_format", *DATE_BOUND_FIELDS)
         )
     ):
         raise AnalysisError("imessage_invalid_confirmation")
@@ -1044,8 +1189,14 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
     if contexts.exclude(scope).exists():
         raise AnalysisError("imessage_conflict")
     contexts = contexts.filter(scope)
-    if expected["metrics"]["ready_rows"]:
-        _create_people(case, people, contexts)
+    media = None
+    if run.parameters.get("source_format") == "html":
+        from phone.analysis.deterministic.message_images import ImagePublication
+
+        media = ImagePublication(
+            run, source, preview, summary["image_paths"], originals
+        )
+    people_checked = False
     group_source_id = source.item.pk if summary.get("is_group") else None
     parser_version = summary["parser_version"]
     submission_prefix = (
@@ -1062,11 +1213,28 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
             ).select_related("message")
         }
         pending = []
+        new_attachments = []
+        known_attachments = {}
+        if media and existing_rows:
+            for entry in MessageImageAttachment.objects.filter(
+                context__in=existing_rows.values()
+            ):
+                known_attachments.setdefault(entry.context_id, {})[entry.part] = entry
         for item in batch:
             values = item["values"]
             prepared = values["import_message"]
             fields = {name: values[name] for name in CONTEXT_FIELDS}
             existing = existing_rows.get(values["source_row"])
+            recorded = known_attachments.get(existing.pk, {}) if existing else {}
+            attachments = media.occurrences(item, recorded) if media else []
+            if media and not item["text"] and not attachments:
+                if existing is not None:
+                    raise AnalysisError("imessage_conflict")
+                media.omitted_messages += 1
+                continue
+            if not people_checked:
+                _create_people(case, people, contexts)
+                people_checked = True
             if existing is not None:
                 message = existing.message
                 if (
@@ -1075,18 +1243,36 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
                     or (str(message.recipient_id) if message.recipient_id else None)
                     != prepared["recipient_id"]
                     or message.group_source_id != group_source_id
-                    or (
-                        message.occurred_at.isoformat() if message.occurred_at else None
+                    or imported_message_time(existing)
+                    != (
+                        parse_datetime(prepared["occurred_at"])
+                        if prepared["occurred_at"]
+                        else None
                     )
-                    != prepared["occurred_at"]
                     or any(
                         getattr(existing, name) != value
                         for name, value in fields.items()
                     )
                 ):
                     raise AnalysisError("imessage_conflict")
+                for attachment in attachments:
+                    previous = recorded.get(attachment.part)
+                    if previous is None:
+                        if message.is_archived:
+                            raise AnalysisError("imessage_conflict")
+                        attachment.context = existing
+                        new_attachments.append(attachment)
+                    elif (previous.image_id, previous.kind, previous.path) != (
+                        attachment.image_id,
+                        attachment.kind,
+                        attachment.path,
+                    ):
+                        raise AnalysisError("imessage_conflict")
                 reused += 1
                 continue
+            submission_id = uuid5(
+                source.item.pk, f"{submission_prefix}:{values['source_row']}"
+            )
             message = TextMessageEvidence(
                 case=case,
                 uploaded_by=run.requested_by,
@@ -1102,54 +1288,62 @@ def apply_import(run, data, sources, *, publication=None, source_marker=None):
                 source_description=source_row_description(
                     source.item.pk, values["source_row"], parser_version
                 ),
-                submission_id=uuid5(
-                    source.item.pk, f"{submission_prefix}:{values['source_row']}"
-                ),
+                submission_id=submission_id,
+                image_source_anchor=submission_id if not item["text"] else None,
             )
             message._prepare_original()
             key = None
             fields["native_id_unique"] = item.get("native_id_unique")
             if (
                 fields["native_id_unique"]
+                and message.body
                 and message.occurred_at
                 and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, fields["raw_timestamp"])
             ):
-                key = (
-                    fields["native_message_id"],
-                    fields["account_identifiers"]["service"],
-                    message.sha256,
-                )
-            pending.append((key, message, fields))
-        matches = _matching_messages(
-            case, source, parser_version, {key for key, _, _ in pending if key}
-        )
+                native_id = fields["native_message_id"]
+                key = _message_uuid_key(native_id, parser_version) or native_id
+            pending.append((key, message, fields, attachments))
+        matches = _matching_messages(case, source, parser_version, pending)
         new_messages, new_contexts = [], []
-        for key, message, fields in pending:
+        for key, message, fields, attachments in pending:
             match = matches.get(key)
             if match is None:
                 new_messages.append(message)
             else:
                 linked += 1
-            new_contexts.append(
-                CommunicationContext(
-                    case=case,
-                    message_id=match or message.pk,
-                    primary_message_id=None if match else message.pk,
-                    linked_existing=match is not None,
-                    source_document=source.item,
-                    import_run=run,
-                    **fields,
-                )
+            context = CommunicationContext(
+                case=case,
+                message_id=match or message.pk,
+                primary_message_id=None if match else message.pk,
+                linked_existing=match is not None,
+                source_document=source.item,
+                import_run=run,
+                **fields,
             )
+            new_contexts.append(context)
+            for attachment in attachments:
+                attachment.context = context
+                new_attachments.append(attachment)
         if new_messages:
             TextMessageEvidence.objects.bulk_create(new_messages, batch_size=BATCH_SIZE)
         if new_contexts:
             CommunicationContext.objects.bulk_create(
                 new_contexts, batch_size=BATCH_SIZE
             )
+        if new_attachments:
+            MessageImageAttachment.objects.bulk_create(
+                new_attachments, batch_size=BATCH_SIZE
+            )
         if new_messages:
             add_sources(case.pk, "message", [message.pk for message in new_messages])
             created += len(new_messages)
+    if media:
+        data.update(
+            imessage=summary.copy(),
+            metrics=expected["metrics"].copy(),
+            outcome=expected["outcome"],
+        )
+        media.finish(data)
     data["import_publication_version"] = 2
     data["metrics"].update(created_rows=created, reused_rows=reused, linked_rows=linked)
     return created

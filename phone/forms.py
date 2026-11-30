@@ -53,6 +53,7 @@ class CommunicationEvidenceForm(EvidenceForm):
             ].help_text = "Time reported by the source; leave blank if unknown."
             if kind == "text-message":
                 self.fields["body"].label = "Original message"
+                self.fields["body"].required = True
             else:
                 if "file" in self.fields:
                     self.fields["file"].label = "Audio file"

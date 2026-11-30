@@ -16,9 +16,16 @@ from psycopg.conninfo import conninfo_to_dict
 from request_activity.management.commands.request_activity import (
     Command,
     _ingest_batch,
+    _read_ingest_heartbeat,
     _write_heartbeat,
 )
-from request_activity.spool import open_writer, read_batch, write_batch
+from request_activity.spool import (
+    acknowledge,
+    open_writer,
+    read_batch,
+    read_health,
+    write_batch,
+)
 from request_activity.store import (
     Reader,
     StoreUnavailable,
@@ -70,6 +77,46 @@ class RequestStoreTests(TestCase):
         writer.write.side_effect = lambda batch: acknowledge.assert_not_called()
         self.assertEqual(_ingest_batch(spool, writer), 1)
         acknowledge.assert_called_once_with(str(spool), [event["event_id"]])
+
+    def test_spool_access_requires_a_private_directory(self):
+        with TemporaryDirectory() as temporary_dir:
+            directory = Path(temporary_dir)
+            spool = directory / "spool.sqlite3"
+            event = {"event_id": str(uuid4())}
+            now = datetime.now(UTC)
+            with open_writer(spool) as buffered:
+                write_batch(buffered, [event], now.isoformat(), None)
+
+            self.assertEqual(spool.stat().st_mode & 0o777, 0o600)
+            directory.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                read_batch(spool, limit=10)
+            with self.assertRaises(PermissionError):
+                read_health(spool)
+            with self.assertRaises(PermissionError):
+                acknowledge(spool, [event["event_id"]])
+
+            directory.chmod(0o700)
+            self.assertEqual(read_batch(spool, limit=10), [event])
+            self.assertEqual(read_health(spool)["heartbeat_at"], now)
+            acknowledge(spool, [event["event_id"]])
+            self.assertEqual(read_batch(spool, limit=10), [])
+
+    def test_ingest_heartbeat_requires_a_private_directory(self):
+        with TemporaryDirectory() as temporary_dir:
+            directory = Path(temporary_dir)
+            spool = directory / "spool.sqlite3"
+            _write_heartbeat(spool)
+            heartbeat = _read_ingest_heartbeat(spool)
+            self.assertIsNotNone(heartbeat)
+
+            directory.chmod(0o755)
+            with self.assertRaises(PermissionError):
+                _write_heartbeat(spool)
+            self.assertIsNone(_read_ingest_heartbeat(spool))
+
+            directory.chmod(0o700)
+            self.assertEqual(_read_ingest_heartbeat(spool), heartbeat)
 
     def test_health_tracks_both_processes_without_visitor_traffic(self):
         with TemporaryDirectory() as temporary_dir:

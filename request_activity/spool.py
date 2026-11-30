@@ -14,22 +14,28 @@ BUSY_TIMEOUT = 0.25
 HEARTBEAT_GRACE = timedelta(seconds=45)
 
 
+def require_private_spool_directory(path: Path) -> None:
+    if not path.is_absolute():
+        raise PermissionError("Request activity spool needs an absolute path")
+    mode = path.parent.stat(follow_symlinks=False).st_mode
+    if not stat.S_ISDIR(mode) or mode & 0o077:
+        raise PermissionError("Request activity spool needs a private directory")
+
+
 @contextmanager
 def _connect(path, *, create=False):
     path = Path(path)
-    if create:
-        mode = path.parent.stat(follow_symlinks=False).st_mode
-        if not stat.S_ISDIR(mode) or mode & 0o077:
-            raise PermissionError("Request activity spool needs a private directory")
-        try:
-            fd = os.open(
-                path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
-            )
-        except FileExistsError:
-            pass
-        else:
-            os.close(fd)
     try:
+        require_private_spool_directory(path)
+        if create:
+            try:
+                fd = os.open(
+                    path, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600
+                )
+            except FileExistsError:
+                pass
+            else:
+                os.close(fd)
         mode = path.stat(follow_symlinks=False).st_mode
     except FileNotFoundError:
         if create:
@@ -39,9 +45,7 @@ def _connect(path, *, create=False):
     if not stat.S_ISREG(mode) or mode & 0o077:
         raise PermissionError("Request activity spool needs a private file")
     with closing(
-        sqlite3.connect(
-            f"{path.absolute().as_uri()}?mode=rw", uri=True, timeout=BUSY_TIMEOUT
-        )
+        sqlite3.connect(f"{path.as_uri()}?mode=rw", uri=True, timeout=BUSY_TIMEOUT)
     ) as db:
         yield db
 

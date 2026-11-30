@@ -1,4 +1,4 @@
-"""Trip paths use original coordinates or exactly one currently reviewed estimate."""
+"""Trip paths distinguish reported, selected, automatic and flagged positions."""
 
 from unittest.mock import patch
 
@@ -9,7 +9,9 @@ from cases.models import CaseMembership
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisReview, AnalysisRun
+from geo.address_assessments import METHOD_VERSION as ADDRESS_METHOD_VERSION
 from geo.analysis.external.geocoding import Geocoder
+from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
 from geo.tests.test_map import SavedTripFixtures
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_geometry import geometry_revision, source_positions
@@ -68,8 +70,53 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
             decision=decision,
         )
 
+    def assessment(self, run, source, *, outcome, reason, position):
+        assessment = TripAddressAssessment.objects.create(
+            case=self.case,
+            lookup=run.result,
+            finding_index=0,
+            method_version=ADDRESS_METHOD_VERSION,
+            outcome=outcome,
+            reason=reason,
+            position=position,
+            attribution="Synthetic licence",
+        )
+        TripAddressAssessmentSource.objects.create(
+            case=self.case,
+            assessment=assessment,
+            observation=source,
+            sha256=source.sha256,
+        )
+        return assessment
+
     def positions(self):
         return self.client.get(self.address_url, HTTP_ACCEPT="application/json").json()
+
+    def test_direct_saved_trip_offers_scoped_address_preparation(self):
+        self.assertNotContains(self.client.get(self.address_url), "data-auto-prepare")
+        self.client.force_login(self.owner)
+        self.assertNotContains(
+            self.client.get(self.detail_url, {"view": "estimates"}), "data-auto-prepare"
+        )
+
+        page = self.client.get(self.address_url, {"view": "estimates"})
+        self.assertContains(page, "data-auto-prepare")
+        self.assertContains(page, f'name="vehicle_id" value="{self.vehicle.pk}"')
+        prepare = reverse(
+            "geo:prepare_trips",
+            args=(self.case.pk,),
+            query={"view": "estimates", "from_trip": self.address_trip.pk},
+        )
+        self.assertContains(page, prepare.replace("&", "&amp;"))
+        self.generation.refresh_from_db()
+        self.assertEqual(self.generation.geocode_status, "complete")
+        self.assertRedirects(
+            self.client.post(prepare, {"vehicle_id": self.vehicle.pk}),
+            self.address_url + "?view=estimates",
+        )
+        self.generation.refresh_from_db()
+        self.assertEqual(self.generation.geocode_status, "queued")
+        self.assertNotContains(self.client.get(self.address_url), "data-auto-prepare")
 
     def test_estimate_action_requires_current_case_edit_access(self):
         run = self.lookup()
@@ -106,7 +153,7 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
             all(row["position"] is None for row in self.positions()["positions"])
         )
 
-    def test_address_sources_require_review_before_mapping(
+    def test_unassessed_legacy_address_retains_manual_selection(
         self,
     ):
         original = (
@@ -122,7 +169,8 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         detail = self.client.get(self.address_url)
         self.assertContains(detail, "Open address lookup")
         self.assertContains(detail, self.addresses[0].address)
-        self.assertContains(detail, "Review address estimates for this trip")
+        self.assertContains(detail, "Show address-only observations")
+        self.assertNotContains(detail, "Review address estimates for this trip")
         estimates = self.client.get(self.address_url, {"view": "estimates"})
         self.assertContains(estimates, "Show all trip observations")
         self.assertContains(estimates, "Open address lookup")
@@ -217,7 +265,7 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         self.review(run, 0, "rejected")
         self.assertEqual(self.positions()["positions"][0]["position"], [43.66, -79.4])
 
-    def test_pending_unpinned_or_external_results_do_not_supply_positions(
+    def test_older_review_survives_pending_lookup_but_requires_private_provenance(
         self,
     ):
         run = self.lookup()
@@ -225,8 +273,8 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         before = geometry_revision(self.case, self.address_trip)
         self.lookup(complete=False)
         self.assertNotEqual(before, geometry_revision(self.case, self.address_trip))
-        self.assertIsNone(self.positions()["positions"][0]["position"])
-        # Excluding the newer pending attempt restores only a valid retained local run.
+        self.assertEqual(self.positions()["positions"][0]["position"], [43.65, -79.39])
+        # Invalid execution snapshots cannot supply a retained manual choice.
         AnalysisRun.objects.exclude(pk=run.pk).update(operation="location_quality")
         for values in (
             {"external_processing": True},
@@ -238,11 +286,72 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
             self.assertIsNone(self.positions()["positions"][0]["position"])
             AnalysisRun.objects.filter(pk=run.pk).update(**saved)
 
+    def test_clear_and_flagged_assessments_have_distinct_route_positions(self):
+        clear_source, flagged_source, _ = self.addresses
+        run = self.lookup(source=clear_source)
+        flagged_run = self.lookup(source=flagged_source)
+        before = self.positions()
+        self.assessment(
+            run,
+            clear_source,
+            outcome="clear",
+            reason="postal_checked",
+            position=[43.65, -79.39],
+        )
+        flagged = self.assessment(
+            flagged_run,
+            flagged_source,
+            outcome="flagged",
+            reason="postal_disagrees",
+            position=[43.66, -79.40],
+        )
+        after = self.positions()
+        self.assertNotEqual(before["revision"], after["revision"])
+        first, second, third = after["positions"]
+        self.assertEqual(first["position"], [43.65, -79.39])
+        self.assertTrue(first["connect"])
+        self.assertEqual(first["kind"], "estimate")
+        self.assertIsNone(second["position"])
+        self.assertEqual(second["flag_position"], [43.66, -79.40])
+        self.assertFalse(second["connect"])
+        self.assertEqual(second["kind"], "flagged")
+        self.assertIsNone(third["position"])
+        self.assertIsNone(third["flag_position"])
+        self.assertFalse(run.result.reviews.exists())
+        review_url = reverse("geo:trip_address_review", args=(self.case.pk, flagged.pk))
+        self.assertEqual(second["url"], review_url)
+        detail = self.client.get(self.address_url)
+        self.assertContains(detail, "The local register gives a different postal code.")
+        self.assertContains(detail, f'href="{review_url}">Review address</a>')
+        self.assertContains(detail, flagged_source.address)
+
+    def test_explicit_clear_does_not_fall_back_to_newer_automatic_estimate(self):
+        old = self.lookup()
+        self.review(old)
+        self.review(old, decision="unresolved")
+        new = self.lookup()
+        automatic = self.assessment(
+            new,
+            self.addresses[0],
+            outcome="clear",
+            reason="clear",
+            position=[43.65, -79.39],
+        )
+        first = self.positions()["positions"][0]
+        self.assertIsNone(first["position"])
+        self.assertIsNone(first["flag_position"])
+        self.assertEqual(first["label"], "Address estimate cleared")
+        # The new result maps only after another explicit choice.
+        self.review(new)
+        selected = self.positions()["positions"][0]
+        self.assertEqual(selected["label"], "Selected address estimate")
+        self.assertEqual(selected["position"], automatic.position)
+
     def test_reported_and_polar_coordinates_preserve_originals(
         self,
     ):
         inputs = list(trip_sources(self.case, self.trip))
-        with patch("geo.trip_geometry._latest_local_lookup") as lookups:
+        with patch("geo.trip_geometry.latest_local_run") as lookups:
             positions = source_positions(self.case, inputs)
         lookups.assert_not_called()
         self.assertEqual(positions[0]["position"], [43.64, -79.38])

@@ -10,6 +10,7 @@
   <div class="actions">
     <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}?kind=text-message">Add text message</a>
     <a class="button button-secondary" href="{% url 'phone:imessage_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message CSV</a>
+    <a class="button button-secondary" href="{% url 'phone:imessage_html_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message HTML</a>
   </div>
   {% endif %}
 </header>

@@ -1,4 +1,4 @@
-"""Explicit source time and participant choices for one CSV conversation."""
+"""Explicit source time and participant choices for one message conversation."""
 
 import re
 from uuid import uuid4, uuid5
@@ -54,8 +54,23 @@ class IMessageUploadForm(forms.Form):
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
-    def __init__(self, *args, case, **kwargs):
+    def __init__(self, *args, case, source_format="csv", **kwargs):
         super().__init__(*args, **kwargs)
+        self.source_label = source_format.upper()
+        if source_format == "html":
+            self.fields["file"].label = "Conversation HTML"
+            self.fields[
+                "file"
+            ].help_text = (
+                "Choose one conversation. You can supply its images during review."
+            )
+            self.fields["file"].widget.attrs["accept"] = ".html,.htm,text/html"
+            self.fields["file"].error_messages["required"] = (
+                "Choose a conversation HTML file."
+            )
+            self.fields["document"].label = "Retained HTML"
+            self.fields["title"].label = "New HTML title"
+            self.fields["source"].label = "New HTML source name or citation"
         documents = DocumentEvidence.objects.filter(case=case, is_archived=False)
         self.fields["document"].queryset = documents
         self.has_retained_documents = documents.exists()
@@ -64,10 +79,10 @@ class IMessageUploadForm(forms.Form):
     def clean_file(self):
         original = validate_file(self.cleaned_data.get("file"))
         if original and not original.size:
-            raise forms.ValidationError("Choose a nonempty CSV.")
+            raise forms.ValidationError(f"Choose a nonempty {self.source_label} file.")
         if original and original.size > import_file_limit():
             raise forms.ValidationError(
-                "Choose a CSV within the displayed import size limit."
+                f"Choose a {self.source_label} file within the import size limit."
             )
         return original
 
@@ -75,7 +90,7 @@ class IMessageUploadForm(forms.Form):
         document = self.cleaned_data.get("document")
         if document and document.byte_size > import_file_limit():
             raise forms.ValidationError(
-                "Choose a CSV within the displayed import size limit."
+                f"Choose a {self.source_label} file within the import size limit."
             )
         return document
 
@@ -96,9 +111,12 @@ class IMessageUploadForm(forms.Form):
             and not self.has_error("document")
             and bool(data.get("file")) == bool(data.get("document"))
         ):
-            self.add_error(None, "Upload one CSV or choose one retained document.")
+            self.add_error(
+                None,
+                f"Upload one {self.source_label} or choose one retained document.",
+            )
         if data.get("document") and (data.get("title") or data.get("source")):
-            self.add_error(None, "Title and source details apply only to a new CSV.")
+            self.add_error(None, "Title and source details apply only to a new upload.")
         if (
             data.get("start_date")
             and data.get("end_date")
@@ -203,7 +221,7 @@ class IMessageConfirmForm(forms.Form):
         label="Import the ready messages with these people and the confirmed timezone",
         help_text=(
             "New people are created only if the message import completes. "
-            "Excluded rows stay in the retained CSV and review."
+            "Excluded rows stay in the retained source and review."
         ),
     )
 

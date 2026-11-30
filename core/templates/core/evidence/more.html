@@ -4,6 +4,7 @@
     {% if can_edit %}
     {% if not item.is_archived and important_marked %}{% include 'core/important/reader_actions.html' with important_menu=True %}{% endif %}
     {% if kind == 'document' and not item.is_archived %}<a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}?document={{ item.pk }}">Import message CSV</a>{% endif %}
+    {% if kind == 'document' and not item.is_archived %}<a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}?document={{ item.pk }}">Import message HTML</a>{% endif %}
     {% if kind == 'document' and call_history_csv and not item.is_archived %}<a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}?document={{ item.pk }}">Import call history CSV</a>{% endif %}
     {% partialdef checks inline %}
     <div id="evidence-rerun" data-live-region data-live-poll="false">

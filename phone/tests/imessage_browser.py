@@ -1,8 +1,10 @@
 """No-JavaScript review, deliberate person creation, and responsive message intake."""
 
 import re
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -12,10 +14,11 @@ from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.services import start_run
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, preview_image_bytes
 from core.analysis.worker import process_run
 from core.models import AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
+from image.models import ImageEvidence
 from people.models import Person
 from phone.imessage_imports import confirm_import
 from phone.models import TextMessageEvidence
@@ -24,6 +27,7 @@ from phone.tests.test_imessage_views import (
     message_csv,
     whatsapp_csv,
 )
+from phone.tests.test_message_html_parser import message_html_fixture, part
 
 
 class IMessageImportBrowserTests(BrowserTestCase):
@@ -33,6 +37,186 @@ class IMessageImportBrowserTests(BrowserTestCase):
         super().setUp()
         self.owner = self.make_user("imessage-browser-owner")
         self.case = Case.objects.create(owner=self.owner, name="Synthetic direct chat")
+
+    def test_html_shared_folder_and_image_message_round_trip(self):
+        account, contact = [
+            Person.objects.create(case=self.case, first_name=name)
+            for name in ("Account", "Contact")
+        ]
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                TemporaryDirectory() as directory,
+                self.browser_page(engine) as (_, page),
+            ):
+                folder = Path(directory) / "attachments"
+                selected = folder / "this-chat"
+                other = folder / "other-chat"
+                selected.mkdir(parents=True)
+                other.mkdir()
+                name = "garden.png"
+                (selected / name).write_bytes(preview_image_bytes())
+                unrelated = b"synthetic unselected file contents"
+                (other / name).write_bytes(unrelated)
+                content = message_html_fixture(
+                    part(
+                        '<div class="attachment">'
+                        f'<img src="attachments/this-chat/{name}"></div>'
+                    ),
+                    native_id=uuid4(),
+                    direction="received",
+                    sender="Contact",
+                )
+                self.sign_in(page)
+                page.goto(self.url("phone:imessage_html_upload", case_id=self.case.pk))
+                page.get_by_label("Conversation HTML", exact=True).set_input_files(
+                    {
+                        "name": f"{engine}.html",
+                        "mimeType": "text/html",
+                        "buffer": content.encode(),
+                    }
+                )
+                page.get_by_label("Export timezone", exact=True).fill("UTC")
+                page.get_by_label(
+                    "I confirm this is the export's timezone", exact=True
+                ).check()
+                page.get_by_role("button", name="Prepare message review").click()
+                page.wait_for_url(re.compile(r"/imessage/[0-9a-f-]+/$"))
+                preview = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                self.db(process_run, preview)
+                page.reload()
+                expect(
+                    page.get_by_text("Image-only message", exact=True)
+                ).to_be_visible()
+                folder_input = page.get_by_label("Attachments folder", exact=True)
+                expect(folder_input).to_be_visible()
+                folder_input.set_input_files(str(folder))
+                upload_url = page.locator("[data-image-staging]").get_attribute(
+                    "data-upload-url"
+                )
+                requests = []
+
+                def capture_upload(request, path=upload_url, seen=requests):
+                    if request.method == "POST" and urlsplit(request.url).path == path:
+                        seen.append(request.post_data_buffer or b"")
+
+                page.on("request", capture_upload)
+                match_button = page.get_by_role("button", name="Match folder images")
+                match_button.focus()
+                expect(match_button).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(page.locator("[data-image-upload-status]")).to_have_text(
+                    "1 of 1 referenced files supplied."
+                )
+                self.assertEqual(len(requests), 1)
+                self.assertNotIn(unrelated, requests[0])
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    if width in (390, 1440):
+                        self.capture(
+                            page, engine, f"html-folder-review-{width}-{height}"
+                        )
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.get_by_role(
+                    "group", name="Export account — outgoing sender"
+                ).get_by_label("Person", exact=True).select_option(str(account.pk))
+                page.get_by_role(
+                    "group", name="Correspondent — incoming sender"
+                ).get_by_label("Person", exact=True).select_option(str(contact.pk))
+                page.locator('[name="direct_chat"]').check()
+                page.locator('[name="confirm"]').check()
+                page.get_by_role("button", name="Import messages", exact=True).click()
+                page.wait_for_url(
+                    re.compile(r"/imessage/(?!" + str(preview) + r")[0-9a-f-]+/$")
+                )
+                publication = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                self.db(process_run, publication)
+                page.reload()
+                page.get_by_role("link", name="View conversation", exact=True).click()
+                bubble = (
+                    page.locator(".conversation-bubble")
+                    .filter(has=page.get_by_role("link", name="Photo · garden.png"))
+                    .last
+                )
+                image_link = bubble.get_by_role("link", name="Photo · garden.png")
+                expect(image_link).to_be_visible()
+                self.capture(page, engine, "html-conversation-image")
+                image_link.click()
+                source = page.get_by_role("region", name="Source messages").get_by_role(
+                    "link"
+                )
+                expect(source).to_be_visible()
+                source.click()
+                expect(page.locator("[data-selected-message]")).to_have_count(1)
+                page.goto(
+                    self.url("core:evidence:list", case_id=self.case.pk)
+                    + "?type=image&view=gallery"
+                )
+                expect(page.get_by_role("list", name="Case images")).to_be_visible()
+                self.assertEqual(
+                    self.db(
+                        lambda: ImageEvidence.objects.filter(case=self.case).count()
+                    ),
+                    self.engines.index(engine) + 1,
+                )
+
+    def test_html_upload_one_referenced_file_without_javascript(self):
+        markup = message_html_fixture(
+            part('<div class="attachment"><img src="attachments/one/photo.png"></div>')
+        )
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic photo message",
+            file=SimpleUploadedFile("photo-message.html", markup.encode(), "text/html"),
+        )
+        preview, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "imessage_import",
+            [{"kind": "document", "id": str(document.pk)}],
+            parameters={"phase": "preview", "timezone": "UTC", "source_format": "html"},
+        )
+        process_run(preview.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(
+                    self.url(
+                        "phone:imessage_review", case_id=self.case.pk, run_id=preview.pk
+                    )
+                )
+                expect(
+                    page.get_by_label("Attachments folder", exact=True)
+                ).to_be_hidden()
+                page.get_by_text("Supply individual images", exact=True).press("Enter")
+                page.get_by_label("Image file for one/photo.png").set_input_files(
+                    {
+                        "name": "photo.png",
+                        "mimeType": "image/png",
+                        "buffer": preview_image_bytes(),
+                    }
+                )
+                page.get_by_role("button", name="Supply image", exact=True).press(
+                    "Enter"
+                )
+                status = page.locator("[data-image-upload-status]")
+                expect(status).to_contain_text("1 of 1")
+                page.get_by_role("button", name="Clear supplied files").press("Enter")
+                expect(status).to_contain_text("0 of 1")
+        self.assertFalse(ImageEvidence.objects.filter(case=self.case).exists())
 
     def test_overlapping_import_links_each_source_without_javascript(self):
         people = {

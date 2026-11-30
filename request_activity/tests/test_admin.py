@@ -8,6 +8,7 @@ from django.contrib.auth.models import Group
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
+from accounts.tests.testing import verify_test_email
 from request_activity.store import StoreUnavailable
 from request_activity.views import OPERATOR_GROUP
 
@@ -25,6 +26,8 @@ class RequestActivityAdminTests(TestCase):
         cls.staff = user_model.objects.create_user("staff", is_staff=True)
         cls.superuser = user_model.objects.create_superuser("superuser")
         cls.investigator = user_model.objects.create_user("investigator")
+        for user in (cls.operator, cls.staff, cls.superuser):
+            verify_test_email(user)
         cls.group = Group.objects.create(name=OPERATOR_GROUP)
         cls.operator.groups.add(cls.group)
         cls.investigator.groups.add(cls.group)

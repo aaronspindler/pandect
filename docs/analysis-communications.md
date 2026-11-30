@@ -260,8 +260,8 @@ without two-person reduction or inference-boundary bypass.
 ## Message CSV imports
 
 Pandect imports direct and group conversations from the iMessage and WhatsApp
-CSV profiles below. Previously retained HTML source documents, messages, and
-imported context remain readable. Use CSV to prepare a new import.
+CSV profiles below. To import a conversation HTML and its images, use
+[Message HTML imports](#message-html-imports).
 
 Choose **Import message CSV** from Conversations, Add evidence, or a retained
 document's **More** menu. **Cancel** returns to that entry point, including the
@@ -379,6 +379,51 @@ failed preparation resumes without duplicating checks. Confirm the interrupted
 worker stopped before using recovery. See
 [Processing recovery](analysis.md#retained-processing).
 
+## Message HTML imports
+
+Choose **Import message HTML** in Conversations or Add evidence. Select one
+conversation HTML file, confirm the export timezone, and optionally limit the
+review by date. The importer recognizes the iMessage conversation structure
+with sent/received message containers and timestamp links. It retains the
+original HTML. It reads message text, including whitespace, and retains message
+IDs, source positions and ordered parts. Nested copies of chronological replies
+do not add another message. Source notifications and unsupported rows appear
+in the review with their exclusion reasons.
+
+In **Conversation images**, choose the full export’s **attachments** folder and
+select **Match folder images**. Keep its subfolders as exported. The browser
+sends only photos and stickers referenced by the reviewed conversation, matched
+by their full relative path. Files from other conversations stay on the device.
+Shared-link artwork is never fetched. **Supply individual images** provides
+a plain file picker for each expected path and works without JavaScript.
+Review the supplied count before confirming the participants and import.
+Unpublished images stay private to the review and expire 24 hours after it
+starts. To supply files later, prepare another review from the retained HTML.
+Reuploading the same HTML with the same filename, title and source under the
+same case and uploader also reuses the active original. The default limits are
+100 MiB for the HTML and 1 GiB total for the supplied image files per review.
+
+Open the conversation to see retained images with their messages, or open
+**Case Tools → Images** to find them in the gallery. The image reader links back
+to the source message. An image can be a message’s entire content. Missing
+attachments appear in the import report, including filenames when recorded.
+Messages containing only missing attachments have no transcript entry. Messages
+with a caption or another available image retain that content. Preview format
+and size limits are described in [Original previews](original-previews.md#images).
+
+An HTML export and an iMazing CSV can link to one active direct message in
+either import order. The native ID must be unique in each source. UUID casing
+is ignored for matching, and each source keeps its original spelling. The
+confirmed case participants, direction and exact nonempty text must agree. A service
+omitted in one export is unknown; conflicting recorded services prevent a
+match. Incoming times may differ by up to two seconds after timezone
+interpretation. Outgoing times must agree. Both source observations remain
+available under **Info → Imported source context**. The transcript keeps the
+first retained time. When the displayed source differs, the message details
+show its time alongside the transcript time. Repeated IDs and ambiguous
+candidates remain separate.
+The two-second allowance applies only across HTML and iMazing CSV.
+
 ## Message screenshot imports
 
 Choose **Add evidence → Import records → Import message screenshots**. Select
@@ -397,7 +442,7 @@ The review highlights those regions and accepts additional visible message regio
 from the full image. Layouts where Pandect
 cannot find reliable regions use a metadata-free preview and model-suggested
 highlights. Follow progress or retry failed preparation in **Processing**.
-Open **Needs attention** to return to extracted candidates that still need
+Open **Pending → Needs review** to return to extracted candidates that still need
 review.
 
 Screenshot extraction defaults to GPT-6 Luna. The case owner can choose a

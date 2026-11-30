@@ -21,6 +21,7 @@ from core.case_search.indexing import search_index_status
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS, KINDS
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch, ChatTurn
+from geo.address_assessments import current_address_assessments
 from geo.models import VehicleLocationImport, VehicleTripGeneration
 from geo.trip_processing import latest_generations
 from people.models import Person
@@ -116,12 +117,17 @@ def _processing_summary(
     *,
     message_review_count,
     vehicle_review_count,
+    address_review_count=0,
+    address_pending_count=0,
+    address_failure_count=0,
 ):
     """Bucket each saved work record at its current processing stage."""
     counts = run_counts.copy()
     counts.update(_status_counts(batches))
     counts.update(_status_counts(imports))
     counts.update(call_import_counts)
+    counts["queued"] += address_pending_count
+    counts["failed"] += address_failure_count
     trip_counts = (
         trips.values_list("status", "geocode_status")
         .annotate(count=Count("*"))
@@ -139,7 +145,8 @@ def _processing_summary(
             "count": counts["queued"]
             + message_review_count
             + vehicle_review_count
-            + call_import_counts["review"],
+            + call_import_counts["review"]
+            + address_review_count,
         },
         {
             "label": "Processing",
@@ -535,6 +542,27 @@ def index(request, case_id):
     ]
     _label_work(case, displayed_runs, displayed_reports)
     vehicle_review_count = imports_awaiting_action.count()
+    address_assessments = current_address_assessments(case).order_by(
+        "-updated_at", "pk"
+    )
+    needs_review = Q(outcome__in=("flagged", "unmapped"), reviewed_at__isnull=True)
+    failed_address = Q(outcome="failed")
+    queued_address = Q(outcome="queued")
+    address_counts = address_assessments.filter(
+        needs_review | failed_address | queued_address
+    ).aggregate(
+        review=Count("pk", filter=needs_review),
+        failed=Count("pk", filter=failed_address),
+        queued=Count("pk", filter=queued_address),
+    )
+    review_pages = Paginator(address_assessments.filter(needs_review), 5)
+    failure_pages = Paginator(address_assessments.filter(failed_address), 5)
+    # Reuse the grouped totals for both page bounds and the overview.
+    review_pages.count = address_counts["review"]
+    failure_pages.count = address_counts["failed"]
+    address_reviews = review_pages.get_page(request.GET.get("address_reviews_page"))
+    address_failures = failure_pages.get_page(request.GET.get("address_failures_page"))
+    address_pending_count = address_counts["queued"]
     summary = _processing_summary(
         run_counts + Counter(chat_counts) + daily_counts,
         all_batches,
@@ -544,6 +572,9 @@ def index(request, case_id):
         search_index["status"],
         message_review_count=message_review_count,
         vehicle_review_count=vehicle_review_count,
+        address_review_count=address_reviews.paginator.count,
+        address_pending_count=address_pending_count,
+        address_failure_count=address_failures.paginator.count,
     )
     return render_live(
         request,
@@ -562,7 +593,11 @@ def index(request, case_id):
                 message_review_count
                 or vehicle_review_count
                 or call_import_counts["review"]
+                or address_reviews.paginator.count
             ),
+            "address_reviews": address_reviews,
+            "address_failures": address_failures,
+            "address_pending_count": address_pending_count,
             "running_work": active_work["processing"],
             "daily_history": daily_history,
             "failed_daily": failed_daily[:NEEDS_ATTENTION_LIMIT],
@@ -600,6 +635,7 @@ def index(request, case_id):
                 run_counts["queued"]
                 or run_counts["running"]
                 or any(chat_counts.get(s) or daily_counts.get(s) for s in ACTIVE_RUNS)
+                or address_pending_count
                 or active_batches.paginator.count
                 or any(
                     work["trips"]["page"].paginator.count

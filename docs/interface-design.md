@@ -103,7 +103,8 @@ retention and deletion](evidence.md#permanent-deletion).
 
 ## Conversation reading
 
-Owners and editors have **Add text message** and **Import message CSV** in the
+Owners and editors have **Add text message**, **Import message CSV**, and
+**Import message HTML** in the
 Conversations header. Show a wrapping sender and time line above each
 selectable message preview. Preserve whitespace and link longer messages to
 their full originals. Use the display timezone for date separators and retain
@@ -213,7 +214,10 @@ items](cases.md#important-items).
 header actions, with setup and reprocessing limited to owners and editors.
 Four equal-width links immediately below the header show case-wide **Pending**,
 **Processing**, **Completed**, and **Failed** totals and jump to full-width
-sections. Pending puts import reviews before queued work. Processing shows
+sections. Pending puts import reviews and unresolved trip address checks before
+queued work. A trip address check links back to its observation and shows why an
+estimate is flagged or missing. **Mark reviewed** acknowledges an exception and
+leaves the map state visible. Processing shows
 running stages and available progress. Completed links to recent results and
 completed work history. Failed leads to current failures, available recovery,
 and retained failed attempts. **View search indexing progress** retains focus

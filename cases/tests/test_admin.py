@@ -7,6 +7,7 @@ from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
 from django.urls import reverse
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case, CaseMembership
 from geo.models import PointOfInterest
 from people.models import Person
@@ -22,6 +23,7 @@ class CaseAdminTests(TestCase):
         cls.superuser = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=None
         )
+        verify_test_email(cls.superuser)
         cls.case = Case.objects.create(owner=cls.owner)
         cls.other_case = Case.objects.create(owner=cls.outsider)
         cls.viewer_membership = CaseMembership.objects.create(
@@ -43,6 +45,7 @@ class CaseAdminTests(TestCase):
     @staticmethod
     def staff(username, permissions=None):
         user = get_user_model().objects.create_user(username=username, is_staff=True)
+        verify_test_email(user)
         queryset = Permission.objects.filter(content_type__app_label="cases")
         if permissions is not None:
             queryset = queryset.filter(codename__in=permissions)

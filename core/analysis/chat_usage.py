@@ -8,6 +8,7 @@ from django.conf import settings
 from django.db import transaction
 
 from core.analysis.errors import AnalysisError
+from core.evidence_chat.search_scope import review_restart_code
 from core.models import ChatTurn
 
 # Attempts, transferred bytes, input tokens and output tokens per question.
@@ -59,9 +60,6 @@ def reserve(turn, purpose, size, *, output_limit=0, input_bound=None):
     """Serialize reservations across dispatch, crash recovery and transport retries."""
     if turn is None:
         return None
-    attempts, transfer_limit, input_limit, total_output = (
-        FULL_REVIEW_LIMITS if turn.mode == "full" else ORDINARY_LIMITS
-    )
     with transaction.atomic():
         current = (
             ChatTurn.objects.select_for_update(of=("self",))
@@ -72,11 +70,16 @@ def reserve(turn, purpose, size, *, output_limit=0, input_bound=None):
                 delivery_token=turn.delivery_token,
                 status="running",
             )
-            .only("model_usage")
+            .only("model_usage", "mode", "plan", "status", "error_code")
             .first()
         )
         if current is None:
             raise AnalysisError("processing_cancelled")
+        attempts, transfer_limit, input_limit, total_output = ORDINARY_LIMITS
+        if current.mode == "full":
+            if code := review_restart_code(current):
+                raise AnalysisError(code)
+            attempts, transfer_limit, input_limit, total_output = FULL_REVIEW_LIMITS
         entries = current.model_usage
         # Reserve conservatively until the gateway reports actual token counts.
         estimated_input = size + 512 if input_bound is None else input_bound

@@ -1,0 +1,222 @@
+import csv
+from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import SimpleTestCase, override_settings
+
+from geo.address_register import (
+    address_register_revision,
+    civic_address,
+    lookup_address,
+    normalize_postal_code,
+    parse_civic_address,
+)
+
+
+class AddressRegisterTests(SimpleTestCase):
+    def setUp(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.source = Path(directory) / "addresses.csv"
+        self.index = Path(directory) / "address-register.sqlite3"
+        self.release = "2026-06-26"
+        self.address = {
+            "LOC_GUID": str(uuid4()),
+            "ADDR_GUID": str(uuid4()),
+            "APT_NO_LABEL": "",
+            "CIVIC_NO": "123",
+            "CIVIC_NO_SUFFIX": "",
+            "OFFICIAL_STREET_NAME": "Sample",
+            "OFFICIAL_STREET_TYPE": "RD",
+            "OFFICIAL_STREET_DIR": "N",
+            "PROV_CODE": "35",
+            "CSD_ENG_NAME": "Sample Township",
+            "CSD_FRE_NAME": "Sample Township",
+            "MAIL_STREET_NAME": "Sample",
+            "MAIL_STREET_TYPE": "RD",
+            "MAIL_STREET_DIR": "N",
+            "MAIL_MUN_NAME": "Sample Postal Town",
+            "MAIL_PROV_ABVN": "ON",
+            "MAIL_POSTAL_CODE": "K1A0A1",
+            "BG_X": "1234567",
+        }
+        self.enterContext(
+            override_settings(PANDECT_ADDRESS_REGISTER_PATH=str(self.index))
+        )
+
+    def build(self, *rows):
+        with self.source.open("w", encoding="utf-8-sig", newline="") as source:
+            writer = csv.DictWriter(source, fieldnames=self.address)
+            writer.writeheader()
+            writer.writerows(rows)
+        call_command(
+            "build_address_register",
+            str(self.source),
+            output=self.index,
+            release=self.release,
+            stdout=StringIO(),
+        )
+
+    def lookup(self, original):
+        return lookup_address(parse_civic_address(original))
+
+    def test_builds_a_readable_register_for_civic_and_mailing_addresses(self):
+        self.build(self.address, self.address)
+        original = (
+            "123 Sample Road North, Sample Township, Ontario, CAN, K1B 0B2 [Stale]"
+        )
+        result = self.lookup(original)
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.release, self.release)
+        self.assertEqual(result.revision, address_register_revision())
+        self.assertEqual(result.reference, self.address["ADDR_GUID"])
+        self.assertEqual(result.postal_code, "K1A 0A1")
+        self.assertEqual(
+            result.query, "123 sample road n, sample township, ON, CAN, K1A 0A1"
+        )
+        self.assertIn(
+            "Statistics Canada, National Address Register, 2026-06-26",
+            result.attribution,
+        )
+        mailing = self.lookup(
+            "123 Sample Rd. N., Sample Postal Town, ON K1A 0A1, Canada"
+        )
+        self.assertEqual(mailing.status, "matched")
+        self.assertEqual(mailing.reference, result.reference)
+        self.assertEqual(
+            self.lookup("123 Sample Rd S, Sample Township, ON").status, "no_match"
+        )
+
+    def test_compares_civic_and_mailing_street_and_municipality_as_complete_variants(
+        self,
+    ):
+        self.build(self.address | {"MAIL_STREET_NAME": "Postal Example"})
+        self.assertEqual(
+            self.lookup("123 Postal Example Rd N, Sample Postal Town, ON").status,
+            "matched",
+        )
+        self.assertEqual(
+            self.lookup("123 Postal Example Rd N, Sample Township, ON").status,
+            "no_match",
+        )
+
+    def test_omitting_a_unit_does_not_select_a_building_unit(self):
+        self.build(
+            self.address,
+            self.address
+            | {"APT_NO_LABEL": "12", "ADDR_GUID": str(uuid4()), "MAIL_POSTAL_CODE": ""},
+            self.address | {"APT_NO_LABEL": "13", "ADDR_GUID": str(uuid4())},
+        )
+        self.assertEqual(
+            self.lookup("123 Sample Rd N, Sample Township, ON").status, "ambiguous"
+        )
+        self.assertEqual(
+            self.lookup("12-123 Sample Rd N, Sample Township, ON").status, "no_match"
+        )
+        self.assertEqual(
+            self.lookup("13-123 Sample Rd N, Sample Township, ON").status, "matched"
+        )
+        self.assertEqual(
+            self.lookup("14-123 Sample Rd N, Sample Township, ON").status, "no_match"
+        )
+
+    def test_unique_requires_one_reference_even_when_postal_codes_agree(self):
+        self.build(self.address, self.address | {"ADDR_GUID": str(uuid4())})
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "ambiguous")
+        self.assertEqual(result.postal_code, "")
+        self.assertEqual(result.query, "")
+
+    def test_unsupported_unit_still_counts_when_the_original_has_no_unit(self):
+        self.build(
+            self.address,
+            self.address | {"APT_NO_LABEL": "Suite A/B", "ADDR_GUID": str(uuid4())},
+        )
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "ambiguous")
+
+    def test_recognizes_french_street_prefix_and_civic_suffix(self):
+        self.build(
+            self.address
+            | {
+                "CIVIC_NO_SUFFIX": "A",
+                "OFFICIAL_STREET_NAME": "Échantillon",
+                "OFFICIAL_STREET_TYPE": "Rue",
+                "OFFICIAL_STREET_DIR": "O",
+                "PROV_CODE": "24",
+                "CSD_ENG_NAME": "",
+                "CSD_FRE_NAME": "Fictif",
+                "MAIL_STREET_NAME": "Échantillon",
+                "MAIL_STREET_TYPE": "Rue",
+                "MAIL_STREET_DIR": "O",
+                "MAIL_MUN_NAME": "Fictif",
+                "MAIL_PROV_ABVN": "QC",
+                "MAIL_POSTAL_CODE": "G1A 0A1",
+            }
+        )
+        self.assertEqual(
+            self.lookup("123 A rue Échantillon Ouest, Fictif, Québec").status, "matched"
+        )
+        self.assertEqual(
+            self.lookup("123 rue Échantillon Ouest, Fictif, Québec").status, "no_match"
+        )
+
+    def test_disabled_unavailable_and_unsupported_are_distinct(self):
+        with override_settings(PANDECT_ADDRESS_REGISTER_PATH=""):
+            self.assertEqual(
+                self.lookup("123 Sample Rd N, Sample Township, ON").status, "disabled"
+            )
+        self.assertEqual(
+            self.lookup("123 Sample Rd N, Sample Township, ON").status, "unavailable"
+        )
+        self.assertEqual(
+            self.lookup("Free form without a civic address").status, "unsupported"
+        )
+        self.assertFalse(self.index.exists())
+        self.index.write_text("bad index")
+        self.assertEqual(
+            self.lookup("123 Sample Rd N, Sample Township, ON").status, "unavailable"
+        )
+
+    def test_invalid_input_does_not_replace_last_index(self):
+        self.build(self.address)
+        previous = address_register_revision()
+        self.source.write_text("LOC_GUID,Coordinates\nmissing,malformed\n")
+        with self.assertRaisesMessage(
+            CommandError, "lacks required Address register columns"
+        ):
+            call_command(
+                "build_address_register",
+                str(self.source),
+                output=self.index,
+                release=self.release,
+            )
+        self.assertEqual(address_register_revision(), previous)
+        self.assertEqual(
+            self.lookup("123 Sample Rd N, Sample Township, ON").status, "matched"
+        )
+
+    def test_address_normalization_requires_complete_supported_components(self):
+        reference = civic_address(
+            number="123 A",
+            street="Sample Rd. North",
+            municipality="Sample Township",
+            province="CA-ON",
+            unit="12",
+            postal_code="k1a0a1",
+        )
+        original = parse_civic_address(
+            "Unit 12, 123A Sample Road N, Sample Township, ON, K1A 0A1"
+        )
+        self.assertIsNotNone(original)
+        self.assertEqual(original, reference)
+        self.assertIsNone(parse_civic_address("12 Sample Rd, Sample Township"))
+        self.assertIsNone(
+            parse_civic_address("Unit 13, 12-123 Sample Rd, Sample Township, ON")
+        )
+        self.assertIsNone(parse_civic_address("12 Sample Rd, Sample Township, TX, USA"))
+        self.assertEqual(normalize_postal_code("k1a0a1"), "K1A 0A1")
+        self.assertEqual(normalize_postal_code("K1A OO1"), "")

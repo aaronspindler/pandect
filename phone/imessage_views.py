@@ -4,13 +4,14 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 from allauth.core import ratelimit
+from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError
 from django.db.models import Count, F, Func, IntegerField, Q
 from django.db.models.functions import TruncDate
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_safe
@@ -37,6 +38,13 @@ from phone.imessage_forms import (
 )
 from phone.imessage_imports import confirm_import, preview_source, start_preview
 from phone.message_csv import IMPORT_FORMAT_LABELS
+from phone.message_import_files import (
+    attachment_manifest_sha256,
+    image_review_expired,
+    review_files,
+    update_review_files,
+)
+from phone.message_import_report import read_html_report_page
 from ui.live import render_live
 
 EARLIER_ANALYSIS_MODES = {
@@ -136,7 +144,8 @@ def imessage_analysis_status(request, case_id, batch_id):
 
 @product_login_required
 @require_http_methods(["GET", "POST"])
-def imessage_upload(request, case_id):
+def imessage_upload(request, case_id, source_format="csv"):
+    source_label = source_format.upper()
     case = get_case(request.user, case_id, edit=True)
     initial = {"timezone": request.user.timezone or "America/Toronto"}
     back_url = import_intake_url(request, case.pk)
@@ -157,29 +166,38 @@ def imessage_upload(request, case_id):
                 raise Http404("Document not found.") from None
         else:
             if document.is_archived and request.method == "GET":
-                raise Http404("Restore this CSV before importing messages.")
+                raise Http404(f"Restore this {source_label} before importing messages.")
             if not document.is_archived:
                 initial["document"] = document.pk
                 back_url = reverse(
                     "core:evidence:detail", args=[case.pk, "document", document.pk]
                 )
-                back_label = "Back to source CSV"
+                back_label = f"Back to source {source_label}"
     form = IMessageUploadForm(
         request.POST if request.method == "POST" else None,
         request.FILES if request.method == "POST" else None,
         case=case,
+        source_format=source_format,
         initial=initial,
     )
     status = 200
     if request.method == "POST":
         status = 400
         if getattr(request, "evidence_upload_too_large", False):
-            form.add_error(None, "Choose a CSV within the displayed import size limit.")
+            form.add_error(
+                None,
+                f"Choose a {source_label} file within the displayed import size limit.",
+            )
         elif sum(len(request.FILES.getlist(key)) for key in request.FILES) > 1:
-            form.add_error(None, "Upload one CSV at a time.")
+            form.add_error(None, f"Upload one {source_label} file at a time.")
         elif form.is_valid():
             try:
-                run, created = start_preview(request.user, case.pk, form.cleaned_data)
+                run, created = start_preview(
+                    request.user,
+                    case.pk,
+                    form.cleaned_data,
+                    source_format=source_format,
+                )
             except ValidationError as error:
                 form.add_error(None, error.messages)
                 status = 409
@@ -189,16 +207,16 @@ def imessage_upload(request, case_id):
             except OSError, DatabaseError:
                 form.add_error(
                     None,
-                    "The CSV review could not be confirmed. "
+                    f"The {source_label} review could not be confirmed. "
                     "Select the same file and retry this submission.",
                 )
                 status = 503
             else:
                 messages.success(
                     request,
-                    "CSV review queued."
+                    f"{source_label} review queued."
                     if created
-                    else "This CSV review was already queued.",
+                    else f"This {source_label} review was already queued.",
                 )
                 return redirect("phone:imessage_review", case_id=case.pk, run_id=run.pk)
     return render(
@@ -209,6 +227,7 @@ def imessage_upload(request, case_id):
             "form": form,
             "nav_section": "evidence",
             "max_bytes": import_file_limit(),
+            "source_label": source_label,
             "back_url": back_url,
             "back_label": back_label,
         },
@@ -331,8 +350,11 @@ def imessage_review(request, case_id, run_id):
             "phone/imessage_progress.html",
             {"case": case, "run": current, "final": final} | review_navigation,
         )
-    excluded_only = request.GET.get("rows") == "excluded"
-    show_rows = excluded_only or request.GET.get("page") is not None
+    is_html = preview.parameters.get("source_format") == "html"
+    row_mode = request.GET.get("rows")
+    unavailable_only = is_html and row_mode == "unavailable"
+    excluded_only = row_mode == "excluded"
+    show_rows = excluded_only or unavailable_only or request.GET.get("page") is not None
     if show_rows or request.method == "POST":
         limited = ratelimit.consume_or_429(
             request,
@@ -364,29 +386,48 @@ def imessage_review(request, case_id, run_id):
     )
     legacy_preview = preview.method_version != OPERATIONS["imessage_import"].version
     samples = data.get("imessage_samples", data.get("items", [])[:3])
-    metrics = data.get("metrics", {})
-    excluded_count = metrics.get("unresolved_rows", 0) + metrics.get(
+    final_html_data = (
+        final.result.data
+        if is_html and data and final and hasattr(final, "result")
+        else {}
+    )
+    report_metrics = final_html_data.get("metrics", data.get("metrics", {}))
+    excluded_count = report_metrics.get("unresolved_rows", 0) + report_metrics.get(
         "date_excluded_rows", 0
     )
     rows = Paginator(data.get("items", []), 25).get_page(request.GET.get("page"))
     if data and not legacy_preview and show_rows and request.method != "POST":
         try:
-            total = excluded_count if excluded_only else metrics.get("source_rows", 0)
+            if unavailable_only:
+                total = report_metrics.get("unavailable_attachments", 0)
+            elif excluded_only:
+                total = excluded_count
+            else:
+                total = report_metrics.get("source_rows", 0)
             rows = Paginator(range(total), 25).get_page(request.GET.get("page"))
-            selected, actual_total, samples = read_import_page(
-                source,
-                preview.parameters
-                | {
-                    "_imessage_text_limit_bytes": data["imessage"]["text_limit_bytes"],
-                    "_imessage_interpretation_sha256": data["imessage"][
-                        "interpretation_sha256"
-                    ],
-                },
-                page=rows.number,
-                per_page=25,
-                excluded_only=excluded_only,
-                retained=data,
-            )
+            parameters = preview.parameters | {
+                "_imessage_text_limit_bytes": data["imessage"]["text_limit_bytes"],
+                "_imessage_interpretation_sha256": data["imessage"][
+                    "interpretation_sha256"
+                ],
+            }
+            if is_html:
+                selected, actual_total = read_html_report_page(
+                    source,
+                    parameters,
+                    rows,
+                    mode=row_mode,
+                    publication=final_html_data.get("imessage", {}),
+                )
+            else:
+                selected, actual_total, samples = read_import_page(
+                    source,
+                    parameters,
+                    page=rows.number,
+                    per_page=25,
+                    excluded_only=excluded_only,
+                    retained=data,
+                )
             if actual_total != total:
                 raise AnalysisError("imessage_source_changed")
             rows.object_list = selected
@@ -394,12 +435,20 @@ def imessage_review(request, case_id, run_id):
             source_error = error_message(error.code)
             data, samples = {}, []
             rows = Paginator([], 25).get_page(1)
-    metrics = data.get("metrics", {})
+    metrics = report_metrics if data else {}
     summary = data.get("imessage", {})
     is_group = bool(summary.get("is_group"))
+    source_label = "HTML" if is_html else "CSV"
+    expired = (
+        is_html
+        and not final
+        and summary.get("image_paths")
+        and image_review_expired(preview)
+    )
     ready = bool(
         not source_error
         and not legacy_preview
+        and not expired
         and document
         and not document.is_archived
         and preview.status in ("complete", "partial")
@@ -441,6 +490,9 @@ def imessage_review(request, case_id, run_id):
                             role: person.specification()
                             for role, person in person_forms.items()
                         },
+                        reviewed_manifest=request.POST.get(
+                            "attachment_manifest_sha256"
+                        ),
                     )
                 except ValidationError as error:
                     form.add_error(None, error.messages)
@@ -476,18 +528,20 @@ def imessage_review(request, case_id, run_id):
         source_error = (
             source_error
             or (
-                "Restore this CSV before importing messages."
+                f"Restore this {source_label} before importing messages."
                 if document and document.is_archived
                 else ""
             )
             or (
-                "Prepare another review from the retained CSV before importing "
+                f"Prepare another review from the retained {source_label} "
+                "before importing "
                 "this earlier format."
                 if legacy_preview
                 else ""
             )
+            or (error_message("message_images_expired") if expired else "")
             or "There are no ready messages to import. "
-            "Review the source and prepare another CSV review."
+            f"Review the source and prepare another {source_label} review."
         )
     result_data = (
         current.result.data if not source_error and hasattr(current, "result") else {}
@@ -533,13 +587,36 @@ def imessage_review(request, case_id, run_id):
         imported = retained_messages.filter(pk__in=message_ids)
         first_message = imported.filter(is_archived=False).first()
     imported = Paginator(imported, 25).get_page(request.GET.get("messages_page"))
+    media_context = {}
+    if is_html and ready and not final:
+        paths = summary.get("image_paths", [])
+        staged = review_files(preview)
+        media_context = {
+            "image_paths": paths,
+            "attachment_manifest_sha256": attachment_manifest_sha256(
+                preview, files=staged
+            ),
+            "supplied_count": len(staged),
+            "expected_count": len(paths),
+            "image_bytes_limit": settings.PANDECT_MAX_FILE_BYTES,
+            "path_page": Paginator(
+                [{"path": path, "supplied": path in staged} for path in paths], 15
+            ).get_page(request.GET.get("images_page")),
+        }
     return render_live(
         request,
         "phone/imessage_review.html",
         case_context(case, request.user)
         | review_navigation
         | _message_links(case, first_message)
+        | media_context
         | {
+            "is_html": is_html,
+            "image_review_expired": expired,
+            "source_label": source_label,
+            "source_upload_view": "phone:imessage_html_upload"
+            if is_html
+            else "phone:imessage_upload",
             "nav_section": "evidence",
             "preview": preview,
             "run": current,
@@ -552,6 +629,7 @@ def imessage_review(request, case_id, run_id):
             "rows": rows,
             "show_rows": show_rows,
             "excluded_only": excluded_only,
+            "unavailable_only": unavailable_only,
             "excluded_count": excluded_count if metrics else 0,
             "processing_details_url": reverse(
                 "core:analysis:detail",
@@ -579,4 +657,51 @@ def imessage_review(request, case_id, run_id):
             else "",
         },
         status=status,
+    )
+
+
+@product_login_required
+@require_http_methods(["POST"])
+def imessage_image_upload(request, case_id, run_id):
+    get_case(request.user, case_id, edit=True)
+    enhanced = request.headers.get("Accept") == "application/json"
+    discard = request.POST.get("action") in ("clear", "cancel")
+    try:
+        if getattr(request, "evidence_upload_too_large", False):
+            raise ValidationError("The image exceeds the configured upload limit.")
+        state = update_review_files(
+            request.user,
+            case_id,
+            run_id,
+            path=request.POST.get("path", ""),
+            upload=request.FILES.get("file"),
+            discard=discard,
+            include_state=enhanced and request.POST.get("include_state") == "1",
+        )
+    except (AnalysisError, ValidationError) as error:
+        detail = (
+            error_message(error.code)
+            if isinstance(error, AnalysisError)
+            else " ".join(error.messages)
+        )
+        if enhanced:
+            return JsonResponse({"error": detail}, status=409)
+        messages.error(request, detail)
+    except OSError, DatabaseError:
+        detail = "The image upload could not be confirmed. Retry with the same file."
+        if enhanced:
+            return JsonResponse({"error": detail}, status=503)
+        messages.error(request, detail)
+    else:
+        if enhanced:
+            return JsonResponse({"supplied": True} | (state or {}))
+        if request.POST.get("action") == "cancel":
+            return redirect("core:evidence:list", case_id=case_id)
+        messages.success(
+            request, "Supplied images cleared." if discard else "Image supplied."
+        )
+    return redirect(
+        reverse(
+            "phone:imessage_review", args=(case_id, run_id), fragment="import-images"
+        )
     )

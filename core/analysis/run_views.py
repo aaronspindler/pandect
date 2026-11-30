@@ -46,6 +46,7 @@ from core.analysis.source_resolution import resolve_active_inputs
 from core.important.navigation import return_params
 from core.models import AnalysisResult, AnalysisRun
 from geo.analysis import presentation as geo_presentation
+from geo.map_tiles import case_tile_url
 from people.models import Person
 from text.analysis.attributed_sources import (
     restore_excluded_source_links,
@@ -251,18 +252,19 @@ def detail(request, case_id, run_id):
             "omitted": selected["sources_selected"] - selected["sources_usable"],
         }
     if (
-        settings.PANDECT_MAP_TILE_URL
-        and not context["source_unavailable"]
+        not context["source_unavailable"]
         and run.operation in geo_presentation.PRIMARY_FIELDS
         and (
             context.get("position_map_available") or run.status in ("queued", "running")
         )
     ):
-        context.update(
-            observation_tile_url=settings.PANDECT_MAP_TILE_URL,
-            observation_tile_attribution=settings.PANDECT_MAP_TILE_ATTRIBUTION,
-        )
-        request.allow_observation_map_tiles = True
+        if tiles := case_tile_url(request, case):
+            context.update(
+                observation_tile_url=tiles,
+                observation_tile_attribution=settings.PANDECT_MAP_TILE_ATTRIBUTION,
+            )
+        else:
+            context["position_map_available"] = False
     context["can_retry"] = run.operation in OPERATIONS and run.status in {
         "failed",
         "cancelled",

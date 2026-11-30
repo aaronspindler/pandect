@@ -87,7 +87,7 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         )
                         navigation.get_by_role("link", name="Processing").press("Enter")
                         expect(
-                            page.get_by_role("heading", name="Needs attention")
+                            page.get_by_role("heading", name="Pending", exact=True)
                         ).to_be_visible()
                         search = page.get_by_role("search", name="Case-wide search")
                         search.get_by_label("Search this case").fill("courier")

@@ -1,0 +1,7 @@
+<a class="record-row analysis-history-row" href="{% url 'geo:trip_address_review' case.pk assessment.pk %}">
+  <div>
+    <strong>{{ assessment.details.original_address|default:'Trip address check' }}</strong>
+    <p>{{ assessment.get_reason_display }}</p>
+  </div>
+  <span class="processing-row-action">{{ row_action }}</span>
+</a>

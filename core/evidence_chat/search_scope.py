@@ -12,6 +12,8 @@ from core.models import ChatTurn
 QUOTED_TEXT = re.compile(r"""“[^”]*”|‘[^’]*’|"[^"]*"|(?<!\w)'[^']*'(?!\w)""")
 TYPE = re.compile(r"(?<!\S)type:([\w-]+)\b", re.I)
 DATE = re.compile(r"(?<!\S)(from|through|on):(\d{4}-\d{2}-\d{2})\b", re.I)
+SCOPE_TOKEN = re.compile(r"(?<!\S)(type|from|through|on):(\S*)", re.I)
+SCOPE_TYPES = (*KINDS, "finding")
 FIELDS = {"passage": "extraction", "finding": "finding"}
 REQUEST_PREFIX = r"^\s*(?:(?:please|can you|could you)\s+)?"
 ENUMERATED = re.compile(
@@ -25,20 +27,32 @@ FULL_REVIEW = re.compile(
     REQUEST_PREFIX + r"(?:(?:do|run|start|perform)\s+)?(?:a\s+)?(?:full|exhaustive)\s+"
     r"(?:review|search)\b"
     r"(?:\s+(?:of|through|across)\s+(?:(?:all(?:\s+the)?|every|each|the)\s+)?"
-    r"(?P<messages>(?:text\s+)?messages?)\b)?",
+    r"(?:(?P<messages>(?:text\s+)?messages?)|case|evidence|records?|sources?)\b)?",
     re.I,
 )
 FULL_REVIEW_VERSION = 3
+REVIEW_INTENT_REQUIRED = "chat_review_intent_required"
 
 
-def review_population(question, *, direct_only=False):
+def review_population(question, *, explicit=False):
     """Identify the population the investigator explicitly asked chat to review."""
-    question = QUOTED_TEXT.sub(" ", question)
-    if match := ENUMERATED.match(question):
-        if direct_only and (match["after"] or match["gerund"]):
+    if explicit:
+        # An exact command or a labeled prefix names the population. A loose
+        # prefix can describe a smaller set, e.g. all records in one excerpt.
+        question = question.partition(":")[0].strip().rstrip(".!? ")
+    else:
+        question = QUOTED_TEXT.sub(" ", question)
+    enumerated = ENUMERATED.fullmatch if explicit else ENUMERATED.match
+    full = FULL_REVIEW.fullmatch if explicit else FULL_REVIEW.match
+    if match := enumerated(question):
+        if explicit and (
+            match["after"]
+            or match["gerund"]
+            or match["population"].lower() in {"item", "items"}
+        ):
             return ""
         return "text-message" if "message" in match["population"].lower() else "all"
-    if not direct_only and (match := FULL_REVIEW.match(question)):
+    if match := full(question):
         return "text-message" if match["messages"] else "all"
     return ""
 
@@ -53,7 +67,7 @@ def search_filters(question, timezone_name):
     query = QUOTED_TEXT.sub(" ", question)
     selected = {}
     match = TYPE.search(query)
-    if match and match[1].lower() in (*KINDS, "finding"):
+    if match and match[1].lower() in SCOPE_TYPES:
         selected["record_type"] = match[1].lower()
     for mode, day in DATE.findall(query):
         try:
@@ -68,6 +82,23 @@ def search_filters(question, timezone_name):
                 value + timedelta(days=1), time.min, zone
             )
     return selected
+
+
+def review_filter_problem(question):
+    """Ask before a complete review falls back to a wider source population."""
+    for field, value in SCOPE_TOKEN.findall(QUOTED_TEXT.sub(" ", question)):
+        value = value.rstrip(".?!,)")
+        if field.lower() == "type":
+            if value.lower() not in SCOPE_TYPES:
+                return "Which record type should I review? Check the type: filter."
+        else:
+            try:
+                day = date.fromisoformat(value)
+                if value != day.isoformat():
+                    raise ValueError
+            except ValueError:
+                return "Which calendar date should I use? Enter it as YYYY-MM-DD."
+    return ""
 
 
 def question_filters(turn):
@@ -101,11 +132,19 @@ def preceding_review_clarification(turn):
 
 
 def review_restart_code(turn):
-    if turn.error_code == "chat_review_scope_retired":
+    if turn.error_code in {"chat_review_scope_retired", REVIEW_INTENT_REQUIRED}:
         return turn.error_code
-    version = turn.plan.get("review_version")
-    if turn.mode != "full" or version == FULL_REVIEW_VERSION:
+    if turn.mode != "full":
         return ""
+    version = turn.plan.get("review_version")
+    intent = (
+        REVIEW_INTENT_REQUIRED
+        if turn.status != "complete"
+        and turn.plan.get("explicit_population_review") is not True
+        else ""
+    )
+    if version == FULL_REVIEW_VERSION:
+        return intent
     if version == 2:
         # Keep published replies inspectable. An interrupted scan must not
         # combine prior matches with the new scope or literal rules.
@@ -118,7 +157,7 @@ def review_restart_code(turn):
             "day" in counts and "text-message" in counts.get("kinds", ())
         ):
             return "chat_review_scope_retired"
-        return ""
+        return intent
     if review_population(turn.question) == "text-message":
         if version != 1 or question_filters(turn).get("record_type") != "text-message":
             return "chat_review_scope_retired"
@@ -133,12 +172,12 @@ def review_restart_code(turn):
         ):
             return "chat_review_scope_retired"
     if version == 1:
-        return ""
+        return intent
     if question_filters(turn):
         return "chat_review_scope_retired"
     if turn.plan.get("literal"):
         return "chat_literal_review_retired"
-    return ""
+    return intent
 
 
 def dated_originals(case, kind, filters):

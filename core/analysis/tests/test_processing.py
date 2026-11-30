@@ -40,7 +40,7 @@ from core.tests.test_tasks import drain_queue
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
-from geo.tests.testing import LOCAL_GEOCODER
+from geo.tests.testing import EXTERNAL_GEOCODER
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 from text.analysis.deterministic import extract_entities
 from text.models import TextEvidence
@@ -663,7 +663,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
                 [source],
             )
 
-    @override_settings(**(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False}))
+    @override_settings(**EXTERNAL_GEOCODER)
     def geocode_fixture(self, *, with_reported_position=False):
         observations = [
             LocationEvidence.objects.create(

@@ -654,6 +654,13 @@ GEOCODER_SETTINGS = {
 
 @override_settings(**GEOCODER_SETTINGS)
 class GeocoderTests(SimpleTestCase):
+    @override_settings(PANDECT_GEOCODER_URL="http://geocoder.example.test")
+    def test_http_requires_operator_private_geocoder(self):
+        with self.assertRaisesMessage(GeocodingError, "geocoder_not_configured"):
+            Geocoder()
+        with override_settings(PANDECT_GEOCODER_LOCAL=True):
+            self.assertEqual(Geocoder().endpoint, "http://geocoder.example.test")
+
     def test_http_error_bodies_close_including_reverse_lookup_no_match(self):
         for status, code in (
             (401, "geocoder_authentication_failed"),

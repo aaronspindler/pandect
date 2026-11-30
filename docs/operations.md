@@ -370,8 +370,14 @@ current owner/editor case access before accepting a file part; anonymous,
 unverified, viewer, unrelated, and revoked requests are rejected before file
 bytes are written. In admin, adding a file requires staff access, permission to
 add that evidence type, and an editable case. The form validates the selected
-case before saving. The ASGI handler limits both the declared length and the
-bytes received. Budget temporary disk for each concurrent authorized upload because
+case before saving. The ASGI handler leaves bodies unread on public read-only
+routes. Ordinary forms have a 256 KiB request limit. Authorized evidence
+intake and administration retain their larger input limits. The signed Agent
+callback checks authorization before reading its JSON body and accepts up to
+96 KiB. The server checks both the declared length and bytes received. Each web
+process admits up to eight public and sixteen verified body requests at once,
+with read deadlines of 30 and 180 seconds respectively. Budget
+temporary disk for each concurrent authorized upload because
 the raw multipart body and Django's parsed upload can coexist while the original
 is saved. Private downloads stream in bounded chunks. Configure request size and
 concurrency limits at ingress as well, since proxies can buffer requests.
@@ -404,11 +410,12 @@ Configure [SMTP settings](development.md#configuration) before sending mail.
 Local debug console mail prints private verification and invitation links.
 Keep those logs private.
 
-Case, account, and invitation responses disable caching and use
+Case, account, and invitation responses disable caching and default to
 `Referrer-Policy: same-origin`. This preserves native same-origin form CSRF
 validation while suppressing referrers to other origins. Explicit external source
-links additionally use `noreferrer`. Do not cache authenticated case material at
-a reverse proxy or CDN. Preserve `config.privacy.PrivateAccessLogger` when
+links use `noreferrer`. Approved tile redirects use origin-only referrers. Do not
+cache authenticated case material at a reverse proxy or CDN. Preserve
+`config.privacy.PrivateAccessLogger` when
 overriding the Gunicorn command. Gunicorn and application log filters strip
 query strings and redact bearer tokens in invitation, email confirmation, and
 password reset URLs. Configure equivalent redaction of request targets and
@@ -419,8 +426,10 @@ referrers at the ingress, CDN, and log collector for these route families:
 - `/accounts/password/reset/key/<uid>-<key>/`
 
 Strip query strings from case search and suggestion URLs. Their `q` values
-can contain names, identifiers and evidence text. Keep evidence bodies,
-passwords, cookies and bearer tokens out of telemetry.
+can contain names, identifiers and evidence text. For case map tile redirects,
+omit the query string and the response `Location` header, which include the
+viewed tile coordinates. Keep evidence bodies, passwords, cookies and bearer
+tokens out of telemetry.
 
 The optional [request activity log](request-activity.md) has its own private
 spool, database, and operator permissions. Follow its setup and recovery guide

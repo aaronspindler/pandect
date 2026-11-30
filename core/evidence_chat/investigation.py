@@ -13,7 +13,12 @@ from core.models import AnalysisRun
 from . import activity, corpus, engine
 from .checkpoints import authorize_turn, complete_turn, continue_turn, store_context
 from .history import reply_context
-from .search_scope import context_source_allowed, question_filters, review_population
+from .search_scope import (
+    context_source_allowed,
+    question_filters,
+    review_filter_problem,
+    review_population,
+)
 
 TOOLS = (
     "search",
@@ -225,7 +230,8 @@ def _model(turn, body):
     choice, used = engine._request(
         turn,
         lambda w, **kw: authorize_turn(turn, w, **kw),
-        policy,
+        policy + " The full_review action asks the investigator to confirm scope. "
+        "It cannot run a population review for this question.",
         {
             "question": turn.question,
             "history": history,
@@ -377,13 +383,19 @@ def _review(turn):
     from . import engine_counts, full_review
 
     filters, clarify = engine_counts.structured_question(turn, turn.question)
+    literal = engine_counts.literal_question(turn)
+    population = review_population(turn.question, explicit=True)
+    if not (filters or clarify or literal or population):
+        return False
+    clarify = clarify or review_filter_problem(turn.question)
+    scope = question_filters(turn)
+    if population == "text-message" and not clarify:
+        if scope.get("record_type", "text-message") != "text-message":
+            clarify = "Choose either messages or the specified record type."
+        scope["record_type"] = "text-message"
     if clarify:
         _publish(turn, engine.empty_answer(clarification=clarify), [], "clarification")
-        return
-    literal = engine_counts.literal_question(turn)
-    scope = question_filters(turn)
-    if review_population(turn.question) == "text-message":
-        scope["record_type"] = "text-message"
+        return True
     full_review.freeze_review(
         turn,
         turn.question,
@@ -392,6 +404,7 @@ def _review(turn):
         literal=literal,
         scope=scope,
     )
+    return True
 
 
 def _act(turn, decision):
@@ -403,7 +416,17 @@ def _act(turn, decision):
     authorize_turn(turn, used)
     tool = decision["action"]
     if tool == "full_review":
-        return _review(turn)
+        return _publish(
+            turn,
+            engine.empty_answer(
+                clarification=(
+                    "This question needs a wider evidence review. To request one, "
+                    "ask again with “Full review:” before the question."
+                )
+            ),
+            used,
+            "review_intent_required",
+        )
     if tool == "answer":
         return _publish(turn, _verified_answer(turn, decision, used), used, "answered")
     if len(turn.plan["agent_tools"]) >= MAX_STEPS:
@@ -484,14 +507,8 @@ def step(turn, body):
     op = body["operation"]
     try:
         if op == "start":
-            from . import engine_counts
-
-            if (
-                engine_counts.literal_question(turn)
-                or review_population(turn.question)
-                or any(engine_counts.structured_question(turn, turn.question))
-            ):
-                return _review(turn)
+            if _review(turn):
+                return
             hints = []
             history = reply_context(turn, hints=hints)
             if history:

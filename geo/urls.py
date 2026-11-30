@@ -1,6 +1,13 @@
 from django.urls import path
 
-from geo import import_views, journey_claim_readers, map_views, poi_views
+from geo import (
+    address_review_views,
+    import_views,
+    journey_claim_readers,
+    map_tiles,
+    map_views,
+    poi_views,
+)
 
 app_name = "geo"
 urlpatterns = [
@@ -15,8 +22,19 @@ urlpatterns = [
         name="plan_group",
     ),
     path("map/", map_views.case_map, name="case_map"),
+    path("map/tiles/<uuid:grant_revision>/", map_tiles.map_tile, name="map_tile"),
     path("map/prepare/", map_views.prepare_trips, name="prepare_trips"),
     path("map/trips/<uuid:trip_id>/", map_views.trip_detail, name="trip_detail"),
+    path(
+        "map/address-checks/<uuid:assessment_id>/",
+        address_review_views.detail,
+        name="trip_address_review",
+    ),
+    path(
+        "map/address-checks/<uuid:assessment_id>/reviewed/",
+        address_review_views.mark_reviewed,
+        name="mark_trip_address_reviewed",
+    ),
     path(
         "map/trips/<uuid:trip_id>/observations/",
         map_views.trip_citation,

@@ -2,6 +2,7 @@ import hashlib
 import io
 import struct
 import zlib
+from threading import BoundedSemaphore
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
@@ -78,6 +79,20 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
         self.login("owner")
         EmailAddress.objects.filter(user=self.users["owner"]).update(verified=False)
         self.assertEqual(self.client.get(url).status_code, 302)
+
+    def test_busy_preview_defers_before_opening_original_and_can_be_retried(self):
+        item = self.image()
+        self.login("viewer")
+        url = self.url("preview", item, kind="image")
+        with (
+            patch("core.parsers.PREVIEW_WAITERS", BoundedSemaphore(0)),
+            patch("image.previews.read_source") as read,
+        ):
+            response = self.client.get(url)
+            self.assertContains(response, "Preview is busy", status_code=503)
+            self.assertIn("no-store", response["Cache-Control"])
+            read.assert_not_called()
+        self.assertEqual(self.client.get(url).status_code, 200)
 
     def test_preview_rejects_outsiders_cross_case_ids_other_kinds_and_writes(self):
         item = self.image()

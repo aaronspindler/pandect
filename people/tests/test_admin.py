@@ -4,6 +4,7 @@ from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
 from django.urls import reverse
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case, CaseMembership
 from geo.models import PersonLocationEvidence
 from people.models import Person
@@ -19,6 +20,7 @@ class PersonAdminTests(TestCase):
         cls.superuser = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=None
         )
+        verify_test_email(cls.superuser)
         cls.case = Case.objects.create(owner=cls.owner)
         cls.other_case = Case.objects.create(owner=cls.outsider)
         cls.viewer_membership = CaseMembership.objects.create(
@@ -48,6 +50,7 @@ class PersonAdminTests(TestCase):
     @staticmethod
     def staff(username):
         user = get_user_model().objects.create_user(username=username, is_staff=True)
+        verify_test_email(user)
         user.user_permissions.set(
             Permission.objects.filter(content_type__app_label__in=("people", "cases"))
         )

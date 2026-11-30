@@ -46,6 +46,8 @@ from phone.daily_conversations import daily_messages, daily_overview
 from phone.daily_tasks import retry_daily_analysis
 from phone.forms import ConversationDayForm, ConversationSearchForm
 from phone.instance_views import conversation_instances
+from phone.message_csv import imported_message_time
+from phone.message_images import attach_message_images
 from phone.screenshot_presentation import attach_screenshot_provenance
 from phone.transcript import (
     preceding_transcript_messages,
@@ -78,7 +80,13 @@ def _attach_transcript_sources(
         context.message_id: context
         for context in contexts.filter(message_id__in=[row.pk for row in rows])
         .select_related("source_document")
-        .only("message_id", "source_document__title", "source_row", "native_message_id")
+        .only(
+            "message_id",
+            "source_document__title",
+            "source_row",
+            "native_message_id",
+            "linked_existing",
+        )
     }
     visible_groups = groups.filter(
         native_message_id__in={c.native_message_id for c in visible_contexts.values()}
@@ -118,6 +126,7 @@ def _attach_transcript_sources(
 
     attach_message_dates(case, rows)
     attach_screenshot_provenance(case, rows)
+    attach_message_images(case, rows)
 
 
 @product_login_required
@@ -567,6 +576,19 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         params["page"] = page.number
     if not selected_value:
         selected = None
+    elif selected.imported_source and selected.imported_source.linked_existing:
+        source = (
+            contexts.filter(
+                pk=selected.imported_source.pk,
+                source_sha256=F("source_document__sha256"),
+            )
+            .only("source_context", "raw_timestamp", "timezone")
+            .first()
+        )
+        if source:
+            source_time = imported_message_time(source)
+            if source_time and source_time != selected.occurred_at:
+                selected.different_export_time = source_time
     list_url = reverse(
         "phone:conversation_list",
         args=(case.pk,),

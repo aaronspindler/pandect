@@ -66,8 +66,12 @@ ERROR_MESSAGES = {
         "This analysis uses person-to-person messages. "
         "Choose a direct message or select a text analysis for group messages."
     ),
+    "message_images_expired": (
+        "This image review expired. Prepare a new review from the retained HTML "
+        "and choose the attachments folder again."
+    ),
     "imessage_source_changed": (
-        "The retained CSV no longer matches the reviewed original. "
+        "The retained export no longer matches the reviewed original. "
         "Retain the correct source and prepare a new review."
     ),
     "imessage_conflict": (
@@ -77,7 +81,7 @@ ERROR_MESSAGES = {
     ),
     "imessage_invalid_confirmation": (
         "This import no longer agrees with its prepared review. "
-        "Return to the retained CSV and prepare a new review."
+        "Return to the retained export and prepare a new review."
     ),
     "import_membership_unknown": (
         "This historical import does not record which messages were newly added. "
@@ -219,6 +223,10 @@ ERROR_MESSAGES = {
     "chat_archive_scope_retired": "Ask a new question to use active evidence.",
     "chat_review_scope_retired": (
         "This review did not apply the requested filters. Ask the question again."
+    ),
+    "chat_review_intent_required": (
+        "This review lacks a confirmed scope. To request a full evidence review, "
+        "ask again with “Full review:” before the question."
     ),
     "chat_literal_review_retired": (
         "This review may have counted field labels. Ask the question again."

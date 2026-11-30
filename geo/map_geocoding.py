@@ -25,20 +25,35 @@ def local_geocoder_ready():
     return True
 
 
-def latest_local_run(case, kind, *, execution=None):
+def local_forward_runs(case):
+    """Select retained forward lookups with a versioned private execution route."""
+    return (
+        AnalysisRun.objects.filter(
+            case=case,
+            operation="geocode_locations",
+            method_version="2",
+            external_processing=False,
+            parameters___execution__backend="local",
+            parameters___execution__location="local",
+            parameters___execution__purpose="geocode",
+            parameters___execution__has_keys=["url", "version"],
+        )
+        .exclude(parameters___execution__url="")
+        .exclude(parameters___execution__version="")
+        .filter(Q(parameters__reverse=False) | Q(parameters__reverse__isnull=True))
+    )
+
+
+def latest_local_run(case, kind, *, execution=None, id_field="id"):
     """Correlate source ID/checksum for already paginated address observations."""
     source = JSONObject(
         kind=Value(kind),
-        evidence_id=Cast(OuterRef("id"), CharField()),
+        evidence_id=Cast(OuterRef(id_field), CharField()),
         sha256=OuterRef("sha256"),
     )
-    runs = AnalysisRun.objects.filter(
-        case=case,
-        operation="geocode_locations",
-        external_processing=False,
-        parameters___execution__location="local",
-        inputs__contains=Func(source, function="jsonb_build_array"),
-    ).filter(Q(parameters__reverse=False) | Q(parameters__reverse__isnull=True))
+    runs = local_forward_runs(case).filter(
+        inputs__contains=Func(source, function="jsonb_build_array")
+    )
     if execution is not None:
         runs = runs.filter(parameters___execution=execution)
     return Subquery(runs.order_by("-created_at", "id").values("id")[:1])

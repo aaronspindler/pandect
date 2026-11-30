@@ -13,6 +13,7 @@ from uuid import uuid4, uuid5
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import close_old_connections, connection, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase
@@ -25,8 +26,11 @@ from core.analysis.result_validation import validate_output
 from core.analysis.sources import Source
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisRun
+from core.storage import retain_uploaded_originals
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from image.models import ImageEvidence
+from image.tests.testing import jpeg_bytes
 from people.models import Person
 from phone.analysis.deterministic.imessage import (
     HEADERS,
@@ -134,8 +138,8 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         return run, prepare_import([source], parameters)
 
     def publish(self, run, data, source):
-        with transaction.atomic():
-            return apply_import(run, data, [source])
+        with retain_uploaded_originals() as originals:
+            return apply_import(run, data, [source], originals=originals)
 
     def test_preview_retains_exact_decoded_text_spans_and_raw_context(self):
         content = b"\xef\xbb\xbf" + csv_content(
@@ -579,7 +583,7 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
     def test_unexpected_row_exception_detail_never_enters_results_or_downloads(self):
         source = self.source()
         with patch(
-            "phone.analysis.deterministic.imessage._timestamp",
+            "phone.analysis.deterministic.imessage.interpret_message_time",
             side_effect=ValueError("private /operator/path: parser internals"),
         ):
             rows = list(iter_import_rows(source, {"timezone": "America/Toronto"}))
@@ -1056,6 +1060,337 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(json.dumps(data).count("A unique synthetic message."), 0)
         self.publish(run, data, source)
         self.assertEqual(json.dumps(data).count("A unique synthetic message."), 0)
+
+    def html_publication(self, source, *, stage_paths=()):
+        from phone.message_import_files import (
+            attachment_manifest_sha256,
+            update_review_files,
+        )
+
+        preview = self.preview(source, source_format="html")
+        for path in stage_paths:
+            update_review_files(
+                self.users["owner"],
+                self.case.pk,
+                preview.pk,
+                path=path,
+                upload=SimpleUploadedFile(path.split("/")[-1], jpeg_bytes()),
+            )
+        params = self.parameters(preview) | {
+            "source_format": "html",
+            "attachment_manifest_sha256": attachment_manifest_sha256(preview),
+        }
+        return self.import_run(source, params), prepare_import([source], params)
+
+    def test_html_csv_matching_time_direction_and_replay_in_both_orders(self):
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        for html_first in (False, True):
+            csv_rows, html_fragments = [], []
+            scenarios = [
+                ("Incoming", -2, True),
+                ("Incoming", 0, True),
+                ("Incoming", 2, True),
+                ("Incoming", 3, False),
+                ("Outgoing", 0, True),
+                ("Outgoing", 1, False),
+            ]
+            for direction, difference, _ in scenarios:
+                native_id = "a" + str(uuid4())[1:]
+                csv_rows.append(
+                    {
+                        "Message ID": native_id,
+                        "Type": direction,
+                        "Text": "hello",
+                        "Message Date": "2025-01-02 13:02:20",
+                    }
+                )
+                html_fragments.append(
+                    message_html_fixture(
+                        part('<span class="bubble">hello</span>'),
+                        native_id=native_id.upper(),
+                        timestamp=f"Jan 02, 2025 1:02:{20 + difference:02} PM",
+                        direction="received"
+                        if direction == "Incoming"
+                        else "sent iMessage",
+                        sender="peer" if direction == "Incoming" else "Me",
+                    )
+                )
+            html_source = self.source("".join(html_fragments).encode())
+            csv_source = self.source(csv_content(*csv_rows))
+            html = self.html_publication(html_source)
+            csv_run = self.confirmed(csv_source)
+            first, second = (html, html_source), (csv_run, csv_source)
+            if not html_first:
+                first, second = second, first
+            self.assertEqual(self.publish(*first[0], first[1]), 6)
+            self.assertEqual(self.publish(*second[0], second[1]), 2)
+            self.assertEqual(self.publish(*second[0], second[1]), 0)
+            for row, (_, _, expected) in zip(csv_rows, scenarios, strict=True):
+                identifier = row["Message ID"]
+                retained = CommunicationContext.objects.filter(
+                    native_message_id__in=(identifier, identifier.upper())
+                )
+                self.assertCountEqual(
+                    retained.values_list("native_message_id", flat=True),
+                    (identifier, identifier.upper()),
+                )
+                self.assertEqual(
+                    retained.order_by().values("message_id").distinct().count(),
+                    1 if expected else 2,
+                )
+
+    def test_excluded_html_row_with_different_uuid_casing_prevents_linking(self):
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        native_id = "a" + str(uuid4())[1:]
+        csv_source = self.source(
+            csv_content(
+                **{
+                    "Message ID": native_id,
+                    "Text": "same",
+                    "Message Date": "2025-01-02 13:02:03",
+                }
+            )
+        )
+        self.publish(*self.confirmed(csv_source), csv_source)
+        html_source = self.source(
+            "".join(
+                message_html_fixture(
+                    part(f'<span class="bubble">{body}</span>'),
+                    native_id=identifier,
+                    direction="received",
+                    sender="Peer",
+                )
+                for identifier, body in ((native_id, "same"), (native_id.upper(), ""))
+            ).encode()
+        )
+        self.assertEqual(
+            self.publish(*self.html_publication(html_source), html_source), 1
+        )
+        self.assertFalse(html_source.item.communication_contexts.get().native_id_unique)
+
+    def test_html_photo_only_repeated_paths_and_missing_reports(self):
+        from phone.models import MessageImageAttachment
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        photo = part(
+            '<div class="attachment"><img src="attachments/a/photo.jpg"></div>'
+        )
+        other = part(
+            '<div class="attachment"><img src="attachments/b/missing.jpg"></div>'
+        )
+        marker = part(
+            '<span class="attachment_error">Attachment does not exist!</span>'
+        )
+        caption = part('<span class="bubble">caption</span>')
+        source = self.source(
+            "".join(
+                message_html_fixture(body, native_id=uuid4())
+                for body in (
+                    photo + other,
+                    caption + photo + marker,
+                    other,
+                    marker,
+                    photo,
+                )
+            ).encode()
+        )
+        run, data = self.html_publication(source, stage_paths=["a/photo.jpg"])
+        self.assertEqual(self.publish(run, data, source), 3)
+        self.assertEqual(data["metrics"]["unavailable_attachments"], 4)
+        self.assertEqual(data["metrics"]["unresolved_rows"], 2)
+        self.assertEqual(data["imessage"]["missing_image_paths"], ["b/missing.jpg"])
+        self.assertEqual(ImageEvidence.objects.count(), 1)
+        self.assertEqual(MessageImageAttachment.objects.count(), 3)
+        empty = TextMessageEvidence.objects.filter(body="")
+        self.assertEqual(empty.count(), 2)
+        empty.first().full_clean()
+        self.assertEqual(len(set(empty.values_list("sha256", flat=True))), 2)
+        # A fresh review of the retained source reuses prior image occurrences.
+        rerun, result = self.html_publication(source)
+        with patch(
+            "phone.analysis.deterministic.message_images.verify_file_contents"
+        ) as verify:
+            self.assertEqual(self.publish(rerun, result, source), 0)
+            verify.assert_not_called()
+        self.assertEqual(MessageImageAttachment.objects.count(), 3)
+
+    def test_html_can_enrich_csv_message_and_rollback_image_writes(self):
+        from phone.models import MessageImageAttachment
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        native_id = str(uuid4())
+        csv_source = self.source(
+            csv_content(
+                **{
+                    "Message ID": native_id,
+                    "Message Date": "2025-01-02 13:02:01",
+                    "Text": "caption",
+                }
+            )
+        )
+        self.publish(*self.confirmed(csv_source), csv_source)
+        html = message_html_fixture(
+            part('<span class="bubble">caption</span>')
+            + part('<div class="attachment"><img src="attachments/a/photo.jpg"></div>'),
+            native_id=native_id,
+            direction="received",
+            sender="Peer",
+        )
+        source = self.source(html.encode())
+        run, data = self.html_publication(source, stage_paths=["a/photo.jpg"])
+        with (
+            patch.object(
+                MessageImageAttachment.objects,
+                "bulk_create",
+                side_effect=RuntimeError("Interrupted"),
+            ),
+            self.assertRaises(RuntimeError),
+        ):
+            self.publish(run, data, source)
+        self.assertEqual(ImageEvidence.objects.count(), 0)
+        self.assertFalse(source.item.communication_contexts.exists())
+        self.assertEqual(self.publish(run, data, source), 0)
+        self.assertEqual(TextMessageEvidence.objects.count(), 1)
+        self.assertEqual(ImageEvidence.objects.count(), 1)
+        self.assertEqual(data["metrics"]["linked_rows"], 1)
+        occurrence = MessageImageAttachment.objects.get()
+        self.assertEqual(occurrence.context.source_document, source.item)
+        self.assertEqual(occurrence.context.message.source_contexts.count(), 2)
+
+    def test_html_matching_does_not_chain_or_link_conflicting_service(self):
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        native_id = str(uuid4())
+        text = part('<span class="bubble">same</span>')
+        html_source = self.source(
+            message_html_fixture(
+                text,
+                native_id=native_id,
+                direction="received",
+                sender="Peer",
+                timestamp="Jan 02, 2025 1:02:02 PM",
+            ).encode()
+        )
+        self.publish(*self.html_publication(html_source), html_source)
+        # Both CSVs are individually within 2s of the first HTML. Their
+        # source observations disagree by 4s and must stay separate.
+        for second, created in ((0, 0), (4, 1)):
+            source = self.source(
+                csv_content(
+                    **{
+                        "Message ID": native_id,
+                        "Text": "same",
+                        "Message Date": f"2025-01-02 13:02:{second:02}",
+                    }
+                )
+            )
+            self.assertEqual(self.publish(*self.confirmed(source), source), created)
+        other_id = str(uuid4())
+        source = self.source(
+            csv_content(
+                **{
+                    "Message ID": other_id,
+                    "Type": "Outgoing",
+                    "Text": "same",
+                    "Service": "SMS",
+                    "Message Date": "2025-01-02 13:02:03",
+                }
+            )
+        )
+        self.publish(*self.confirmed(source), source)
+        html_source = self.source(
+            message_html_fixture(text, native_id=other_id).encode()
+        )
+        self.assertEqual(
+            self.publish(*self.html_publication(html_source), html_source), 1
+        )
+
+    def test_archived_image_keeps_only_its_existing_occurrences(self):
+        from phone.models import MessageImageAttachment
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        photo = part(
+            '<div class="attachment"><img src="attachments/a/photo.jpg"></div>'
+        )
+        source = self.source(
+            "".join(
+                message_html_fixture(
+                    photo, native_id=uuid4(), timestamp=f"Jan {day:02}, 2025 1:02:03 PM"
+                )
+                for day in (2, 3)
+            ).encode()
+        )
+        preview = self.preview(source, source_format="html", end_date="2025-01-02")
+        from phone.message_import_files import (
+            attachment_manifest_sha256,
+            update_review_files,
+        )
+
+        update_review_files(
+            self.users["owner"],
+            self.case.pk,
+            preview.pk,
+            path="a/photo.jpg",
+            upload=SimpleUploadedFile("photo.jpg", jpeg_bytes()),
+        )
+        params = self.parameters(preview) | {
+            "source_format": "html",
+            "end_date": "2025-01-02",
+            "attachment_manifest_sha256": attachment_manifest_sha256(preview),
+        }
+        run = self.import_run(source, params)
+        self.assertEqual(self.publish(run, prepare_import([source], params), source), 1)
+        image = ImageEvidence.objects.get()
+        set_evidence_archive(
+            self.users["owner"], self.case.pk, "image", image.pk, archived=True
+        )
+        rerun, data = self.html_publication(source)
+        self.assertEqual(self.publish(rerun, data, source), 0)
+        self.assertEqual(data["metrics"]["omitted_image_only_rows"], 1)
+        self.assertEqual(data["metrics"]["unavailable_attachments"], 2)
+        self.assertEqual(self.publish(rerun, data, source), 0)
+        # Even restoring the image later must not change the saved report.
+        set_evidence_archive(
+            self.users["owner"], self.case.pk, "image", image.pk, archived=False
+        )
+        rerun.status = data["outcome"]
+        rerun.save(update_fields=["status"])
+        AnalysisResult.objects.create(case=self.case, run=rerun, data=data)
+        self.login("owner")
+        review = reverse("phone:imessage_review", args=(self.case.pk, rerun.pk))
+        excluded = self.client.get(review, {"rows": "excluded"})
+        self.assertFalse(excluded.context["source_error"])
+        self.assertEqual(
+            [row["values"]["source_row"] for row in excluded.context["rows"]],
+            [2],
+        )
+        unavailable = self.client.get(review, {"rows": "unavailable"})
+        self.assertFalse(unavailable.context["source_error"])
+        self.assertEqual(
+            [part["source_row"] for part in unavailable.context["rows"]], [1, 2]
+        )
+        self.assertEqual(MessageImageAttachment.objects.count(), 1)
+        existing = MessageImageAttachment.objects.get()
+        existing.kind = "sticker"
+        with self.assertRaises(ValidationError):
+            existing.save()
+        foreign = ImageEvidence.objects.create(
+            case=self.other_case,
+            uploaded_by=self.users["owner"],
+            title="Foreign",
+            file=SimpleUploadedFile("other.jpg", jpeg_bytes()),
+        )
+        with self.assertRaises(ValidationError):
+            MessageImageAttachment.objects.create(
+                context=existing.context,
+                part=2,
+                image=foreign,
+                kind="photo",
+                path="a/other.jpg",
+            )
+        self.assertEqual(MessageImageAttachment.objects.count(), 1)
 
 
 class ConcurrentIMessageConfirmationTests(TransactionTestCase):

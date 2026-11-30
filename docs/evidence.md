@@ -60,7 +60,8 @@ or imports. **Upload files** accepts documents, images, and audio together.
 **Add a record** offers Text, Location, Person location, Vehicle
 location, Text message, Phone call, and FaceTime. **Import records** offers vehicle
 locations, [call history CSVs](#call-history-csv-import),
-[message CSVs](analysis-communications.md#message-csv-imports), and
+[message CSVs](analysis-communications.md#message-csv-imports),
+[HTML conversations and their images](analysis-communications.md#message-html-imports), and
 [message screenshots](analysis-communications.md#message-screenshot-imports).
 Message imports retain the originals and let investigators confirm participants
 before publishing ready messages.
@@ -473,6 +474,15 @@ from the surviving source, preferring an active export, and clears any generated
 description of the deleted row. Investigator-written descriptions are preserved.
 A message with no surviving export is deleted. Retained-run
 references to removed prior runs are cleared and inventoried as updates.
+
+Deleting a conversation HTML inventories its message links and imported images.
+A message supported by another export survives. When the surviving export
+records a different time, the message details show it alongside the original
+transcript time. A shared image retains its remaining source links. Deleting
+the last image of an image-only message also
+includes that message in the confirmation inventory. Archiving an image hides
+it from the active transcript and gallery, and restoring it makes it visible
+again.
 
 Screenshot deletion removes saved reviews that selected the screenshot and its
 message region links. The inventory includes a published screenshot message

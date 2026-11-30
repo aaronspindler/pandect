@@ -11,7 +11,8 @@ from django.views.decorators.http import require_safe
 from core.evidence.packet_output import PacketExhibit, render_packet
 
 from .catalogue import catalogue_context
-from .invitation import invitation_pdf
+from .safety_notice import FILENAME as SAFETY_NOTICE_FILENAME
+from .safety_notice import safety_notice_pdf
 
 CONTENT = Path(__file__).with_name("content")
 
@@ -103,12 +104,14 @@ def sample_packet(request):
 
 
 @require_safe
-def invitation(request):
+def safety_notice(request):
     disposition = "attachment" if request.GET.get("download") == "1" else "inline"
     return HttpResponse(
-        invitation_pdf(),
+        safety_notice_pdf(),
         content_type="application/pdf",
-        headers={"Content-Disposition": f'{disposition}; filename="Invitation.pdf"'},
+        headers={
+            "Content-Disposition": f'{disposition}; filename="{SAFETY_NOTICE_FILENAME}"'
+        },
     )
 
 

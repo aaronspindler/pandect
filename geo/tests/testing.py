@@ -111,3 +111,8 @@ LOCAL_GEOCODER = {
     "PANDECT_GEOCODER_ATTRIBUTION": "Synthetic local attribution",
     "PANDECT_GEOCODER_USER_AGENT": "Pandect synthetic tests",
 }
+
+EXTERNAL_GEOCODER = LOCAL_GEOCODER | {
+    "PANDECT_GEOCODER_URL": "https://geocoder.internal:8080",
+    "PANDECT_GEOCODER_LOCAL": False,
+}

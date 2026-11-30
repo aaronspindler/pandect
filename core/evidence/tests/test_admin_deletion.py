@@ -5,7 +5,6 @@ from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
-from allauth.account.models import EmailAddress
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -15,6 +14,7 @@ from django.test import Client, TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
 from cases.permissions import get_case
 from core.analysis.operations import get_operation
@@ -41,6 +41,7 @@ class SuperuserEvidenceDeletionTests(EvidenceTestMixin, TestCase):
         self.operator = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=None
         )
+        verify_test_email(self.operator)
         self.membership = CaseMembership.objects.create(
             case=self.case, user=self.operator, role=CaseMembership.Role.VIEWER
         )
@@ -233,9 +234,6 @@ class SuperuserEvidenceDeletionTests(EvidenceTestMixin, TestCase):
     def test_running_analysis_cannot_publish_after_original_is_deleted(self):
         self.membership.role = CaseMembership.Role.EDITOR
         self.membership.save()
-        EmailAddress.objects.create(
-            user=self.operator, email=self.operator.email, verified=True
-        )
         item = self.create_evidence(DocumentEvidence)
         operation = get_operation("native_text")
         run = AnalysisRun.objects.create(
@@ -283,6 +281,7 @@ class SuperuserEvidenceDeletionTests(EvidenceTestMixin, TestCase):
             with self.subTest(user=user):
                 user.is_staff = True
                 user.save(update_fields=["is_staff"])
+                verify_test_email(user)
                 user.user_permissions.set(
                     Permission.objects.filter(
                         content_type__app_label__in=(

@@ -13,8 +13,8 @@
   <div class="screen-actions">
     <a class="inspect-figure" href="{% static figure.image %}" data-enlarge aria-label="View full size: {{ figure.title }}">View full size</a>
     {% if figure.pdf_label %}
-      <a class="textlink" href="{% url 'marketing:invitation' %}#page=2">{{ figure.pdf_label }}</a>
-      <a class="textlink" href="{% url 'marketing:invitation' %}?download=1" download="Invitation.pdf">{{ figure.download_label }}</a>
+      <a class="textlink" href="{% url 'marketing:safety_notice' %}#page=2">{{ figure.pdf_label }}</a>
+      <a class="textlink" href="{% url 'marketing:safety_notice' %}?download=1" download>{{ figure.download_label }}</a>
     {% endif %}
   </div>
   {% if figure.source %}

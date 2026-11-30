@@ -154,11 +154,47 @@ window.addEventListener("load", () => {
   let replayFrame;
   let firstReplay = true;
   let savedChunk;
+  let flagPopupOpen = false;
+  let replayAfterPopup = false;
   const attributions = new Set();
   const endpoint = (position, label, markerLabel) => {
     const text = document.createElement("span");
     text.textContent = label;
     L.marker(position, { title: label, alt: label, icon: L.divIcon({ className: "case-map-marker case-map-endpoint", html: `<span>${markerLabel}</span>`, iconSize: [44, 44], iconAnchor: [22, 22] }) }).addTo(endpoints).bindPopup(text, popupOptions());
+  };
+  const flagMarker = ({ source, count }) => {
+    const label = count === 1 ? "Flagged address estimate" : `${count} flagged address estimates nearby`;
+    const content = document.createElement("div");
+    const heading = document.createElement("strong");
+    heading.textContent = label;
+    content.append(heading);
+    if (count === 1 && source.reason) {
+      const reason = document.createElement("p");
+      reason.textContent = source.reason;
+      content.append(reason);
+    }
+    const url = new URL(count === 1 && source.url
+      ? source.url
+      : `${section.dataset.geometryUrl}#trip-list`, window.location.origin);
+    if (url.origin === window.location.origin) {
+      const link = document.createElement("a");
+      link.href = url.href;
+      link.textContent = count === 1 ? "Review address" : "Trip observations";
+      content.append(document.createElement("br"), link);
+    }
+    const icon = document.createElement("span");
+    icon.textContent = count === 1 ? "!" : `!${count}`;
+    const marker = L.marker(source.flag_position, {
+      title: label, alt: label,
+      zIndexOffset: 1000,
+      icon: L.divIcon({ className: "case-map-marker case-map-flag", html: icon, iconSize: [44, 44], iconAnchor: [22, 22] }),
+    }).addTo(endpoints).bindPopup(content, popupOptions());
+    marker.getElement().setAttribute("aria-label", label);
+    marker.on("popupopen", () => { flagPopupOpen = true; });
+    marker.on("popupclose", () => {
+      flagPopupOpen = false;
+      if (replayAfterPopup) scheduleReplay();
+    });
   };
   const requestGeometry = async (active, params) => {
     const url = new URL(section.dataset.geometryUrl, window.location.origin);
@@ -181,6 +217,9 @@ window.addEventListener("load", () => {
     let last;
     let mapped = 0;
     let estimates = 0;
+    let flagged = 0;
+    let unmappedFlags = 0;
+    let routePoints = 0;
     let read = 0;
     let hasPath = false;
     let distanceToArrow = arrowSpacing / 2;
@@ -192,6 +231,7 @@ window.addEventListener("load", () => {
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const size = map.getSize();
     const viewport = L.bounds([0, 0], size);
+    const visibleFlags = new Map();
     drawing.width = size.x * ratio;
     drawing.height = size.y * ratio;
     drawing.style.width = `${size.x}px`;
@@ -235,16 +275,34 @@ window.addEventListener("load", () => {
             map.attributionControl.addAttribution(label.outerHTML);
             attributions.add(source.attribution);
           }
-          const position = source.position;
-          if (!position) {
+          const position = source.flag_position || source.position;
+          if (position) {
+            mapped += 1;
+            bounds.extend(position);
+          }
+          if (source.kind === "flagged") {
+            if (position) {
+              flagged += 1;
+              const projected = map.latLngToContainerPoint(position);
+              if (viewport.contains(projected)) {
+                // Leave room for touch targets and bound the marker count on long trips.
+                const key = `${Math.floor(projected.x / 44)},${Math.floor(projected.y / 44)}`;
+                const group = visibleFlags.get(key);
+                if (group) group.count += 1;
+                else visibleFlags.set(key, { source, count: 1 });
+              }
+            } else {
+              unmappedFlags += 1;
+            }
+          }
+          if (!position || !source.connect) {
             previous = null;
             lineOpen = false;
             distanceToArrow = arrowSpacing / 2;
             continue;
           }
-          mapped += 1;
-          if (source.label === "Selected address estimate") estimates += 1;
-          bounds.extend(position);
+          if (source.kind === "estimate") estimates += 1;
+          routePoints += 1;
           if (!first) first = position;
           last = position;
           const point = map.latLngToContainerPoint(position);
@@ -285,8 +343,9 @@ window.addEventListener("load", () => {
         cursor = chunk.next_cursor;
       } while (cursor !== null);
       tripBounds = bounds;
+      for (const flag of visibleFlags.values()) flagMarker(flag);
       if (first) {
-        if (mapped === 1) {
+        if (routePoints === 1) {
           endpoint(first, "Mapped observation", "A");
         } else if (first[0] === last[0] && first[1] === last[1]) {
           endpoint(first, "First and last mapped observations", "A/B");
@@ -295,12 +354,14 @@ window.addEventListener("load", () => {
           endpoint(last, "Last mapped observation", "B");
         }
       }
-      const estimateText = estimates ? `, including ${estimates} selected address estimate${estimates === 1 ? "" : "s"}` : "";
-      const missingText = mapped < read ? " Missing positions interrupt the path." : "";
+      const estimateText = estimates ? `, including ${estimates} address estimate${estimates === 1 ? "" : "s"}` : "";
+      const flagText = flagged ? ` ${flagged} flagged estimate${flagged === 1 ? "" : "s"} shown separately.` : "";
+      const missingText = mapped < read || flagged ? " Missing and flagged positions break the trip line." : "";
+      const reviewText = unmappedFlags ? " See the trip observations for addresses that need review." : "";
       tripStatus.textContent = mapped
-        ? `${mapped} of ${read} observations mapped${estimateText}.${missingText}`
-        : "No mapped positions. Choose address estimates from the observations to map this trip.";
-      tripStatus.classList.toggle("sr-only", mapped > 0 && mapped === read && !estimates);
+        ? `${mapped} of ${read} observations mapped${estimateText}.${flagText}${missingText}${reviewText}`
+        : `No mapped positions.${reviewText || " See the trip observations for position details."}`;
+      tripStatus.classList.toggle("sr-only", mapped > 0 && mapped === read && !estimates && !flagged);
       legend.hidden = !hasPath;
       section.dataset.tripComplete = "true";
       section.dataset.tripSources = String(read);
@@ -322,9 +383,17 @@ window.addEventListener("load", () => {
   };
   const scheduleReplay = () => {
     if (stopped) return;
-    section.dataset.tripComplete = "false";
     cancelAnimationFrame(replayFrame);
-    replayFrame = requestAnimationFrame(replay);
+    replayFrame = requestAnimationFrame(() => {
+      // Auto-pan keeps the review control inside the map. Rebuilding its
+      // marker while the popup is open would close that control.
+      if (flagPopupOpen) {
+        replayAfterPopup = true;
+        return;
+      }
+      replayAfterPopup = false;
+      replay();
+    });
   };
   const stop = () => {
     stopped = true;

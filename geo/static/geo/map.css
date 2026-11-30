@@ -49,8 +49,9 @@
 }
 .trip-path-canvas { position:absolute; pointer-events:none; }
 .case-map-endpoint span { background:#0066cc; color:#fff; }
+.case-map-flag span { border-radius:var(--radius); background:var(--trip-speed-fast); color:#fff; }
 @media (forced-colors:active) {
-  .case-map-endpoint span { background:Highlight; color:HighlightText; }
+  .case-map-endpoint span, .case-map-flag span { background:Highlight; color:HighlightText; }
 }
 .observation-map { height:clamp(18rem, 45vh, 28rem); max-width:38rem; margin-top:1rem; }
 .observation-map .observation-marker-reviewed span { border-radius:var(--radius); }

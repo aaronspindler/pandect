@@ -21,9 +21,10 @@ from playwright.sync_api import expect
 from audio.models import AudioEvidence
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase
-from core.analysis.approval import revoke_case_execution
+from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.catalogue import project_result
+from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.navigation import finding_url
 from core.analysis.services import cancel_run, start_run
 from core.analysis.source_resolution import resolve_inputs
@@ -2234,6 +2235,12 @@ class AnalysisBrowserTests(BrowserTestCase):
         PANDECT_MAP_TILE_ATTRIBUTION="Synthetic map attribution",
     )
     def test_observation_basemaps_load_automatically_and_keep_coordinates(self):
+        self.db(
+            approve_scopes,
+            self.case,
+            self.owner,
+            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
+        )
         observation = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.owner,
@@ -2257,7 +2264,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 "reference_id": "way:2",
             },
         ]
-        tile_url = "https://tiles.example.test/**"
+        tile_url = "**/map/tiles/**"
         tile = BytesIO()
         Image.new("RGB", (256, 256), "#d9e5d7").save(tile, format="PNG")
         tile_bytes = tile.getvalue()

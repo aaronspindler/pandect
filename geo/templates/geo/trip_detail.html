@@ -8,19 +8,26 @@
   {% else %}<p class="muted">No saved findings cite these observations.</p>{% endif %}
 </section>
 <section class="content-section" aria-labelledby="trip-list" tabindex="-1">
-  <div class="section-header"><h2 id="trip-list">{% if review_estimates %}Address estimates{% else %}Trip observations{% endif %}</h2><span class="muted">{{ source_page.paginator.count }} observation{{ source_page.paginator.count|pluralize }}</span></div>
-  {% if review_estimates %}
-    <p class="muted">Observations with a reported address. Open a lookup to review and select an estimate for that observation.</p>
+  <div class="section-header"><h2 id="trip-list">{% if address_only %}Address-only observations{% else %}Trip observations{% endif %}</h2><span class="muted">{{ source_page.paginator.count }} observation{{ source_page.paginator.count|pluralize }}</span></div>
+  {% if address_only %}
     <a class="record-link" href="{{ geometry_url }}{% querystring view=None sources_page=None %}#trip-list">Show all trip observations</a>
   {% else %}
-    {% if has_address_sources %}<a class="record-link" href="{% querystring view='estimates' sources_page=None %}#trip-list">Review address estimates for this trip</a>{% endif %}
+    {% if has_address_sources %}<a class="record-link" href="{% querystring view='estimates' sources_page=None %}#trip-list">Show address-only observations</a>{% endif %}
+  {% endif %}
+  {% if recheck_generation %}
+  <form method="post" action="{% url 'geo:prepare_trips' case.pk %}{% querystring prepare_trip_query %}">
+    {% csrf_token %}
+    <input type="hidden" name="vehicle_id" value="{{ recheck_vehicle_id }}">
+    <input type="hidden" name="recheck_generation" value="{{ recheck_generation }}">
+    <button type="submit" class="button button-secondary">Check saved addresses again</button>
+  </form>
   {% endif %}
   <ol class="map-location-list" start="{{ source_page.start_index }}">
     {% for source in source_rows %}
     <li>
       <a class="record-link" href="{{ source.url }}">{{ source.place }}</a>
       <p><time datetime="{{ source.time|date:'c' }}">{{ source.time|date:'j M Y, H:i T' }}</time>{% if source.row %} · CSV row {{ source.row }} · <a href="{{ source.import_url }}">View import</a>{% endif %}</p>
-      <p class="muted">{{ source.position_label }} · {% if source.speed_kmh is not None %}Reported speed {{ source.speed_kmh|floatformat:'-3' }} km/h{% else %}Reported speed unavailable{% endif %}{% if source.attribution %} · {{ source.attribution }}{% endif %}{% if source.estimate_url %} · <a href="{{ source.estimate_url }}">Open address lookup</a>{% endif %}</p>
+      <p class="muted">{% if source.position_kind == "flagged" %}<strong>{{ source.position_label }}</strong>{% else %}{{ source.position_label }}{% endif %}{% if source.position_reason %} · {{ source.position_reason }}{% endif %} · {% if source.speed_kmh is not None %}Reported speed {{ source.speed_kmh|floatformat:'-3' }} km/h{% else %}Reported speed unavailable{% endif %}{% if source.attribution %} · {{ source.attribution }}{% endif %}{% if source.assessment_url %} · <a href="{{ source.assessment_url }}">{% if source.position_kind == "flagged" %}Review address{% else %}View address check{% endif %}</a>{% elif source.estimate_url %} · <a href="{{ source.estimate_url }}">Open address lookup</a>{% endif %}</p>
     </li>
     {% empty %}<li>No address-only observations in this trip.</li>{% endfor %}
   </ol>

@@ -19,8 +19,10 @@ urlpatterns = [
         views.page,
         name="investigation_vehicle_location",
     ),
-    path("examples/invitation.pdf", views.invitation, name="invitation"),
-    path("examples/dinner-packet.html", views.sample_packet, name="sample_packet"),
+    path("examples/safety-hold-notice.pdf", views.safety_notice, name="safety_notice"),
+    path("examples/bay-4-packet.html", views.sample_packet, name="sample_packet"),
+    path("examples/invitation.pdf", views.safety_notice),
+    path("examples/dinner-packet.html", views.sample_packet),
     path("getting-started/", views.page, name="first_case"),
     path("sharing-records/", views.page, name="share_records"),
     *[

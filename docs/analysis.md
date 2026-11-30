@@ -110,8 +110,14 @@ Evidence chat saves the question, cutoff and processing coverage at submission. 
 Cloudflare investigation Agent searches the private case index, follows material
 leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.
-A complete review enumerates the source population and tracks reviewed entries
-and gaps. Queued and failed checks leave Chat available.
+For a complete review, begin the question with **Full review:**. To review only
+messages, use **Review all messages:**. Direct structured counts and requests
+to find an exact quoted term in every record also specify a complete review.
+An unrecognized record type or invalid date filter asks for clarification first.
+Complete reviews enumerate the eligible records, can send excerpts in multiple
+requests, and track reviewed entries and gaps. If a bounded search cannot answer
+a population-wide question, Chat can ask you to confirm a wider review in a new
+question. Queued and failed checks leave Chat available.
 
 Case members can read published replies and open their sources while external AI
 is disabled. Changed or archived sources can withhold a reply. Updating a dated
@@ -140,19 +146,20 @@ labels for hourly analysis.
 ## Retained processing
 
 New uploads, manually added evidence, call additions and newly published
-[message CSV](analysis-communications.md#message-csv-imports) and
-[vehicle CSV](vehicle-location-imports.md#checking-published-observations) rows
-queue bounded background batches. Duplicate submissions recover the existing
+[message CSV](analysis-communications.md#message-csv-imports),
+[message HTML](analysis-communications.md#message-html-imports) and
+[vehicle CSV](vehicle-location-imports.md#checking-published-observations)
+records queue bounded background batches. Duplicate submissions recover the existing
 evidence and batch. Deterministic checks run once. Each AI check uses its
 owner-approved route and can include bounded relevant active case history.
 Extraction follow-ups bind the exact extraction version. See the
 [method guides](#supported-operation-guides).
 
-**Processing** shows **Needs attention**, **In progress** and **Processing
-history**. Open a batch for its checks and preparation, including follow-ups.
+**Processing** shows **Pending**, **Processing**, **Completed**, **Failed** and
+**History**. Open a batch for its checks and preparation, including follow-ups.
 **Retry eligible failed checks** queues eligible failures. **Acknowledge missing
 coverage** records who reviewed an individual failure and when. Acknowledged
-failures remain in history and can be retried individually. Needs attention
+failures remain in history and can be retried individually. The failed section
 also links to stopped preparation, imports, and trip or address work. See
 [progress and recovery](background-tasks.md#investigator-progress-and-completed-imports).
 

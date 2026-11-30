@@ -1127,6 +1127,27 @@ dd {
   margin:1rem 0
 }
 
+.message-images {
+  display:flex;
+  flex-wrap:wrap;
+  gap:.75rem;
+  list-style:none;
+  padding:0;
+}
+
+.message-images .record-link {
+  display:grid;
+  gap:.25rem;
+  min-height:44px;
+  overflow-wrap:anywhere;
+}
+
+.message-images img {
+  max-width:100%;
+  object-fit:contain;
+  object-position:left;
+}
+
 .evidence-image-preview img {
   display:block;
   width:auto;

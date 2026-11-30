@@ -8,8 +8,11 @@ from django.utils.crypto import constant_time_compare
 
 from core.analysis.execution import (
     GEOGRAPHIC,
+    GEOGRAPHIC_DESTINATIONS,
+    MAP_TILES,
     case_execution_grant,
     configured_external_executions,
+    configured_map_tiles,
     execution_confirmation,
     execution_destination,
     transfer_scope,
@@ -55,12 +58,12 @@ def clear_ai_grants(case):
         "grants": [
             grant
             for grant in approval.get("grants", [])
-            if grant["scope"].get("operation") in GEOGRAPHIC
+            if grant["scope"].get("operation") in GEOGRAPHIC_DESTINATIONS
         ],
         "executions": {
             op: route
             for op, route in approval.get("executions", {}).items()
-            if op in GEOGRAPHIC
+            if op in GEOGRAPHIC_DESTINATIONS
         },
     }
 
@@ -80,6 +83,13 @@ def case_approval_confirmation(case, actor, action, proposal):
 
 
 def scope_description(scope):
+    if scope.get("operation") == MAP_TILES:
+        return {
+            "name": "Background map provider",
+            "details": scope["execution"]["url"],
+            "material": "Browser IP address, site origin, and viewed map areas.",
+            "retention": "The provider’s cache and retention policies apply.",
+        }
     if "operation" in scope:
         execution = scope["execution"]
         return {
@@ -137,13 +147,15 @@ def _saved_scopes(case):
 def case_approval_context(case, actor):
     executions = configured_external_executions(case=case)
     geographic = {op: route for op, route in executions.items() if op in GEOGRAPHIC}
+    tiles = configured_map_tiles()
+    pending_tiles = tiles and not case_execution_grant(case, MAP_TILES, tiles)
     approval = case.external_analysis_approval
     destinations = []
     approved_names = set()
     saved = [
         scope
         for scope in _saved_scopes(case)
-        if case.external_ai_enabled or scope.get("operation") in GEOGRAPHIC
+        if case.external_ai_enabled or scope.get("operation") in GEOGRAPHIC_DESTINATIONS
     ]
     for scope in saved:
         row = scope_description(scope)
@@ -195,6 +207,14 @@ def case_approval_context(case, actor):
         "approve_confirmation": case_approval_confirmation(
             case, actor, "approve", geographic
         ),
+        "pending_tiles": scope_description(transfer_scope(MAP_TILES, tiles))
+        if pending_tiles
+        else None,
+        "approve_tiles_confirmation": case_approval_confirmation(
+            case, actor, "approve_tiles", tiles
+        )
+        if pending_tiles
+        else "",
         "revoke_confirmation": case_approval_confirmation(case, actor, "revoke", {}),
     }
 

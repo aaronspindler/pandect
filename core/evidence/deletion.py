@@ -50,6 +50,7 @@ from phone.models import (
     ConversationSession,
     ConversationSessionMember,
     DailyConversationReport,
+    MessageImageAttachment,
     ScreenshotMessageContext,
     ScreenshotMessageSource,
 )
@@ -71,6 +72,8 @@ INVENTORY_LABELS = {
     "extractedpassage": "Extracted text",
     "gatewayrequest": "Processing usage",
     "communicationcontext": "Imported message source context",
+    "messageimageattachment": "Imported message image link",
+    "messageimportfile": "Staged conversation image",
     "screenshotimportreview": "Screenshot import review",
     "screenshotmessagecontext": "Screenshot message context",
     "screenshotmessagesource": "Screenshot message region",
@@ -80,6 +83,8 @@ INVENTORY_LABELS = {
     "callpersonlink": "Investigator call party link",
     "importantitem": "Important item",
     "importantnote": "Important item note",
+    "tripaddressassessment": "Trip address assessment",
+    "tripaddressassessmentsource": "Trip address observation link",
     "chatturn": "Evidence chat question and reply",
     "chatanalysisproposal": "Evidence chat analysis proposal",
     "extractionreuse": "Shared extraction request",
@@ -372,6 +377,47 @@ def _screenshot_message_ids(roots, case_id):
     return deleting
 
 
+def _include_message_image_dependents(roots, kind, items):
+    if kind == "image":
+        # Deleting one photo from a multipart message preserves the remaining
+        # photos. Only messages with no text and no surviving image go with it.
+        remaining_images = MessageImageAttachment.objects.filter(
+            context__message_id=OuterRef("pk")
+        ).exclude(image__in=items)
+        roots["text-message"] = list(
+            KINDS["text-message"]
+            .objects.filter(
+                ~Exists(remaining_images),
+                image_source_anchor__isnull=False,
+                source_contexts__image_attachments__image__in=items,
+            )
+            .distinct()
+            .only("id", "case_id")
+        )
+    elif kind in {"document", "text-message"}:
+        source = (
+            {"context__source_document__in": items}
+            if kind == "document"
+            else {"context__message__in": items}
+        )
+        surviving_links = MessageImageAttachment.objects.filter(
+            image_id=OuterRef("image_id")
+        ).exclude(**source)
+        removed = MessageImageAttachment.objects.filter(
+            ~Exists(surviving_links), **source
+        )
+        screenshot_support = ScreenshotMessageSource.objects.filter(
+            image_id=OuterRef("pk")
+        )
+        roots["image"] = list(
+            KINDS["image"]
+            .objects.filter(
+                ~Exists(screenshot_support), pk__in=removed.values("image_id")
+            )
+            .only("id", "case_id", "file")
+        )
+
+
 def plan_deletions(items, kind):
     """Plan one evidence type within one case, collecting shared dependents once."""
     item = items[0]
@@ -425,6 +471,7 @@ def plan_deletions(items, kind):
                 .objects.filter(import_row__batch__in=call_batches)
                 .only("id", "case_id")
             )
+    _include_message_image_dependents(roots, kind, items)
     screenshot_messages = _screenshot_message_ids(roots, item.case_id)
     if screenshot_messages is None:
         plan.blocker = CASE_CONFLICT
@@ -493,6 +540,13 @@ def plan_deletions(items, kind):
             if description == source_row_description(document, row, parser):
                 plan.clear_source_descriptions.add(pk)
     elif kind == "image":
+        plan.refresh_message_ids.update(
+            MessageImageAttachment.objects.filter(
+                image__in=items, context__case_id=item.case_id
+            )
+            .exclude(context__message_id__in=message_ids)
+            .values_list("context__message_id", flat=True)
+        )
         plan.refresh_message_ids.update(
             ScreenshotMessageSource.objects.filter(
                 image__in=items, case_id=item.case_id

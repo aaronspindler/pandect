@@ -12,6 +12,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case, CaseInvitation, CaseMembership
 
 
@@ -528,5 +529,6 @@ class AuthenticationTests(TestCase):
         superuser = get_user_model().objects.create_superuser(
             username="operator", email="operator@example.com", password=self.password
         )
+        verify_test_email(superuser)
         self.client.force_login(superuser)
         self.assertEqual(self.client.get(reverse("admin:index")).status_code, 200)

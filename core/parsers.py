@@ -13,8 +13,10 @@ import subprocess
 import sys
 import tempfile
 import time
+from contextlib import contextmanager
 from importlib import import_module
 from pathlib import Path
+from threading import BoundedSemaphore
 
 # Isolated script execution omits the project root. Add only the root derived
 # from this trusted runner, never a caller-supplied path or working directory.
@@ -24,6 +26,9 @@ if __name__ == "__main__":
 from core.parser_contract import MAX_BYTES, MAX_OUTPUT, ParserFailure
 
 PARSER_SECONDS = 20
+PREVIEW_SLOTS = BoundedSemaphore(2)
+PREVIEW_WAITERS = BoundedSemaphore(16)
+PREVIEW_BUSY_MESSAGE = "Preview is busy. Try again shortly."
 PARSER_MODULES = {
     "document": "document.parsers",
     "document_preview": "document.parsers",
@@ -37,6 +42,25 @@ PARSER_MODULES = {
     "audio_chunk": "audio.parsers",
     "geographic_context": "geo.parsers",
 }
+
+
+@contextmanager
+def preview_slot():
+    """Bound interactive read and decode work across all preview types."""
+    from core.analysis.errors import AnalysisError
+
+    if not PREVIEW_WAITERS.acquire(blocking=False):
+        raise AnalysisError("preview_busy")
+    try:
+        admitted = PREVIEW_SLOTS.acquire(timeout=5)
+    finally:
+        PREVIEW_WAITERS.release()
+    if not admitted:
+        raise AnalysisError("preview_busy")
+    try:
+        yield
+    finally:
+        PREVIEW_SLOTS.release()
 
 
 def read_source(source, *, maximum=None):

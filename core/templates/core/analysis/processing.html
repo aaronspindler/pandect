@@ -57,7 +57,19 @@
         {% include 'phone/call_history_processing_row.html' with row_action='Review call import' %}
       {% endfor %}
       {% include 'ui/components/pagination.html' with page=call_reviews label='Call import review pages' query=request.GET parameter='call_reviews_page' anchor='pending-heading' only %}
+      {% if address_reviews %}
+        <div id="trip-address-reviews">
+          <h4>Trip addresses</h4>
+          {% for item in address_reviews %}
+            {% include 'geo/address_review_row.html' with assessment=item row_action='Review address' %}
+          {% endfor %}
+          {% include 'ui/components/pagination.html' with page=address_reviews label='Trip address review pages' query=request.GET parameter='address_reviews_page' anchor='trip-address-reviews' only %}
+        </div>
+      {% endif %}
     </div>
+    {% endif %}
+    {% if address_pending_count %}
+    <p class="processing-meta">{{ address_pending_count }} trip address check{{ address_pending_count|pluralize }} in progress.</p>
     {% endif %}
     {% with work=pending_work heading="pending-heading" row_action="View details" %}
       {% partial active_work %}
@@ -75,7 +87,7 @@
         <a class="record-link" href="#case-search-index-progress">View search indexing progress</a>
       </div>
     {% endif %}
-    {% if not pending_work.present and not active_batches and not pending_reviews and not search_pending %}
+    {% if not pending_work.present and not active_batches and not pending_reviews and not search_pending and not address_pending_count %}
       <p class="processing-empty muted">Nothing is queued or waiting for review.</p>
     {% endif %}
   </section>
@@ -201,6 +213,15 @@
     <h3>Trip preparation and address lookups</h3>
     {% for item in failed_trips %}{% include 'geo/processing_trip.html' %}{% endfor %}
     {% if more_failed_trips %}<a class="record-link" href="?outcome=failed&amp;trips_page=1#trip-history">Failed trip attempts</a>{% endif %}
+  </div>
+  {% endif %}
+  {% if address_failures %}
+  <div id="trip-address-failures" class="processing-group">
+    <h3>Trip address checks</h3>
+    {% for item in address_failures %}
+      {% include 'geo/address_review_row.html' with assessment=item row_action='Review failure' %}
+    {% endfor %}
+    {% include 'ui/components/pagination.html' with page=address_failures label='Failed trip address pages' query=request.GET parameter='address_failures_page' anchor='trip-address-failures' only %}
   </div>
   {% endif %}
   {% if failed_call_imports %}

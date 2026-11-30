@@ -411,6 +411,17 @@ class GeographicContextTests(SimpleTestCase):
 
 @override_settings(**MAP_SETTINGS)
 class MapClientTests(SimpleTestCase):
+    @override_settings(
+        PANDECT_MAP_CONTEXT_URL="http://maps.example.test/api/interpreter"
+    )
+    def test_http_requires_operator_private_map_context(self):
+        with self.assertRaisesMessage(AnalysisError, "map_context_not_configured"):
+            ContextClient()
+        with override_settings(PANDECT_MAP_CONTEXT_LOCAL=True):
+            self.assertEqual(
+                ContextClient().endpoint, "http://maps.example.test/api/interpreter"
+            )
+
     def test_no_default_endpoint_and_unsafe_configuration(self):
         for endpoint in (
             "",

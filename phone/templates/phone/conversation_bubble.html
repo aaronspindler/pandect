@@ -19,5 +19,6 @@
   </header>
   <div class="conversation-message-body">{% if jump_to_match and match_message.pk == message.timeline_id %}{% highlight_match message.body_preview message.body_match_offset search_query 'conversation-search-result' %}{% else %}{% highlight_match message.body_preview message.body_match_offset search_query %}{% endif %}</div>
   {% if message.body_is_excerpt %}<a class="small" data-workspace-link href="{{ message.evidence_url }}">Read full original</a>{% endif %}
+  {% include 'phone/message_images.html' %}
   <small class="conversation-message-source">{% if message.screenshot_provenance %}{{ message.screenshot_provenance.get_app_display }} · Screenshot{% elif message.imported_source %}{{ message.imported_source.source_document.title }} · Row {{ message.imported_source.source_row }}{% else %}{{ message.source|default:'Individually retained message' }}{% endif %}</small>
 </article>

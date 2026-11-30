@@ -15,7 +15,7 @@
       <summary>
         {% include 'ui/components/icon.html' with name='shield' only %}
         <strong>Approved destinations</strong>
-        <span class="muted">{% if external_analysis.approved_names %}{% if external_analysis.gateway_summary %}Cloudflare AI Gateway · {% endif %}{{ external_analysis.approved_names|join:", " }}{% else %}None approved{% endif %}</span>
+        <span class="muted">{% if external_analysis.approved_names %}{% if external_analysis.gateway_summary %}Cloudflare AI Gateway · {% endif %}{{ external_analysis.approved_names|join:", " }}{% elif external_analysis.active %}Geographic destinations approved{% else %}None approved{% endif %}</span>
         <span class="ai-manage">{% if external_analysis.pending_ai and case.external_ai_enabled %}Review pending{% else %}Manage{% endif %}</span>
       </summary>
       <div class="ai-destination-details">
@@ -32,7 +32,7 @@
             </div>
           {% endfor %}
         {% else %}
-          <p>Enable external AI to review which destinations can receive case material.</p>
+          <p>No destinations have been approved for this case.</p>
         {% endif %}
         {% if external_analysis.pending_ai and case.external_ai_enabled %}
           <button form="review-pending-ai" type="submit" class="button">Review pending destinations</button>
@@ -44,6 +44,14 @@
               <p>{{ destination.material }} · {{ destination.name }}{% if destination.details %} · {{ destination.details }}{% endif %}</p>
             {% endfor %}
             <button form="approve-geography" class="button" type="submit" name="action" value="approve">Approve geographic destinations</button>
+          </section>
+        {% endif %}
+        {% if external_analysis.pending_tiles %}
+          <section class="ai-geography" aria-labelledby="tile-approval-heading">
+            <h3 id="tile-approval-heading">Background maps</h3>
+            <p>{{ external_analysis.pending_tiles.material }} {{ external_analysis.pending_tiles.retention }}</p>
+            <p class="muted">{{ external_analysis.pending_tiles.details }}</p>
+            <button form="approve-tiles" class="button" type="submit" name="action" value="approve_tiles">Approve background map provider</button>
           </section>
         {% endif %}
         {% if external_analysis.active %}
@@ -103,6 +111,11 @@
   {% if external_analysis.geographic_destinations %}
     <form id="approve-geography" method="post" action="{% url 'cases:case_external_analysis' case.pk %}">
       {% csrf_token %}<input type="hidden" name="confirmation" value="{{ external_analysis.approve_confirmation }}">
+    </form>
+  {% endif %}
+  {% if external_analysis.pending_tiles %}
+    <form id="approve-tiles" method="post" action="{% url 'cases:case_external_analysis' case.pk %}">
+      {% csrf_token %}<input type="hidden" name="confirmation" value="{{ external_analysis.approve_tiles_confirmation }}">
     </form>
   {% endif %}
   {% if external_analysis.active %}

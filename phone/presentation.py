@@ -9,6 +9,8 @@ from django.utils.formats import date_format
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS
 from phone.conversations import conversation_url
+from phone.message_csv import imported_message_time
+from phone.message_images import attach_message_images
 from phone.models import CommunicationContext
 from phone.screenshot_presentation import attach_screenshot_provenance
 
@@ -100,6 +102,7 @@ def reader_context(
             )
     if kind == "text-message":
         attach_screenshot_provenance(case, [item])
+        attach_message_images(case, [item])
         context["display_title"] = message_evidence_label(
             item.body, item.sender, item.occurred_at
         )
@@ -123,6 +126,9 @@ def reader_context(
         imported = imported or sources.filter(primary_message=item).first()
         context["communication_context"] = imported
         if imported:
+            source_time = imported_message_time(imported)
+            if source_time and source_time != item.occurred_at:
+                context["different_export_time"] = source_time
             source_cards = sources.only(
                 "source_document__title", "source_document__is_archived", "source_row"
             ).order_by("created_at", "pk")

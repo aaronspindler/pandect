@@ -2,10 +2,11 @@
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import Source
-from core.parsers import read_source, run_parser
+from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot, read_source, run_parser
 from document.email_parser import is_email_filename
 
 MESSAGES = {
+    "preview_busy": PREVIEW_BUSY_MESSAGE,
     "encrypted_pdf": "This PDF is encrypted. Download the original to inspect it.",
     "document_page_limit": "PDF previews support documents with 1–100 pages.",
     "invalid_document_page": "That page is not in this document.",
@@ -21,16 +22,17 @@ MESSAGES = {
 
 
 def inspect_document(item, *, page=1, render=False):
-    content, _ = read_source(Source(str(item.pk), "document", item))
-    parsed = run_parser(
-        "document_preview",
-        content,
-        options={
-            "page": page,
-            "render": render,
-            "email": is_email_filename(item.original_filename),
-        },
-    )
+    with preview_slot():
+        content, _ = read_source(Source(str(item.pk), "document", item))
+        parsed = run_parser(
+            "document_preview",
+            content,
+            options={
+                "page": page,
+                "render": render,
+                "email": is_email_filename(item.original_filename),
+            },
+        )
     if parsed.get("status") != "complete":
         raise AnalysisError(parsed.get("reason", "unsupported_document_format"))
     return parsed

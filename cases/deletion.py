@@ -34,6 +34,15 @@ CASE_PATHS = {
     ),
     "core.importantnote": ("item__case_id",),
     "geo.pointofinterest": ("person__case_id",),
+    "geo.tripaddressassessment": ("case_id", "lookup__case_id", "lookup__run__case_id"),
+    "geo.tripaddressassessmentsource": (
+        "case_id",
+        "assessment__case_id",
+        "assessment__lookup__case_id",
+        "assessment__lookup__run__case_id",
+        "observation__case_id",
+        "observation__vehicle__case_id",
+    ),
     "geo.vehiclelocationimportrow": ("batch__case_id",),
     "phone.callhistoryimport": ("case_id", "source__case_id", "document__case_id"),
     "phone.callhistoryrow": (
@@ -52,6 +61,17 @@ CASE_PATHS = {
     "phone.communicationcontext": (
         "case_id",
         "message__case_id",
+        "source_document__case_id",
+    ),
+    "phone.messageimageattachment": (
+        "context__case_id",
+        "context__source_document__case_id",
+        "context__message__case_id",
+        "image__case_id",
+    ),
+    "phone.messageimportfile": (
+        "case_id",
+        "preview__case_id",
         "source_document__case_id",
     ),
     "phone.conversationsessionmember": (

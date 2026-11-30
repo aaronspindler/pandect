@@ -15,6 +15,8 @@ CASE_FILE_FORMS = {
     "phone:add_attachment",
     "phone:call_history_upload",
     "phone:imessage_upload",
+    "phone:imessage_html_upload",
+    "phone:imessage_image_upload",
     SCREENSHOT_UPLOAD,
 }
 
@@ -39,7 +41,7 @@ def file_limit(match):
         from geo.vehicle_imports import MAX_BYTES
 
         return min(settings.PANDECT_MAX_FILE_BYTES, MAX_BYTES)
-    if match.view_name == "phone:imessage_upload":
+    if match.view_name in {"phone:imessage_upload", "phone:imessage_html_upload"}:
         from phone.analysis.deterministic.imessage import import_file_limit
 
         return import_file_limit()

@@ -294,14 +294,18 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             expect(disclosure).to_have_attribute("open", "")
             figure = section.locator(f'[id$="{anchor}"]')
             self.check_full_size(page, figure)
-        original = page.get_by_role("link", name="Open the original invitation (PDF)")
-        expect(original).to_have_attribute(
-            "href", reverse("marketing:invitation") + "#page=2"
+        original = page.get_by_role(
+            "link", name="Open the original safety hold notice (PDF)"
         )
-        download = page.get_by_role("link", name="Download the three-page invitation")
+        expect(original).to_have_attribute(
+            "href", reverse("marketing:safety_notice") + "#page=2"
+        )
+        download = page.get_by_role(
+            "link", name="Download the three-page safety hold notice"
+        )
         with page.expect_download() as result:
             download.click()
-        self.assertEqual(result.value.suggested_filename, "Invitation.pdf")
+        self.assertEqual(result.value.suggested_filename, "Safety hold notice.pdf")
 
         for path, figure_id, source_id in (
             ("/investigations/incidents/", "chronology-day", "chronology-source"),

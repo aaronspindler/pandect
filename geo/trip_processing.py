@@ -188,11 +188,16 @@ def prepare_case_trips(
     retry=False,
     worker_stopped=False,
     expected_recovery=None,
+    recheck_generation=None,
 ):
     """Explicit, idempotent initialization/recovery; safe GET readers never enqueue."""
     case = get_case(actor, case_id, edit=True, lock=True)
     if not _verified_editor(actor, case):
         raise PermissionDenied("Verify your email before processing trips.")
+    if recheck_generation is not None and (
+        vehicle_ids is None or len(vehicle_ids) != 1
+    ):
+        raise ValidationError("Select one vehicle to check its saved addresses.")
     if expected_recovery is not None:
         if vehicle_ids is None or len(vehicle_ids) != 1:
             raise ValidationError("Select one vehicle to recover trip preparation.")
@@ -206,6 +211,19 @@ def prepare_case_trips(
             .select_for_update(of=("self",))
             .first()
         )
+        if recheck_generation is not None:
+            if (
+                not latest
+                or str(latest.pk) != recheck_generation
+                or latest.status != "complete"
+            ):
+                raise ValidationError(
+                    "This trip changed. Open the current trip to check its addresses."
+                )
+            if latest.geocode_status == "complete":
+                _queue_geocoding(actor, latest, recheck=True)
+            generations.append(latest)
+            continue
         if expected_recovery is not None:
             recovery = latest.recovery if latest else None
             if not recovery or recovery["snapshot"] != expected_recovery:
@@ -244,14 +262,21 @@ def prepare_case_trips(
     return generations
 
 
-def _queue_geocoding(actor, generation, *, retry=False, worker_stopped=False):
+def _queue_geocoding(
+    actor, generation, *, retry=False, worker_stopped=False, recheck=False
+):
+    from geo.address_assessments import assessment_configuration
     from geo.map_geocoding import local_geocoder_ready
 
     if not local_geocoder_ready():
         generation.geocode_status = "disabled"
         return
+    assessment_version = assessment_configuration()
     if generation.geocode_status == "complete":
-        return
+        if not recheck and generation.geocode_assessment_revision == assessment_version:
+            return
+        generation.geocode_cursor = 0
+        generation.geocode_attempts = 0
     if generation.geocode_status == "queued" and not retry:
         return
     if generation.geocode_status in ("failed", "running") and not retry:
@@ -266,6 +291,7 @@ def _queue_geocoding(actor, generation, *, retry=False, worker_stopped=False):
     generation.geocode_requested_by = actor
     generation.geocode_status = "queued"
     generation.geocode_error_code = ""
+    generation.geocode_assessment_revision = assessment_version
     generation.token = uuid4()
     generation.save(
         update_fields=(
@@ -273,6 +299,8 @@ def _queue_geocoding(actor, generation, *, retry=False, worker_stopped=False):
             "geocode_requested_by",
             "geocode_status",
             "geocode_error_code",
+            "geocode_cursor",
+            "geocode_assessment_revision",
             "token",
         )
     )
@@ -360,12 +388,19 @@ def trip_readiness(case, *, vehicle_id=None):
             status__in=("queued", "running", "failed", "complete")
         ).values("vehicle_id")
     ).exists()
+    from geo.address_assessments import assessment_configuration
     from geo.map_geocoding import local_geocoder_ready
 
     if local_geocoder_ready():
         needs_prepare = (
             needs_prepare
-            or complete.filter(geocode_status__in=("disabled", "pending")).exists()
+            or complete.filter(
+                Q(geocode_status__in=("disabled", "pending"))
+                | (
+                    Q(geocode_status="complete")
+                    & ~Q(geocode_assessment_revision=assessment_configuration())
+                )
+            ).exists()
         )
     return {
         "pending": generations.filter(status__in=("queued", "running")).exists(),

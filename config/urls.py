@@ -1,6 +1,5 @@
 """Application entry points; case and investigation routes are added incrementally."""
 
-from allauth.account.decorators import secure_admin_login
 from django.apps import apps
 from django.contrib import admin
 from django.urls import include, path
@@ -11,12 +10,6 @@ from cases.collaboration_views import invitation_accept
 from request_activity.views import request_activity
 
 from .views import health
-
-admin.site.login = secure_admin_login(admin.site.login)
-admin.site.site_header = "Pandect administration"
-admin.site.site_title = "Pandect administration"
-admin.site.index_title = "Manage this installation"
-admin.site.index_template = "request_activity/admin_index.html"
 
 urlpatterns = [
     path("events/cases/<uuid:case_id>/", stream_unavailable, name="case_events"),

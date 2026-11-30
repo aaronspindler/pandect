@@ -60,7 +60,7 @@ INSTALLED_APPS = [
     "django.contrib.postgres",
     "whitenoise.runserver_nostatic",
     "accounts",  # The private admin base template overrides Django's template.
-    "django.contrib.admin",
+    "accounts.admin_config.PandectAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -417,6 +417,7 @@ PANDECT_GEOCODER_USER_AGENT = os.environ.get(
 )
 
 PANDECT_GEOCODER_TIMEOUT = 10
+PANDECT_ADDRESS_REGISTER_PATH = os.environ.get("PANDECT_ADDRESS_REGISTER_PATH", "")
 
 # Reference context is a separate configured lookup, not an inference endpoint.
 PANDECT_MAP_CONTEXT_URL = os.environ.get("PANDECT_MAP_CONTEXT_URL", "")

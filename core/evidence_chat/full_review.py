@@ -81,6 +81,7 @@ def freeze_review(
         turn.plan = turn.plan | {
             "stage": "review",
             "review_version": FULL_REVIEW_VERSION,
+            "explicit_population_review": True,
             "question": question,
             "filters": filters,
             "narrative": narrative,

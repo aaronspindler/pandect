@@ -3,8 +3,10 @@
 import asyncio
 import json
 from hashlib import sha256
+from threading import BoundedSemaphore
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from allauth.account.models import EmailAddress
@@ -12,14 +14,17 @@ from asgiref.sync import async_to_sync, sync_to_async
 from asgiref.testing import ApplicationCommunicator
 from django.conf import settings
 from django.contrib.auth.models import Permission
+from django.core import signing
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase, override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from config.access import FORM_BODY_LIMIT
 from config.asgi import application
 from config.http_body import PandectASGIHandler, RequestBody
+from core.evidence_chat.hosted_agent import MAX_BODY, SALT
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 
@@ -110,6 +115,80 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(self.request(self.upload, role="editor")[0][0]["status"], 404)
         self.assertEqual(self.request("/missing/")[0][0]["status"], 404)
 
+    def test_public_body_policies_apply_before_receiving_input(self):
+        url = reverse("health")
+        for method, status in (("GET", 200), ("POST", 405)):
+            with self.subTest(method=method):
+                sent, received = self.request(url, method=method)
+                self.assertEqual(sent[0]["status"], status)
+                self.assertFalse(received)
+        sent, received = self.request(
+            reverse("account_login"),
+            content_type="application/x-www-form-urlencoded",
+            headers=[(b"content-length", str(FORM_BODY_LIMIT + 1).encode())],
+        )
+        self.assertEqual(sent[0]["status"], 413)
+        self.assertFalse(received)
+
+    def test_callback_authentication_and_route_limit_apply_before_receiving_input(self):
+        turn_id = uuid4()
+        url = reverse("core:chat:agent_callback", args=[self.case.pk, turn_id])
+        sent, received = self.request(url, content_type="application/json")
+        self.assertEqual(sent[0]["status"], 403)
+        self.assertFalse(received)
+
+        token = signing.dumps(
+            [str(self.case.pk), str(turn_id), str(uuid4()), 1], salt=SALT
+        )
+        sent, received = self.request(
+            url,
+            content_type="application/json",
+            headers=[
+                (b"authorization", f"Bearer {token}".encode()),
+                (b"content-length", str(MAX_BODY + 1).encode()),
+            ],
+        )
+        self.assertEqual(sent[0]["status"], 413)
+        self.assertFalse(received)
+
+    def test_large_message_review_form_requires_case_edit_access(self):
+        url = reverse("phone:imessage_review", args=[self.case.pk, uuid4()])
+        fields = {"csrfmiddlewaretoken": "a" * 32}
+        for index in range(100):
+            for field in ("first_name", "last_name"):
+                fields[f"sender_{index}_{field}"] = "名" * 150
+        payload = urlencode(fields).encode()
+        self.assertGreater(len(payload), FORM_BODY_LIMIT)
+        content_type = "application/x-www-form-urlencoded"
+
+        sent, received = self.request(url, role="viewer", content_type=content_type)
+        self.assertEqual(sent[0]["status"], 403)
+        self.assertFalse(received)
+
+        sent, received = self.request(
+            url, role="editor", content_type=content_type, chunks=[payload]
+        )
+        self.assertEqual(sent[0]["status"], 404)  # No import with the requested ID.
+        self.assertEqual(received, [len(payload)])
+
+    def test_public_body_capacity_keeps_private_form_capacity_available(self):
+        with patch("config.http_body.PUBLIC_BODY_SLOTS", BoundedSemaphore(0)):
+            sent, received = self.request(reverse("account_login"))
+            self.assertEqual(sent[0]["status"], 503)
+            self.assertFalse(received)
+
+            fields = {
+                "kind": "text",
+                "title": "Synthetic note",
+                "body": "Ordinary inline evidence",
+                "csrfmiddlewaretoken": "a" * 32,
+                "submission_id": str(uuid4()),
+            }
+            sent, _ = self.request(
+                self.upload, role="editor", chunks=[encode_multipart(BOUNDARY, fields)]
+            )
+            self.assertEqual(sent[0]["status"], 201)
+
     @override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=4096, FILE_UPLOAD_MAX_MEMORY_SIZE=64)
     def test_only_permitted_admin_original_additions_accept_large_bodies(self):
         for role in ("owner", "editor", "viewer"):
@@ -192,6 +271,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             with self.subTest(method=method):
                 sent, _ = self.request(
                     self.upload,
+                    role="editor",
                     method=method,
                     content_type=content_type,
                     headers=[(b"content-length", b"513")],

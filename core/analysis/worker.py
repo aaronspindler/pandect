@@ -208,7 +208,9 @@ def process_run(run_id):
             activity = CaseActivity.objects.filter(case_id=run.case_id)
             evidence_revision = activity.values_list("evidence", flat=True).get()
             verify_membership(case, writing, run.inputs)
-        with transaction.atomic():
+        from core.storage import retain_uploaded_originals
+
+        with retain_uploaded_originals() as image_originals:
             case = authorize_run(run, lock=True, check_sources=not writing)
             current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
             if current.status != "running":
@@ -237,6 +239,7 @@ def process_run(run_id):
                     sources,
                     publication=import_rows,
                     source_marker=import_source_marker,
+                    originals=image_originals,
                 )
                 # Publication adds exact message membership; it shares the result bound.
                 data = validate_output(data, sources)
@@ -315,6 +318,10 @@ def process_run(run_id):
             from core.case_search.indexing import result_published
 
             result_published(result)
+            if run.operation == "geocode_locations":
+                from geo.address_assessments import queue_lookup_assessment
+
+                queue_lookup_assessment(result, run.requested_by_id)
             if not follow_up_transcription(run) and run.parameters.get(
                 "automatic_followup"
             ):

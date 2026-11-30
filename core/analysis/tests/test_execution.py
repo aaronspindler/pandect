@@ -24,7 +24,7 @@ from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import LocationEvidence
-from geo.tests.testing import LOCAL_GEOCODER
+from geo.tests.testing import EXTERNAL_GEOCODER
 from text.models import TextEvidence
 
 
@@ -228,7 +228,7 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(context.result.artifacts.count(), 1)
         cloud.assert_not_called()
 
-    @override_settings(**(LOCAL_GEOCODER | {"PANDECT_GEOCODER_LOCAL": False}))
+    @override_settings(**EXTERNAL_GEOCODER)
     def test_revoked_grant_stops_external_geocoding_after_first_authorized_request(
         self,
     ):

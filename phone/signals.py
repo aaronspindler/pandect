@@ -8,3 +8,9 @@ post_delete.connect(
     sender=CallEvidenceAttachment,
     dispatch_uid="phone_original_cleanup",
 )
+
+post_delete.connect(
+    schedule_original_deletion,
+    sender="phone.MessageImportFile",
+    dispatch_uid="phone_message_import_file_cleanup",
+)

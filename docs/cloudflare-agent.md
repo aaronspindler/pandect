@@ -45,8 +45,11 @@ whose full scope cannot be verified. Legacy entity notes stay out of new Chat
 context. Previously published replies retain their saved provenance.
 Each claim is checked against its quoted passage and assessed separately for
 support. Claims that fail verification are withheld. Usage and search limits
-produce a coverage-limited reply. A population review freezes the source
-manifest and processes bounded batches. For an explicit quoted-term review,
+produce a coverage-limited reply. Pandect starts a population review only when
+the investigator explicitly requests it. The Agent can ask for confirmation
+when bounded search cannot support a population-wide answer. An authorized
+population review freezes the source manifest and processes bounded batches.
+For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect validates
 the returned Unicode offsets against the frozen source and discloses unreadable
 entries. New Chat context identifies a date-only message by its source calendar
@@ -65,7 +68,8 @@ python manage.py recover_evidence_chat TURN_UUID --confirm-interrupted DELIVERY_
 
 Use the second command after confirming that worker stopped. Stale callbacks
 cannot advance a replacement delivery. Revoked case access or approval stops
-further transfers.
+further transfers. An unfinished population review without recorded investigator
+intent requires a new question. Published reviews retain their saved provenance.
 
 See [Cloudflare Agent routing](https://developers.cloudflare.com/agents/agent-class/routing/).
 

@@ -71,8 +71,9 @@ Cases lacking trips offer **Prepare trips** to owners and editors. JavaScript
 submits this idempotent POST automatically for eligible users. GET never
 enqueues work. Processing shows progress and recovery.
 
-Lines connect reported positions or selected address estimates in
-time order, interrupted by missing or ambiguous positions. Arrows follow
+Lines connect reported positions or usable address estimates in time order.
+Flagged address pins are visible and leave breaks in the line, as do missing
+positions. Arrows follow
 observation order. Color and line pattern show the speed reported at the next
 observation. The key distinguishes under 30, 30 to under 60, 60 km/h or more, and
 unavailable speed. The bands represent point-in-time readings. Speed between
@@ -97,19 +98,35 @@ can queue missing private-geocoder lookups in batches of 25 distinct addresses.
 Batches continue across eligible trip history. Failed lookups have a deliberate
 retry in Processing and leave trip summaries available.
 
-Configure the private geocoder on web and worker. The worker sends only the
-selected original addresses and has no public fallback. See [geocoder
-configuration](analysis-locations.md#geocoding-configuration-and-estimate-selection).
+When a saved trip still needs address checks, an owner or editor can open it
+to start the background work. Pandect reuses compatible retained lookups. Older
+candidates whose retained address is insufficient for a clear comparison can
+get a new private lookup using the original address.
+If a saved lookup still awaits a check after preparation finishes, choose
+**Check saved addresses again** on the trip to queue the checks for that vehicle.
 
-Open **Review address estimates for this trip** to see address-only observations
-together, then follow **Open address lookup** for an observation. Open a candidate and choose
-**Use this estimate**. The map uses exactly one selected candidate from the latest
-matching local lookup. Reported coordinates take precedence. Selecting or clearing
-an estimate refreshes geometry and preserves original observations and segmentation. There is no global address cache.
+Configure the private geocoder on web and worker. The worker first sends the
+original address. The optional local National Address Register can corroborate
+a Canadian mailing postal code or supply the address for one further private
+geocoder request after a completed no-match result. See [geocoder configuration](analysis-locations.md#geocoding-configuration-and-estimate-selection).
+
+A clear address match plots as an estimate without a confirmation step. Reported
+coordinates take precedence, followed by an investigator's explicit choice for
+that source. When the geocoder and source postal codes differ, the register must
+corroborate the candidate's code before it can connect the trip. The observation
+list links to the underlying check and original evidence. If the result is
+inconclusive, the map shows a flagged estimate where
+one plausible point exists. Otherwise it shows a gap. Open **Processing → Pending
+→ Needs review** to find these cases across a case. **Mark reviewed** clears the
+Processing item and preserves the map state and review history. A changed result
+can need review again. Selecting or clearing an estimate refreshes geometry and
+preserves original observations and trip segmentation.
+When the operator switches back to a previous register release, Pandect reuses
+its matching retained check if available, including any saved review.
 
 ## Observation maps in findings
 
-**Selected observation positions** loads the configured background map with
+**Selected observation positions** loads the case's approved background map with
 the displayed finding or page of results. Circles show reported positions,
 squares show selected address estimates, and diamonds show lookup candidates.
 Markers link to the source observation or retained estimate. The background
@@ -123,11 +140,19 @@ start, distinct coordinates also appear in a relative position plot.
 ## External tiles and privacy
 
 The locally served [Leaflet build and license](../geo/static/geo/vendor/leaflet/README.md)
-render maps. No basemap is configured by default. Opening Trips or an
-observation map with configured tiles sends the tile provider the browser IP,
-site origin and viewed tile areas. Marker details and evidence render within
-Pandect. Tile images use origin-only referrers and follow the provider's cache
-headers.
+render maps. If the operator configures a tile provider, the case owner can
+review its exact URL template and choose **Approve background map provider**
+under **Case Settings → Approved destinations**. Approval is separate from AI
+processing and geographic lookups. Opening Trips or an observation map after
+approval sends the provider the browser IP, site origin and viewed tile areas.
+Marker details and evidence render within Pandect. Tile images use origin-only
+referrers and follow the provider's cache headers.
+
+Pandect checks current case access and approval on each tile request before
+sending the browser to the provider. **Revoke approval** stops new tile requests
+from an open page. Tiles the browser already loaded can remain visible until
+the page reloads. Changing the configured URL template requires review of the
+new template. Trip paths, POIs and source links remain available with tiles off.
 
 Basemaps provide orientation. Use [Geographic context](analysis-geographic-context.md)
 for explicit lookups with retained responses and provenance.
@@ -141,7 +166,7 @@ explain retry and leave paths, POIs, and lists usable.
 
 | Variable | Default and behavior |
 | --- | --- |
-| `PANDECT_MAP_TILE_URL` | Empty disables background tiles, retaining paths/POIs. OpenStreetMap: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. Must be an HTTPS raster template with `{z}`, `{x}`, `{y}` and no credentials, query, or fragment. Browser-visible: never include secrets. |
+| `PANDECT_MAP_TILE_URL` | Empty disables background tiles. Configured tiles require approval per case. OpenStreetMap: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. Use an HTTPS raster template with `{z}`, `{x}`, `{y}` and no credentials, query, or fragment. The browser receives the tile destination. |
 | `PANDECT_MAP_TILE_ATTRIBUTION` | Optional plain-text provider attribution; OpenStreetMap copyright remains visible. |
 
 Compose passes both to the shared application environment. Hosted/high-volume use
@@ -161,5 +186,6 @@ uv run --locked --env-file .env python manage.py test --settings=config.tests.se
 
 The browser journeys use synthetic trips and POIs with mocked tiles. Cover
 keyboard controls, reflow, unavailable tiles, estimate selection, source
-navigation, and the no-JavaScript list. Keep captures under ignored
+navigation, case-owner tile approval and revocation, and the no-JavaScript list.
+Keep captures under ignored
 `data/validation/maps/`.

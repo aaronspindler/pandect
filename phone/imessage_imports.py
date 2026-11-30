@@ -12,16 +12,25 @@ from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.evidence.queries import get_evidence
 from core.models import AnalysisRun
-from core.storage import file_integrity, retain_uploaded_originals, staged_file_upload
+from core.storage import (
+    file_integrity,
+    retain_uploaded_originals,
+    staged_file_upload,
+    verify_file_contents,
+)
 from document.models import DocumentEvidence
 from phone.analysis.deterministic.imessage import (
     DATE_BOUND_FIELDS,
     import_file_limit,
     message_import_roles,
 )
+from phone.message_import_files import (
+    attachment_manifest_sha256,
+    require_fresh_image_review,
+)
 
 
-def start_preview(actor, case_id, values):
+def start_preview(actor, case_id, values, *, source_format="csv"):
     original = values.get("file")
     if original:
         get_case(actor, case_id, edit=True)
@@ -53,7 +62,20 @@ def start_preview(actor, case_id, values):
                         "This upload submission was already used for "
                         "different material. Start another import."
                     )
-            else:
+            elif source_format == "html":
+                document = DocumentEvidence.objects.filter(
+                    case=case,
+                    uploaded_by=actor,
+                    is_archived=False,
+                    title=title,
+                    source=values.get("source", ""),
+                    original_filename=metadata["original_filename"],
+                    byte_size=metadata["byte_size"],
+                    sha256=metadata["sha256"],
+                ).first()
+                if document:
+                    verify_file_contents(document, case.pk)
+            if not document:
                 document = DocumentEvidence(
                     case=case,
                     uploaded_by=actor,
@@ -76,6 +98,7 @@ def start_preview(actor, case_id, values):
             [{"kind": "document", "id": str(document.pk)}],
             parameters={
                 "phase": "preview",
+                **({"source_format": "html"} if source_format == "html" else {}),
                 "timezone": values["timezone"],
                 **{
                     field: values[field].isoformat()
@@ -83,7 +106,10 @@ def start_preview(actor, case_id, values):
                     if values.get(field) is not None
                 },
             },
-            submission_id=uuid5(values["submission_id"], "imessage-preview"),
+            submission_id=uuid5(
+                values["submission_id"],
+                "html-preview" if source_format == "html" else "imessage-preview",
+            ),
         )
 
 
@@ -100,7 +126,7 @@ def preview_source(preview, case):
 
 
 @transaction.atomic
-def confirm_import(actor, case_id, preview_id, people):
+def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None):
     case = get_case(actor, case_id, edit=True, lock=True)
     try:
         preview = (
@@ -118,7 +144,7 @@ def confirm_import(actor, case_id, preview_id, people):
         )
     except AnalysisRun.DoesNotExist:
         raise ValidationError(
-            "Wait for the CSV review to finish before importing."
+            "Wait for the message review to finish before importing."
         ) from None
     document = preview_source(preview, case).item
     if not preview.result.data.get("metrics", {}).get("ready_rows"):
@@ -155,6 +181,21 @@ def confirm_import(actor, case_id, preview_id, people):
             raise ValidationError("This review already has a confirmed import.")
         if "analysis" in previous.parameters:
             parameters["analysis"] = previous.parameters["analysis"]
+    if preview.parameters.get("source_format") == "html":
+        if previous is None and summary.get("image_paths"):
+            require_fresh_image_review(preview)
+        current_manifest = (
+            previous.parameters.get("attachment_manifest_sha256")
+            if previous
+            else attachment_manifest_sha256(preview)
+        )
+        if reviewed_manifest != current_manifest:
+            raise ValidationError(
+                "The supplied images changed. Review the image count and confirm again."
+            )
+        parameters.update(
+            source_format="html", attachment_manifest_sha256=current_manifest
+        )
     return start_run(
         actor,
         case.pk,

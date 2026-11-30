@@ -1,33 +1,33 @@
 {
   "home": {
     "id": "home",
-    "title": "Make sense of messages and dates",
-    "intro": "Find what someone said, put the messages in order and check the wording for yourself.",
-    "seo_title": "Make sense of messages and dates · Pandect",
-    "seo_description": "Find a message, put dates in order and check the original wording. Explore fictional examples before deciding whether to use Pandect for your own records.",
+    "title": "Follow the evidence in an investigation",
+    "intro": "Read the messages, check the vehicle log, and open the document that sets the rule. See how Pandect helps you work out what happened and what still needs checking.",
+    "seo_title": "Follow the evidence in an investigation · Pandect",
+    "seo_description": "Investigate a fictional warehouse safety hold. Compare messages and vehicle readings, then open the exact page that gives the reopening condition.",
     "sections": [
       {
         "id": "conversations",
-        "title": "Did we agree on Friday?",
+        "title": "Was Bay 4 cleared for Friday?",
         "paras": [
-          "Read what Sam and Jo said about changing their dinner plans."
+          "A forklift struck a support column at North Quay warehouse. A crew was booked for Friday. The safety lead wants to know whether anyone cleared them to use Bay 4."
         ],
         "rows": [
           {
             "label": "Row 5 · 7:12 p.m.",
-            "text": "Could we move dinner to Friday?"
+            "text": "Can the crew use Bay 4 on Friday?"
           },
           {
             "label": "Row 9 · 7:18 p.m.",
-            "text": "Let me check my shift."
+            "text": "Only after Safety signs the release."
           },
           {
             "label": "Sam · 7:12 p.m.",
-            "text": "Could we move dinner to Friday?"
+            "text": "Can the crew use Bay 4 on Friday?"
           },
           {
             "label": "Jo · 7:18 p.m.",
-            "text": "Let me check my shift."
+            "text": "Only after Safety signs the release."
           }
         ],
         "links": [
@@ -44,34 +44,34 @@
         "tab_label": "Conversations",
         "example_label": "Fictional conversation",
         "source_heading": "Messages.csv",
-        "source_caption": "Two rows from a fictional iMessage export. The person adding it confirmed the two participants and the Toronto timezone.",
+        "source_caption": "Two rows from a fictional iMessage export. The reviewer confirmed the participants and the Toronto timezone at import.",
         "result_heading": "Sam and Jo",
         "result_caption": "Thursday 5 November 2026 · Toronto time (UTC−5)",
-        "interpretation": "Sam suggested Friday. Jo said they would check their shift. These two messages leave the dinner date open.",
+        "interpretation": "Dispatch asked about Friday. Safety required a signed release. Check the incident file for the release and the dispatch log for when it reached the crew.",
         "source_disclosure": "Check the original messages"
       },
       {
         "id": "vehicle-locations",
-        "title": "How much time passed between the van’s two readings?",
+        "title": "Did the van enter Bay 4?",
         "paras": [
-          "A delivery van’s log lists two places on the same morning."
+          "After the forklift strike, a contractor’s van was logged near the warehouse. The safety lead checks where it was actually recorded."
         ],
         "rows": [
           {
-            "label": "Row 18 · 08:12 UTC",
+            "label": "Row 18 · 08:12 EST",
             "text": "Depot"
           },
           {
-            "label": "Row 19 · 08:24 UTC",
-            "text": "Dock Street"
+            "label": "Row 19 · 08:24 EST",
+            "text": "North gate"
           },
           {
-            "label": "08:12 UTC",
+            "label": "08:12 EST",
             "text": "Depot"
           },
           {
-            "label": "08:24 UTC",
-            "text": "Dock Street"
+            "label": "08:24 EST",
+            "text": "North gate"
           }
         ],
         "links": [
@@ -83,30 +83,30 @@
         "tab_label": "Vehicle locations",
         "example_label": "Fictional example",
         "source_heading": "Vehicle locations.csv",
-        "source_caption": "Selected fields from two rows for the same delivery van.",
-        "result_heading": "Two readings for the van",
-        "result_caption": "Wednesday 14 October 2026 · UTC",
-        "interpretation": "The readings are 12 minutes apart. The log leaves the driver and the route between them unknown.",
+        "source_caption": "Selected fields from two rows for the contractor’s van.",
+        "result_heading": "Two readings for the contractor’s van",
+        "result_caption": "Friday 6 November 2026 · Toronto time (UTC−5)",
+        "interpretation": "The readings are 12 minutes apart. The second puts the van at the north gate. Check the gate register and crew sign-in for evidence of entry.",
         "source_disclosure": "Check the two rows in the van log"
       },
       {
         "id": "documents",
-        "title": "What time does the invitation give?",
+        "title": "What had to happen before Bay 4 could reopen?",
         "paras": [
-          "The invitation runs to three pages. Read the sentence about dinner, then open page 2 to check it for yourself."
+          "The warehouse issued a safety hold after the forklift strike. Check page 2 for who had to sign the release before the crew could use the bay."
         ],
         "rows": [
           {
-            "label": "Invitation.pdf · Page 2",
-            "text": "Dinner in the garden room"
+            "label": "Safety hold notice.pdf · Page 2",
+            "text": "Reopening condition"
           },
           {
             "label": "Original wording",
-            "text": "Dinner starts at 6 p.m. in the garden room."
+            "text": "Bay 4 remains closed until Safety signs the release."
           },
           {
-            "label": "Dinner details",
-            "text": "Dinner starts at 6 p.m. in the garden room."
+            "label": "Reopening condition",
+            "text": "Bay 4 remains closed until Safety signs the release."
           },
           {
             "label": "Where it appears",
@@ -123,12 +123,12 @@
         ],
         "tab_label": "Documents",
         "example_label": "Fictional example",
-        "source_heading": "Original invitation",
-        "source_caption": "Invitation.pdf · Page 2 of 3",
-        "result_heading": "Passage from the invitation",
-        "result_caption": "Invitation.pdf · Page 2",
-        "interpretation": "The invitation gives a start time and a room. It leaves open who attended.",
-        "source_disclosure": "See page 2 of the invitation"
+        "source_heading": "Original safety hold notice",
+        "source_caption": "Safety hold notice.pdf · Page 2 of 3",
+        "result_heading": "Passage from the safety hold notice",
+        "result_caption": "Safety hold notice.pdf · Page 2",
+        "interpretation": "The notice names Safety as the sign-off authority. The signed release is the record to look for next.",
+        "source_disclosure": "See the citation for page 2"
       }
     ],
     "links": [
@@ -191,53 +191,53 @@
         "rows": [
           {
             "label": "Find a message",
-            "text": "Search Sam and Jo’s conversation for “Friday” to find Sam’s 7:12 p.m. question. Read the reply underneath, or open the original message in Messages.csv, row 5. This search works with external AI off."
+            "text": "Search Sam and Jo’s exchange for “Friday” to find Dispatch’s 7:12 p.m. question. Read Safety’s reply directly below it or open the original question in Messages.csv, row 5. This search works with external AI off."
           },
           {
             "label": "Read two conversations side by side",
-            "text": "On a wide screen, put two conversations side by side. Scroll to a message at 7:12 p.m. and see the nearest recorded time in the other conversation. Similar times alone do not tell you what the people were discussing."
+            "text": "Compare Safety’s exchange with a second thread about booking the contractor’s crew. The nearest messages are two minutes apart. Read both threads to see when the crew was booked and when someone offered to put Dispatch on hold."
           },
           {
             "label": "See one day’s messages",
-            "text": "Daily breakdown lists how many messages each person sent. In the Thursday dinner example, Sam and Jo each sent one. The case owner can also enable automatic daily reports, set a reporting timezone, and approve the message-session summary route to generate an AI summary with links to the messages."
+            "text": "Daily breakdown counts messages by person. The two rows imported from Messages.csv contribute one message each for Sam and Jo on 5 November. The case owner can enable automatic daily reports, set a reporting timezone, and approve the message-session summary route for AI summaries with source links."
           },
           {
             "label": "Put events in order",
-            "text": "Chronology keeps an event’s reported time separate from when you acquired the evidence. If you received a photo at 2 p.m. and recorded that time, it appears as Collected even when its capture time is unknown.",
+            "text": "Chronology shows the 10:04 a.m. report that the barrier was still across Bay 4. The photo received at 10:20 a.m. appears as Collected because its capture time is unknown.",
             "id": "chronology"
           },
           {
             "label": "Save a detail for later",
-            "text": "Mark the finding about the invitation’s 6 p.m. start time as Important and add a dated note. Anyone with current access to the case can read the note and open page 2."
+            "text": "Mark the Bay 4 reopening condition as Important and add a dated note to request the signed release. People with case access can read the note and open page 2 of the hold notice."
           },
           {
             "label": "Read a van log",
-            "text": "Choose a van and a date. The possible trip from the depot to Dock Street has two readings 12 minutes apart. Open either reading to see the row it came from."
+            "text": "Choose the contractor’s van and the date. The depot and north gate readings are 12 minutes apart. Open each source row before deciding whether you need the gate register."
           },
           {
             "label": "Look through photos",
-            "text": "Choose a thumbnail in Images to see a larger preview. The case keeps the original photo alongside any saved findings, so you can inspect the details yourself."
+            "text": "Open Bay 4 barrier.jpg from its thumbnail in Images. Inspect what is visible in the photo, then check the metadata separately for a capture time."
           },
           {
             "label": "Read a call log",
-            "text": "Import a supported Phone or FaceTime call-history CSV and confirm its line and timezone. If a call records zero seconds, Pandect keeps that value and the original row. The row alone leaves open whether anyone answered."
+            "text": "Import a supported Phone or FaceTime call history for the dispatch line. A 0-second entry next to a disputed instruction is a time to check. Open the original row before following up with the dispatch desk about whether anyone answered."
           },
           {
             "label": "Find a passage across records",
-            "text": "With hosted search enabled, search a case for “garden room” and open a matching passage in the invitation. You can also search across eligible cases you can access. The owner must approve a private Cloudflare search index for each case."
+            "text": "With hosted search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. Searches can also run across eligible cases you can access. Each case requires an owner-approved private Cloudflare search index."
           },
           {
             "label": "Ask a question about a case",
-            "text": "Ask Case Chat a question about your records. In this fictional example, follow a numbered citation from the answer back to Jo’s own words.",
+            "text": "Ask Case Chat whether Bay 4 was cleared for Friday. Follow the numbered citations to Dispatch’s question and Safety’s conditional reply.",
             "id": "case-chat"
           },
           {
             "label": "Revisit a saved answer",
-            "text": "In a saved question-driven analysis, read the quoted lines behind an AI suggestion and check what remains unresolved. A proposed date and a reply about checking a shift leave room for a later conversation. Use Case Chat for a new question."
+            "text": "Open a saved question-driven analysis about the Bay 4 reopening. Check the cited wording and look for a signed release before recording a clearance time. Use Case Chat for a new question."
           },
           {
             "label": "Prepare a copy to share",
-            "text": "Choose the invitation and its page reference, write the excerpt you intend to share, then preview the packet. Download it as an HTML file that someone can open offline.",
+            "text": "Select the two messages and the safety hold notice. Cite page 2 and preview the text the reviewer will receive before downloading the offline HTML packet.",
             "links": [
               {
                 "label": "See what a reader receives",
@@ -248,11 +248,11 @@
         ],
         "links": [
           {
-            "label": "Read Sam and Jo’s exchange",
+            "label": "Read the Bay 4 exchange",
             "route": "marketing:investigation_communications"
           },
           {
-            "label": "See the van log",
+            "label": "Check the contractor’s van log",
             "route": "marketing:investigation_vehicle_location"
           }
         ]
@@ -346,7 +346,7 @@
         "id": "originals",
         "title": "Can I still check the exact words?",
         "paras": [
-          "Yes. Open Jo’s reply in the dinner example and follow it to row 9 of the original message export. A note you write or an AI suggestion stays separate from the wording you imported.",
+          "Open Jo’s reply about the Bay 4 safety hold and follow it to row 9 of the original message export. A note you write or an AI suggestion stays separate from the wording you imported.",
           "Pandect keeps original files and records a checksum when it takes them in. That value lets you check whether a file’s bytes have changed."
         ],
         "links": [
@@ -439,7 +439,7 @@
         "rows": [
           {
             "label": "Test how well answers handle uncertainty",
-            "text": "A question about Friday and a confirmed dinner date are different things. We plan to test whether answers keep that distinction, recognise a change of plan and show the wording they used."
+            "text": "A crew booking and a signed safety release carry different authority. We plan to test whether answers distinguish them, handle later corrections, and show the wording they used."
           },
           {
             "label": "Connect dates and possible links to their sources",
@@ -500,55 +500,55 @@
   },
   "examples": {
     "id": "examples",
-    "title": "Examples you can follow",
-    "intro": "Start with a question like one you’ve asked yourself. Each example uses made-up records you can read here without signing in or adding your own.",
-    "seo_title": "Messages, dates and records in context · Pandect",
-    "seo_description": "Read four fictional examples about dinner plans, two van records, a photo and a notice. See what each original record can tell you.",
+    "title": "Investigations you can follow",
+    "intro": "Open a case and read the records behind it. The walkthroughs use fictional exhibits to show how investigators check a claim and decide what evidence to request next.",
+    "seo_title": "Investigation examples · Pandect",
+    "seo_description": "Review a warehouse closure through messages, vehicle logs and a photo. Then follow a shared contact across two bids in a fictional procurement audit.",
     "sections": [
       {
-        "title": "Did we agree on Friday?",
+        "title": "Was Bay 4 cleared for Friday?",
         "paras": [
-          "Sam suggests changing dinner plans. Read Jo’s reply, then check what the two messages actually say."
+          "A crew was booked after a forklift damaged a loading bay. Read what Dispatch asked and what Safety required before the crew could enter."
         ],
         "links": [
           {
-            "label": "Read the conversation",
+            "label": "Review the Bay 4 messages",
             "route": "marketing:investigation_communications"
           }
         ]
       },
       {
-        "title": "Where was the van recorded?",
+        "title": "Did the van enter Bay 4?",
         "paras": [
-          "Two entries place a van at the depot and on Dock Street. See what the times tell you about the gap between them."
+          "The contractor’s van was recorded at the north gate. Check the original rows before treating the reading as proof that the crew used the bay."
         ],
         "links": [
           {
-            "label": "Compare the two locations",
+            "label": "Compare the vehicle readings",
             "route": "marketing:investigation_vehicle_location"
           }
         ]
       },
       {
-        "title": "When was the gate blocked?",
+        "title": "What time does the photo actually establish?",
         "paras": [
-          "You have a message and a photo from the same morning. Work out which time describes the report and which describes when the photo was received."
+          "A message reports a barrier across Bay 4. A photo arrives later. Check which time belongs to which record before writing the incident timeline."
         ],
         "links": [
           {
-            "label": "Put the records in order",
+            "label": "Reconstruct the Friday timeline",
             "route": "marketing:investigation_incidents"
           }
         ]
       },
       {
-        "title": "Do these notices point to the same website?",
+        "title": "Why do two bidders list the same email address?",
         "paras": [
-          "A permit notice and a bulletin give a web address for updates. Check where the address appears in each one."
+          "Two bids on a municipal flood-pump contract name the same contact. An auditor opens each record to see what the bidders say about that address."
         ],
         "links": [
           {
-            "label": "Check the two notices",
+            "label": "Trace the shared bid contact",
             "route": "marketing:investigation_osint"
           }
         ]
@@ -563,38 +563,46 @@
   },
   "conversations": {
     "id": "conversations",
-    "title": "Did we agree on Friday?",
-    "intro": "You remember talking about dinner on Friday. Was it a firm plan? Read Sam and Jo’s fictional exchange and see where they left things.",
-    "seo_title": "Did we agree on Friday? A conversation example · Pandect",
-    "seo_description": "Read two fictional messages about moving dinner. Find the words in context and follow each message back to the original export.",
+    "title": "Was Bay 4 cleared for Friday?",
+    "intro": "A forklift struck a support column at North Quay warehouse on Thursday. A crew was booked for Friday morning. The safety lead checks whether the messages authorized anyone to use Bay 4.",
+    "seo_title": "Was Bay 4 cleared for Friday? · Pandect",
+    "seo_description": "Review a fictional warehouse safety hold. Compare a crew booking with Safety’s conditional reply and trace each message back to its original CSV row.",
     "sections": [
       {
-        "title": "Read the conversation",
+        "title": "Read the exchange between Dispatch and Safety",
         "heading_id": "workflow-heading",
         "paras": [
-          "Thursday, 5 November 2026 · Toronto time"
+          "Thursday, 5 November 2026 · Toronto time · Fictional records"
         ],
         "rows": [
           {
-            "label": "Sam · 7:12 p.m.",
-            "text": "Could we move dinner to Friday?"
+            "label": "Sam · Dispatch · 7:12 p.m.",
+            "text": "Can the crew use Bay 4 on Friday?"
           },
           {
-            "label": "Jo · 7:18 p.m.",
-            "text": "Let me check my shift."
+            "label": "Jo · Safety · 7:18 p.m.",
+            "text": "Only after Safety signs the release."
           }
         ]
       },
       {
-        "title": "Was Friday settled?",
+        "title": "Check the authorization",
         "paras": [
-          "Sam suggested Friday. Jo wanted to check a shift before answering. These two messages leave the dinner date open. A later exchange could change that reading."
+          "Sam asks about access. Jo makes access conditional on a signed release. The crew booking in the second conversation provides a planned start time. The safety lead still needs the signed release and any dispatch record showing when it reached the crew."
+        ],
+        "links": [
+          {
+            "label": "Read the reopening condition",
+            "route": "marketing:home",
+            "query": {"example": "documents"},
+            "fragment": "home-invitation-reader"
+          }
         ]
       },
       {
         "title": "Find those words again",
         "paras": [
-          "In Conversations, searching for “Friday” takes you to Sam’s message. Read the next message as well. Jo’s reply gives you the context you would miss by reading the search match alone."
+          "In Conversations, search for “Friday” to find Sam’s question. Read straight through to Jo’s reply so the condition stays with the request."
         ],
         "links": [
           {
@@ -630,6 +638,10 @@
         "route": "marketing:investigation_vehicle_location"
       },
       {
+        "label": "Check Friday’s incident timeline",
+        "route": "marketing:investigation_incidents"
+      },
+      {
         "label": "Start your first case",
         "route": "marketing:first_case"
       },
@@ -641,32 +653,32 @@
   },
   "vehicle-locations": {
     "id": "vehicle-locations",
-    "title": "Where was the van recorded?",
-    "intro": "A van log has two entries from one morning. This fictional example shows which places and times you can read from those entries, and where the record has a gap.",
-    "seo_title": "Where was the van recorded? A location example · Pandect",
-    "seo_description": "Compare two fictional van records made 12 minutes apart. Read the places and times, then check the rows they came from.",
+    "title": "Did the van enter Bay 4?",
+    "intro": "The safety lead checks the contractor’s van log after the Bay 4 closure. The van was recorded at the north gate. Did the crew get any farther?",
+    "seo_title": "Did the van enter Bay 4? · Pandect",
+    "seo_description": "Trace two van readings to their original CSV rows and see why a location at the north gate leaves entry into the closed bay unresolved.",
     "sections": [
       {
-        "title": "Read the two entries",
+        "title": "Check which locations the log names",
         "heading_id": "workflow-heading",
         "paras": [
-          "Both records refer to the same delivery van on 14 October 2026. The clock uses UTC."
+          "The two fictional readings refer to the contractor’s van on Friday, 6 November 2026. The export uses Toronto time (EST, UTC−5)."
         ],
         "rows": [
           {
-            "label": "8:12 a.m. UTC",
+            "label": "Vehicle locations.csv · Row 18 · 08:12 EST",
             "text": "Depot"
           },
           {
-            "label": "8:24 a.m. UTC",
-            "text": "Dock Street"
+            "label": "Vehicle locations.csv · Row 19 · 08:24 EST",
+            "text": "North gate"
           }
         ]
       },
       {
-        "title": "What happened in between?",
+        "title": "Follow the possible trip",
         "paras": [
-          "Open the possible trip in Trips. Its first record gives Depot and its last gives Dock Street. Those readings are 12 minutes apart. The log has no entry between them. It leaves the route, the person driving and the time spent on the road open."
+          "Open the possible trip in Trips and compare the two observations. The 12 minutes measure the gap between readings. To establish whether the van was admitted and who entered Bay 4, check the gate register and the crew’s sign-in."
         ],
         "links": [
           {
@@ -680,13 +692,13 @@
       {
         "title": "Check the times in the file",
         "paras": [
-          "Follow the first observation back to row 18 of Vehicle locations.csv. Row 19 holds the second. The original Created Time cells read 08:12 and 08:24. Reading the rows together explains where the 12-minute interval comes from."
+          "Open row 18 of Vehicle locations.csv from the first observation and row 19 from the second. Their Created Time cells read 08:12 and 08:24. Use the export’s timezone before comparing them with the site records."
         ]
       },
       {
         "title": "How the records got there",
         "paras": [
-          "When you add a supported vehicle location file, you choose which vehicle the rows refer to and confirm the export clock. In this example, Created Time records when the delivery van was observed. Times for receiving the data are kept separately."
+          "When importing a supported vehicle location file, confirm the vehicle, the timezone, and how to interpret the date and time fields. In this example, Created Time records the observation. Pandect keeps the time of evidence collection separately."
         ],
         "links": [
           {
@@ -709,6 +721,10 @@
         "target": "https://github.com/aaronspindler/pandect/blob/main/docs/vehicle-location-imports.md#import-workflow"
       },
       {
+        "label": "Read Friday’s barrier report",
+        "route": "marketing:investigation_incidents"
+      },
+      {
         "label": "Start your first case",
         "route": "marketing:first_case"
       },
@@ -720,32 +736,32 @@
   },
   "incidents": {
     "id": "incidents",
-    "title": "When was the gate blocked?",
-    "intro": "You’re trying to remember when a pallet blocked the service gate. You have a message about it and a photo from the same morning. Which time belongs to which record?",
-    "seo_title": "Put a message and photo in order · Pandect",
-    "seo_description": "Read a fictional gate message beside a photo received that morning. See when the blockage was reported and which times remain unknown.",
+    "title": "What time does the photo actually establish?",
+    "intro": "A photo of the barrier across Bay 4 arrived at 10:20 a.m. The safety lead needs to know whether that is a time they can cite for when the bay was blocked.",
+    "seo_title": "Build a warehouse incident timeline · Pandect",
+    "seo_description": "Read a fictional barrier report next to a photo with no capture time. Check which events Chronology can date after a warehouse safety hold.",
     "sections": [
       {
-        "title": "A message and a photo",
+        "title": "A barrier report and a collected photo",
         "heading_id": "workflow-heading",
         "paras": [
-          "These fictional records are from 14 October 2026. Both times use UTC."
+          "These fictional records are from Friday, 6 November 2026. Both times use Toronto time (EST, UTC−5)."
         ],
         "rows": [
           {
-            "label": "10:04 a.m. · Message sent",
-            "text": "“The service gate is blocked.”"
+            "label": "Site messages.csv · Row 15 · 10:04 a.m.",
+            "text": "“The barrier is still across Bay 4.”"
           },
           {
-            "label": "10:20 a.m. · Photo received",
-            "text": "Gate.jpg shows a pallet across the entrance."
+            "label": "Intake record · 10:20 a.m.",
+            "text": "Bay 4 barrier.jpg received. The image shows a barrier across the bay."
           }
         ]
       },
       {
         "title": "Which time is which?",
         "paras": [
-          "In the day view, entries run from earliest to latest. Open an entry to find the time its original record actually supplies."
+          "In Chronology, open 6 November and follow each entry to its source. The gate attendant’s message records the time of the report. The photo’s Collected entry records receipt."
         ],
         "links": [
           {
@@ -757,7 +773,7 @@
       {
         "title": "Check the photo",
         "paras": [
-          "Open Gate.jpg and look at the details saved inside the image. This photo has no capture time. Keep the time you received it separate from the time someone took it."
+          "Open the metadata finding for Bay 4 barrier.jpg. Its capture time is unknown, so the timeline can place the time of receipt only."
         ],
         "links": [
           {
@@ -769,9 +785,15 @@
         ]
       },
       {
-        "title": "What can you say about that morning?",
+        "title": "Write what the evidence supports",
         "paras": [
-          "The gate had been reported blocked by 10:04 a.m. The photo was in hand by 10:20 a.m. You would need another record to say when the pallet was first put there."
+          "The gate attendant reported the barrier still in place at 10:04 a.m. The reviewer received the photo at 10:20 a.m. To establish when someone moved the barrier or reopened the bay, look for the site access log and the signed release."
+        ],
+        "links": [
+          {
+            "label": "Real case background · HSE investigation of a forklift incident",
+            "target": "https://press.hse.gov.uk/2026/05/28/shipping-company-fined-146700-after-worker-seriously-injured-by-forklift-truck/"
+          }
         ]
       }
     ],
@@ -782,6 +804,12 @@
         "query": {"type": "images"}
       },
       {
+        "label": "Read the reopening condition",
+        "route": "marketing:home",
+        "query": {"example": "documents"},
+        "fragment": "home-invitation-reader"
+      },
+      {
         "label": "All examples",
         "route": "marketing:investigations"
       }
@@ -789,32 +817,32 @@
   },
   "osint": {
     "id": "osint",
-    "title": "Do these notices point to the same website?",
-    "intro": "You’re looking for updates about work near your street. A permit notice and a bulletin each give a web address. Here’s how to check whether they point you to the same place.",
-    "seo_title": "Check a detail in two notices · Pandect",
-    "seo_description": "See the exact lines where two fictional public notices mention a website. Trace each mention back to the page or line where it appears.",
+    "title": "Why do two bidders list the same email address?",
+    "intro": "A municipal auditor reviews bids for a flood-pump replacement. Two bidders use the same email address on their forms. The auditor opens both originals before deciding what to request.",
+    "seo_title": "Trace a shared contact across two public bids · Pandect",
+    "seo_description": "Follow a contact email to its original pages in two fictional municipal bids and see what an auditor would check before drawing a conclusion.",
     "sections": [
       {
-        "title": "Read what each notice says",
+        "title": "Read the contact line in each bid",
         "heading_id": "workflow-heading",
         "paras": [
-          "These fictional records use a sample web address."
+          "These fictional excerpts come from the bid forms in the public tender file."
         ],
         "rows": [
           {
-            "label": "Permit notice.pdf · Page 2",
-            "text": "“Works notices will be posted at northyard.example.com.”"
+            "label": "East Reach Mechanical bid.pdf · Page 2",
+            "text": "“Submitted through Tideworks Estimating. Bid contact: bids@tideworks.example.”"
           },
           {
-            "label": "Contractor bulletin.txt · Line 4",
-            "text": "“Access updates: northyard.example.com.”"
+            "label": "Marsh Pump Services bid.pdf · Page 4",
+            "text": "“Direct correspondence to our estimating service at bids@tideworks.example.”"
           }
         ]
       },
       {
         "title": "Start at the original page",
         "paras": [
-          "Open the text taken from the permit PDF. Its link takes you back to page 2, where the sentence appears. In the bulletin, open line 4 to see the address beside the words “Access updates”."
+          "Open the extracted text and follow its source reference to page 2 of East Reach’s bid. In the second bid, check page 4 for what Marsh Pump Services says about the contact. Both pages describe the address as a way to reach an estimating service."
         ],
         "links": [
           {
@@ -828,11 +856,11 @@
       {
         "title": "Find the same detail elsewhere",
         "paras": [
-          "Open Repeated identifiers in the case and choose northyard.example.com. Pandect brings the two mentions together. Follow either one back to its original sentence to check how it was used."
+          "In Repeated identifiers, open bids@tideworks.example. Follow each mention to its source. Quote the surrounding words so the audit record shows how each bidder used the address."
         ],
         "links": [
           {
-            "label": "See how Pandect finds web addresses",
+            "label": "See how Pandect finds email addresses",
             "route": "marketing:evidence",
             "query": {"type": "documents"},
             "fragment": "analysis-entities"
@@ -840,9 +868,9 @@
         ]
       },
       {
-        "title": "What does the shared address mean?",
+        "title": "Check who prepared and approved each bid",
         "paras": [
-          "Both notices point to the same website for updates. They could be repeating the same information. Neither says who runs the site or wrote the other notice."
+          "The shared inbox gives the auditor a lead. Request the original submissions and the bidders’ declarations to check who prepared and approved each price. The contact pages alone leave ownership and coordination open."
         ]
       }
     ],
@@ -855,6 +883,10 @@
       {
         "label": "Read about repeated identifiers",
         "target": "https://github.com/aaronspindler/pandect/blob/main/docs/analysis.md#findings-and-related-records"
+      },
+      {
+        "label": "Real case background · U.S. Department of Justice’s Caltrans contracting case",
+        "target": "https://www.justice.gov/usao-edca/pr/former-caltrans-employee-sentenced-65-years-prison-bid-rigging-and-contracting-fraud"
       },
       {
         "label": "All examples",

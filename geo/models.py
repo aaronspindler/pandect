@@ -13,6 +13,10 @@ from core.storage import (
     canonical_bytes,
 )
 from document.models import DocumentEvidence
+from geo.assessment_models import (  # noqa: F401
+    TripAddressAssessment,
+    TripAddressAssessmentSource,
+)
 from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE
 from geo.trip_models import (  # noqa: F401
     VehicleTrip,

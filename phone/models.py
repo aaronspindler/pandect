@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, router, transaction
-from django.db.models.functions import Greatest, Least
+from django.db.models.functions import Greatest, Least, Lower
 from django.utils import timezone
 
 from core.models import Evidence
@@ -32,6 +32,7 @@ from phone.grouping_models import (
     ConversationSessionMember as ConversationSessionMember,
 )
 from phone.grouping_models import DailyConversationReport as DailyConversationReport
+from phone.message_import_file_models import MessageImportFile as MessageImportFile
 from phone.screenshot_models import ScreenshotImportReview as ScreenshotImportReview
 from phone.screenshot_models import ScreenshotMessageContext as ScreenshotMessageContext
 from phone.screenshot_models import ScreenshotMessageSource as ScreenshotMessageSource
@@ -107,7 +108,9 @@ class CommunicationEvidence(Evidence):
         if self.occurred_at is not None and timezone.is_naive(self.occurred_at):
             raise ValidationError({"occurred_at": "Supply a time with a timezone."})
         if self.communication_kind == "text-message":
-            if not isinstance(self.body, str) or not self.body:
+            if not isinstance(self.body, str) or (
+                not self.body and not self.image_source_anchor
+            ):
                 raise ValidationError({"body": "Supply the original message."})
         else:
             self.duration = self._meta.get_field("duration").clean(self.duration, self)
@@ -131,11 +134,15 @@ class TextMessageEvidence(CommunicationEvidence):
         blank=True,
         editable=False,
     )
-    body = models.TextField()
+    body = models.TextField(blank=True)
+    # An HTML image-only message is bound to its original source row. Its
+    # ordered, independently retained image bytes belong to source occurrences.
+    image_source_anchor = models.UUIDField(null=True, editable=False)
     immutable_fields = (
         *CommunicationEvidence.immutable_fields,
         "group_source_id",
         "body",
+        "image_source_anchor",
     )
 
     class Meta(CommunicationEvidence.Meta):
@@ -158,7 +165,11 @@ class TextMessageEvidence(CommunicationEvidence):
         constraints = [
             *CommunicationEvidence.Meta.constraints,
             models.CheckConstraint(
-                condition=~models.Q(body=""), name="message_body_present"
+                condition=(
+                    (~models.Q(body="") & models.Q(image_source_anchor__isnull=True))
+                    | models.Q(body="", image_source_anchor__isnull=False)
+                ),
+                name="message_text_or_image_source",
             ),
             models.CheckConstraint(
                 condition=(
@@ -170,6 +181,10 @@ class TextMessageEvidence(CommunicationEvidence):
         ]
 
     def _check_original(self, using):
+        if self.image_source_anchor and self._state.adding:
+            raise ValidationError(
+                "Retain image-only messages through a reviewed conversation import."
+            )
         if self.group_source_id is None:
             return super()._check_original(using)
         from document.models import DocumentEvidence
@@ -192,6 +207,8 @@ class TextMessageEvidence(CommunicationEvidence):
             data["schema"] = "pandect.group-text-message.v1"
             data["group_source_id"] = str(self.group_source_id)
             del data["recipient_id"]
+        if self.image_source_anchor is not None:
+            data["image_source_anchor"] = str(self.image_source_anchor)
         return data
 
 
@@ -847,6 +864,9 @@ class CommunicationContext(models.Model):
                 fields=("case", "native_message_id"),
                 name="communication_case_native_id",
             ),
+            models.Index(
+                "case", Lower("native_message_id"), name="communication_case_id_fold"
+            ),
         ]
         constraints = [
             models.UniqueConstraint(
@@ -940,3 +960,53 @@ class CommunicationContext(models.Model):
             raise ValidationError(
                 "Source account/context metadata must contain objects."
             )
+
+
+class MessageImageAttachment(models.Model):
+    """One ordered image occurrence in a retained conversation source."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    context = models.ForeignKey(
+        CommunicationContext, on_delete=models.CASCADE, related_name="image_attachments"
+    )
+    image = models.ForeignKey(
+        "image.ImageEvidence",
+        on_delete=models.CASCADE,
+        related_name="message_attachments",
+    )
+    part = models.PositiveIntegerField()
+    path = models.TextField()
+    kind = models.CharField(
+        max_length=8, choices=[("photo", "Photo"), ("sticker", "Sticker")]
+    )
+
+    class Meta:
+        ordering = ("context_id", "part")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("context", "part"), name="message_image_part_once"
+            ),
+        ]
+
+    def __str__(self):
+        return f"Message image occurrence {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding or type(self).objects.filter(pk=self.pk).exists():
+            raise ValidationError(
+                "A retained message image occurrence cannot be replaced."
+            )
+        self.full_clean()
+        kwargs["force_insert"] = True
+        return super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        if self.context_id and self.image_id:
+            scope = self.context.case_id
+            if (
+                self.image.case_id != scope
+                or self.context.message.case_id != scope
+                or self.context.source_document.case_id != scope
+            ):
+                raise ValidationError("Choose a message and image from the same case.")

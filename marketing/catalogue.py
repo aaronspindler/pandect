@@ -24,7 +24,7 @@ LOCATION_WALKTHROUGH = (
     "marketing:investigation_vehicle_location",
 )
 PUBLIC_SOURCES_WALKTHROUGH = (
-    "Check the two notices",
+    "Check the two bids",
     "marketing:investigation_osint",
 )
 CHRONOLOGY_WALKTHROUGH = (
@@ -99,13 +99,13 @@ EVIDENCE_TYPES = (
             "or time."
         ),
         "intake": (
-            "Add a message, import a supported iMessage or WhatsApp CSV, or review "
-            "supported direct-chat screenshots."
+            "Add a message, import a supported CSV or iMessage HTML conversation, "
+            "or review supported direct-chat screenshots."
         ),
         "formats": (
-            "CSV imports accept the documented message-export profiles. Imported "
-            "attachment references stay with the source. Screenshot imports require "
-            "an approved vision model."
+            "CSV imports accept supported iMessage and WhatsApp profiles. iMessage "
+            "HTML can also retain supplied photos and stickers. Screenshot imports "
+            "require an approved vision model."
         ),
     },
     {
@@ -187,8 +187,9 @@ ANALYSES = {
             "Extract text from a document and jump back to its original page or line."
         ),
         "example": (
-            "Page 2 of Invitation.pdf reads “Dinner starts at 6 p.m. in the garden "
-            "room.” Open the cited page to see the printed time and place."
+            "Page 2 of Safety hold notice.pdf reads “Bay 4 remains closed until "
+            "Safety signs the release.” Open the cited page to check the reopening "
+            "condition."
         ),
         "setup": (
             "Included. Use UTF-8 text, an individual EML email, or an unencrypted PDF."
@@ -206,8 +207,9 @@ ANALYSES = {
             "and software details embedded in the file."
         ),
         "example": (
-            "A photo of an invitation is 2,400 × 1,600 pixels. Its camera timestamp "
-            "reads 18:17 and has no timezone."
+            "A Bay 4 barrier photo was collected at 10:20 a.m. Its image metadata "
+            "gives no capture time. Check the finding before using the photo to "
+            "date the closure."
         ),
         "setup": "Included for supported JPEG and single-frame PNG files.",
         "limit": (
@@ -223,13 +225,14 @@ ANALYSES = {
             "inspect intervals with unusual sample values."
         ),
         "example": (
-            "The call record reports two minutes. Its attached Message.wav contains "
-            "18 seconds of mono audio."
+            "A tenant checking when they reported a flood has a two-minute call "
+            "entry and an attached recording that runs 18 seconds. Check which "
+            "portion of the report the case actually contains."
         ),
         "setup": "Included for supported WAV or M4A files and retained call audio.",
         "limit": (
-            "The recording covers only those 18 seconds. Its sample levels cannot "
-            "explain why the durations differ."
+            "The recording measures the supplied audio. Its sample levels cannot "
+            "explain a difference from the logged call duration."
         ),
     },
     "ocr": {
@@ -239,9 +242,9 @@ ANALYSES = {
             "scanned PDF page."
         ),
         "example": (
-            "For a photo of an invitation, the AI suggests “Garden Room”. Open the "
-            "original image to check whether the second word reads “Room” or "
-            "“Rooms”."
+            "A scanned delivery receipt may identify where a missing pallet was "
+            "unloaded. The AI reads “Dock 18”. Inspect the scan to check whether "
+            "the last digit is an 8 or a 3."
         ),
         "setup": (
             "Requires a vision model approved by the case owner. Supports JPEG, PNG "
@@ -259,8 +262,9 @@ ANALYSES = {
             "characters."
         ),
         "example": (
-            "On Yard.jpg, a highlighted crop has the AI reading “HBR 204.” Open the "
-            "crop to compare the middle character with the original."
+            "A yard camera still may show the van involved in a gate strike. The "
+            "AI suggests “HBR 204”. Open the plate crop and check whether the "
+            "third letter could be a P."
         ),
         "setup": (
             "Requires a case-approved vision model and one supported JPEG or PNG."
@@ -277,8 +281,9 @@ ANALYSES = {
             "and see which intervals were covered."
         ),
         "example": (
-            "In a fictional voicemail, the AI suggests “I’ll bring dessert” at "
-            "00:06–00:09. Replay those seconds to check the words."
+            "In a voicemail about a burst pipe, the AI suggests “water is coming "
+            "through the ceiling” at 00:06–00:09. Replay those seconds before "
+            "quoting what the caller reported."
         ),
         "setup": (
             "Requires a case-approved transcription model and supported English WAV "
@@ -296,9 +301,9 @@ ANALYSES = {
             "the original quotation attached."
         ),
         "example": (
-            "A note reads “Lee gave Pat the spare key.” The AI suggests a reported "
-            "transfer and cites that sentence. The note leaves who currently holds "
-            "the key open."
+            "A warehouse incident report reads “The driver says the night foreman "
+            "took the damaged pallet.” Review the AI’s suggested transfer and "
+            "check who actually made the claim."
         ),
         "setup": (
             "Requires a case-approved text model and original text or a saved "
@@ -316,8 +321,9 @@ ANALYSES = {
             "coordinates. Inspect each match in its original wording."
         ),
         "example": (
-            "A reservation email contains “bookings@example.org” and “$45”. Open "
-            "each match in the saved email text to see what the amount was for."
+            "Two bids for flood-pump replacement list “bids@tideworks.example”. "
+            "Open both matches and read the surrounding lines to check what role "
+            "each bidder says the address serves."
         ),
         "setup": (
             "Included for usable original text and saved extractions or transcripts."
@@ -335,8 +341,9 @@ ANALYSES = {
             "selected original writing."
         ),
         "example": (
-            "The phrase “see you soon” occurs three times in a selection of "
-            "original messages. Open the examples to read how the phrase was used."
+            "Several disputed supplier messages use “per our agreement”. Open the "
+            "repeated phrase in the selected messages and check whether it appears "
+            "in a shared template."
         ),
         "setup": (
             "Included. Select original writing with enough usable words and supply "
@@ -354,9 +361,9 @@ ANALYSES = {
             "differences in word use or punctuation."
         ),
         "example": (
-            "October messages contain more question marks than November messages in "
-            "the selected samples. Check their sizes and the passages behind the "
-            "difference."
+            "Invoices began arriving from a new account. The selected supplier "
+            "messages after the change use shorter sentences. Check the samples "
+            "and compare messages sent for the same purpose."
         ),
         "setup": (
             "Included. Choose two disjoint groups of original text or messages with "
@@ -374,8 +381,9 @@ ANALYSES = {
             "original spans."
         ),
         "example": (
-            "An invitation and a reminder both say “Dinner starts at 6 p.m. in the "
-            "garden room.” The matching passages lead back to each original."
+            "Two bids contain “Temporary pumping will be billed separately for "
+            "each night of work.” Open the matching passages and check "
+            "whether the tender documents supplied that wording."
         ),
         "setup": (
             "Included. Select multiple sources with usable original or previously "
@@ -393,9 +401,9 @@ ANALYSES = {
             "quotations from the selected material."
         ),
         "example": (
-            "“Dinner” appears in a set of messages about several meals. An optional "
-            "AI suggestion groups the discussion under “dinner plans” and quotes "
-            "the messages it used."
+            "“Pressure” recurs in maintenance messages before a pipe failed. An "
+            "optional AI suggestion groups the reports under pressure fluctuations "
+            "and quotes the messages behind that theme."
         ),
         "setup": (
             "Keyword counts are included. Topic suggestions and summaries require a "
@@ -413,17 +421,16 @@ ANALYSES = {
             "the speaker’s words attached."
         ),
         "example": (
-            "In a separate message about a rehearsal, Lee writes “Please cancel my "
-            "seat for Sunday.” The AI suggests a cancellation and quotes Lee’s "
-            "words."
+            "A dispatcher writes “Cancel the Bay 4 assignment until we have the "
+            "release.” The AI suggests a cancellation request and links to the "
+            "message."
         ),
         "setup": (
             "Requires a case-approved text model and usable original text, "
             "extraction or transcript."
         ),
         "limit": (
-            "The message records a request. Whether anyone cancelled the seat "
-            "remains open."
+            "A request to cancel leaves open whether dispatch changed the assignment."
         ),
     },
     "claim_comparison": {
@@ -433,9 +440,9 @@ ANALYSES = {
             "with it or leave it unresolved."
         ),
         "example": (
-            "A message says “The booking is for six.” A confirmation email says “7 "
-            "p.m.” The AI flags a possible conflict. Check both dates and booking "
-            "details before drawing a conclusion."
+            "A message says a missing shipment was signed for by the customer. A "
+            "dispatch email says the driver returned it to the depot. Review the "
+            "possible conflict against the shipment number and date."
         ),
         "setup": (
             "Requires a case-approved text model. Select a quote in a message or "
@@ -453,8 +460,9 @@ ANALYSES = {
             "messages and reasons at every inferred boundary."
         ),
         "example": (
-            "The dinner messages at 7:12 and 7:18 p.m. Toronto time appear in the "
-            "same inferred session under a 60-minute gap setting."
+            "At a 60-minute gap setting, Sam’s 7:12 p.m. request to use Bay 4 and "
+            "Jo’s 7:18 p.m. reply appear in the same inferred session. Open both "
+            "messages before reading the reply as approval."
         ),
         "setup": (
             "Included for direct text messages. Choose the gap and inspect the "
@@ -472,8 +480,9 @@ ANALYSES = {
             "consecutive messages from different reported senders."
         ),
         "example": (
-            "On Thursday, 5 November 2026, Sam wrote at 7:12 p.m. and Jo at 7:18 "
-            "p.m. Toronto time. The two selected records are six minutes apart."
+            "Before a crew was due at Bay 4, Sam asked about access at 7:12 p.m. "
+            "Toronto time and Jo replied at 7:18. The report shows six minutes "
+            "between the recorded messages."
         ),
         "setup": (
             "Included for direct messages with participant and timing information."
@@ -491,9 +500,9 @@ ANALYSES = {
             "their wording for a possible connection."
         ),
         "example": (
-            "In a separate exchange, a message about returning a key is followed by "
-            "a call record four minutes later. Open both records to check the "
-            "times."
+            "The tenant’s message reporting water in the ceiling came four minutes "
+            "before a call to the property manager. Open both records to check "
+            "which contact the file documents first."
         ),
         "setup": (
             "Timing and shared-word comparisons run locally. Suggestions about a "
@@ -511,9 +520,9 @@ ANALYSES = {
             "which parts of the session were covered."
         ),
         "example": (
-            "The AI suggests “Sam asked about Friday dinner. Jo said they would "
-            "check their shift.” Its two citations lead to Messages.csv, rows 5 and "
-            "9. Whether Friday was confirmed remains open."
+            "The AI suggests that Sam asked to use Bay 4 on Friday and Jo made "
+            "access conditional on a signed release. Check Messages.csv, rows 5 "
+            "and 9, before quoting the exchange."
         ),
         "setup": (
             "Requires a case-approved text model and selected direct messages "
@@ -531,8 +540,9 @@ ANALYSES = {
             "their spelling and spacing."
         ),
         "example": (
-            "Rows 6 and 12 say “14 Dock St” and “14 Dock Street”. Both produce the "
-            "same address comparison key."
+            "A missing pallet’s dispatch and delivery records say “14 Dock St” "
+            "and “14 Dock Street”. Both produce the same comparison key. Check "
+            "the originals for a unit number or loading entrance."
         ),
         "setup": (
             "Included for observations with address text. This comparison runs locally."
@@ -549,8 +559,9 @@ ANALYSES = {
             "observation and receipt."
         ),
         "example": (
-            "One row reports a receipt at 08:10 UTC for an observation at 08:12 "
-            "UTC. The check flags that the receipt precedes the observation."
+            "A fleet reviewer comparing a van log with a gate-strike report finds "
+            "a location received at 08:10 UTC but observed at 08:12 UTC. Check the "
+            "export’s clock settings before relying on either time."
         ),
         "setup": (
             "Included for retained location records. Available checks depend on the "
@@ -568,8 +579,9 @@ ANALYSES = {
             "observations in each group."
         ),
         "example": (
-            "With a 100 m radius, two points 40 m apart appear in one group. Both "
-            "original positions remain visible."
+            "Two van readings 40 m apart near a missing shipment’s warehouse form "
+            "one group at a 100 m radius. Open both points to check which side of "
+            "the access road each falls on."
         ),
         "setup": (
             "Included for recorded coordinates or address estimates you have "
@@ -587,9 +599,9 @@ ANALYSES = {
             "attach supporting or contrary evidence."
         ),
         "example": (
-            "A yard photo already has a retained plate match. Add that link to a "
-            "sighting group and select a retained witness statement disputing the "
-            "reading as contrary evidence."
+            "A gate-strike still has a saved plate match for a service van. Put it "
+            "in a sighting group beside a guard’s statement that the plate ended "
+            "in 240. Keep both sources available for review."
         ),
         "setup": (
             "Included. Choose an image or location with an eligible existing plate "
@@ -607,8 +619,9 @@ ANALYSES = {
             "lie near the boundary."
         ),
         "example": (
-            "Enter the depot’s coordinates and a 100 m radius. A recorded point 40 "
-            "m from the centre appears inside it."
+            "Draw the yard boundary to check a van’s location during a gate "
+            "strike. One reading falls just inside the boundary. Review the "
+            "position and its uncertainty alongside the yard log."
         ),
         "setup": (
             "Included. Supply a centre and radius or a polygon, and use recorded or "
@@ -626,8 +639,9 @@ ANALYSES = {
             "observed time span and any sampling gaps."
         ),
         "example": (
-            "Three nearby van positions from 08:00 to 08:10 UTC form a possible "
-            "stop under a five-minute minimum span."
+            "The courier says a loading queue caused a late delivery. Three van "
+            "readings near the yard from 08:00 to 08:10 UTC form a possible stop "
+            "with a five-minute minimum span. Open the three samples."
         ),
         "setup": (
             "Included. Use timed coordinates linked to a subject and choose "
@@ -645,9 +659,9 @@ ANALYSES = {
             "of timed positions."
         ),
         "example": (
-            "Three van positions progress from the depot past a junction toward "
-            "Dock Street. The result lists the samples and the largest gap between "
-            "them."
+            "A fleet supervisor checking a disputed delivery sees three van "
+            "readings from the depot to the customer’s industrial park. Inspect "
+            "the endpoints and the longest interval without a reading."
         ),
         "setup": (
             "Included. Use timed coordinates for the same case person or vehicle "
@@ -665,9 +679,9 @@ ANALYSES = {
             "the same direction. Inspect coverage in each period."
         ),
         "example": (
-            "Depot-to-yard journeys appear three times in the first period and once "
-            "in the second. The comparison also shows how many observations each "
-            "period contains."
+            "A contractor billed for repeated spoil removals from a job site. "
+            "Three possible site-to-transfer-station trips appear in the first "
+            "week and one in the second. Compare recording coverage for both weeks."
         ),
         "setup": (
             "Included. Select timed positions for one or more subjects and choose "
@@ -685,8 +699,9 @@ ANALYSES = {
             "within a chosen distance and time window."
         ),
         "example": (
-            "A van observation and a separate person observation fall 40 m and two "
-            "minutes apart under a 100 m, ten-minute search."
+            "Two vans were due to transfer a pallet at a freight yard. One pair "
+            "of readings is 40 m and two minutes apart within the selected "
+            "search window. Check the handover receipt for the transfer itself."
         ),
         "setup": (
             "Included. Use positioned, timed observations with at least two "
@@ -704,8 +719,9 @@ ANALYSES = {
             "timestamp or leave a large unsupported gap."
         ),
         "example": (
-            "Two rows place the same van 3 km apart at 09:00 UTC. The equal-time "
-            "jump points back to both rows."
+            "A van was reported at a collision scene at 09:00 UTC. Two export "
+            "rows put it 3 km apart at that same time. Follow the flagged jump "
+            "back to both originals before placing the van at the scene."
         ),
         "setup": (
             "Included for timed positions linked to a subject. Choose the distance, "
@@ -723,8 +739,9 @@ ANALYSES = {
             "reported times, places and subjects."
         ),
         "example": (
-            "Two records for the same delivery give different entrances. Compare "
-            "the reported time, place and source of each account."
+            "The driver recorded a pallet drop at the east gate. The customer’s "
+            "incident report names the west entrance. Compare the two locations "
+            "and recorded times for the disputed delivery."
         ),
         "setup": (
             "Included. Supply an event description and at least two observations."
@@ -741,8 +758,9 @@ ANALYSES = {
             "inspect supporting or contrary observations."
         ),
         "example": (
-            "“The van is due at Dock Street at 08:24” is compared with the 08:24 "
-            "UTC Dock Street vehicle record. Both sources appear in the comparison."
+            "Compare a dispatcher’s “Van due at the North gate at 08:24” with the "
+            "08:24 Toronto-time reading at that gate. Open both sources before "
+            "using the reading to place the crew."
         ),
         "setup": (
             "Included. Choose a quotation, interpret the subject, place and time, "
@@ -760,8 +778,9 @@ ANALYSES = {
             "position. Inspect candidates before selecting an estimate."
         ),
         "example": (
-            "For “14 Dock Street”, the configured service returns two possible "
-            "matches. Review their labels before choosing one for the map."
+            "The whereabouts of a missing pallet depend on which “14 Dock Street” "
+            "the log means. The lookup returns two candidates. Compare their "
+            "municipalities with the delivery paperwork before choosing one."
         ),
         "setup": (
             "Requires a configured Nominatim-compatible service. An external "
@@ -779,8 +798,9 @@ ANALYSES = {
             "date used for the lookup."
         ),
         "example": (
-            "A lookup near the depot returns a mapped warehouse. Open its map "
-            "reference beside the vehicle observation."
+            "A van reading lands near a disputed delivery site. The lookup returns "
+            "a warehouse and an adjacent service road. Open the dated map reference "
+            "to see what places the location could refer to."
         ),
         "setup": (
             "Requires usable coordinates and a configured Overpass-compatible "
@@ -801,9 +821,9 @@ REPORTS = {
             "participants and timing."
         ),
         "example": (
-            "Of two retained call records, one reports two minutes. The other "
-            "supplies no duration. The report keeps both and totals the known "
-            "duration."
+            "A tenant’s leak report lists two calls to building maintenance. One "
+            "lasted two minutes and the other has no duration. The report counts "
+            "two records and totals the known two minutes."
         ),
         "setup": (
             "Included for phone and FaceTime call records. Recordings and "
@@ -820,9 +840,9 @@ REPORTS = {
             "first and last observations and every contributing row."
         ),
         "example": (
-            "Vehicle locations.csv records the depot at 08:12 UTC on row 18 and "
-            "Dock Street at 08:24 UTC on row 19. The possible trip spans 12 "
-            "minutes."
+            "The Bay 4 crew’s van log records Depot at 08:12 on row 18 and North "
+            "gate at 08:24 on row 19, both Toronto time. Open both rows from the "
+            "12-minute possible trip."
         ),
         "setup": (
             "Included for timed vehicle observations. Recorded addresses can form "
@@ -843,8 +863,9 @@ REPORTS = {
             "and whether receipt or duplicate-row issues affect coverage."
         ),
         "example": (
-            "The retained series jumps from 08:24 to 10:24 UTC. The report exposes "
-            "a two-hour gap for review."
+            "While checking a disputed pickup at 09:00 UTC, a reviewer finds the "
+            "van readings jump from 08:24 to 10:24 UTC. The report identifies the "
+            "two-hour gap covering the pickup time."
         ),
         "setup": (
             "Included for retained vehicle observations. A receipt delay needs both "
@@ -865,8 +886,9 @@ REPORTS = {
             "readings and changes in reported heading."
         ),
         "example": (
-            "One CSV row reports 24 km/h eastbound. The next has a dash in Speed. "
-            "Only the first contributes a known speed."
+            "A fleet reviewer checking an alleged speeding incident finds a "
+            "reading of 24 km/h near the yard. The next row, at the time of the "
+            "report, has a dash in Speed. Its speed remains unknown."
         ),
         "setup": (
             "Included when the source records speed or heading. Imported Asset "
@@ -885,8 +907,9 @@ REPORTS = {
             "Group retained files and call audio additions by their SHA-256 checksums."
         ),
         "example": (
-            "Invitation.pdf and Invitation copy.pdf have the same SHA-256 checksum. "
-            "Open both records to check who supplied each file."
+            "A carrier and a retailer send differently named receipts for a "
+            "disputed delivery. Their files have the same SHA-256 checksum. "
+            "Check who supplied each before treating them as independent records."
         ),
         "setup": (
             "Included for original documents, images, recordings and retained call "
@@ -903,18 +926,20 @@ REPORTS = {
 
 IMPORTS = {
     "imessage_import": {
-        "label": "Import a message CSV",
+        "label": "Import a message export",
         "description": (
-            "Review a supported iMessage or WhatsApp export and retain each "
-            "published message with its original CSV row."
+            "Review a supported message CSV or iMessage HTML export and link each "
+            "published message to its source entry."
         ),
         "example": (
-            "In Messages.csv, row 9 reads “Let me check my shift.” Jo’s message at "
-            "7:18 p.m. Toronto time links back to that row."
+            "In Messages.csv, row 9 reads “Only after Safety signs the release.” "
+            "Open Jo’s 7:18 p.m. Toronto-time message to check the wording against "
+            "the retained row."
         ),
         "setup": (
-            "Included. Use one conversation per supported UTF-8 CSV, up to 100 MiB. "
-            "Confirm the export timezone and map the participants."
+            "Included. Use one conversation per export, up to 100 MiB. Confirm the "
+            "export timezone and map the participants. For iMessage HTML, you can "
+            "supply referenced photos and stickers from the export folder."
         ),
         "limit": (
             "Direct messages appear in the confirmed pair’s transcript. Group "
@@ -932,9 +957,9 @@ IMPORTS = {
             "approved messages linked to their source regions."
         ),
         "example": (
-            "From a separate chat screenshot, the AI suggests “I’ll bring dessert.” "
-            "Check the message bubble, confirm the sender and time, then inspect "
-            "the image region attached to the saved message."
+            "Both screenshots show Jo’s reply about a signed release. Check the "
+            "sender, time and highlighted bubbles before saving one message "
+            "linked to both screenshots."
         ),
         "setup": (
             "Requires a case-approved vision model. Use up to eight JPEG or PNG "
@@ -955,9 +980,9 @@ IMPORTS = {
             "observations with their source rows."
         ),
         "example": (
-            "Row 18 records the depot and row 19 records Dock Street. After the "
-            "timezone and van are confirmed, both addresses retain their original "
-            "row references."
+            "The Bay 4 case has two van readings, Depot on row 18 and North gate "
+            "on row 19. Confirm the van and Toronto timezone, then open the "
+            "published observations to check the retained source rows."
         ),
         "setup": (
             "Included for the nine-column UTF-8 Asset Location format, up to 100 "

@@ -1,6 +1,8 @@
 """Saved, complete vehicle trips and investigator-maintained person POIs."""
 
+from contextlib import suppress
 from urllib.parse import urlencode
+from uuid import UUID
 
 from django.conf import settings
 from django.contrib import messages
@@ -17,6 +19,7 @@ from config.access import product_login_required, wants_json
 from core.analysis.catalogue import PER_PAGE, finding_queryset, finding_rows
 from core.models import AnalysisFindingSource
 from geo.map_navigation import current_map_trip, map_query, trip_query
+from geo.map_tiles import case_tile_url
 from geo.models import PointOfInterest
 from geo.report_forms import TripMapForm
 from geo.trip_geometry import GEOMETRY_CHUNK_SIZE, geometry_revision, source_positions
@@ -66,6 +69,7 @@ def _map_context(request, case, *, trip=None):
     else:
         return_query = {"from_trip": trip.pk} | trip_query(request.GET)
     poi_page, points, notice = poi_map_data(request, case, query, return_query)
+    tiles = case_tile_url(request, case)
     return {
         **case_context(case, request.user),
         "poi_page": poi_page,
@@ -73,8 +77,8 @@ def _map_context(request, case, *, trip=None):
         "points": points,
         "poi_mapped_count": len(points),
         "query": query,
-        "tile_url": settings.PANDECT_MAP_TILE_URL,
-        "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION,
+        "tile_url": tiles,
+        "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION if tiles else "",
         "map_url": reverse("geo:case_map", args=(case.pk,)),
         "poi_create_url": reverse(
             "geo:poi_create",
@@ -229,8 +233,19 @@ def trip_detail(request, case_id, trip_id):
                 "can_reuse": can_reuse,
                 "positions": [
                     {
-                        "position": row["position"],
+                        "position": row["position"]
+                        if row["position_kind"] != "flagged"
+                        else None,
+                        "flag_position": row["position"]
+                        if row["position_kind"] == "flagged"
+                        else None,
+                        "kind": row["position_kind"],
+                        "connect": row["position_kind"] in {"reported", "estimate"},
                         "label": row["position_label"],
+                        "reason": row["position_reason"],
+                        "url": row["assessment_url"]
+                        if row["position_kind"] == "flagged"
+                        else "",
                         "attribution": row["attribution"],
                         "speed_kmh": float(row["speed_kmh"])
                         if row["speed_kmh"] is not None
@@ -244,11 +259,21 @@ def trip_detail(request, case_id, trip_id):
         )
     sources = _source_rows(case, trip)
     address_sources = sources.filter(snapshot__latitude=None)
-    review_estimates = request.GET.get("view") == "estimates"
-    page = Paginator(address_sources if review_estimates else sources, 50).get_page(
+    address_only = request.GET.get("view") == "estimates"
+    page = Paginator(address_sources if address_only else sources, 50).get_page(
         request.GET.get("sources_page")
     )
     context = _map_context(request, case, trip=trip)
+    source_rows = source_positions(case, list(page))
+    has_address_sources = (
+        bool(page.paginator.count) if address_only else address_sources.exists()
+    )
+    prepare_trip_query = trip_query(request.GET) | {"from_trip": trip.pk}
+    needs_prepare = (
+        has_address_sources
+        and context["can_edit"]
+        and trip_readiness(case, vehicle_id=trip.vehicle_id)["needs_prepare"]
+    )
     back_params = map_query(request.GET)
     context.update(
         back_url=reverse("geo:case_map", args=(case.pk,), query=back_params),
@@ -256,9 +281,18 @@ def trip_detail(request, case_id, trip_id):
         findings_page=_trip_findings(case, sources, request.GET.get("findings_page")),
         geometry_url=reverse("geo:trip_detail", args=(case.pk, trip.pk)),
         source_page=page,
-        source_rows=source_positions(case, list(page)),
-        has_address_sources=review_estimates or address_sources.exists(),
-        review_estimates=review_estimates,
+        source_rows=source_rows,
+        has_address_sources=has_address_sources,
+        prepare_vehicle_id=trip.vehicle_id if needs_prepare else None,
+        prepare_trip_query=prepare_trip_query,
+        recheck_generation=trip.generation_id
+        if context["can_edit"]
+        and not needs_prepare
+        and trip.generation.geocode_status == "complete"
+        and any(row.get("address_check_needed") for row in source_rows)
+        else None,
+        recheck_vehicle_id=trip.vehicle_id,
+        address_only=address_only,
         detail=True,
     )
     return render(request, "geo/trip_detail.html", context)
@@ -269,6 +303,7 @@ def trip_detail(request, case_id, trip_id):
 def prepare_trips(request, case_id):
     # The service repeats permission checks under the case lock before enqueueing.
     recovery = request.POST.get("expected_recovery")
+    recheck_generation = request.POST.get("recheck_generation")
     try:
         case = get_case(request.user, case_id, edit=True)
         vehicle_id = request.POST.get("vehicle_id")
@@ -281,6 +316,7 @@ def prepare_trips(request, case_id):
             retry=request.POST.get("retry") == "1",
             worker_stopped=request.POST.get("worker_stopped") == "1",
             expected_recovery=recovery,
+            recheck_generation=recheck_generation,
         )
     except ValidationError as error:
         if wants_json(request):
@@ -290,12 +326,28 @@ def prepare_trips(request, case_id):
         if wants_json(request):
             return JsonResponse({"queued": bool(generations)})
         messages.success(
-            request, "Trip preparation requested. Refresh to see progress."
+            request,
+            "Trip address checks requested. Refresh to see progress."
+            if recheck_generation
+            else "Trip preparation requested. Refresh to see progress.",
         )
     if recovery is not None:
         return redirect(
             reverse("core:analysis:processing", args=(case_id,), query=request.GET)
         )
+    from_trip = request.GET.get("from_trip", "")
+    if vehicle_id and len(from_trip) == 36:
+        with suppress(ValueError, Http404):
+            trip = current_map_trip(case, UUID(from_trip))
+            if str(trip.vehicle_id) == vehicle_id:
+                return redirect(
+                    reverse(
+                        "geo:trip_detail",
+                        args=(case_id, trip.pk),
+                        query=trip_query(request.GET),
+                        fragment="trip-list" if recheck_generation else "",
+                    )
+                )
     return redirect(
         reverse("geo:case_map", args=(case_id,), query=map_query(request.GET))
     )

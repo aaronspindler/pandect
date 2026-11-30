@@ -1,0 +1,697 @@
+"""Assess trip addresses locally while retaining the original geocoder result."""
+
+from collections import defaultdict
+from datetime import timedelta
+from unicodedata import normalize
+
+from django.core.exceptions import PermissionDenied
+from django.db import transaction
+from django.db.models import (
+    Case,
+    Exists,
+    F,
+    Func,
+    JSONField,
+    OuterRef,
+    Subquery,
+    TextField,
+    When,
+)
+from django.db.models.expressions import RawSQL
+from django.db.models.functions import Cast
+from django.http import Http404
+from django.utils import timezone
+
+from cases.permissions import get_case_for_verified_user
+from core.analysis.errors import AnalysisError
+from core.analysis.execution import validate_execution
+from core.evidence.queries import scoped_evidence
+from core.models import AnalysisResult
+from geo.address_register import (
+    address_register_revision,
+    civic_address,
+    lookup_address,
+    parse_civic_address,
+)
+from geo.analysis.external.geocoding import Geocoder, GeocodingError
+from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
+from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE, coordinate
+from geo.trip_models import VehicleTripSource
+from geo.trip_processing import _current_generation_states, _trips
+
+METHOD_VERSION = "trip-address.2"
+RETRY_DEADLINE = timedelta(minutes=2)
+Outcome = TripAddressAssessment.Outcome
+Reason = TripAddressAssessment.Reason
+
+
+def assessment_configuration():
+    return f"{METHOD_VERSION}:{address_register_revision()}"
+
+
+def _case_observations(case):
+    return (
+        scoped_evidence(case, "vehicle-location")
+        .filter(is_archived=False, latitude__isnull=True)
+        .exclude(import_batch__document__is_archived=True)
+    )
+
+
+def _active_observations(case):
+    trips = _trips(case, _current_generation_states(case), "trip").order_by()
+    current_trip = VehicleTripSource.objects.filter(
+        case=case,
+        input__case=case,
+        input__observation_id=OuterRef("pk"),
+        input__sha256=OuterRef("sha256"),
+        input__generation_id=F("trip__generation_id"),
+        input__ordinal=F("ordinal"),
+        input__snapshot__is_archived=False,
+        trip__in=trips,
+        trip__vehicle_id=OuterRef("vehicle_id"),
+    )
+    return _case_observations(case).filter(Exists(current_trip))
+
+
+def _assessment_sources(case):
+    return TripAddressAssessmentSource.objects.filter(
+        case=case,
+        assessment__case=case,
+        assessment__lookup__case=case,
+        assessment__lookup__run__case=case,
+        sha256=F("observation__sha256"),
+    )
+
+
+def active_assessment_sources(case):
+    """Retained links expose only same-case, current, active observations."""
+    return _assessment_sources(case).filter(observation__in=_case_observations(case))
+
+
+def _latest_lookup_ids(case):
+    """Select the latest private lookup once per exact vehicle input."""
+    from geo.map_geocoding import local_forward_runs
+
+    runs = local_forward_runs(case).order_by().values("id", "created_at", "inputs")
+    sql, params = runs.query.sql_with_params()
+    return RawSQL(
+        f"""
+        SELECT jsonb_object_agg(latest.source_key::text, latest.id)
+        FROM (
+            SELECT DISTINCT ON (source_key)
+                jsonb_build_array(
+                    source.value -> 'evidence_id', source.value -> 'sha256'
+                ) AS source_key,
+                run.id
+            FROM ({sql}) AS run
+            CROSS JOIN LATERAL jsonb_array_elements(
+                CASE WHEN jsonb_typeof(run.inputs) = 'array' THEN run.inputs
+                     ELSE '[]'::jsonb END
+            ) AS source(value)
+            WHERE source.value -> 'kind' = '"vehicle-location"'::jsonb
+            ORDER BY source_key, run.created_at DESC, run.id
+        ) AS latest
+        """,
+        params,
+        output_field=JSONField(),
+    )
+
+
+def _current_sources(case, *, case_wide=False):
+    from geo.map_geocoding import latest_local_run
+
+    assessments = TripAddressAssessment.objects.filter(
+        case=case,
+        lookup_id=OuterRef("assessment__lookup_id"),
+        finding_index=OuterRef("assessment__finding_index"),
+    )
+    order = ["-created_at", "-pk"]
+    if register_revision := address_register_revision():
+        order.insert(
+            0,
+            Case(
+                When(
+                    register_revision=register_revision,
+                    method_version=METHOD_VERSION,
+                    then=0,
+                ),
+                default=1,
+            ),
+        )
+    applicable = assessments.order_by(*order).values("pk")[:1]
+    sources = (
+        _assessment_sources(case)
+        .filter(observation__in=_active_observations(case))
+        .filter(assessment_id=Subquery(applicable))
+    )
+    if case_wide:
+        # An uncorrelated scalar subquery builds the lookup once. An IN join
+        # can rescan the expanded run inputs for every source link.
+        source_key = Cast(
+            Func("observation_id", "sha256", function="jsonb_build_array"), TextField()
+        )
+        return sources.alias(
+            current_lookup=Func(
+                _latest_lookup_ids(case),
+                source_key,
+                function="jsonb_extract_path_text",
+                output_field=TextField(),
+            ),
+            lookup_run=Cast("assessment__lookup__run_id", TextField()),
+        ).filter(lookup_run=F("current_lookup"))
+    return sources.alias(
+        current_lookup=latest_local_run(
+            case, "vehicle-location", id_field="observation_id"
+        )
+    ).filter(assessment__lookup__run_id=F("current_lookup"))
+
+
+def current_address_assessments(case, *, assessment_id=None):
+    current_sources = _current_sources(case, case_wide=assessment_id is None)
+    assessments = TripAddressAssessment.objects.filter(
+        case=case,
+        lookup__case=case,
+        lookup__run__case=case,
+    ).filter(Exists(current_sources.filter(assessment_id=OuterRef("pk"))))
+    if assessment_id is not None:
+        assessments = assessments.filter(pk=assessment_id)
+    return assessments
+
+
+def assessments_for_observations(case, observations):
+    checksums = dict(observations)
+    links = (
+        _current_sources(case)
+        .filter(observation_id__in=checksums)
+        .select_related("assessment")
+        .defer("assessment__details")
+    )
+    return {
+        link.observation_id: link.assessment
+        for link in links
+        if checksums[link.observation_id] == link.sha256
+    }
+
+
+def assessment_revision(case):
+    return (
+        TripAddressAssessment.objects.filter(case=case)
+        .order_by("-updated_at", "-pk")
+        .values_list("updated_at", flat=True)
+        .first()
+    )
+
+
+def _local_forward(run):
+    execution = run.parameters.get("_execution") or {}
+    return (
+        run.operation == "geocode_locations"
+        and run.method_version == "2"
+        and not run.external_processing
+        and run.parameters.get("reverse") is not True
+        and execution.get("backend") == "local"
+        and execution.get("location") == "local"
+        and execution.get("purpose") == "geocode"
+        and execution.get("url")
+        and execution.get("version")
+    )
+
+
+def queue_lookup_assessment(result, actor_id):
+    """Enqueue alongside publication, after a private forward lookup is retained."""
+    if _local_forward(result.run) and any(
+        source.get("kind") == "vehicle-location" for source in result.run.inputs
+    ):
+        from geo.tasks import assess_trip_address_lookup
+
+        assess_trip_address_lookup.enqueue(str(result.pk), str(actor_id))
+
+
+def queue_saved_assessments(case, actor, rows):
+    """Reuse exact retained results in the existing bounded trip preparation pass."""
+    from geo.map_geocoding import latest_local_run
+
+    address_rows = {str(row["id"]): row for row in rows if row["latitude"] is None}
+    run_members = defaultdict(list)
+    current_lookups = (
+        _active_observations(case)
+        .filter(pk__in=address_rows)
+        .annotate(lookup_run=latest_local_run(case, "vehicle-location"))
+        .values_list("pk", "lookup_run")
+    )
+    for observation_id, run_id in current_lookups:
+        if run_id:
+            run_members[run_id].append(address_rows[str(observation_id)])
+    results = AnalysisResult.objects.filter(
+        case=case, run__case=case, run_id__in=run_members
+    )
+    for result in results.select_related("run"):
+        _refresh_legacy_addresses(result, run_members[result.run_id])
+        queue_lookup_assessment(result, actor.pk)
+
+
+def _refresh_legacy_addresses(result, rows):
+    """Old display labels without usable civic fields get one original lookup."""
+    candidates = defaultdict(list)
+    for item in result.data.get("items", []):
+        if item["label"].startswith("Geocode candidate "):
+            for source_id in item["source_ids"]:
+                candidates[source_id].append(item["values"])
+    selectors = {
+        (source["evidence_id"], source["sha256"]): source["id"]
+        for source in result.run.inputs
+        if source.get("kind") == "vehicle-location"
+    }
+    for row in rows:
+        values = candidates.get(selectors.get((str(row["id"]), row["sha256"])))
+        if not values or any("address_components" in value for value in values):
+            continue
+        raw = row["address"]
+        address = parse_civic_address(raw)
+        if address and not _plausible_candidate(raw, address, values)[1]:
+            row.setdefault("geocode", {})["new"] = True
+
+
+def _candidate_address(candidate):
+    facts = candidate.get("address_components")
+    if isinstance(facts, dict):
+        if facts.get("country_code", "").lower() != "ca":
+            return None
+        province = facts.get("state") or facts.get("ISO3166-2-lvl4", "").removeprefix(
+            "CA-"
+        )
+        return civic_address(
+            number=facts.get("house_number", ""),
+            street=facts.get("road") or facts.get("pedestrian", ""),
+            municipality=next(
+                (
+                    facts[key]
+                    for key in ("city", "town", "village", "municipality")
+                    if facts.get(key)
+                ),
+                "",
+            ),
+            province=province,
+            unit=facts.get("unit", ""),
+            postal_code=facts.get("postcode", ""),
+        )
+    text = candidate.get("address", "")
+    if not isinstance(text, str):
+        return None
+    # Historical formatted results can demonstrate a simple exact match. Leave
+    # other formats for explicit review rather than inferring street components.
+    return parse_civic_address(text)
+
+
+def _exact_foreign_address(raw, candidate):
+    facts = candidate.get("address_components") or {}
+    country = facts.get("country_code", "").lower()
+    if (
+        len(country) != 2
+        or not country.isascii()
+        or not country.isalpha()
+        or country == "ca"
+    ):
+        return False
+
+    def text(value):
+        return " ".join(normalize("NFKC", value).casefold().split())
+
+    house = text(facts.get("house_number", ""))
+    road = text(facts.get("road", ""))
+    label = candidate.get("address", "")
+    if not house or not road or not isinstance(label, str):
+        return False
+    expected = [text(part) for part in raw.split(",")]
+    returned = [text(part) for part in label.split(",")]
+    if returned[:2] == [house, road]:
+        returned[:2] = [f"{house} {road}"]
+    return (
+        len(expected) >= 3 and expected[0] == f"{house} {road}" and expected == returned
+    )
+
+
+def _plausible_candidate(raw, address, candidates):
+    plausible = []
+    for candidate in candidates:
+        returned = _candidate_address(candidate)
+        matches = (
+            returned is not None and returned.key == address.key
+            if address is not None
+            else _exact_foreign_address(raw, candidate)
+        )
+        if not matches:
+            continue
+        try:
+            position = coordinate(candidate.get("latitude"), candidate.get("longitude"))
+        except ValueError:
+            continue
+        if abs(position[0]) <= WEB_MERCATOR_MAX_LATITUDE:
+            plausible.append((candidate, returned, list(position)))
+    if len(plausible) != 1:
+        reason = (
+            Reason.ADDRESS_UNSUPPORTED if address is None else Reason.ADDRESS_DISAGREES
+        )
+        if plausible:
+            reason = Reason.LOCATION_AMBIGUOUS
+        return reason, None, None
+    candidate, returned, position = plausible[0]
+    fine = {"house", "building", "address", "apartments", "detached"}
+    precise = (
+        candidate.get("granularity") in fine or candidate.get("object_type") in fine
+    )
+    return (
+        Reason.CLEAR if precise else Reason.LOCATION_UNCERTAIN,
+        (candidate, returned),
+        position,
+    )
+
+
+def _record_register(details, address, register_version):
+    reference = lookup_address(address)
+    if reference.revision != register_version:
+        return Reason.REGISTER_UNAVAILABLE, ""
+    details.update(
+        register_release=reference.release,
+        register_reference=reference.reference,
+        register_postal_code=reference.postal_code,
+        register_attribution=reference.attribution,
+    )
+    return {
+        "ambiguous": Reason.REGISTER_AMBIGUOUS,
+        "no_match": Reason.REGISTER_NO_MATCH,
+        "matched": Reason.POSTAL_CHECKED,
+    }.get(reference.status, Reason.REGISTER_UNAVAILABLE), reference.query
+
+
+def _uses_register(reason, details):
+    return "register_release" in details or reason == Reason.REGISTER_UNAVAILABLE
+
+
+def _assess(
+    raw, candidates, *, register_version="", no_match=False, failure="", retry=False
+):
+    address = parse_civic_address(raw)
+    prefix = "retry" if retry else "candidate"
+    details = {
+        "original_address": raw,
+        "original_postal_code": address.postal_code if address else "",
+    }
+    if failure:
+        return (
+            Outcome.FAILED,
+            Reason.LOOKUP_FAILED,
+            None,
+            "",
+            details | {"failure_code": failure},
+        )
+    if no_match:
+        if address is None:
+            return Outcome.UNMAPPED, Reason.ADDRESS_UNSUPPORTED, None, "", details
+        if retry:
+            return Outcome.UNMAPPED, Reason.RETRY_NO_MATCH, None, "", details
+        reason, query = _record_register(details, address, register_version)
+        if reason == Reason.POSTAL_CHECKED and query:
+            details["retry_query"] = query
+            return Outcome.QUEUED, Reason.RETRY_PENDING, None, "", details
+        return Outcome.UNMAPPED, reason, None, "", details
+    reason, plausible, position = _plausible_candidate(raw, address, candidates)
+    if plausible is None:
+        if candidates:
+            details[f"{prefix}_address"] = candidates[0].get("address", "")
+        return Outcome.UNMAPPED, reason, None, "", details
+    candidate, returned = plausible
+    details.update(
+        {
+            f"{prefix}_address": candidate.get("address", ""),
+            f"{prefix}_postal_code": returned.postal_code if returned else "",
+            f"{prefix}_reference": candidate.get("reference_id", ""),
+        }
+    )
+    if "finding_index" in candidate:
+        details["candidate_finding_index"] = candidate["finding_index"]
+    attribution = " · ".join(
+        dict.fromkeys(
+            candidate[key] for key in ("Attribution", "licence") if candidate.get(key)
+        )
+    )[:4000]
+    if address and returned.postal_code != address.postal_code:
+        if retry:
+            return (
+                Outcome.FLAGGED,
+                Reason.POSTAL_DISAGREES,
+                position,
+                attribution,
+                details,
+            )
+        postal_reason, _ = _record_register(details, address, register_version)
+        if (
+            postal_reason == Reason.POSTAL_CHECKED
+            and details["register_postal_code"] != returned.postal_code
+        ):
+            postal_reason = Reason.POSTAL_DISAGREES
+        if reason == Reason.CLEAR or postal_reason != Reason.POSTAL_CHECKED:
+            reason = postal_reason
+    outcome = (
+        Outcome.CLEAR
+        if reason in (Reason.CLEAR, Reason.POSTAL_CHECKED)
+        else Outcome.FLAGGED
+    )
+    return outcome, reason, position, attribution, details
+
+
+def _authorized_lookup(lookup):
+    run = lookup.run
+    if not _local_forward(run) or run.status not in {"complete", "partial"}:
+        raise Http404("Trip address lookup is unavailable.")
+
+
+def _originals(case, lookup, selectors):
+    from geo.map_geocoding import latest_local_run
+
+    checksums = {
+        selected["evidence_id"]: selected["sha256"]
+        for selected in lookup.run.inputs
+        if selected["id"] in selectors and selected.get("kind") == "vehicle-location"
+    }
+    originals = (
+        _active_observations(case)
+        .filter(pk__in=checksums)
+        .alias(current_lookup=latest_local_run(case, "vehicle-location"))
+        .filter(current_lookup=lookup.run_id)
+    )
+    return [
+        observation
+        for observation in originals
+        if checksums[str(observation.pk)] == observation.sha256
+    ]
+
+
+def _write_assessment(case, lookup, index, register_version, originals, values):
+    from geo.tasks import expire_trip_address_retry
+
+    outcome, reason, position, attribution, details = values
+    if not _uses_register(reason, details):
+        register_version = ""
+    if outcome == Outcome.QUEUED:
+        previous = TripAddressAssessment.objects.filter(
+            case=case,
+            lookup=lookup,
+            finding_index=index,
+            retry_attempted_at__isnull=False,
+        ).exclude(method_version=METHOD_VERSION, register_revision=register_version)
+        if prior := previous.filter(
+            details__retry_query=details["retry_query"]
+        ).first():
+            # A register replacement can retain the same corrected address.
+            # Reuse the prior response without awarding another request.
+            if prior.outcome == Outcome.QUEUED:
+                return None
+            outcome, reason = prior.outcome, prior.reason
+            position, attribution = prior.position, prior.attribution
+            details.update(
+                {
+                    key: value
+                    for key, value in prior.details.items()
+                    if key.startswith("retry_") or key == "failure_code"
+                }
+            )
+            details["retry_reused_from"] = str(prior.pk)
+        elif previous.exists():
+            outcome = Outcome.UNMAPPED
+            reason = Reason.RETRY_ALREADY_USED
+            details.pop("retry_query", None)
+    # The result/index and reference revision define the same assessment on
+    # duplicate deliveries, even when different editors start saved-trip work.
+    now = timezone.now()
+    assessment, created = TripAddressAssessment.objects.get_or_create(
+        case=case,
+        lookup=lookup,
+        finding_index=index,
+        method_version=METHOD_VERSION,
+        register_revision=register_version,
+        defaults={
+            "outcome": outcome,
+            "reason": reason,
+            "position": position,
+            "attribution": attribution,
+            "details": details,
+            "retry_attempted_at": now if outcome == Outcome.QUEUED else None,
+        },
+    )
+    TripAddressAssessmentSource.objects.bulk_create(
+        [
+            TripAddressAssessmentSource(
+                assessment=assessment,
+                case=case,
+                observation=original,
+                sha256=original.sha256,
+            )
+            for original in originals
+        ],
+        ignore_conflicts=True,
+    )
+    if created and outcome == Outcome.QUEUED:
+        # This reservation and watchdog commit before the single network call.
+        expire_trip_address_retry.using(run_after=now + RETRY_DEADLINE).enqueue(
+            str(assessment.pk)
+        )
+        return assessment
+    return None
+
+
+def _retry(assessment, actor_id):
+    lookup = assessment.lookup
+    query = assessment.details["retry_query"]
+    result_details = dict(assessment.details)
+    candidates = []
+    try:
+        case = get_case_for_verified_user(actor_id, lookup.case_id, edit=True)
+        validate_execution(lookup.run, case)
+        if assessment.register_revision != address_register_revision():
+            raise Http404
+        fresh_reservation = _current_sources(case).filter(
+            assessment=assessment,
+            assessment__outcome=Outcome.QUEUED,
+            assessment__retry_attempted_at__gt=timezone.now() - RETRY_DEADLINE,
+        )
+        if not fresh_reservation.exists():
+            expire_retry(assessment.pk)
+            raise Http404
+        client = Geocoder()
+        result_details.update(
+            retry_provider=client.name,
+            retry_provider_version=client.version,
+            retry_time=timezone.now().isoformat(),
+        )
+        candidates = client.lookup(address=query)
+        outcome, reason, position, attribution, returned = _assess(
+            query, candidates, no_match=not candidates, retry=True
+        )
+        result_details.update(
+            {key: value for key, value in returned.items() if key.startswith("retry_")}
+        )
+    except GeocodingError as exc:
+        outcome, reason, position, attribution = (
+            Outcome.FAILED,
+            Reason.LOOKUP_FAILED,
+            None,
+            "",
+        )
+        result_details["failure_code"] = exc.code
+    except Http404, PermissionDenied, AnalysisError:
+        expire_retry(assessment.pk, reason=Reason.ACCESS_CHANGED)
+        return
+    try:
+        with transaction.atomic():
+            case = get_case_for_verified_user(
+                actor_id, lookup.case_id, edit=True, lock=True
+            )
+            validate_execution(lookup.run, case)
+            if assessment.register_revision != address_register_revision():
+                raise Http404
+            if not _current_sources(case).filter(assessment=assessment).exists():
+                raise Http404
+            TripAddressAssessment.objects.filter(
+                case=case, pk=assessment.pk, outcome=Outcome.QUEUED
+            ).update(
+                outcome=outcome,
+                reason=reason,
+                position=position,
+                attribution=attribution,
+                details=result_details | {"retry_candidate_count": len(candidates)},
+                updated_at=timezone.now(),
+            )
+    except Http404, PermissionDenied, AnalysisError:
+        expire_retry(assessment.pk, reason=Reason.ACCESS_CHANGED)
+
+
+def expire_retry(assessment_id, *, reason=Reason.RETRY_INTERRUPTED):
+    pending = TripAddressAssessment.objects.filter(
+        pk=assessment_id, outcome=Outcome.QUEUED
+    )
+    if reason == Reason.RETRY_INTERRUPTED:
+        pending = pending.filter(
+            retry_attempted_at__lte=timezone.now() - RETRY_DEADLINE
+        )
+    pending.update(outcome=Outcome.FAILED, reason=reason, updated_at=timezone.now())
+
+
+def assess_lookup(lookup_id, actor_id):
+    lookup = (
+        AnalysisResult.objects.select_related("run")
+        .filter(pk=lookup_id, case_id=F("run__case_id"))
+        .first()
+    )
+    if lookup is None:
+        return "unavailable"
+    try:
+        case = get_case_for_verified_user(actor_id, lookup.case_id, edit=True)
+        _authorized_lookup(lookup)
+        groups = defaultdict(list)
+        for index, item in enumerate(lookup.data.get("items", [])):
+            selectors = tuple(sorted(item.get("source_ids", [])))
+            if selectors and item.get("values", {}).get("Lookup direction") == "search":
+                groups[selectors].append((index, item))
+        register_version = address_register_revision()
+        for selectors, items in groups.items():
+            index, first = items[0]
+            originals = _originals(case, lookup, selectors)
+            if not originals:
+                continue
+            raw = originals[0].address
+            if any(original.address != raw for original in originals):
+                continue
+            candidates = [
+                item["values"] | {"finding_index": finding_index}
+                for finding_index, item in items
+                if item["label"].startswith("Geocode candidate ")
+            ]
+            values = _assess(
+                raw,
+                candidates,
+                register_version=register_version,
+                no_match=first["label"] == "No geocode match",
+                failure=first["values"].get("Failure code", ""),
+            )
+            values[-1]["original_query"] = first["values"].get("Lookup query", "")
+            with transaction.atomic():
+                case = get_case_for_verified_user(
+                    actor_id, lookup.case_id, edit=True, lock=True
+                )
+                _authorized_lookup(lookup)
+                if _uses_register(values[1], values[-1]) and (
+                    address_register_revision() != register_version
+                ):
+                    continue
+                originals = _originals(case, lookup, selectors)
+                if not originals:
+                    continue
+                retry_attempt = _write_assessment(
+                    case, lookup, index, register_version, originals, values
+                )
+            if retry_attempt is not None:
+                _retry(retry_attempt, actor_id)
+    except Http404, PermissionDenied, AnalysisError:
+        return "unavailable"
+    return "complete"

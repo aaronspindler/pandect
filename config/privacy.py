@@ -4,7 +4,6 @@ import logging
 import re
 from urllib.parse import unquote
 
-from django.conf import settings
 from django.utils.cache import add_never_cache_headers
 from django.utils.crypto import salted_hmac
 from gunicorn.glogging import Logger
@@ -80,23 +79,16 @@ class PrivatePageMiddleware:
             add_never_cache_headers(response)
             # Preserve same-origin form Origin/Referer checks. `no-referrer`
             # makes browsers send Origin: null for ordinary form POSTs.
-            response["Referrer-Policy"] = "same-origin"
+            response.setdefault("Referrer-Policy", "same-origin")
             response["X-Robots-Tag"] = "noindex"
             if session := private_session(request):
                 response["X-Pandect-Session"] = session
         response.setdefault("X-Content-Type-Options", "nosniff")
         tile_source = ""
-        match = request.resolver_match
-        if (
-            response.status_code == 200
-            and match
-            and (
-                match.view_name in ("geo:case_map", "geo:trip_detail")
-                or getattr(request, "allow_observation_map_tiles", False)
-            )
-            and settings.PANDECT_MAP_TILE_ORIGIN
+        if response.status_code == 200 and (
+            origin := getattr(request, "map_tile_origin", "")
         ):
-            tile_source = f" {settings.PANDECT_MAP_TILE_ORIGIN}"
+            tile_source = f" {origin}"
         response.setdefault(
             "Content-Security-Policy",
             "default-src 'self'; script-src 'self'; style-src 'self'; "
@@ -177,4 +169,7 @@ class PrivateAccessLogger(Logger):
         atoms["q"] = ""
         if "{query_string}e" in atoms:
             atoms["{query_string}e"] = ""
+        if "/map/tiles/" in environ.get("PATH_INFO", ""):
+            # A tile redirect encodes the viewed coordinates in its target path.
+            atoms["{location}o"] = "-"
         return atoms

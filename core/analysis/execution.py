@@ -22,6 +22,8 @@ from core.analysis.operations import OPERATIONS, SCREENSHOT_MESSAGES
 GEOGRAPHIC = {
     name: spec.geographic for name, spec in OPERATIONS.items() if spec.geographic
 }
+MAP_TILES = "map_tiles"
+GEOGRAPHIC_DESTINATIONS = {*GEOGRAPHIC, MAP_TILES}
 
 TEXT_MODEL_CHOICE_PREFIXES = ("openai/", "anthropic/")
 
@@ -400,6 +402,17 @@ def configured_external_executions(case=None):
     return executions
 
 
+def configured_map_tiles():
+    if settings.PANDECT_MAP_TILE_URL:
+        return {
+            "backend": "external",
+            "location": "external",
+            "purpose": MAP_TILES,
+            "url": settings.PANDECT_MAP_TILE_URL,
+        }
+    return None
+
+
 def available_executions(case, operation, parameters):
     """Include external work only within a current case-owner approval."""
     return {
@@ -424,7 +437,7 @@ def selected_ai_executions(case, operation, parameters):
 
 def transfer_scope(operation, execution):
     """The recipient and material covered by an owner review."""
-    if operation in GEOGRAPHIC:
+    if operation in GEOGRAPHIC_DESTINATIONS:
         return {"operation": operation, "execution": execution}
     if operation not in INFERENCE_OPERATIONS or execution.get("backend") != "gateway":
         return None
@@ -450,7 +463,7 @@ def case_execution_grants(case, operation, execution):
     approval = case.external_analysis_approval
     if (
         not execution
-        or (operation not in GEOGRAPHIC and not case.external_ai_enabled)
+        or (operation not in GEOGRAPHIC_DESTINATIONS and not case.external_ai_enabled)
         or execution["location"] != "external"
         or approval.get("approved_by") != str(case.owner_id)
     ):

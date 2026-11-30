@@ -105,6 +105,7 @@ class ChatBrowserTests(BrowserTestCase):
                     expect(
                         page.get_by_role("heading", name="Evidence chat", exact=True)
                     ).to_be_visible()
+                    expect(page.get_by_text("Full review:", exact=True)).to_be_visible()
                     initial_questions = self.db(ChatTurn.objects.count)
                     page.get_by_role("link", name="Find a passage").press("Enter")
                     question = page.get_by_role("textbox", name="Question")

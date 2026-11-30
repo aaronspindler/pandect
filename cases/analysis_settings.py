@@ -16,7 +16,14 @@ from core.analysis.approval import (
     revoke_case_execution,
     revoke_destination,
 )
-from core.analysis.execution import GEOGRAPHIC, configured_external_executions
+from core.analysis.execution import (
+    GEOGRAPHIC,
+    GEOGRAPHIC_DESTINATIONS,
+    MAP_TILES,
+    configured_external_executions,
+    configured_map_tiles,
+    transfer_scope,
+)
 
 from .forms import ANALYSIS_MODEL_LABELS, CaseAISettingsForm
 from .models import Case
@@ -168,9 +175,20 @@ def change_external_approval(actor, case_id, action, confirmation):
         removed = revoke_destination(case, actor, confirmation)
         if not removed:
             return "stale"
-        if case.external_ai_enabled and removed.get("operation") not in GEOGRAPHIC:
+        if (
+            case.external_ai_enabled
+            and removed.get("operation") not in GEOGRAPHIC_DESTINATIONS
+        ):
             _publish_change(case)
         return "destination_revoked"
+    if action == "approve_tiles":
+        tiles = configured_map_tiles()
+        if not tiles or not constant_time_compare(
+            confirmation, case_approval_confirmation(case, actor, action, tiles)
+        ):
+            return "stale"
+        approve_scopes(case, actor, [transfer_scope(MAP_TILES, tiles)])
+        return "tiles_approved"
     if action not in {"approve", "revoke"}:
         raise Http404("Case action not found.")
     executions = (

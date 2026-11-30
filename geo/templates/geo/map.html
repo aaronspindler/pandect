@@ -20,7 +20,10 @@
     <a class="record-link" href="#poi-list">Points of interest</a>
   </div>{% endif %}
 </header>
-{% if detail %}{% include 'geo/trip_outcome.html' %}{% endif %}
+{% if detail %}
+{% include 'geo/trip_outcome.html' %}
+{% if prepare_vehicle_id %}{% include 'geo/prepare_trips.html' with return_query=prepare_trip_query %}{% endif %}
+{% endif %}
 {% if form %}
 {% if form.errors %}<div id="trip-day-result" tabindex="-1">{% include 'ui/components/form_errors.html' %}</div>{% endif %}
 <form method="get" action="{{ map_url }}#trip-day-result" class="map-filters" aria-label="Find trips">
@@ -95,7 +98,7 @@
     </div>
     <div class="actions">
       <button type="button" class="button button-secondary" data-map-fit aria-label="Show selected trip and POIs" hidden>Show all</button>
-      <a class="record-link" href="#trip-list">{% if review_estimates %}Address estimates{% elif detail %}Trip observations{% else %}Trip list{% endif %}</a>
+      <a class="record-link" href="#trip-list">{% if address_only %}Address-only observations{% elif detail %}Trip observations{% else %}Trip list{% endif %}</a>
       {% if findings_page.paginator.count %}<a class="record-link" href="#trip-findings">Findings ({{ findings_page.paginator.count }})</a>{% endif %}
       {% if poi_page or query %}<a class="record-link" href="#poi-list">Points of interest</a>{% endif %}
     </div>
@@ -118,8 +121,7 @@
   <div id="investigation-map" class="case-map" tabindex="0" role="region" aria-label="Interactive trip map" aria-describedby="map-help" hidden></div>
   <details class="map-details"><summary>Map details</summary>
     {% if can_edit %}<p>Choose a spot to add a POI, or use Add POI to enter coordinates.</p>{% endif %}
-    <p>Positions are reported coordinates or selected address estimates. Missing positions break the line. First and last observations do not verify departure or arrival.</p>
-    <p>Choose address estimates from the trip's observations to include them on the map.</p>
+    <p>Positions are reported coordinates or address estimates. Missing and flagged positions break the line. First and last observations do not verify departure or arrival.</p>
     <p>Evidence files, titles, and source details are not sent to the background map provider.</p>
     <p>Address lookup sends only addresses to the configured private geocoder.</p>
     <p>P markers are investigator POIs, separate from evidence. Only this POI page is mapped; selected trips include all their observations.</p>

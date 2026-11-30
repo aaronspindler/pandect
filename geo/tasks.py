@@ -25,6 +25,20 @@ def prepare_trip_addresses(generation_id, token):
 
 
 @task
+def assess_trip_address_lookup(result_id, actor_id):
+    from geo.address_assessments import assess_lookup
+
+    return assess_lookup(result_id, actor_id)
+
+
+@task
+def expire_trip_address_retry(assessment_id):
+    from geo.address_assessments import expire_retry
+
+    expire_retry(assessment_id)
+
+
+@task
 def retire_trip_snapshots(generation_id):
     from geo.trip_retention import retire_snapshots
 

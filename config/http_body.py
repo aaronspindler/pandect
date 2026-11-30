@@ -2,9 +2,13 @@
 
 import asyncio
 import tempfile
+from threading import BoundedSemaphore
 
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
+
+PUBLIC_BODY_SLOTS = BoundedSemaphore(8)
+PRIVATE_BODY_SLOTS = BoundedSemaphore(16)
 
 
 class RequestBody:
@@ -13,6 +17,14 @@ class RequestBody:
         self.watch_disconnect = asyncio.Event()
         # Only authorized uploads roll over to disk before multipart parsing.
         self.file = tempfile.SpooledTemporaryFile(mode="w+b")
+        self.slot = None
+
+    def admit(self, *, private):
+        slots = PRIVATE_BODY_SLOTS if private else PUBLIC_BODY_SLOTS
+        if not slots.acquire(blocking=False):
+            return False
+        self.slot = slots
+        return True
 
     async def __call__(self):
         # Django's concurrent disconnect watcher must not take the next body chunk.
@@ -49,7 +61,11 @@ class RequestBody:
 class PandectASGIHandler(ASGIHandler):
     async def handle(self, scope, receive, send):
         body = RequestBody(receive)
-        await super().handle({**scope, "pandect.body": body}, body, send)
+        try:
+            await super().handle({**scope, "pandect.body": body}, body, send)
+        finally:
+            if body.slot is not None:
+                body.slot.release()
 
     async def read_body(self, receive):
         # ProductUploadAccessMiddleware fills this file after authentication and

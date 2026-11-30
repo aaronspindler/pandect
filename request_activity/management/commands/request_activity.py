@@ -17,6 +17,7 @@ from request_activity.spool import (
     parse_health_timestamp,
     read_batch,
     read_health,
+    require_private_spool_directory,
 )
 from request_activity.store import StoreUnavailable, Writer, initialize_schema
 
@@ -32,6 +33,7 @@ def _heartbeat_path(spool):
 
 
 def _write_heartbeat(spool):
+    require_private_spool_directory(spool)
     temporary_path = None
     try:
         with NamedTemporaryFile(
@@ -47,6 +49,7 @@ def _write_heartbeat(spool):
 
 def _read_ingest_heartbeat(spool):
     try:
+        require_private_spool_directory(spool)
         with _heartbeat_path(spool).open() as marker:
             return parse_health_timestamp(marker.read(80))
     except OSError:

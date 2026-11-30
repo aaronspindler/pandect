@@ -11,6 +11,8 @@ original and storage before relying on a downloaded copy.
 ## Images
 
 **Case Tools → Images** opens a paginated gallery of private image previews.
+Photos and stickers imported from conversation HTML appear here as image
+evidence. Their readers link to the messages that carried them.
 Select a title or thumbnail to open the evidence reader. The parser supports
 JPEG and single-frame PNG up to 16 MiB and 50 million pixels, including 48 MP
 iPhone RAW exports saved as JPEG within those limits. For multi-picture JPEGs
@@ -76,6 +78,9 @@ Every route requires a verified, currently authorized case member. Viewers may
 inspect archived originals. Call playback checks the attachment's exact case and
 parent. Preview and playback requests verify file size and SHA-256 before decoding.
 Responses use private/no-store and `nosniff` and omit storage paths.
+Image, document, and recording previews share two read and decode slots per web
+process. Requests can wait up to five seconds for a slot. If the preview queue
+is busy, try again shortly or download the authorized original.
 
 Run focused PostgreSQL integration/parser checks:
 

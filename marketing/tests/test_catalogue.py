@@ -68,8 +68,6 @@ class CapabilityCatalogueTests(SimpleTestCase):
         response = self.client.get(reverse("marketing:evidence"))
         self.assertEqual(response.status_code, 200)
         html = response.content.decode()
-        self.assertNotIn("iMessage HTML", html)
-        self.assertNotIn("CSV or HTML", html)
         self.assertIn('href="#formats">See file types and limits', html)
         self.assertContains(response, 'id="case-chat-example"', count=1)
         self.assertContains(response, 'id="case-chat-source"', count=1)
@@ -81,6 +79,9 @@ class CapabilityCatalogueTests(SimpleTestCase):
                     start = html.index(f'<div class="catalogue-method" id="{anchor}">')
                     end = html.index("</details>", start)
                     method_html = html[start:end]
+                    if row["id"] == "imessage_import":
+                        self.assertIn("iMessage HTML export", method_html)
+                        self.assertIn("photos and stickers", method_html)
                     label = escape(row["label"])
                     self.assertInHTML(
                         f'<summary aria-label="How it works for {label}">'

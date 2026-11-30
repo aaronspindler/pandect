@@ -15,6 +15,7 @@ from django.urls import NoReverseMatch, reverse
 from django_tasks_db.management.commands.db_worker import Command as WorkerCommand
 from django_tasks_db.models import DBTaskResult
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case
 from core.analysis.tasks import process_analysis
 from core.models import AnalysisRun
@@ -235,6 +236,7 @@ class TaskAdminTests(TestCase):
             password="synthetic",
         )
         for user in (staff, superuser):
+            verify_test_email(user)
             self.client.force_login(user)
             for suffix in ("", f"{result.id}/change/", f"{result.id}/history/"):
                 with self.subTest(user=user.username, suffix=suffix):

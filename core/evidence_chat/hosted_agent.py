@@ -133,19 +133,30 @@ def _claim(case_id, turn_id, token, revision, operation):
     return turn
 
 
-@csrf_exempt
-@require_POST
-def callback(request, case_id, turn_id):
-    # Browser cookies cannot authorize the endpoint. Only Django mints this bearer.
+def callback_authority(request, case_id, turn_id):
+    """Verify the signed bearer without reading the body or claiming a delivery."""
     auth = request.headers.get("Authorization", "")
     if not auth.startswith("Bearer ") or len(auth) > 2048:
-        return HttpResponse(status=403)
+        return None
     try:
         case, identifier, token, revision = signing.loads(
             auth[7:], salt=SALT, max_age=480
         )
-        if case != str(case_id) or identifier != str(turn_id):
-            return HttpResponse(status=403)
+    except signing.BadSignature, TypeError, ValueError:
+        return None
+    if case == str(case_id) and identifier == str(turn_id):
+        return token, revision
+    return None
+
+
+@csrf_exempt
+@require_POST
+def callback(request, case_id, turn_id):
+    authority = callback_authority(request, case_id, turn_id)
+    if authority is None:
+        return HttpResponse(status=403)
+    token, revision = authority
+    try:
         if (
             request.content_type != "application/json"
             or not 0 < int(request.META.get("CONTENT_LENGTH") or 0) <= MAX_BODY
@@ -155,7 +166,6 @@ def callback(request, case_id, turn_id):
         if not isinstance(body, dict) or not isinstance(body.get("operation"), str):
             return HttpResponse(status=400)
     except (
-        signing.BadSignature,
         TypeError,
         ValueError,
         RecursionError,

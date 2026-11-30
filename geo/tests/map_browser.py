@@ -23,10 +23,14 @@ from playwright.sync_api import expect, sync_playwright
 from cases.models import Case
 from config.tests.browser_base import DrainableBrowserLiveServerThread
 from core.analysis.address_estimates import set_address_estimate
+from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
+from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
+from geo.address_assessments import METHOD_VERSION as ADDRESS_METHOD_VERSION
 from geo.analysis.external.geocoding import Geocoder
+from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
 from geo.models import LocationEvidence, PointOfInterest, VehicleLocationEvidence
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_jobs import process_trips
@@ -57,6 +61,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         )
         self.case = Case.objects.create(
             owner=self.owner, name="Synthetic harbour investigation"
+        )
+        approve_scopes(
+            self.case,
+            self.owner,
+            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
         )
         self.person = Person.objects.create(case=self.case, first_name="Alex Example")
         self.vehicle = Vehicle.objects.create(case=self.case, make="Synthetic van")
@@ -157,13 +166,105 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
 
     def mock_tiles(self, context, requests):
         def serve(route):
-            if route.request.url.startswith(self.live_server_url + "/"):
-                route.continue_()
-            else:
+            if "/map/tiles/" in route.request.url:
                 requests.append(route.request)
                 route.fulfill(status=200, content_type="image/png", body=self.tile)
+            elif route.request.url.startswith(self.live_server_url + "/"):
+                route.continue_()
+            else:
+                route.abort()
 
         context.route("**/*", serve)
+
+    def test_basemap_requires_approval_and_revocation_reaches_an_open_map(self):
+        settings_url = self.live_server_url + reverse(
+            "cases:case_settings", args=(self.case.pk,)
+        )
+
+        def capture_settings(page, engine, control, state):
+            for width, height in ((1440, 900), (390, 844), (320, 844)):
+                page.set_viewport_size({"width": width, "height": height})
+                control.scroll_into_view_if_needed()
+                expect(control).to_be_in_viewport()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), width
+                )
+                page.locator("#external-analysis").screenshot(
+                    path=self.artifacts / f"{engine}-basemap-{state}-{width}.png"
+                )
+
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with self.subTest(engine=engine):
+                    self.in_database(lambda: revoke_case_execution(self.case))
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context()
+                    self.authenticate(context)
+                    tile_requests = []
+                    self.mock_tiles(context, tile_requests)
+                    page = context.new_page()
+                    section = page.locator("[data-case-map]")
+                    page.goto(self.map_url)
+                    expect(section).to_have_attribute("data-trip-complete", "true")
+                    expect(section).to_have_attribute("data-tile-url", "")
+                    self.assertEqual(tile_requests, [])
+
+                    settings_page = context.new_page()
+                    settings_page.goto(settings_url)
+                    settings_page.get_by_text(
+                        "Approved destinations", exact=True
+                    ).click()
+                    expect(
+                        settings_page.get_by_text("Browser IP address", exact=False)
+                    ).to_be_visible()
+                    approve = settings_page.get_by_role(
+                        "button", name="Approve background map provider"
+                    )
+                    capture_settings(settings_page, engine, approve, "pending")
+                    approve.click()
+                    expect(
+                        settings_page.get_by_text(
+                            "Background map provider approved for this case."
+                        )
+                    ).to_be_visible()
+                    page.reload()
+                    expect(page.locator("[data-map-status]")).to_have_text(
+                        "Map loaded."
+                    )
+                    tile_endpoint = tile_requests[-1].url
+                    authorized = context.request.get(tile_endpoint, max_redirects=0)
+                    self.assertEqual(authorized.status, 302)
+                    self.assertRegex(
+                        authorized.headers["location"],
+                        r"^https://tile\.openstreetmap\.org/\d+/\d+/\d+\.png$",
+                    )
+
+                    settings_page.get_by_text(
+                        "Approved destinations", exact=True
+                    ).click()
+                    revoke = settings_page.get_by_role(
+                        "button",
+                        name=re.compile("Revoke approval for Background map provider"),
+                    )
+                    capture_settings(settings_page, engine, revoke, "approved")
+                    revoke.click()
+                    expect(
+                        settings_page.get_by_text(
+                            "Destination approval revoked for this case."
+                        )
+                    ).to_be_visible()
+                    response = context.request.get(tile_endpoint, max_redirects=0)
+                    self.assertEqual(response.status, 404)
+                    self.assertNotIn("location", response.headers)
+                    page.reload()
+                    expect(section).to_have_attribute("data-tile-url", "")
+                    settings_page.get_by_text(
+                        "Approved destinations", exact=True
+                    ).click()
+                    expect(revoke).to_have_count(0)
+                    capture_settings(settings_page, engine, approve, "revoked")
+                    context.close()
+                    browser.close()
 
     def test_poi_marker_content_is_text_even_when_it_contains_markup(self):
         markup = '<img src=x onerror="window.pandectInjected=true">'
@@ -341,10 +442,13 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 expect(page.locator("[data-case-map]")).to_have_attribute(
                     "data-trip-complete", "true"
                 )
+                self.assertTrue(requests)
                 self.assertTrue(
                     all(
                         re.fullmatch(
-                            r"https://tile\.openstreetmap\.org/\d+/\d+/\d+\.png",
+                            re.escape(self.live_server_url)
+                            + r"/cases/[\da-f-]+/map/tiles/[\da-f-]+/"
+                            r"\?z=\d+&x=\d+&y=\d+",
                             request.url,
                         )
                         and request.method == "GET"
@@ -915,7 +1019,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 page = context.new_page()
                 page.goto(trip_url)
                 expect(page.locator("[data-trip-status]")).to_contain_text(
-                    "Choose address estimates"
+                    "No mapped positions"
                 )
                 expect(page.locator(".case-map-endpoint")).to_have_count(0)
                 page.get_by_role("link", name="Findings (2)", exact=True).press("Enter")
@@ -932,10 +1036,12 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 page.go_back()
                 expect(findings).to_be_in_viewport()
                 page.get_by_role(
-                    "link", name="Review address estimates for this trip", exact=True
+                    "link", name="Show address-only observations", exact=True
                 ).click()
                 expect(
-                    page.get_by_role("heading", name="Address estimates", exact=True)
+                    page.get_by_role(
+                        "heading", name="Address-only observations", exact=True
+                    )
                 ).to_be_visible()
                 page.get_by_role(
                     "link", name="Open address lookup", exact=True
@@ -971,8 +1077,164 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         "Enter"
                     )
                 expect(page.locator("[data-trip-status]")).to_contain_text(
-                    "Choose address estimates"
+                    "No mapped positions"
                 )
                 expect(page.locator(".case-map-endpoint")).to_have_count(0)
                 context.close()
                 browser.close()
+
+    @override_settings(**LOCAL_GEOCODER)
+    def test_flagged_pin_breaks_both_sides_at_geometry_page_boundary(self):
+        vehicle = Vehicle.objects.create(case=self.case, make="Synthetic flagged van")
+        start = datetime(2026, 11, 2, 12, tzinfo=UTC)
+        records = []
+        for index in range(501):
+            flagged = index == 499
+            item = VehicleLocationEvidence(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title=f"Flagged trip source {index}",
+                address=f"{index + 10} Synthetic Avenue",
+                latitude=None if flagged else "43.64",
+                longitude=None if flagged else "-79.40" if index == 500 else "-79.38",
+                observed_at=start + timedelta(seconds=index),
+                speed_kmh=15,
+            )
+            item._prepare_original()
+            records.append(item)
+        VehicleLocationEvidence.objects.bulk_create(records)
+        self.build_trips(vehicle_ids=[vehicle.pk])
+        trip = saved_trips(self.case, vehicle_id=vehicle.pk).get()
+        self.assertEqual(trip.source_count, 501)
+        trip_url = self.live_server_url + reverse(
+            "geo:trip_detail", args=(self.case.pk, trip.pk)
+        )
+        flagged_source = records[499]
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "geocode_locations",
+            [{"kind": "vehicle-location", "id": str(flagged_source.pk)}],
+            parameters={"reverse": False},
+        )
+        with patch.object(
+            Geocoder,
+            "lookup",
+            return_value=[
+                {
+                    "latitude": 43.64,
+                    "longitude": -79.39,
+                    "address": "509 Synthetic Avenue, Example City, Ontario K1A 0A2",
+                    "granularity": "house",
+                    "reference_id": "node:509",
+                }
+            ],
+        ):
+            process_run(run.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.status, "complete", run.error_code)
+        assessment = TripAddressAssessment.objects.create(
+            case=self.case,
+            lookup=run.result,
+            finding_index=0,
+            method_version=ADDRESS_METHOD_VERSION,
+            outcome="flagged",
+            reason="postal_disagrees",
+            position=[43.64, -79.39],
+            attribution="Synthetic reference",
+            details={"original_address": flagged_source.address},
+        )
+        TripAddressAssessmentSource.objects.create(
+            case=self.case,
+            assessment=assessment,
+            observation=flagged_source,
+            sha256=flagged_source.sha256,
+        )
+        review_url = reverse(
+            "geo:trip_address_review", args=(self.case.pk, assessment.pk)
+        )
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with self.subTest(engine=engine):
+                    self.in_database(
+                        lambda: TripAddressAssessment.objects.filter(
+                            pk=assessment.pk
+                        ).update(reviewed_at=None, reviewed_by=None)
+                    )
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context(
+                        viewport={"width": 390, "height": 844}
+                    )
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    page = context.new_page()
+                    page.goto(trip_url)
+                    marker = page.get_by_role(
+                        "button", name="Flagged address estimate", exact=True
+                    )
+                    expect(marker).to_be_visible()
+                    expect(page.locator("[data-case-map]")).to_have_attribute(
+                        "data-trip-sources", "501"
+                    )
+                    expect(page.locator("[data-trip-legend]")).to_be_hidden()
+                    expect(page.locator("[data-trip-status]")).to_contain_text(
+                        "1 flagged estimate shown separately"
+                    )
+                    self.capture(page, engine, "trip-flagged-estimate")
+                    map_element = page.get_by_role(
+                        "region", name="Interactive trip map"
+                    )
+                    map_element.focus()
+                    with page.expect_response(
+                        lambda response: response.url.startswith(trip_url + "?cursor=0")
+                    ):
+                        page.keyboard.press("ArrowDown")
+                    page.wait_for_function(
+                        """() => {
+                            const map = document.querySelector('#investigation-map');
+                            const marker = map.querySelector('.case-map-flag');
+                            const top = map.getBoundingClientRect().top;
+                            return marker &&
+                                marker.getBoundingClientRect().top - top < 120;
+                        }"""
+                    )
+                    marker.press("Enter")
+                    popup = page.locator(".leaflet-popup-content")
+                    expect(popup).to_contain_text(
+                        "The local register gives a different postal code."
+                    )
+                    page.wait_for_function(
+                        """() => {
+                            const map = document.querySelector('#investigation-map');
+                            const popup = map.querySelector('.leaflet-popup-content');
+                            const top = map.getBoundingClientRect().top;
+                            return !map.classList.contains('leaflet-pan-anim') &&
+                                popup && popup.getBoundingClientRect().top - top >= 100;
+                        }"""
+                    )
+                    popup.get_by_role("link", name="Review address").press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Trip address check")
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to Processing").press("Enter")
+                    review = page.locator(
+                        f'#trip-address-reviews a[href="{review_url}"]'
+                    )
+                    expect(
+                        page.get_by_role("heading", name="Needs review", exact=True)
+                    ).to_be_visible()
+                    review.press("Enter")
+                    page.get_by_role("button", name="Mark reviewed", exact=True).press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_text("Marked reviewed by", exact=False)
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to Processing").press("Enter")
+                    expect(review).to_have_count(0)
+                    page.goto(trip_url)
+                    expect(marker).to_be_visible()
+                    expect(page.locator("[data-trip-legend]")).to_be_hidden()
+                    context.close()
+                    browser.close()

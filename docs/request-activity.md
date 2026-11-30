@@ -53,7 +53,9 @@ They can use their own value and run independently of the case database.
    containers on the same storage-owning node. Make the spool directory owned
    by the Pandect UID with mode `0700`, on storage with a quota independent of
    the case and database volumes. Set `PANDECT_REQUEST_ACTIVITY_SPOOL` to the
-   same absolute SQLite file path in both containers.
+   same absolute SQLite file path in both containers. Capture, ingest, and
+   health checks require a private spool directory for both the buffer and its
+   health marker.
 3. Run `python manage.py request_activity ingest` as a separate supervised
    service using the release image, spool volume, and
    `PANDECT_REQUEST_ACTIVITY_WRITER_DSN`. The `--once` option drains a single

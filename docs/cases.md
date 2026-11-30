@@ -171,11 +171,13 @@ Hosted sites can also configure a [request activity view](request-activity.md)
 with separate permissions for site operators.
 
 Open `/admin/` → **Cases**. Scoped administration requires active staff status,
-global model permissions, and current case access. Superusers have no access
-bypass; membership grants no global permissions.
+a currently verified email address, global model permissions, and current case
+access. Superusers also need case access. Membership grants no global permissions.
 
 Anonymous admin sign-in requests redirect to the normal allauth sign-in flow,
-including email verification and shared authentication rate limits.
+including email verification and shared authentication rate limits. Losing the
+last verified address closes admin access in existing sessions. Use the email
+settings page to verify an address and regain access.
 
 Domain inspection requires `view_<model>` or `change_<model>` and any case role.
 Creation requires `add_<model>` and owner/editor access; editing requires
@@ -201,9 +203,11 @@ following case/membership rules:
 | Delete case | Owner | `cases.delete_case` and contained-model deletion permissions |
 
 Owners need `cases.view_casemembership` or `cases.change_casemembership` to inspect
-membership inlines. Assign permissions through user/group admin. Case deletion
-also requires permissions for contained records, such as `people.delete_person`
-and `vehicle.delete_vehicle`, as listed on confirmation.
+membership inlines. Superusers assign permissions through user and group admin
+and manage global account records, passwords, and email verification. Delegated
+staff can inspect user, group, and email records when granted the relevant model
+permissions. Case deletion also requires permissions for contained records, such
+as `people.delete_person` and `vehicle.delete_vehicle`, as listed on confirmation.
 Account deletion summarizes the selected accounts. Retained case records can
 block deletion. The confirmation includes details of those records only when
 the operator currently has access to their cases.

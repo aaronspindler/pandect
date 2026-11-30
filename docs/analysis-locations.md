@@ -132,7 +132,7 @@ does not offer that service as a generic backend.
 
 | Name | Meaning |
 | --- | --- |
-| `PANDECT_GEOCODER_URL` | Nominatim-compatible base endpoint; empty disables lookup. |
+| `PANDECT_GEOCODER_URL` | Nominatim-compatible base endpoint. External destinations require HTTPS. Operator-controlled private services may use HTTP. Empty disables lookup. |
 | `PANDECT_GEOCODER_LOCAL` | Default `false`; set `true` only for operator control, never inferred from a private hostname. |
 | `PANDECT_GEOCODER_NAME` | Human-readable source. |
 | `PANDECT_GEOCODER_VERSION` | Dataset/version identifier. |
@@ -150,7 +150,8 @@ identifiers or evidence records. Sent requests cannot be recalled.
 
 Runs allow 25 distinct queries, sharing identical queries only within that case/run.
 Responses allow five matches and 256 KiB. Lookup addresses above 2,000 characters
-are unsupported; originals can be longer. No redirects or automatic retries occur.
+are unsupported; originals can be longer. Requests reject redirects. An empty
+private lookup can qualify for the separate postal reference retry below.
 
 For imported comma-delimited Canadian addresses containing street, municipality,
 province, `CAN` and trailing Canadian-format postcode, forward lookup sends
@@ -158,10 +159,11 @@ province, `CAN` and trailing Canadian-format postcode, forward lookup sends
 unchanged. Findings retain submitted queries; adjustments retain original address,
 country filter and explanation even on failure/no match. Each distinct original
 gets one request, without street/city-only broadening. Returned addresses can
-still disagree, including postcodes. Choose an estimate before using it.
+still disagree, including postal codes.
 
 [Forward lookup](https://nominatim.org/release-docs/latest/api/Search/) retains
-coordinates, display address, granularity, bounding box, source reference,
+coordinates, the display address, structured address fields, granularity,
+the bounding box, source reference,
 attribution, lookup time, query and version, keeping alternatives distinct.
 [Reverse lookup](https://nominatim.org/release-docs/latest/api/Reverse/) returns
 a nearby indexed object that may disagree with the actual point's address.
@@ -174,10 +176,86 @@ invalid-response and unavailable-service outcomes stay distinct. Partly failed
 batches retain candidates with partial coverage. No eligible address/coordinate
 means insufficient evidence and no service request.
 
-The [Map](maps.md#local-address-lookup) prepares configured-local lookup for saved
-trip sources and links to each estimate. Only one currently selected candidate
-can supply an estimated trip position. Missing or ambiguous points leave breaks.
-Originals stay unchanged. The map never invokes external geocoding.
+The [trip map](maps.md#local-address-lookup) prepares private lookups for saved
+trip sources and plots clear matches as estimates. Reported coordinates and
+explicit investigator choices take priority. Flagged estimates appear on the
+map and leave a break in the trip line. Use the observation's address details
+to see the source and the lookup. Saved spatial analyses still require explicit
+selection and original evidence stays intact.
+
+### Optional local postal code reference
+
+The [Statistics Canada National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm)
+can corroborate Canadian mailing postal codes. Pandect uses a local copy of a
+dated release. The register supplies a postal code, and the private geocoder
+supplies the estimated coordinates. Compare the civic address independently
+of the reported code. The check distinguishes street direction, a supplied
+unit, and the complete civic and mailing address variants. Unsupported address
+formats and ambiguous units remain available for review.
+
+When the source and candidate postal codes differ, the register must
+corroborate the candidate before the map connects that estimate to the trip.
+When it corroborates only the source, the estimate remains flagged and the
+address check retains all three codes. The upgrade records a corrected
+assessment for affected current legacy estimates and keeps the previous
+assessment and geocoder result in their history.
+
+An empty private forward lookup with one clear register match can trigger one
+bounded automatic lookup using the corrected query. Network failures and
+ambiguous candidates follow their own review or recovery paths. Register fields
+and retry output are kept in the case's local geographic assessment. The
+register is useful for address corroboration as of its release date. It offers
+no evidence of travel, occupancy, or identity.
+
+Before enabling the register, verify that its regional coverage and [licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence)
+fit the intended address corroboration. The licence limits linkage for the
+purpose of identifying a person, business, or organization. Follow the notice
+requirements and any additional terms in the [release guide](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022026001-eng.htm),
+including the Yukon licence where applicable.
+
+Download the chosen release separately. Extract the `Addresses/Address_*.csv`
+files for the provinces and territories you need. The `Locations/` files
+contain coordinate and geography data and are unnecessary for this index.
+For example, the June 2026 Ontario set can be prepared in the ignored `data/`
+directory from the downloaded archive:
+
+```sh
+mkdir -p data/nar data/reference
+unzip -j /path/to/202606.zip 'Addresses/Address_35_part_*.csv' -d data/nar
+uv run --locked --env-file .env python manage.py build_address_register \
+  data/nar/Address_35_part_*.csv --release 2026-06-26 \
+  --output data/reference/address-register.sqlite3
+chmod a+r data/reference/address-register.sqlite3
+```
+
+Pass only Address files from a single release and use its publication date.
+The command builds a read-only SQLite reference artifact separately from the
+PostgreSQL application database. It installs the artifact after the build
+completes. Rebuild it when changing the release or coverage.
+
+Set `PANDECT_ADDRESS_REGISTER_PATH` to the absolute index path in the web and
+worker environments. An empty setting leaves the postal check disabled. Give
+the application's service user read access to the index after each build. In
+containers, place the file in a separate read-only directory shared by web and
+worker so evidence backups can remain independent of this rebuildable public
+reference. For self-hosted
+Compose, add the following to a `compose.address-register.yaml` override and
+set `PANDECT_ADDRESS_REGISTER_PATH=/app/reference/address-register.sqlite3`:
+
+```yaml
+services:
+  web:
+    volumes:
+      - ./data/reference:/app/reference:ro
+  worker:
+    volumes:
+      - ./data/reference:/app/reference:ro
+```
+
+Start Compose with `docker compose -f compose.yaml -f compose.address-register.yaml up -d --wait`.
+For native hosted services, mount the directory read-only at the same location
+in web and worker. For the host development server and worker, set the absolute
+path on the host. Both processes must see the same index release.
 
 ## Automatic vehicle trips
 
@@ -213,10 +291,11 @@ with no positive speed anywhere. Gaps above one hour, conflicting equal-time
 positions and incomparable positions also split sequences. Stationary-only
 observations form no trip.
 
-Address-only CSV trips can be built from original addresses. After publication, configured private
-lookup separately prepares candidates. Maps connect reported positions or exactly
-one selected local estimate, retaining attribution and unresolved breaks. Selecting
-an estimate changes the mapped path. See [map lookup](maps.md#local-address-lookup).
+Address-only CSV trips can be built from original addresses. After publication,
+the configured private geocoder prepares estimates. Maps connect reported
+positions, clear address estimates, and individual estimates selected by an
+investigator. The map retains attribution and shows breaks for unresolved or
+flagged positions. See [map lookup](maps.md#local-address-lookup).
 
 First and last recorded places and times bound the observed span. Actual
 departure, arrival, route, travelled distance, driver and continuous presence

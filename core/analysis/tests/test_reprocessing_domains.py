@@ -19,7 +19,7 @@ from core.analysis.worker import process_run
 from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, KINDS, LOCATION_KINDS
 from core.tests.testing import EvidenceViewTestMixin
 from geo.tests.test_geographic_context import MAP_SETTINGS
-from geo.tests.testing import LOCAL_GEOCODER
+from geo.tests.testing import EXTERNAL_GEOCODER
 from phone.models import CallEvidenceAttachment
 
 
@@ -271,7 +271,7 @@ class ReprocessingDomainTests(EvidenceViewTestMixin, TestCase):
             )
         )
 
-    @override_settings(**(LOCAL_GEOCODER | MAP_SETTINGS))
+    @override_settings(**(EXTERNAL_GEOCODER | MAP_SETTINGS))
     def test_geographic_methods_follow_each_operator_configured_locality(self):
         self.source("location")
         for geocoder_local, context_local in ((True, False), (False, True)):

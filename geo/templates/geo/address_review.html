@@ -1,0 +1,56 @@
+{% extends 'ui/base.html' %}
+{% block title %}Trip address check · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout">
+  <a class="back-link" href="{% url 'core:analysis:processing' case.pk %}#pending-heading">Back to Processing</a>
+  <header class="page-header">
+    <div><h1>Trip address check</h1><p>{{ assessment.get_reason_display }}</p></div>
+    {% if can_mark_reviewed %}
+    <form method="post" action="{% url 'geo:mark_trip_address_reviewed' case.pk assessment.pk %}">
+      {% csrf_token %}
+      <button class="button button-primary" type="submit">Mark reviewed</button>
+    </form>
+    {% endif %}
+  </header>
+
+  {% if not current %}<p class="notice">This is a previous address check.</p>{% endif %}
+  {% if assessment.reviewed_at %}
+  <p>Marked reviewed{% if assessment.reviewed_by %} by {{ assessment.reviewed_by }}{% endif %} on <time datetime="{{ assessment.reviewed_at|date:'c' }}">{{ assessment.reviewed_at|date:'j M Y, H:i T' }}</time>.</p>
+  {% endif %}
+  {% if can_mark_reviewed %}<p class="muted">Marking the item reviewed keeps the map estimate or gap as shown.</p>{% endif %}
+
+  {% with details=assessment.details %}
+  <section class="content-section" aria-labelledby="address-comparison">
+    <h2 id="address-comparison">Address comparison</h2>
+    <dl class="metadata-grid">
+      {% if details.original_address %}<div><dt>Reported address</dt><dd>{{ details.original_address }}</dd></div>{% endif %}
+      {% if details.original_postal_code %}<div><dt>Reported postal code</dt><dd>{{ details.original_postal_code }}</dd></div>{% endif %}
+      {% if details.candidate_address %}<div><dt>Geocoder address</dt><dd>{{ details.candidate_address }}</dd></div>{% endif %}
+      {% if details.candidate_postal_code %}<div><dt>Geocoder postal code</dt><dd>{{ details.candidate_postal_code }}</dd></div>{% endif %}
+      {% if details.register_postal_code %}<div><dt>Register postal code</dt><dd>{{ details.register_postal_code }}</dd></div>{% endif %}
+      {% if details.register_release %}<div><dt>Register release</dt><dd>{{ details.register_release }}</dd></div>{% endif %}
+      {% if details.register_reference %}<div><dt>Register record</dt><dd>{{ details.register_reference }}</dd></div>{% endif %}
+      {% if details.retry_query %}<div><dt>Address used for retry</dt><dd>{{ details.retry_query }}</dd></div>{% endif %}
+      {% if details.retry_address %}<div><dt>Geocoder address after retry</dt><dd>{{ details.retry_address }}</dd></div>{% endif %}
+    </dl>
+    {% if details.register_attribution %}<p class="muted">{{ details.register_attribution }}</p>{% endif %}
+    <a class="record-link" href="{{ lookup_url }}">Open original geocoder result</a>
+    {% if can_edit and current and assessment.outcome == 'failed' %}<p class="muted">Open the original result and choose <strong>Run again</strong> to start a new private lookup.</p>{% endif %}
+  </section>
+  {% endwith %}
+
+  <section class="content-section" aria-labelledby="address-sources">
+    <h2 id="address-sources">Observations</h2>
+    <ul class="record-list">
+      {% for observation, trip_url in source_rows %}
+      <li>
+        <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'vehicle-location' observation.pk %}">{{ observation.title }}</a>
+        {% if observation.observed_at %} · <time datetime="{{ observation.observed_at|date:'c' }}">{{ observation.observed_at|date:'j M Y, H:i T' }}</time>{% endif %}
+        {% if trip_url %} · <a class="record-link" href="{{ trip_url }}#trip-list">View in trip</a>{% endif %}
+      </li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=source_page label='Address observation pages' query=request.GET anchor='address-sources' only %}
+  </section>
+</div>
+{% endblock %}

@@ -46,7 +46,7 @@ PUBLIC_PAGES = {
     **INVESTIGATION_GUIDES,
 }
 PUBLIC_ORIGIN = "https://public.example.test"
-PACKET_PATH = "/examples/dinner-packet.html"
+PACKET_PATH = "/examples/bay-4-packet.html"
 
 
 class SearchMarkup(HTMLParser):
@@ -228,7 +228,7 @@ class MarketingSearchTests(SimpleTestCase):
             "/": "/investigations/communications/",
             "/?example=documents": "/evidence/?type=documents#analysis-native_text",
             "/evidence/?type=communications": "/investigations/communications/",
-            "/getting-started/": "/examples/invitation.pdf#page=2",
+            "/getting-started/": "/examples/safety-hold-notice.pdf#page=2",
             "/sharing-records/": PACKET_PATH,
         }
         for path in dict.fromkeys((*PUBLIC_PAGES.values(), *expected_content_links)):
@@ -250,15 +250,15 @@ class MarketingSearchTests(SimpleTestCase):
                 if path in expected_content_links:
                     self.assertIn(prefix + expected_content_links[path], hrefs)
 
-    def test_invitation_links_to_its_cited_page_and_downloads_the_original(self):
-        path = reverse("marketing:invitation")
+    def test_safety_notice_links_to_its_cited_page_and_downloads_the_original(self):
+        path = reverse("marketing:safety_notice")
         page = self.client.get(reverse("marketing:home"), {"example": "documents"})
         links = SearchMarkup(page.content.decode())
         self.assertTrue(links.attributes("a", "href", path + "#page=2"))
         self.assertTrue(links.attributes("a", "href", path + "?download=1"))
 
         bodies = []
-        for url in (path, path + "?download=1"):
+        for url in (path, path + "?download=1", "/examples/invitation.pdf?download=1"):
             response = self.client.get(url)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(response["Content-Type"], "application/pdf")
@@ -267,14 +267,17 @@ class MarketingSearchTests(SimpleTestCase):
                 if response.streaming
                 else response.content
             )
-        self.assertIn("attachment", response["Content-Disposition"])
+        self.assertEqual(
+            response["Content-Disposition"],
+            'attachment; filename="Safety hold notice.pdf"',
+        )
         self.assertEqual(bodies[0], bodies[1])
+        self.assertEqual(bodies[0], bodies[2])
+        quote = "Bay 4 remains closed until Safety signs the release."
+        self.assertContains(page, quote)
         with pypdfium2.PdfDocument(bodies[0]) as pdf:
             self.assertEqual(len(pdf), 3)
-            self.assertIn(
-                "Dinner starts at 6 p.m. in the garden room.",
-                pdf[1].get_textpage().get_text_range(),
-            )
+            self.assertIn(quote, pdf[1].get_textpage().get_text_range())
         self.assertEqual(self.client.head(path).status_code, 200)
         self.assertEqual(self.client.post(path).status_code, 405)
 
@@ -290,6 +293,11 @@ class MarketingSearchTests(SimpleTestCase):
         self.assertNotIn("attachment", response.get("Content-Disposition", ""))
         html = response.content.decode()
         self.assertIn("fictional", html.casefold())
+        self.assertIn("Only after Safety signs the release.", html)
+        self.assertIn("Bay 4 remains closed until Safety signs the release.", html)
+        self.assertEqual(
+            self.client.get("/examples/dinner-packet.html").content, response.content
+        )
         markup = SearchMarkup(html)
         exhibits = {f"exhibit-{number}" for number in range(1, 4)}
         self.assertEqual(

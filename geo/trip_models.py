@@ -69,6 +69,7 @@ class VehicleTripGeneration(models.Model):
         related_name="prepared_trip_addresses",
     )
     geocode_error_code = models.CharField(max_length=64, blank=True)
+    geocode_assessment_revision = models.CharField(max_length=160, blank=True)
 
     class Meta:
         ordering = ("-created_at", "pk")

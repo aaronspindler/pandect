@@ -15,6 +15,7 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.tests.testing import verify_test_email
 from cases.models import Case, CaseInvitation, CaseMembership
 from core.models import (
     AnalysisResult,
@@ -59,6 +60,8 @@ class AdminInspectionTests(TestCase):
         cls.owner = user_model.objects.create_user(username="owner", is_staff=True)
         cls.viewer = user_model.objects.create_user(username="viewer", is_staff=True)
         cls.operator = user_model.objects.create_superuser(username="operator")
+        for user in (cls.owner, cls.viewer, cls.operator):
+            verify_test_email(user)
         cls.case = Case.objects.create(owner=cls.owner, name="Visible case")
         cls.other_case = Case.objects.create(owner=cls.operator, name="Other case")
         cls.membership = CaseMembership.objects.create(case=cls.case, user=cls.viewer)
@@ -109,6 +112,8 @@ class AdminInspectionTests(TestCase):
             "core.ChatRoutingApproval",  # Owner approval in Case Settings
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
+            "geo.TripAddressAssessment",  # Case trip map and Processing review
+            "geo.TripAddressAssessmentSource",  # Trip address source attribution
             "geo.VehicleLocationImportRow",  # Paginated import review
             "geo.VehicleTripInput",  # Trip observation provenance
             "geo.VehicleTripSource",  # Trip observation provenance
@@ -120,6 +125,8 @@ class AdminInspectionTests(TestCase):
             "phone.ConversationPairRevision",  # Conversation processing marker
             "phone.ConversationSessionMember",  # Paginated session reader
             "phone.DailyConversationReport",  # Case conversation breakdown
+            "phone.MessageImageAttachment",  # Message reader and case image gallery
+            "phone.MessageImportFile",  # Private files in the HTML import review
             "phone.ScreenshotImportReview",  # Case screenshot review
             "phone.ScreenshotMessageContext",  # Conversation source and time details
             "phone.ScreenshotMessageSource",  # Private linked image regions

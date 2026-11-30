@@ -13,21 +13,23 @@ records and reviewed design illustrations.
 | `/evidence/` | Features, with an example beside each method, report, or import, and a cited Case Chat reply. |
 | `/trust/` | Case access, originals, retention and approval of external processing. |
 | `/roadmap/` | Planned work and open questions. |
-| `/getting-started/` | Your first case, from adding the messages and an invitation to opening the exact source. Linked from Conversations and Vehicle locations. |
+| `/getting-started/` | Your first case, from importing the Dispatch messages to citing the reopening condition on page 2 of the safety hold notice. Linked from Conversations and Vehicle locations. |
 | `/sharing-records/` | Select records and preview the excerpts a packet recipient will see. Linked from Trust and the Features entry for preparing a copy. |
-| `/examples/invitation.pdf` | The fictional three-page invitation. The reader link opens page 2. `?download=1` downloads the same document. |
-| `/examples/dinner-packet.html` | A fictional packet in the same self-contained HTML format recipients open offline. |
+| `/examples/safety-hold-notice.pdf` | A fictional three-page safety hold notice. The reader link opens page 2. `?download=1` downloads the same document. |
+| `/examples/bay-4-packet.html` | The Bay 4 excerpts in the same self-contained HTML format recipients open offline. |
 
 `/product/` permanently redirects to the homepage. Keep existing investigation
 URLs, catalogue fragments, and homepage bookmarks working. The legacy
 `#self-hosting` bookmark lands on **Open source on GitHub**.
+The original `/examples/invitation.pdf` and `/examples/dinner-packet.html`
+addresses also serve the current sample files.
 
 ## Investigation workflows
 
-- **Conversations** follows a proposed change to dinner plans back to two original messages. Show the wide-screen conversation comparison first, then how a reviewer handles overlapping screenshots.
-- **Vehicle locations** follows two address readings back to their source rows. A separate service-van log illustrates a trip on the map. Arrows follow reading order. The line colour and pattern encode the speed reported at the next point. An unresolved address breaks the line.
-- **Messages and photos** places a gate report and a collected photo in Chronology. The photo metadata leaves capture time unknown.
-- **Checking documents** follows a repeated website address back to its two mentions. Its occurrence alone leaves identity and ownership open.
+- **North Quay warehouse** brings together the crew booking, Safety’s conditional reply, and the written hold on Bay 4 after a forklift strike. The conversation comparison and screenshot overlap preserve message context. The PDF reader and sample packet show how to cite the reopening condition. The signed release and dispatch record would establish whether and when the hold was lifted.
+- **Vehicle locations** follows two readings of the North Quay contractor’s van to their source rows. The north gate reading leaves access to Bay 4 unresolved. A separate Glasswater Harbour case illustrates a map of estimated locations near a closed lane. Arrows follow observation order. The line colour and pattern encode the speed reported at the next point. An unresolved address breaks the line.
+- **Messages and photos** places the report of a barrier across Bay 4 and the photo’s collection time in Chronology. The photo metadata leaves capture time unknown. The walkthrough links to published HSE findings from a separate forklift investigation.
+- **Public procurement** traces a shared estimating-service address to the exact pages of two bids for a flood-pump contract. The auditor requests the original submissions and bidder declarations to check who prepared and approved each bid. The walkthrough links to a published U.S. Department of Justice contracting case.
 
 ## Investigation types
 
@@ -54,12 +56,12 @@ so they follow the application's URL prefix. External links use an absolute
 `target`.
 `marketing/catalogue.py` supplies the capability directory. Select the featured
 example and evidence family on the server so links, source disclosures, and
-the invitation work without JavaScript. Full-size image links open the image
+the safety hold notice work without JavaScript. Full-size image links open the image
 directly, with an in-page dialog when supported. Reviewed public artwork belongs
 in `marketing/static/marketing/examples/`. Keep case material and validation captures
-outside public assets. The invitation is typeset from its public source in
-`marketing/invitation.py`.
-The public dinner packet passes fixed exhibits from the sharing guide to the
+outside public assets. The safety hold notice is typeset from its public source in
+`marketing/safety_notice.py`.
+The public Bay 4 packet passes fixed exhibits from the sharing guide to the
 product's packet renderer. It reads no case records.
 
 ## Search discovery and sharing

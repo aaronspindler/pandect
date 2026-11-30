@@ -102,9 +102,10 @@ class ContextClient:
             getattr(settings, "PANDECT_MAP_CONTEXT_HISTORY_START", ""), allow_date=True
         )
         parsed = urlsplit(self.endpoint)
+        schemes = {"http", "https"} if settings.PANDECT_MAP_CONTEXT_LOCAL else {"https"}
         if (
             not self.endpoint
-            or parsed.scheme not in {"http", "https"}
+            or parsed.scheme not in schemes
             or not parsed.hostname
             or parsed.username
             or parsed.password
