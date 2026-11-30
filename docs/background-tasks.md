@@ -30,19 +30,23 @@ retry a failed day in [Daily breakdown](evidence.md#daily-breakdown).
 
 ## Investigator progress and completed imports
 
-**Processing** shows active work and history. Its totals count work items,
-including earlier attempts. A preparation batch and each of its checks count
-separately. Trip preparation and address lookup count as one generation.
-**Processed** includes checks that finished with partial results, no findings,
-insufficient evidence, or unsupported input. Pending review, cancelled and
-superseded work are outside the totals.
+**Processing** shows case-wide work totals that include earlier attempts. A
+preparation batch and each of its checks count separately. Trip preparation and
+address lookup count as one generation. Cancelled and superseded work remains
+in history outside the four totals.
 
-**In progress** shows queued and running work. **Needs attention** shows
-pending CSV and screenshot reviews, current failures, and stopped work. Imports
-and batch preparation report counts as they become available. **Checks queued** means
-preparation finished, while individual checks and follow-ups may still be
-running. See the [Processing workflow](interface-design.md#case-tools-processing-and-additional-analysis)
-for the investigator's view.
+- **Pending** includes queued jobs and imports that need preparation or review.
+  Preparation batches and search indexing can also be doing work under their
+  stored queued state.
+- **Processing** shows work with a running state and available progress.
+- **Completed** includes checks with partial results, no findings, insufficient
+  evidence, or unsupported input. **Checks queued** means preparation finished
+  and individual checks or follow-ups may still be running.
+- **Failed** shows current failures and recovery options where available.
+  Failed history also includes earlier and acknowledged attempts.
+
+See the [Processing workflow](interface-design.md#processing-and-refresh) for
+the investigator's view.
 
 Owners and editors can **Review failed checks** and **Retry eligible failed
 checks** across the case. The retry skips acknowledged failures and checks with

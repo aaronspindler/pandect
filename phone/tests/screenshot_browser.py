@@ -84,8 +84,8 @@ class ScreenshotImportBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 expect(page.get_by_text("Snapchat", exact=True)).to_be_visible()
                 page.get_by_role("link", name="Back to Processing").press("Enter")
-                attention = page.get_by_role("region", name="Needs attention")
-                review_link = attention.locator(f'a[href="{review_path}"]')
+                pending = page.get_by_role("region", name="Pending", exact=True)
+                review_link = pending.locator(f'a[href="{review_path}"]')
                 expect(review_link).to_contain_text("Ready to review")
                 for width in (1440, 390):
                     page.set_viewport_size({"width": width, "height": 900})

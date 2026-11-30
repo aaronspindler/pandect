@@ -875,7 +875,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 page.get_by_role("link", name="Processing", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 page.go_back()
                 expect(
@@ -941,7 +941,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 dates.pop().continue_()
                 pending.pop().continue_()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 page.go_back()
                 expect(page.locator('[data-timeline-day="2026-11-12"]')).to_be_visible()
@@ -1435,7 +1435,8 @@ class ConversationBrowserTests(BrowserTestCase):
                     )
                 ).to_be_visible()
                 page.get_by_role("link", name="Processing", exact=True).press("Enter")
-                job = page.get_by_role("region", name="In progress").get_by_role(
+                pending = page.get_by_role("region", name="Pending", exact=True)
+                job = pending.get_by_role(
                     "link", name=re.compile("conversation grouping", re.I)
                 )
                 job.press("Enter")
@@ -2163,7 +2164,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 action.press("Enter")
                 page.get_by_role("button", name="Request summaries").press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 expect(page.get_by_text("Summaries are being queued.")).to_be_visible()
                 page.get_by_role("link", name="Back to sessions & summaries").press(

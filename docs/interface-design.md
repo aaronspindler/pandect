@@ -211,18 +211,20 @@ items](cases.md#important-items).
 
 **Browse findings**, **Choose analysis**, and **Reprocess evidence** are direct
 header actions, with setup and reprocessing limited to owners and editors.
-The overview follows current work and counts activity across the case even when history is filtered. Page
-links jump to **Needs attention**, **In progress**, and **History**. Attention
-and active work sit side by side on wide screens and stack in that order on
-narrow screens. **Needs attention** leads to required reviews and current
-failures. **In progress** groups work by task and shows its stage and available
-progress. **View search indexing progress** retains focus and disclosure state
-when its stage and counts update.
+Four equal-width links immediately below the header show case-wide **Pending**,
+**Processing**, **Completed**, and **Failed** totals and jump to full-width
+sections. Pending puts import reviews before queued work. Processing shows
+running stages and available progress. Completed links to recent results and
+completed work history. Failed leads to current failures, available recovery,
+and retained failed attempts. **View search indexing progress** retains focus
+and disclosure state when its stage and counts update.
 
 **History** groups individual checks with preparation, imports, trips, daily
 conversation reports, and saved analysis counts. Individual checks have
 evidence-type and status filters, with finished checks selected by default.
-Batch and check links preserve applicable history filters. **Checks queued**
+Completed and failed history scopes cover the corresponding checks, preparation,
+imports, trips, and daily reports. Batch and check links preserve applicable
+history filters. **Checks queued**
 describes completed preparation. See [worker
 progress](background-tasks.md#investigator-progress-and-completed-imports).
 

@@ -14,5 +14,10 @@
     <progress aria-label="Vehicle location import progress" value="{{ item.processed_rows|unlocalize }}" max="{{ item.row_count|unlocalize }}"></progress>
     {% endif %}
   </div>
-  <span class="badge processing-status processing-status--{% if item.status == 'pending' %}review{% else %}{{ item.status }}{% endif %}">{{ item.get_status_display }}</span>
+  <div class="processing-row-aside">
+    <span class="badge processing-status processing-status--{% if item.status == 'pending' %}review{% else %}{{ item.status }}{% endif %}">{{ item.get_status_display }}</span>
+    {% if show_review_action %}
+      <span class="processing-row-action">{% if not can_edit %}View import{% elif item.status == 'pending' %}Prepare import{% else %}Review import{% endif %}</span>
+    {% elif row_action %}<span class="processing-row-action">{{ row_action }}</span>{% endif %}
+  </div>
 </a>

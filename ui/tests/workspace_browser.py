@@ -60,7 +60,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(records.locator(".evidence-row")).to_have_count(25)
                 page.get_by_role("link", name="Processing", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 self.assertTrue(
                     page.evaluate(

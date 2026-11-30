@@ -342,13 +342,14 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         queued_snapshot = self.client.get(activity).json()
         self.assertTrue(queued_snapshot["active"])
         page = self.client.get(url)
-        self.assertEqual(len(page.context["active_daily"]), 2)
+        self.assertEqual(len(page.context["pending_work"]["daily"]["page"]), 2)
+        self.assertFalse(page.context["running_work"]["daily"]["page"])
         self.assertTrue(page.context["live_pending"])
         self.assertEqual(
             next(
                 row["count"]
                 for row in page.context["processing_summary"]
-                if row["label"] == "Queued work items"
+                if row["label"] == "Pending"
             ),
             2,
         )
@@ -365,11 +366,12 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(page, "Failed daily conversation reports")
         self.assertContains(page, "Daily conversation report history · 2")
         self.assertContains(page, str(self.correspondent))
-        self.assertFalse(page.context["active_daily"])
+        self.assertFalse(page.context["pending_work"]["daily"]["page"])
+        self.assertFalse(page.context["running_work"]["daily"]["page"])
         totals = {
             row["label"]: row["count"] for row in page.context["processing_summary"]
         }
-        self.assertEqual((totals["Failed"], totals["Processed"]), (1, 1))
+        self.assertEqual((totals["Failed"], totals["Completed"]), (1, 1))
         finished = self.client.get(activity).json()
         self.assertFalse(finished["active"])
         self.assertGreater(

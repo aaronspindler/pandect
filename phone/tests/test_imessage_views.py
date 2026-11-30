@@ -1527,12 +1527,14 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         preview = self.prepare()
         document = DocumentEvidence.objects.get(pk=preview.inputs[0]["evidence_id"])
         processing = reverse("core:analysis:processing", args=[self.case.pk])
-        self.assertContains(
-            self.client.get(processing), "Message imports ready for review"
+        pending = self.client.get(processing)
+        self.assertContains(pending, "Review import")
+        self.assertEqual(
+            [run.pk for run in pending.context["message_reviews"]], [preview.pk]
         )
         self.client.post(self.url("archive", document, kind="document"))
         history = self.client.get(processing)
-        self.assertNotContains(history, "Message imports ready for review")
+        self.assertFalse(history.context["message_reviews"])
         self.assertContains(history, "Prepare message review")
         review_url = self.review_url(preview)
         self.assertNotContains(self.client.get(review_url), ">Import messages</button>")

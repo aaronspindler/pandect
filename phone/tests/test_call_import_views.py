@@ -279,7 +279,10 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         processing = self.client.get(
             reverse("core:analysis:processing", args=[self.case.pk])
         )
-        self.assertContains(processing, "Call history imports to review")
+        self.assertContains(processing, "Review call import")
+        self.assertEqual(
+            [item.pk for item in processing.context["call_reviews"]], [batch.pk]
+        )
         self.assertContains(processing, self.review_url(batch))
         self.login("outsider")
         self.assertEqual(self.client.get(setup_url).status_code, 404)

@@ -782,8 +782,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(button).to_be_focused()
                 button.press("Enter")
                 expect(
-                    page.get_by_role(
-                        "link", name="Preparing selected checks", exact=False
+                    page.get_by_role("region", name="Pending", exact=True).get_by_role(
+                        "link", name=re.compile(r"Selected checks.*Queued or preparing")
                     )
                 ).to_be_visible()
                 self.capture(page, engine, "rerun-all-preparing")
@@ -862,7 +862,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "Enter"
                 )
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 expect(
                     page.get_by_role("link", name="Browse findings", exact=True)
@@ -1831,7 +1831,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 page.goto(detail_url)
                 process.press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 batch = self.db(CaseAnalysisBatch.objects.get, case=self.case)
                 page.goto(detail_url)

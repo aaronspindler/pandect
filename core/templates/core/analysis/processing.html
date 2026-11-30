@@ -15,42 +15,147 @@
   </div>
 </header>
 
-<div class="processing-toolbar">
-  <nav class="actions" aria-label="On this page">
-    <a class="record-link" href="#needs-attention-heading">Needs attention</a>
-    <a class="record-link" href="#in-progress-heading">In progress</a>
-    <a class="record-link" data-workspace-link href="{% querystring history=1 %}#processing-history">History</a>
+{% partialdef overview inline %}
+<div id="processing-summary-live" data-live-region data-live-poll="false">
+  <nav id="processing-summary" class="processing-summary" aria-label="Processing overview">
+    {% for state in processing_summary %}
+      <a class="processing-summary-link{% if state.tone %} processing-summary-link--{{ state.tone }}{% endif %}" href="#{{ state.anchor }}">
+        <span>{{ state.label }}</span>
+        <strong>{{ state.count|floatformat:'0g' }}</strong>
+      </a>
+    {% endfor %}
   </nav>
+  <p class="processing-meta processing-summary-note">Case-wide work items, including earlier attempts. A check can cover multiple sources.</p>
+</div>
+{% endpartialdef %}
+<div class="processing-toolbar">
+  <a class="record-link" data-workspace-link href="{% querystring history=1 outcome=None %}#processing-history">History</a>
   {% include 'ui/components/live_updates.html' %}
 </div>
+
 {% partialdef activity inline %}
-<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if not live_pending %} data-live-outcome="Processing activity finished. Review any items that need attention or open history."{% endif %}>
-<section class="processing-panel" aria-labelledby="needs-attention-heading">
-  <h2 id="needs-attention-heading" tabindex="-1">Needs attention</h2>
-  {% if message_reviews %}
-  <div class="processing-group">
-    <h3>Message imports ready for review</h3>
-    {% for run in message_reviews %}{% include 'core/analysis/processing_run.html' with history_suffix='' message_review=True %}{% endfor %}
-    {% if more_message_reviews %}<a class="record-link" href="?reviews=messages#processing-history">All pending message reviews</a>{% endif %}
-  </div>
+<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if not live_pending %} data-live-outcome="Processing activity finished. Check Pending, Completed, and Failed for updates."{% endif %}>
+  <section class="processing-panel" aria-labelledby="pending-heading">
+    <h2 id="pending-heading" tabindex="-1">Pending</h2>
+    {% if pending_reviews %}
+    <div class="processing-group">
+      <h3>Needs review</h3>
+      {% for run in message_reviews %}
+        {% include 'core/analysis/processing_run.html' with history_suffix='?reviews=messages' message_review=True row_action='Review import' %}
+      {% endfor %}
+      {% if more_message_reviews %}<a class="record-link" href="?reviews=messages#processing-history">All pending message reviews</a>{% endif %}
+      {% if showing_message_reviews and page_obj.paginator.count %}<a class="record-link" href="#processing-history">View pending message reviews</a>{% endif %}
+      {% if not showing_import_reviews %}
+        {% for item in import_reviews %}
+          {% include 'core/analysis/processing_import.html' with show_review_action=True %}
+        {% endfor %}
+        {% if more_import_reviews %}<a class="record-link" href="?imports=review#import-history">All pending vehicle imports</a>{% endif %}
+      {% elif import_history.paginator.count %}
+        <a class="record-link" href="#import-history">View pending vehicle imports</a>
+      {% endif %}
+      {% for item in call_reviews %}
+        {% include 'phone/call_history_processing_row.html' with row_action='Review call import' %}
+      {% endfor %}
+      {% include 'ui/components/pagination.html' with page=call_reviews label='Call import review pages' query=request.GET parameter='call_reviews_page' anchor='pending-heading' only %}
+    </div>
+    {% endif %}
+    {% with work=pending_work heading="pending-heading" row_action="View details" %}
+      {% partial active_work %}
+    {% endwith %}
+    {% if active_batches %}
+    <div id="processing-preparing" class="processing-group" data-workspace-region>
+      <h3>Queued or preparing</h3>
+      {% for item in active_batches %}{% with row_action='View progress' %}{% partial preparation_row %}{% endwith %}{% endfor %}
+      {% include 'ui/components/pagination.html' with page=active_batches label='Preparation pages' query=request.GET parameter='preparing_page' anchor='processing-preparing' only %}
+    </div>
+    {% endif %}
+    {% if search_pending %}
+      <div class="processing-group">
+        <h3>Queued or indexing</h3>
+        <a class="record-link" href="#case-search-index-progress">View search indexing progress</a>
+      </div>
+    {% endif %}
+    {% if not pending_work.present and not active_batches and not pending_reviews and not search_pending %}
+      <p class="processing-empty muted">Nothing is queued or waiting for review.</p>
+    {% endif %}
+  </section>
+
+  <section class="processing-panel" aria-labelledby="in-progress-heading">
+    <h2 id="in-progress-heading" tabindex="-1">Processing</h2>
+    {% with work=running_work heading="in-progress-heading" row_action="View progress" %}
+      {% partial active_work %}
+    {% endwith %}
+    {% if not running_work.present %}
+      <p class="processing-empty muted">Nothing is being processed right now.</p>
+    {% endif %}
+  </section>
+</div>
+{% endpartialdef %}
+
+{% include 'ui/components/refresh_saved.html' with saved_scope='processing history' %}
+{% partialdef completed inline %}
+<section id="processing-completed-live" class="processing-panel" aria-labelledby="completed-heading" data-live-region data-live-saved="{{ completed_count|yesno:'true,false' }}">
+  <h2 id="completed-heading" tabindex="-1">Completed</h2>
+  {% if completed_count %}
+    {% if completed_runs %}
+    <div class="processing-group">
+      <h3>Recent checks</h3>
+      {% for run in completed_runs %}
+        {% include 'core/analysis/processing_run.html' with history_suffix='?outcome=completed' show_completed_action=True %}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% if completed_chat %}
+    <div class="processing-group">
+      <h3>Recent evidence chats</h3>
+      {% for turn in completed_chat %}{% with row_action='Open reply' %}{% partial chat_row %}{% endwith %}{% endfor %}
+      <a class="record-link" href="{% url 'core:chat:list' case.pk %}">All evidence chats</a>
+    </div>
+    {% endif %}
+    {% if completed_batches %}
+    <div class="processing-group">
+      <h3>Recent preparation</h3>
+      {% for item in completed_batches %}{% with row_action='View checks' %}{% partial preparation_row %}{% endwith %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if completed_imports or completed_calls %}
+    <div class="processing-group">
+      <h3>Recent imports</h3>
+      {% for item in completed_imports %}{% include 'core/analysis/processing_import.html' with row_action='View import' %}{% endfor %}
+      {% for item in completed_calls %}{% include 'phone/call_history_processing_row.html' with row_action='View import' %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if completed_reports %}
+    <div class="processing-group">
+      <h3>Recent daily conversation reports</h3>
+      {% for report in completed_reports %}{% with row_action='Open daily report' %}{% partial daily_report %}{% endwith %}{% endfor %}
+    </div>
+    {% endif %}
+    {% if completed_trips %}
+    <div class="processing-group">
+      <h3>Recent vehicle trips</h3>
+      {% for item in completed_trips %}{% include 'geo/processing_trip.html' %}{% endfor %}
+    </div>
+    {% endif %}
+    <div class="processing-section-actions actions">
+      <a class="record-link" href="?outcome=completed#processing-history">Browse completed work</a>
+      {% if search_index.status == 'ready' %}<a class="record-link" href="#case-search-index-progress">View search indexing status</a>{% endif %}
+    </div>
+  {% else %}
+    <p class="processing-empty muted">No work has completed yet.</p>
   {% endif %}
-  {% if import_reviews and not showing_import_reviews %}
-  <div class="processing-group">
-    <h3>Vehicle imports to prepare or review</h3>
-    {% for item in import_reviews %}{% include 'core/analysis/processing_import.html' %}{% endfor %}
-    {% if more_import_reviews %}<a class="record-link" href="?imports=review#import-history">All pending vehicle imports</a>{% endif %}
-  </div>
-  {% endif %}
-  {% if call_imports_to_review %}
-  <div class="processing-group">
-    <h3>Call history imports to review</h3>
-    {% for item in call_imports_to_review %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
-    <a class="record-link" href="{% querystring call_imports_page=1 %}#call-import-history">All call history imports</a>
-  </div>
-  {% endif %}
+</section>
+{% endpartialdef %}
+
+{% partialdef failures inline %}
+<section id="processing-failures-live" class="processing-panel" aria-labelledby="needs-attention-heading" data-live-region data-live-poll="false">
+  <h2 id="needs-attention-heading" tabindex="-1">Failed</h2>
   {% if failed_checks %}
   <div class="processing-group">
     <h3>Failed checks</h3>
+    {% for run in failed_runs %}
+      {% include 'core/analysis/processing_run.html' with row_action='Review failure' history_suffix='?outcome=failed' %}
+    {% endfor %}
     <a class="record-link" href="?status=failed#processing-history">Review failed checks</a>
     {% if retry_submission %}
     <form method="post" action="{% url 'core:analysis:retry_failed' case.pk %}">
@@ -66,111 +171,57 @@
   {% if failed_daily %}
   <div class="processing-group">
     <h3>Failed daily conversation reports</h3>
-    {% for report in failed_daily %}{% partial daily_report %}{% endfor %}
-    {% if more_failed_daily %}<a class="record-link" href="{% querystring daily_page=1 %}#daily-history">Daily report history</a>{% endif %}
+    {% for report in failed_daily %}{% with row_action='Review failure' %}{% partial daily_report %}{% endwith %}{% endfor %}
+    {% if more_failed_daily %}<a class="record-link" href="?outcome=failed&amp;daily_page=1#daily-history">Failed daily reports</a>{% endif %}
   </div>
   {% endif %}
   {% if failed_chat %}
   <div class="processing-group">
     <h3>Stopped evidence chats</h3>
-    {% for turn in failed_chat %}<a class="record-row" href="{% url 'core:chat:reply' case.pk turn.chat_id turn.pk %}"><strong>{{ turn.question }}</strong></a>{% endfor %}
+    {% for turn in failed_chat %}{% with row_action='Review failure' %}{% partial chat_row %}{% endwith %}{% endfor %}
     {% if more_failed_chat %}<a class="record-link" href="{% url 'core:chat:list' case.pk %}">All evidence chats</a>{% endif %}
   </div>
   {% endif %}
   {% if failed_batches %}
   <div class="processing-group">
     <h3>Stopped preparation</h3>
-    {% for item in failed_batches %}{% with attention=True %}{% partial preparation_row %}{% endwith %}{% endfor %}
-    {% if more_failed_batches %}<a class="record-link" href="?batches_page=1#batch-history">More in Preparation history</a>{% endif %}
+    {% for item in failed_batches %}{% with row_action='Review failure' %}{% partial preparation_row %}{% endwith %}{% endfor %}
+    {% if more_failed_batches %}<a class="record-link" href="?outcome=failed&amp;batches_page=1#batch-history">Failed preparation attempts</a>{% endif %}
   </div>
   {% endif %}
   {% if failed_imports %}
   <div class="processing-group">
     <h3>Vehicle imports that stopped</h3>
-    {% for item in failed_imports %}{% include 'core/analysis/processing_import.html' %}{% endfor %}
-    {% if more_failed_imports %}<a class="record-link" href="?imports_page=1#import-history">More in Vehicle import history</a>{% endif %}
+    {% for item in failed_imports %}{% include 'core/analysis/processing_import.html' with row_action='Review failure' %}{% endfor %}
+    {% if more_failed_imports %}<a class="record-link" href="?outcome=failed&amp;imports_page=1#import-history">Failed vehicle imports</a>{% endif %}
   </div>
   {% endif %}
   {% if failed_trips %}
   <div class="processing-group">
     <h3>Trip preparation and address lookups</h3>
     {% for item in failed_trips %}{% include 'geo/processing_trip.html' %}{% endfor %}
-    {% if more_failed_trips %}<a class="record-link" href="?trips_page=1#trip-history">More in Trip processing history</a>{% endif %}
+    {% if more_failed_trips %}<a class="record-link" href="?outcome=failed&amp;trips_page=1#trip-history">Failed trip attempts</a>{% endif %}
   </div>
   {% endif %}
-  {% if search_needs_attention %}<a class="record-link" href="#case-search-index-progress">Review search indexing</a>{% endif %}
-  {% if showing_message_reviews and page_obj.paginator.count or showing_import_reviews and import_history.paginator.count %}
-    {% if showing_message_reviews and page_obj.paginator.count %}<a class="record-link" href="#processing-history">View pending message reviews</a>{% endif %}
-    {% if showing_import_reviews and import_history.paginator.count %}<a class="record-link" href="#import-history">View pending vehicle imports</a>{% endif %}
-  {% elif not message_reviews and not import_reviews and not failed_daily and not failed_checks and not failed_batches and not failed_imports and not failed_trips and not failed_chat and not search_needs_attention and not call_imports_to_review %}
-    <p class="processing-empty muted">No reviews or failures need attention.</p>
+  {% if failed_call_imports %}
+  <div class="processing-group">
+    <h3>Call history imports that stopped</h3>
+    {% for item in failed_call_imports %}{% include 'phone/call_history_processing_row.html' with row_action='Review failure' %}{% endfor %}
+    {% if more_failed_call_imports %}<a class="record-link" href="?outcome=failed&amp;call_imports_page=1#call-import-history">Failed call imports</a>{% endif %}
+  </div>
+  {% endif %}
+  {% if search_index.status == 'failed' %}
+  <p><a class="record-link" href="#case-search-index-progress">Review search indexing failure</a></p>
+  {% endif %}
+  {% if failed_count %}
+    <div class="processing-section-actions"><a class="record-link" href="?outcome=failed#processing-history">Browse failed attempts</a></div>
+  {% else %}
+    <p class="processing-empty muted">No failed work.</p>
   {% endif %}
 </section>
-<section class="processing-panel" aria-labelledby="in-progress-heading">
-  <h2 id="in-progress-heading" tabindex="-1">In progress</h2>
-  {% if active_daily %}
-  <div id="active-daily-reports" class="processing-group" data-workspace-region>
-    <h3>Daily conversation reports</h3>
-    {% for report in active_daily %}{% partial daily_report %}{% endfor %}
-    {% include 'ui/components/pagination.html' with page=active_daily label='Active daily report pages' query=request.GET parameter='active_daily_page' anchor='active-daily-reports' only %}
-  </div>
-  {% endif %}
-  {% if active_chat %}
-  <div class="processing-group">
-    <h3>Evidence chat</h3>
-    {% for turn in active_chat %}
-      <a class="record-row" href="{% url 'core:chat:reply' case.pk turn.chat_id turn.pk %}"><div><strong>{{ turn.question }}</strong><p>{{ turn.get_status_display }}{% if turn.total %} · {{ turn.reviewed }} of {{ turn.total }} source records reviewed{% endif %}</p></div></a>
-    {% endfor %}
-    {% if more_active_chat %}<a class="record-link" href="{% url 'core:chat:list' case.pk %}">All evidence chats</a>{% endif %}
-  </div>
-  {% endif %}
-  {% if active_batches.paginator.count %}
-  <div id="processing-preparing" class="processing-group" data-workspace-region>
-  <h3>Preparation</h3>
-  {% for item in active_batches %}{% partial preparation_row %}{% endfor %}
-  {% include 'ui/components/pagination.html' with page=active_batches label='Preparation in progress pages' query=request.GET parameter='preparing_page' anchor='in-progress-heading' only %}
-  </div>
-  {% endif %}
-  {% if active_runs.paginator.count %}
-  <div id="processing-running" class="processing-group" data-workspace-region>
-  <h3>Checks <span class="processing-count">{{ active_runs.paginator.count|floatformat:'0g' }}</span></h3>
-  {% for run in active_runs %}{% include 'core/analysis/processing_run.html' with history_suffix='' %}{% endfor %}
-  {% include 'ui/components/pagination.html' with page=active_runs label='Checks in progress pages' query=request.GET parameter='active_page' anchor='in-progress-heading' only %}
-  </div>
-  {% endif %}
-  {% if active_imports.paginator.count %}
-  <div id="processing-importing" class="processing-group" data-workspace-region>
-  <h3>Vehicle location imports</h3>
-  {% for item in active_imports %}{% include 'core/analysis/processing_import.html' %}{% endfor %}
-  {% include 'ui/components/pagination.html' with page=active_imports label='Imports in progress pages' query=request.GET parameter='active_imports_page' anchor='in-progress-heading' only %}
-  </div>
-  {% endif %}
-  {% if active_trips.paginator.count %}
-  <div id="processing-trips" class="processing-group" data-workspace-region>
-  <h3>Vehicle trips</h3>
-  {% for item in active_trips %}{% include 'geo/processing_trip.html' %}{% endfor %}
-  {% include 'ui/components/pagination.html' with page=active_trips label='Trips in progress pages' query=request.GET parameter='active_trips_page' anchor='in-progress-heading' only %}
-  </div>
-  {% endif %}
-  {% if active_call_imports %}
-  <div class="processing-group">
-    <h3>Call history imports</h3>
-    {% for item in active_call_imports %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
-    {% if more_active_call_imports %}<p><a class="record-link" href="{% querystring call_imports_page=1 %}#call-import-history">All call history imports</a></p>{% endif %}
-  </div>
-  {% endif %}
-  {% if search_pending %}<p><a class="record-link" href="#case-search-index-progress">View search indexing progress</a></p>{% endif %}
-  {% if not active_runs.paginator.count and not active_batches.paginator.count and not active_imports.paginator.count and not active_trips.paginator.count and not search_pending and not active_chat and not active_call_imports and not active_daily %}<p class="processing-empty muted">{% if batch and batch.scope.type != 'failed_retries' %}Checks for the selected batch appear in history.{% elif history_filters.status == 'queued' or history_filters.status == 'running' %}Checks matching your status filter appear in history.{% else %}Nothing is being processed right now.{% endif %}</p>{% endif %}
-</section>
-</div>
-{% endpartialdef %}
-{% partialdef overview inline %}
-<div id="processing-summary-live" data-live-region data-live-poll="false">
-  {% include 'ui/case_summary.html' with summary_heading='Processing overview' summary_id='processing-summary' summary_items=processing_summary summary_note='Case-wide work items, including earlier attempts. Checks can cover multiple sources.' only %}
-</div>
 {% endpartialdef %}
 
-<details data-workspace-region class="disclosure processing-disclosure processing-search" id="case-search-index"{% if search_pending or search_needs_attention %} open{% endif %}>
+<details data-workspace-region class="disclosure processing-disclosure processing-search" id="case-search-index"{% if search_pending or search_index.status == 'failed' %} open{% endif %}>
   <summary>Cloudflare AI Search indexing</summary>
   {% partialdef search_progress inline %}
   <div class="search-index-progress" id="case-search-index-progress" data-live-region data-live-poll="{{ search_pending|yesno:'true,false' }}"{% if search_index.status == 'ready' or search_index.status == 'failed' %} data-live-outcome="{{ search_index.label }}"{% endif %}>
@@ -180,11 +231,17 @@
 </details>
 {% partialdef history inline %}
 <section class="processing-history" aria-labelledby="processing-history-heading">
-<h2 id="processing-history-heading">History</h2>
-{% include 'ui/components/refresh_saved.html' with saved_scope='processing history' %}
+<h2 id="processing-history-heading">{% if completed_only %}Completed work history{% elif failed_only %}Failed work history{% else %}History{% endif %}</h2>
 <div id="processing-results">
+{% if completed_only or failed_only %}
+  <div class="actions">
+    <a class="record-link" href="?history=1#processing-history">All processing history</a>
+    {% if completed_only and completed_chat or failed_only and failed_chat %}<a class="record-link" href="{% url 'core:chat:list' case.pk %}">Evidence chats</a>{% endif %}
+    {% if completed_only and search_index.status == 'ready' or failed_only and search_index.status == 'failed' %}<a class="record-link" href="#case-search-index-progress">Search indexing</a>{% endif %}
+  </div>
+{% endif %}
 <details data-workspace-region data-workspace-anchor-focus tabindex="-1" class="disclosure processing-disclosure" id="processing-history"{% if show_history %} open{% endif %}>
-  <summary>{% if batch.scope.type == 'failed_retries' %}Failed check retries{% elif batch %}Batch checks{% elif showing_message_reviews %}Pending message reviews{% else %}Individual checks{% endif %}</summary>
+  <summary>{% if batch.scope.type == 'failed_retries' %}Failed check retries{% elif batch %}Batch checks{% elif showing_message_reviews %}Pending message reviews{% elif completed_only %}Completed checks{% elif failed_only %}Failed checks{% else %}Individual checks{% endif %}</summary>
   {% if showing_message_reviews %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}?history=1#processing-history">All processing history</a>{% endif %}
   {% if batch %}
   <div id="processing-batch-progress" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}">
@@ -247,7 +304,7 @@
   {% endif %}
   <div id="processing-check-history" data-live-region data-live-saved="{{ page_obj|yesno:'true,false' }}">
   {% if batch.scope.type != 'failed_retries' %}
-  {% if not showing_message_reviews %}
+  {% if not showing_message_reviews and not completed_only and not failed_only %}
     <form method="get" action="#processing-history" class="analysis-history-filters" aria-label="Filter processing history">
       <div class="field"><label for="processing-kind">Evidence type</label><select id="processing-kind" name="kind"><option value="">All evidence types</option>{% for key,label in evidence_kinds %}<option value="{{ key }}"{% if history_filters.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="field"><label for="processing-status">Status</label><select id="processing-status" name="status"><option value="">{% if batch %}All statuses{% else %}Finished checks{% endif %}</option>{% for key,label in statuses %}<option value="{{ key }}"{% if history_filters.status == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
@@ -257,12 +314,12 @@
     </form>
   {% endif %}
   {% if page_obj.paginator.count %}
-    <p class="processing-meta">{% if showing_message_reviews %}{{ page_obj.paginator.count|floatformat:'0g' }} pending message review{{ page_obj.paginator.count|pluralize }}{% elif history_filters %}{{ page_obj.paginator.count|floatformat:'0g' }} matching check{{ page_obj.paginator.count|pluralize }}{% elif batch %}{{ page_obj.paginator.count|floatformat:'0g' }} check{{ page_obj.paginator.count|pluralize }}{% else %}{{ page_obj.paginator.count|floatformat:'0g' }} finished check{{ page_obj.paginator.count|pluralize }}{% endif %}</p>
+    <p class="processing-meta">{{ page_obj.paginator.count|floatformat:'0g' }} {% if showing_message_reviews %}pending message review{% elif history_filters %}matching check{% elif completed_only %}completed check{% elif failed_only %}failed check{% elif batch %}check{% else %}finished check{% endif %}{{ page_obj.paginator.count|pluralize }}</p>
   {% endif %}
   {% for run in page_obj %}
-    {% include 'core/analysis/processing_run.html' with message_review=showing_message_reviews %}
+    {% include 'core/analysis/processing_run.html' with message_review=showing_message_reviews show_completed_action=completed_only %}
   {% empty %}
-    <p class="processing-empty muted">{% if showing_message_reviews %}No message imports are waiting for review.{% elif history_filters %}No checks match these filters.{% elif batch %}No checks have been queued for this batch.{% elif active_runs.paginator.count %}No finished checks yet. Use Status to find queued or running checks.{% else %}No finished checks yet. Supported checks start when eligible evidence is added.{% endif %}</p>
+    <p class="processing-empty muted">{% if showing_message_reviews %}No message imports are waiting for review.{% elif history_filters %}No checks match these filters.{% elif batch %}No checks have been queued for this batch.{% elif completed_only %}No completed checks.{% elif failed_only %}No failed checks.{% elif pending_work.checks.page or running_work.checks.page %}No finished checks yet. Use Status to find queued or running checks.{% else %}No finished checks yet. Supported checks start when eligible evidence is added.{% endif %}</p>
   {% endfor %}
   {% include 'ui/components/pagination.html' with page=page_obj label='Processing pages' query=request.GET anchor='processing-history' only %}
   {% endif %}
@@ -328,13 +385,72 @@
 </div>
 {% endblock %}
 
-{% partialdef live %}{% partial overview %}{% partial activity %}{% partial search_progress %}{% partial history %}{% endpartialdef %}
+{% partialdef live %}{% partial overview %}{% partial activity %}{% partial completed %}{% partial failures %}{% partial search_progress %}{% partial history %}{% endpartialdef %}
+
+{% partialdef active_work %}
+  {% if work.checks.page %}
+  <div class="processing-group" data-workspace-region id="{{ heading }}-checks">
+    <h3>{% if heading == 'pending-heading' %}Queued checks{% else %}Checks{% endif %} <span class="processing-count">{{ work.checks.page.paginator.count|floatformat:'0g' }}</span></h3>
+    {% for run in work.checks.page %}
+      {% include 'core/analysis/processing_run.html' with history_suffix='' %}
+    {% endfor %}
+    {% include 'ui/components/pagination.html' with page=work.checks.page label='Check pages' query=request.GET parameter=work.checks.parameter anchor=heading|add:'-checks' only %}
+  </div>
+  {% endif %}
+  {% if work.daily.page %}
+  <div class="processing-group" data-workspace-region id="{{ heading }}-daily">
+    <h3>Daily conversation reports</h3>
+    {% for report in work.daily.page %}{% partial daily_report %}{% endfor %}
+    {% include 'ui/components/pagination.html' with page=work.daily.page label='Daily report pages' query=request.GET parameter=work.daily.parameter anchor=heading|add:'-daily' only %}
+  </div>
+  {% endif %}
+  {% if work.chat %}
+  <div class="processing-group">
+    <h3>Evidence chats</h3>
+    {% for turn in work.chat %}{% partial chat_row %}{% endfor %}
+    {% if work.more_chat %}<a class="record-link" href="{% url 'core:chat:list' case.pk %}">All evidence chats</a>{% endif %}
+  </div>
+  {% endif %}
+  {% if work.imports.page %}
+  <div class="processing-group" data-workspace-region id="{{ heading }}-imports">
+    <h3>Vehicle location imports</h3>
+    {% for item in work.imports.page %}
+      {% include 'core/analysis/processing_import.html' %}
+    {% endfor %}
+    {% include 'ui/components/pagination.html' with page=work.imports.page label='Vehicle import pages' query=request.GET parameter=work.imports.parameter anchor=heading|add:'-imports' only %}
+  </div>
+  {% endif %}
+  {% if work.calls.page %}
+  <div class="processing-group" data-workspace-region id="{{ heading }}-calls">
+    <h3>Call history imports</h3>
+    {% for item in work.calls.page %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
+    {% include 'ui/components/pagination.html' with page=work.calls.page label='Call import pages' query=request.GET parameter=work.calls.parameter anchor=heading|add:'-calls' only %}
+  </div>
+  {% endif %}
+  {% if work.trips.page %}
+  <div class="processing-group" data-workspace-region id="{{ heading }}-trips">
+    <h3>Vehicle trips and addresses</h3>
+    {% for item in work.trips.page %}{% include 'geo/processing_trip.html' %}{% endfor %}
+    {% include 'ui/components/pagination.html' with page=work.trips.page label='Trip pages' query=request.GET parameter=work.trips.parameter anchor=heading|add:'-trips' only %}
+  </div>
+  {% endif %}
+{% endpartialdef %}
+
+{% partialdef chat_row %}
+  <a class="record-row analysis-history-row" href="{% url 'core:chat:reply' case.pk turn.chat_id turn.pk %}">
+    <div><strong>{{ turn.question }}</strong>{% if turn.total %}<p>{{ turn.reviewed }} of {{ turn.total }} source records reviewed</p>{% endif %}</div>
+    <div class="processing-row-aside">
+      <span class="badge processing-status processing-status--{{ turn.status }}">{{ turn.get_status_display }}</span>
+      {% if row_action %}<span class="processing-row-action">{{ row_action }}</span>{% endif %}
+    </div>
+  </a>
+{% endpartialdef %}
 
 {% partialdef preparation_row %}
   <a class="record-row analysis-history-row" href="{% querystring history_filters batch=item.pk %}#processing-history">
     <div>
       {% partialdef preparation_name %}{% if item.scope.type == 'conversation_grouping' %}conversation grouping{% elif item.scope.type == 'search_generation' %}{% if item.scope.feature == 'briefs' %}document briefs{% else %}conversation summaries{% endif %} for search{% elif item.scope.type == 'instance_summaries' %}session summaries{% elif item.scope.type == 'failed_retries' %}failed check retries{% elif item.scope.type == 'reprocess' %}{% if item.status == 'queued' %}selected checks{% else %}reprocessing{% endif %}{% elif item.scope.type == 'messages' %}message analysis{% elif item.scope.type == 'vehicle' %}vehicle location analysis{% elif item.scope.analysis_version %}evidence analysis{% else %}local checks{% endif %}{% endpartialdef %}
-      <strong>{% filter capfirst %}{% if attention %}Review stopped {% elif item.status == 'queued' %}Preparing {% endif %}{% partial preparation_name %}{% endfilter %}</strong>
+      <strong>{% filter capfirst %}{% partial preparation_name %}{% endfilter %}</strong>
       <p>
         {% if item.scope.type == 'conversation_grouping' %}{{ item.processed_sources }} of {{ item.scope.source_count }} messages grouped
         {% elif item.scope.type == 'instance_summaries' %}{{ item.processed_sources }} of {{ item.scope.instances|length }} sessions reviewed · {{ item.queued_runs }} queued
@@ -345,13 +461,19 @@
       </p>
       <p class="processing-meta">Requested <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time></p>
     </div>
-    <span class="badge processing-status processing-status--{{ item.status }}">{% if item.status == 'queued' %}Preparing{% elif item.scope.type == 'failed_retries' and item.status == 'complete' %}Preparation finished{% else %}{{ item.get_status_display }}{% endif %}</span>
+    <div class="processing-row-aside">
+      <span class="badge processing-status processing-status--{{ item.status }}">{% if item.status == 'queued' %}Queued or preparing{% elif item.scope.type == 'failed_retries' and item.status == 'complete' %}Preparation finished{% else %}{{ item.get_status_display }}{% endif %}</span>
+      {% if row_action %}<span class="processing-row-action">{{ row_action }}</span>{% endif %}
+    </div>
   </a>
 {% endpartialdef %}
 
 {% partialdef daily_report %}
   <a class="record-row analysis-history-row" href="{% url 'phone:conversation_detail' case.pk report.pair.first_person_id report.pair.second_person_id %}?tab=daily&amp;report_day={{ report.day|date:'Y-m-d' }}#daily-{{ report.day|date:'Y-m-d' }}">
     <div><strong>{{ report.first_person }} and {{ report.second_person }}</strong><p>{{ report.day|date:'j M Y' }} · {{ report.source_count }} message{{ report.source_count|pluralize }}{% if not report.current %} · Earlier selection · Open current daily breakdown{% endif %}</p></div>
-    <span class="badge processing-status processing-status--{{ report.status }}">{{ report.get_status_display }}</span>
+    <div class="processing-row-aside">
+      <span class="badge processing-status processing-status--{{ report.status }}">{{ report.get_status_display }}</span>
+      {% if row_action %}<span class="processing-row-action">{{ row_action }}</span>{% endif %}
+    </div>
   </a>
 {% endpartialdef %}

@@ -84,7 +84,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 page.evaluate("window.initialStream = window.caseStreams[0]")
                 page.get_by_role("link", name="Processing", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 self.assertTrue(
                     page.evaluate(
@@ -311,12 +311,13 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     self.url("core:analysis:processing", case_id=self.case.pk)
                     + "?status=queued"
                 )
-                overview = page.get_by_role("region", name="Processing overview")
-                cards = overview.locator("dd")
-                expect(overview.locator("dt")).to_have_text(
-                    ["Queued work items", "Processing", "Processed", "Failed"]
+                overview = page.get_by_role("navigation", name="Processing overview")
+                state_links = overview.get_by_role("link")
+                counts_by_state = state_links.locator("strong")
+                expect(state_links.locator("span")).to_have_text(
+                    ["Pending", "Processing", "Completed", "Failed"]
                 )
-                expect(cards).to_have_text(["1", "0", str(saved_runs), "0"])
+                expect(counts_by_state).to_have_text(["1", "0", str(saved_runs), "0"])
                 self.capture(page, engine, "processing-overview")
                 counts = page.locator("#processing-analysis-runs")
                 expect(
@@ -339,7 +340,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(page.locator("#processing-activity")).to_contain_text(
                     "Saving results", timeout=15000
                 )
-                expect(cards).to_have_text(["0", "1", str(saved_runs), "0"])
+                expect(counts_by_state).to_have_text(["0", "1", str(saved_runs), "0"])
                 expect(field).to_be_focused()
                 expect(field).to_have_value("complete")
                 expect(history).to_have_attribute("open", "")
@@ -351,11 +352,22 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(
                     counts.get_by_text(f"{saved_runs + 1} saved runs", exact=True)
                 ).to_be_visible()
-                expect(cards).to_have_text(["0", "0", str(saved_runs + 1), "0"])
+                expect(counts_by_state).to_have_text(
+                    ["0", "0", str(saved_runs + 1), "0"]
+                )
                 expect(breakdown).to_have_attribute("open", "")
                 expect(history).to_have_attribute("open", "")
                 expect(field).to_be_focused()
                 expect(field).to_have_value("complete")
+                completed = page.get_by_role("region", name="Completed", exact=True)
+                result = completed.locator(f'a[href*="{run_id}"]')
+                refresh = page.get_by_role(
+                    "link", name="Show updated processing history"
+                )
+                expect(refresh).to_be_visible()
+                expect(result).to_have_count(0)
+                refresh.press("Enter")
+                expect(result).to_contain_text("View result")
 
     @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
     def test_search_index_progress_updates_in_the_open_disclosure(self):

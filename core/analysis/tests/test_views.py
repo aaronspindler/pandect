@@ -429,7 +429,8 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(self.analysis_url("processing"))
         self.assertContains(response, "Selected &lt;script&gt;source&lt;/script&gt;")
         self.assertNotContains(response, self.foreign.title)
-        labels = {run.pk: run.source_title for run in response.context["active_runs"]}
+        queued_checks = response.context["pending_work"]["checks"]["page"]
+        labels = {run.pk: run.source_title for run in queued_checks}
         self.assertEqual(labels[own.pk], self.note.title)
         self.assertEqual(labels[foreign.pk], "Source unavailable")
 
@@ -1149,8 +1150,10 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             {"submission_id": str(uuid4())},
             follow=True,
         )
-        self.assertContains(response, "Preparing evidence analysis")
         batch = CaseAnalysisBatch.objects.get()
+        self.assertContains(response, "Evidence analysis")
+        self.assertContains(response, "Queued or preparing")
+        self.assertEqual(list(response.context["active_batches"]), [batch])
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
         self.assertFalse(
             batch.runs.filter(

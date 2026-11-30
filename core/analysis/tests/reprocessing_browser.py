@@ -161,7 +161,7 @@ class ReprocessingBrowserTests(BrowserTestCase):
                 self.sign_in(page, self.viewer)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True)
+                    page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 expect(
                     page.get_by_role("link", name="Reprocess evidence", exact=True)

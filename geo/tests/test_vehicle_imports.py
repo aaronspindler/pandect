@@ -746,12 +746,14 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         batch = self.new_batch()
         archive_url = self.url("archive", batch.document, kind="document")
         processing = reverse("core:analysis:processing", args=[self.case.pk])
-        self.assertContains(
-            self.client.get(processing), "Vehicle imports to prepare or review"
+        pending = self.client.get(processing)
+        self.assertContains(pending, "Review import")
+        self.assertEqual(
+            [item.pk for item in pending.context["import_reviews"]], [batch.pk]
         )
         self.client.post(archive_url)
         history = self.client.get(processing)
-        self.assertNotContains(history, "Vehicle imports to prepare or review")
+        self.assertFalse(history.context["import_reviews"])
         self.assertContains(history, "Restore the source before continuing this import")
         create_vehicle = reverse(
             "vehicle:create_for_import", args=[self.case.pk, batch.pk]

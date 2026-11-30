@@ -3,15 +3,22 @@
   <div>
     <strong>{{ run.source_title }}</strong>
     <p>{{ run.label }}</p>
-    <p class="processing-meta">{% if run.status == 'running' and run.started_at %}Started <time datetime="{{ run.started_at|date:'c' }}">{{ run.started_at|date:'j M Y, H:i T' }}</time>{% else %}Requested <time datetime="{{ run.created_at|date:'c' }}">{{ run.created_at|date:'j M Y, H:i T' }}</time>{% endif %}{% if run.execution %} · {% include 'core/analysis/processing_destination.html' with execution=run.execution only %}{% endif %}</p>
+    <p class="processing-meta">{% if run.status == 'running' and run.started_at %}Started <time datetime="{{ run.started_at|date:'c' }}">{{ run.started_at|date:'j M Y, H:i T' }}</time>{% elif run.finished_at and not message_review %}Finished <time datetime="{{ run.finished_at|date:'c' }}">{{ run.finished_at|date:'j M Y, H:i T' }}</time>{% else %}Requested <time datetime="{{ run.created_at|date:'c' }}">{{ run.created_at|date:'j M Y, H:i T' }}</time>{% endif %}{% if run.execution %} · {% include 'core/analysis/processing_destination.html' with execution=run.execution only %}{% endif %}</p>
     {% if run.status == 'running' and run.writing_scope_version == 1 %}
     <progress aria-label="{{ run.label }} progress" value="{{ run.progress|unlocalize }}" max="100"></progress>
     {% endif %}
     {% if run.failure_message %}<p>{{ run.failure_message }}</p>{% endif %}
   </div>
-  <span class="badge processing-status processing-status--{% if message_review %}review{% else %}{{ run.status }}{% endif %}">
-    {% if message_review %}Ready to review{% if run.status == 'partial' %} · Partial{% endif %}
-    {% elif run.status == 'complete' %}{% if run.has_saved_result %}Saved result{% else %}No saved result{% endif %}
-    {% else %}{{ run.progress_label }}{% endif %}
-  </span>
+  <div class="processing-row-aside">
+    <span class="badge processing-status processing-status--{% if message_review %}review{% else %}{{ run.status }}{% endif %}">
+      {% if message_review %}Ready to review{% if run.status == 'partial' %} · Partial{% endif %}
+      {% elif run.status == 'complete' %}{% if run.has_saved_result %}Saved result{% else %}No saved result{% endif %}
+      {% else %}{{ run.progress_label }}{% endif %}
+    </span>
+    {% if show_completed_action %}
+      <span class="processing-row-action">{% if run.has_saved_result %}View result{% else %}View details{% endif %}</span>
+    {% elif row_action %}
+      <span class="processing-row-action">{% if message_review and not can_edit %}View import{% else %}{{ row_action }}{% endif %}</span>
+    {% endif %}
+  </div>
 </a>

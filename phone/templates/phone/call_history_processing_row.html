@@ -4,5 +4,8 @@
     <p>{{ item.source_label }}</p>
     <p class="processing-meta">Requested <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time></p>
   </div>
-  <span class="badge processing-status processing-status--{{ item.status }}">{% if item.status == 'preparing' or item.status == 'publishing' %}{% if item.is_running %}{{ item.get_status_display }}{% else %}Queued{% endif %}{% else %}{{ item.get_status_display }}{% endif %}</span>
+  <div class="processing-row-aside">
+    <span class="badge processing-status processing-status--{{ item.status }}">{% if item.status == 'preparing' or item.status == 'publishing' %}{% if item.is_running %}{{ item.get_status_display }}{% else %}Queued{% endif %}{% else %}{{ item.get_status_display }}{% endif %}</span>
+    {% if row_action %}<span class="processing-row-action">{% if item.status == 'review' and not can_edit %}View import{% else %}{{ row_action }}{% endif %}</span>{% endif %}
+  </div>
 </a>

@@ -3,7 +3,11 @@
   <div>
     <div class="processing-trip-title">
       <a class="record-link" href="{% url 'vehicle:detail' case.pk item.vehicle_id %}">{{ item.vehicle }}</a>
-      <span class="badge processing-status processing-status--{{ item.status }}">{{ item.get_status_display }}</span>
+      {% if item.status == 'complete' and item.geocode_status == 'queued' or item.status == 'complete' and item.geocode_status == 'running' or item.status == 'complete' and item.geocode_status == 'failed' %}
+        <span class="badge processing-status processing-status--{{ item.geocode_status }}">Addresses · {{ item.get_geocode_status_display }}</span>
+      {% else %}
+        <span class="badge processing-status processing-status--{{ item.status }}">{{ item.get_status_display }}</span>
+      {% endif %}
     </div>
     <p>{{ item.processed_sources }} of {{ item.total_sources }} observations processed</p>
     <p class="processing-meta">{% if item.started_at and item.status == 'running' %}Started <time datetime="{{ item.started_at|date:'c' }}">{{ item.started_at|date:'j M Y, H:i T' }}</time>{% else %}Requested <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time>{% endif %}{% if not item.is_latest %} · Earlier attempt{% endif %}</p>

@@ -75,7 +75,13 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             {"batch": batch.pk},
         )
         self.assertContains(response, "Checks queued")
-        self.assertEqual(response.context["active_runs"].paginator.count, 0)
+        self.assertEqual(
+            set(response.context["pending_work"]["checks"]["page"]),
+            set(batch.runs.filter(status="queued")),
+        )
+        self.assertEqual(
+            response.context["running_work"]["checks"]["page"].paginator.count, 0
+        )
         self.assertEqual(response.context["page_obj"].paginator.count, 3)
         self.assertContains(response, 'id="in-progress-heading"')
         self.assertContains(response, "Extract document text")
@@ -339,14 +345,15 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 item["label"]: item["count"]
                 for item in response.context["processing_summary"]
             },
-            {"Queued work items": 2, "Processing": 1, "Processed": 26, "Failed": 1},
+            {"Pending": 2, "Processing": 1, "Completed": 26, "Failed": 1},
         )
         self.assertEqual(
             response.context["analysis_run_counts"],
             [{"label": "Extract document text", "count": 26}],
         )
         self.assertEqual(
-            [run.pk for run in response.context["active_runs"]], [current.pk]
+            [run.pk for run in response.context["running_work"]["checks"]["page"]],
+            [current.pk],
         )
         self.assertEqual(
             [row.pk for row in response.context["active_batches"]], [batch.pk]
@@ -356,7 +363,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             f"?kind=document&amp;status=complete&amp;batch={batch.pk}#processing-history",
         )
         self.assertEqual(
-            [row.pk for row in response.context["active_imports"]], [imported.pk]
+            [row.pk for row in response.context["pending_work"]["imports"]["page"]],
+            [imported.pk],
         )
         self.assertContains(
             response,
@@ -411,9 +419,9 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                         for item in response.context["processing_summary"]
                     },
                     {
-                        "Queued work items": 2,
+                        "Pending": 2,
                         "Processing": 1,
-                        "Processed": 11,
+                        "Completed": 11,
                         "Failed": 1,
                     },
                 )
@@ -464,8 +472,53 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 item["label"]: item["count"]
                 for item in response.context["processing_summary"]
             },
-            {"Queued work items": 2, "Processing": 2, "Processed": 4, "Failed": 2},
+            {"Pending": 4, "Processing": 2, "Completed": 4, "Failed": 2},
         )
+
+    def test_processing_outcome_history_matches_the_state_across_work_types(self):
+        source = self.document()
+        queued, running, completed, failed, _ = [
+            self.retained_run(source, status=status)
+            for status in ("queued", "running", "partial", "failed", "cancelled")
+        ]
+        completed_import = self.vehicle_import(status="complete")
+        failed_import = self.vehicle_import(status="failed")
+        self.vehicle_import(status="review")
+        self.vehicle_import(status="failed", case=self.other_case, title="Foreign CSV")
+
+        self.login("viewer")
+        for outcome, run, imported, heading in (
+            ("completed", completed, completed_import, "Completed work history"),
+            ("failed", failed, failed_import, "Failed work history"),
+        ):
+            with self.subTest(outcome=outcome):
+                response = self.client.get(self.processing_url(), {"outcome": outcome})
+                self.assertContains(response, heading)
+                self.assertEqual(list(response.context["page_obj"]), [run])
+                self.assertEqual(list(response.context["import_history"]), [imported])
+                self.assertEqual(
+                    list(response.context["pending_work"]["checks"]["page"]), [queued]
+                )
+                self.assertEqual(
+                    list(response.context["running_work"]["checks"]["page"]), [running]
+                )
+                totals = {
+                    state["label"]: state["count"]
+                    for state in response.context["processing_summary"]
+                }
+                self.assertEqual(
+                    totals, {"Pending": 2, "Processing": 1, "Completed": 2, "Failed": 2}
+                )
+                self.assertNotContains(response, "Foreign CSV")
+                detail_url = reverse(
+                    "core:analysis:detail", args=[self.case.pk, run.pk]
+                )
+                self.assertContains(response, f"{detail_url}?outcome={outcome}")
+                detail = self.client.get(detail_url, {"outcome": outcome})
+                self.assertEqual(
+                    detail.context["back_to_analysis"],
+                    f"{self.processing_url()}?outcome={outcome}#processing-history",
+                )
 
     def test_search_index_progress_is_case_scoped(self):
         indexed_source = self.text()
@@ -682,8 +735,9 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(
             self.processing_url(), {"active_page": 2, "imports_page": 2}
         )
-        self.assertEqual(len(response.context["active_runs"]), 2)
-        self.assertEqual(response.context["active_runs"].paginator.count, 12)
+        queued = response.context["pending_work"]["checks"]["page"]
+        self.assertEqual(len(queued), 2)
+        self.assertEqual(queued.paginator.count, 12)
         self.assertEqual(len(response.context["import_history"]), 1)
         self.assertEqual(response.context["import_history"].paginator.count, 26)
         self.assertEqual(
@@ -691,7 +745,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             {imports[0].pk},
         )
         self.assertEqual(
-            [row.pk for row in response.context["active_imports"]], [current_import.pk]
+            [row.pk for row in response.context["running_work"]["imports"]["page"]],
+            [current_import.pk],
         )
         self.assertContains(
             response,
@@ -739,7 +794,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
 
     def test_processing_get_is_read_only_and_validates_history_filters(self):
         source = self.document()
-        self.retained_run(source, status="queued")
+        queued = self.retained_run(source, status="queued")
         self.login("owner")
         before = (AnalysisRun.objects.count(), CaseAnalysisBatch.objects.count())
         response = self.client.get(
@@ -747,7 +802,14 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(response.context["history_filters"], {})
         self.assertEqual(response.context["page_obj"].paginator.count, 0)
-        self.assertEqual(response.context["active_runs"].paginator.count, 1)
+        self.assertEqual(
+            response.context["pending_work"]["checks"]["page"].paginator.count, 1
+        )
+        filtered = self.client.get(self.processing_url(), {"status": "queued"})
+        self.assertEqual(list(filtered.context["page_obj"]), [queued])
+        self.assertEqual(
+            list(filtered.context["pending_work"]["checks"]["page"]), [queued]
+        )
         self.assertContains(response, 'aria-label="Filter processing history"')
         self.assertContains(
             response,
@@ -779,10 +841,11 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "Awaiting preparation")
         self.assertContains(response, "Ready to review")
         self.assertLess(
-            response.content.index(b'id="needs-attention-heading"'),
-            response.content.index(b'id="processing-summary-heading"'),
+            response.content.index(b'id="processing-summary"'),
+            response.content.index(b'id="pending-heading"'),
         )
-        self.assertEqual(response.context["active_imports"].paginator.count, 0)
+        self.assertFalse(response.context["pending_work"]["imports"]["page"])
+        self.assertFalse(response.context["running_work"]["imports"]["page"])
         self.assertFalse(response.context["live_pending"])
         activity = self.client.get(reverse("cases:activity", args=[self.case.pk]))
         self.assertFalse(activity.json()["active"])
@@ -810,7 +873,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             self.client.get(self.processing_url()), "Vehicle locations imported"
         )
 
-    def test_needs_attention_links_current_stopped_preparation_and_imports(self):
+    def test_failed_section_links_current_stopped_preparation_and_imports(self):
         owner = self.users["owner"]
         stopped = CaseAnalysisBatch.objects.create(
             case=self.case, requested_by=owner, status="failed"
@@ -867,7 +930,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             [item.pk for item in response.context["failed_trips"]], [stopped_trip.pk]
         )
         self.assertNotIn(obsolete_trip, response.context["failed_trips"])
-        self.assertContains(response, "Review stopped local checks")
+        self.assertContains(response, f'href="?batch={stopped.pk}#processing-history"')
+        self.assertContains(response, "Review failure")
         self.assertContains(response, "Retry trip processing")
         self.assertContains(
             response,
@@ -951,6 +1015,11 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.login("viewer")
         overview = self.client.get(self.processing_url())
         self.assertEqual([run.pk for run in overview.context["page_obj"]], [legacy.pk])
+        totals = {
+            state["label"]: state["count"]
+            for state in overview.context["processing_summary"]
+        }
+        self.assertEqual((totals["Pending"], totals["Completed"]), (26, 1))
         pending = self.client.get(
             self.processing_url(), {"reviews": "messages", "page": 2}
         )

@@ -7,6 +7,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from django.urls import reverse
 from playwright.sync_api import expect
@@ -22,7 +23,12 @@ from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisRun, CaseAnalysisBatch
-from geo.models import PersonLocationEvidence, VehicleLocationEvidence
+from document.models import DocumentEvidence
+from geo.models import (
+    PersonLocationEvidence,
+    VehicleLocationEvidence,
+    VehicleLocationImport,
+)
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from people.models import Person
@@ -437,7 +443,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     + f"?batch={self.batch.pk}"
                 )
                 expect(
-                    page.get_by_role("heading", name="In progress", exact=True)
+                    page.get_by_role("heading", name="Processing", level=2, exact=True)
                 ).to_be_visible()
                 expect(
                     page.locator(
@@ -780,6 +786,34 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
 
     def test_retry_all_failed_checks_with_keyboard_and_no_javascript(self):
         url = self.url("core:analysis:processing", case_id=self.case.pk)
+        running_source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Harbour dispatch log",
+            body="Synthetic note for an in-progress check.",
+        )
+        running, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(running_source.pk)}],
+        )
+        AnalysisRun.objects.filter(pk=running.pk).update(
+            status=AnalysisRun.Status.RUNNING, stage=AnalysisRun.Stage.PUBLICATION
+        )
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Fleet tracker export ready for review",
+            file=SimpleUploadedFile("locations.csv", b"Synthetic location CSV"),
+        )
+        VehicleLocationImport.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            document=document,
+            timezone="UTC",
+            status="review",
+        )
         for engine in self.engines:
             prior, _ = start_run(
                 self.owner,
@@ -803,6 +837,10 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("button", name="Retry eligible failed checks")
                 ).to_have_count(0)
+                pending = page.get_by_role("region", name="Pending", exact=True)
+                expect(
+                    pending.get_by_role("link", name=re.compile("View import$"))
+                ).to_be_visible()
 
             with (
                 self.subTest(engine=engine),
@@ -810,10 +848,48 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
             ):
                 retry = page.get_by_role("button", name="Retry eligible failed checks")
                 self.sign_in(page)
+                page.goto(url)
+                self.capture_layouts(page, engine, "processing-states")
+                overview = page.get_by_role("navigation", name="Processing overview")
+                widths = []
+                panels = []
+                for state, anchor, actions in (
+                    ("Pending", "pending-heading", ("Review import", "View details")),
+                    ("Processing", "in-progress-heading", ("View progress",)),
+                    ("Completed", "completed-heading", ("View result",)),
+                    ("Failed", "needs-attention-heading", ("Review failure",)),
+                ):
+                    jump = overview.get_by_role("link", name=re.compile(rf"^{state}\b"))
+                    hit_area = jump.bounding_box()
+                    widths.append(hit_area["width"])
+                    self.assertGreaterEqual(hit_area["height"], 44)
+                    jump.focus()
+                    expect(jump).to_be_focused()
+                    jump.press("Enter")
+                    expect(page).to_have_url(f"{url}#{anchor}")
+                    panel = page.get_by_role("region", name=state, exact=True)
+                    expect(
+                        panel.get_by_role("heading", name=state, level=2)
+                    ).to_be_in_viewport()
+                    for action in actions:
+                        expect(
+                            panel.get_by_role(
+                                "link", name=re.compile(f"{action}$")
+                            ).first
+                        ).to_be_visible()
+                    panels.append(panel.bounding_box())
+                    self.capture(page, engine, f"processing-state-{state.lower()}")
+                self.assertLessEqual(max(widths) - min(widths), 1)
+                for panel in panels[1:]:
+                    self.assertAlmostEqual(panel["x"], panels[0]["x"], delta=1)
+                    self.assertAlmostEqual(panel["width"], panels[0]["width"], delta=1)
+                expect(
+                    page.get_by_role("region", name="Processing", exact=True)
+                ).to_contain_text("Saving results")
                 page.goto(url + "?status=failed#processing-history")
-                attention = page.get_by_role("region", name="Needs attention")
+                failed = page.get_by_role("region", name="Failed", exact=True)
                 self.capture_layouts(
-                    page, engine, "retry-failed-checks", section=attention
+                    page, engine, "retry-failed-checks", section=failed
                 )
                 self.assertGreaterEqual(retry.bounding_box()["height"], 44)
                 page.emulate_media(color_scheme="dark", reduced_motion="reduce")
@@ -903,8 +979,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 self.sign_in(page)
                 page.goto(url)
                 self.capture_layouts(page, engine, "processing-activity")
-                nav = page.get_by_role("navigation", name="On this page")
-                nav.get_by_role("link", name="History", exact=True).press("Enter")
+                page.get_by_role("link", name="History", exact=True).press("Enter")
                 expect(page).to_have_url(url + "?history=1#processing-history")
                 filters = page.get_by_role("form", name="Filter processing history")
                 expect(filters).to_be_visible()
@@ -952,18 +1027,17 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page, self.viewer)
                 page.goto(url)
-                overview = page.get_by_role("region", name="Processing overview")
-                queued = overview.locator(".case-summary-card").filter(
-                    has_text="Queued work items"
-                )
-                expect(queued.locator("dd")).to_have_text("24")
+                overview = page.get_by_role("navigation", name="Processing overview")
+                queued = overview.get_by_role("link", name="Pending 24", exact=True)
+                expect(queued).to_be_visible()
                 expect(
-                    overview.get_by_text("Checks can cover multiple sources")
+                    page.get_by_text("A check can cover multiple sources", exact=False)
                 ).to_be_visible()
                 preparation = page.get_by_role(
-                    "link", name=re.compile("Preparing message analysis")
+                    "link", name=re.compile(r"^Message analysis\b.*View progress$")
                 )
                 expect(preparation).to_contain_text(progress)
+                expect(preparation).to_contain_text("Queued or preparing")
                 self.capture_layouts(page, engine, "processing-message-preparation")
                 page.set_viewport_size({"width": 390, "height": 844})
                 preparation.focus()

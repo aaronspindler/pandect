@@ -67,8 +67,15 @@ ROUTE_PAGES = {
         "active_trips_page",
         "batches_page",
         "call_imports_page",
+        "call_reviews_page",
         "imports_page",
+        "pending_call_imports_page",
         "preparing_page",
+        "running_call_imports_page",
+        "running_daily_page",
+        "running_imports_page",
+        "running_page",
+        "running_trips_page",
     ),
     "core:analysis:report": ("pair_page",),
     "core:analysis:detail": ("source_page", "layout_page"),
@@ -96,7 +103,12 @@ ROUTE_PAGES = {
     "vehicle:detail": ("gap_page",),
 }
 UUID = UUIDConverter.regex
-PROCESSING_SELECTION = {"reviews": "messages", "imports": "review", "batch": UUID}
+PROCESSING_SELECTION = {
+    "reviews": "messages",
+    "imports": "review",
+    "batch": UUID,
+    "outcome": "completed|failed",
+}
 CONVERSATION_SELECTION = {
     **dict.fromkeys(
         ("message", "focus", "instance", "contains", "full_summary", "copies"), UUID

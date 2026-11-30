@@ -41,6 +41,8 @@ def history_query(query):
         params["reviews"] = "messages"
     if query.get("history") == "1":
         params["history"] = "1"
+    if query.get("outcome") in ("completed", "failed"):
+        params["outcome"] = query["outcome"]
     page = query.get("history_page", "")
     if page.isascii() and page.isdecimal() and len(page) <= 9 and int(page) > 1:
         params["history_page"] = page
