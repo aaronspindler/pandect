@@ -9,11 +9,13 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
+from django.urls import reverse
 from gunicorn.asgi.parser import CallbackRequest, PythonProtocol
 from gunicorn.asgi.protocol import ASGIProtocol, ASGIResponseInfo
 from gunicorn.config import Config
 
 from config.privacy import PrivateAccessLogger
+from marketing.views import PUBLIC_PAGES
 from request_activity import spool
 from request_activity.capture import QUEUE_SIZE, RequestCapture
 
@@ -82,6 +84,21 @@ class RequestCaptureTests(SimpleTestCase):
             trusted["occurred_at"], (NOW - timedelta(seconds=2)).isoformat()
         )
         self.assertTrue(trusted["public_html"])
+
+    def test_canonical_marketing_pages_count_as_public_visits(self):
+        for name in PUBLIC_PAGES:
+            with self.subTest(name=name):
+                self.enqueue(path=reverse(f"marketing:{name}"))
+                event = self.take_event()
+                self.assertEqual(event["route"], name.replace("_", "-"))
+                self.assertTrue(event["public_html"])
+
+        for path in ("/examples/dinner-packet.html", "/investigations/unknown/"):
+            with self.subTest(path=path):
+                self.enqueue(path=path)
+                event = self.take_event()
+                self.assertEqual(event["route"], "other")
+                self.assertFalse(event["public_html"])
 
     def test_routes_and_host_are_allowlisted(self):
         self.enqueue(

@@ -1,12 +1,19 @@
 {% extends 'core/evidence_chat/base.html' %}
+{% load evidence_links %}
 {% block title %}Evidence chat reply · {{ thread.title }} · {{ case.name }}{% endblock %}
 {% block chat_content %}
 <div class="chat-reply-page">
-<a class="back-link" href="{% url 'core:chat:detail' case.pk thread.pk %}">Back to conversation</a>
+<a class="back-link" href="{{ conversation_url }}">Back to conversation</a>
 <header class="page-header"><h1>Evidence chat reply</h1>{% include 'ui/components/live_updates.html' %}</header>
 {% partialdef live inline %}
 <div id="chat-reply" tabindex="-1" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}"{% if not pending %} data-live-outcome="Reply updated."{% endif %}>
   <div class="chat-reading-column">
+    {% if matches_page or gaps_page %}
+    <nav class="actions chat-reply-jumps" aria-label="Reply details">
+      {% if matches_page %}<a class="record-link" href="#matches">Cited matches ({{ matches_page.paginator.count }})</a>{% endif %}
+      {% if gaps_page %}<a class="record-link" href="#coverage-gaps">Incomplete coverage ({{ gaps_page.paginator.count }})</a>{% endif %}
+    </nav>
+    {% endif %}
     {% include 'core/evidence_chat/turn.html' with single=True %}
     {% if interaction_usage %}
     <details class="content-section">
@@ -27,7 +34,8 @@
     <p>{{ matches_page.paginator.count }} cited match{{ matches_page.paginator.count|pluralize:"es" }}</p>
     <ol class="chat-references" start="{{ matches_page.start_index }}">
     {% for item in matches_page %}<li>{% for citation in item.citations %}
-      <a href="{{ citation.url }}">{{ citation.label }}</a>
+      <a href="{% citation_link citation.url matches_citation_origin case.pk 'Back to reply' %}">{{ citation.label }}</a>
+      {% if citation.original_url %}<a class="record-link" href="{% citation_link citation.original_url matches_citation_origin case.pk 'Back to reply' %}">Open original record</a>{% endif %}
       <blockquote>{{ citation.quote }}</blockquote>
     {% empty %}This match is unavailable because its source could not be verified.{% endfor %}</li>{% endfor %}
     </ol>
@@ -48,6 +56,6 @@
   {% endif %}
 </div>
 {% endpartialdef %}
-{% if can_edit %}<a class="button button-primary" href="{% url 'core:chat:detail' case.pk thread.pk %}#follow-up">Ask a follow-up</a>{% endif %}
+{% if can_edit %}<a class="button button-primary" href="{% url 'core:chat:detail' case.pk thread.pk %}#follow-up">Continue in chat</a>{% endif %}
 </div>
 {% endblock %}

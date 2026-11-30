@@ -2,7 +2,7 @@
 {% block title %}{{ operation_label|default:'Additional analysis' }} · {{ case.name }}{% endblock %}
 {% block page_search_notice %}{% if not operation %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
-{% if evidence_url %}<a class="back-link" href="{{ evidence_url }}">Back to evidence</a>{% else %}<a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>{% endif %}
+{% if evidence_url %}<a class="back-link" href="{{ evidence_url }}">Back to evidence</a>{% else %}<a class="back-link" href="{% url 'core:analysis:index' case.pk %}#analysis-methods">Back to Case Tools</a>{% endif %}
 <header class="page-header">
   <div><h1>{{ operation_label|default:'Choose an analysis' }}</h1>
     {% if evidence %}<p>{{ evidence.title }}</p>{% endif %}
@@ -52,7 +52,7 @@
   <input type="hidden" name="source_after" value="{{ form.source_page.after }}">
   {% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}
   {% if not fixed_source %}<div class="analysis-picker" role="group" aria-label="Find evidence">
-    <div class="field"><label for="analysis-query">Search case evidence</label><input type="search" id="analysis-query" name="q" maxlength="200" value="{{ query }}"></div>
+    <div class="field"><label for="analysis-query">Search case evidence</label><input type="search" id="analysis-query" name="q" placeholder="e.g. delivery receipt" maxlength="200" value="{{ query }}"></div>
     <div class="actions"><button class="button button-secondary" type="submit" name="browse_sources" value="search" formnovalidate>Find evidence</button>{% if query %}<button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Clear search</button>{% endif %}</div>
   </div>{% endif %}
   {% if form.retained_sources %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}

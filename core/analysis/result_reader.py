@@ -1,9 +1,12 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
+from urllib.parse import urlsplit, urlunsplit
+
 from django.conf import settings
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.urls import reverse
+from django.utils.http import urlencode
 
 from core.analysis.address_estimates import address_estimate
 from core.analysis.findings import finding_row
@@ -19,6 +22,7 @@ from core.analysis.presentation import measurement_formatter
 from core.analysis.projection import is_timing_only
 from core.analysis.ranking import rank_findings, review_context
 from core.analysis.result_views import focused_finding_context, result_view
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
@@ -36,7 +40,7 @@ from phone.models import CommunicationContext
 def retained_result_context(
     request, case, run, sources, *, result, history, finding_history
 ):
-    context = {}
+    context = citation_navigation_context(request)
     indexed_findings = list(enumerate(result.data.get("items", [])))
     weak_plate_indices = {
         index
@@ -138,7 +142,7 @@ def retained_result_context(
                 case,
                 finding_result=result,
                 item_index=index,
-                source_url=source_url,
+                source_url=context.get("citation_reader_url") or source_url,
             )
         )
     entries = [
@@ -227,6 +231,15 @@ def retained_result_context(
             item["estimate_in_use"] = item["index"] in in_use
     groups, template = result_view(run.operation, items, formatter, query=request.GET)
     if focused:
+        context["finding_citation_origin"] = context.get(
+            "citation_reader_url"
+        ) or retained_finding_url(
+            case.pk,
+            run,
+            items[0]["index"],
+            show_weak=show_weak,
+            history=finding_history,
+        )
         _add_import_rows(case, items[0], source_map)
         context.update(focused_finding_context(run.operation, items[0], result.data))
     run_query = finding_history | ({"weak": 1} if show_weak else {})
@@ -342,6 +355,10 @@ def _finding_detail(
                         for x in part.get("original_anchors", [])
                     )
             original_url = source.original_url if source.derived_result_id else url
+            interval = next(
+                (anchor for anchor in display_anchors if "start_seconds" in anchor),
+                None,
+            )
             if source.kind == "document":
                 pages = {
                     anchor["page"] for anchor in display_anchors if anchor.get("page")
@@ -350,6 +367,34 @@ def _finding_detail(
                     original_url += f"?document_page={pages.pop()}#document-preview"
                     if source.derived_result_id is None:
                         url = original_url
+            elif focused and source.kind == "text" and source.derived_result_id is None:
+                for anchor in anchors:
+                    start, end = anchor.get("start"), anchor.get("end")
+                    if type(start) is int and type(end) is int and 0 <= start < end:
+                        url = reverse(
+                            "core:evidence:detail",
+                            args=[case.pk, source.kind, source.item.pk],
+                            query={"passage": f"{start}-{end}"},
+                            fragment="cited-passage",
+                        )
+                        break
+            elif (
+                focused
+                and interval
+                and (
+                    source.kind == "audio"
+                    or (source.attachment and source.attachment.file)
+                )
+            ):
+                original = urlsplit(original_url)
+                start, end = interval["start_seconds"], interval["end_seconds"]
+                audio_params = {"audio_interval": f"{start},{end}"}
+                if source.attachment:
+                    audio_params["audio_attachment"] = str(source.attachment.pk)
+                audio_query = urlencode(audio_params)
+                original_url = urlunsplit(original._replace(query=audio_query))
+                if source.derived_result_id is None:
+                    url = original_url
             links.append(
                 {
                     "id": source_id,
@@ -377,9 +422,6 @@ def _finding_detail(
                     ),
                     "observed_at": getattr(source.item, "observed_at", None),
                 }
-            )
-            interval = next(
-                (anchor for anchor in anchors if "start_seconds" in anchor), None
             )
             if (
                 source.kind == "audio" or (source.attachment and source.attachment.file)

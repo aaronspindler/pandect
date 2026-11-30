@@ -11,6 +11,7 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import evidence_findings_context
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.collection import collection_context
 from core.evidence.form_registry import TYPE_FIELDS
 from core.evidence.navigation import list_params, query_suffix
@@ -49,6 +50,7 @@ def _list_context(request, case, *, workspace_rows=True):
     context = collection_context(
         case, request.GET, actor=request.user, workspace_rows=workspace_rows
     )
+    context["intake_query"] = list_params(request)
     if workspace_rows:
         for row in context["rows"]:
             row["icon"] = EVIDENCE_SUMMARY_ICONS.get(row["kind"], "file-text")
@@ -188,19 +190,26 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         page = request.GET.get(key, "")
         if len(page) <= 9 and page.isascii() and page.isdecimal():
             reader_params[key] = page
+    passage = request.GET.get("passage", "")
+    if len(passage) <= 32 and kind == "text" and passage:
+        reader_params["passage"] = passage
     if context["info_open"]:
         reader_params["info"] = "1"
+    context.update(citation_navigation_context(request))
     context.update(
         important_reader_context(
             request,
             case,
             evidence_kind=kind,
             evidence_id=item.pk,
-            source_url=reverse(
+            source_url=context.get("citation_reader_url")
+            or reverse(
                 "core:evidence:detail",
                 args=[case.pk, kind, item.pk],
                 query=reader_params,
-                fragment="evidence-reader",
+                fragment="cited-passage"
+                if "passage" in reader_params
+                else "evidence-reader",
             ),
         )
     )

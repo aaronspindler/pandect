@@ -1,3 +1,4 @@
+{% load evidence_links %}
 <article class="analysis-finding{% if focused_finding %} analysis-finding-focused{% endif %}" id="finding-{{ item.number }}" tabindex="-1" aria-labelledby="finding-heading-{{ item.number }}">
   <header class="analysis-finding-heading">
     {% if focused_finding %}
@@ -77,7 +78,7 @@
   {% if item.display_sources %}
   <div{% if item.comparison_sources %} class="analysis-source-comparison"{% endif %}>
     {% if item.comparison_links %}
-      <ul class="source-list">{% for label,url,context_link in item.comparison_links %}<li class="analysis-source-links"><a class="record-link" href="{{ url }}">{{ label }}</a>{% include 'core/analysis/citation_context_link.html' with link=context_link only %}</li>{% endfor %}</ul>
+      <ul class="source-list">{% for label,url,context_link in item.comparison_links %}<li class="analysis-source-links"><a class="record-link" href="{% citation_link url finding_citation_origin case.pk 'Back to finding' %}">{{ label }}</a>{% include 'core/analysis/citation_context_link.html' with link=context_link only %}</li>{% endfor %}</ul>
     {% else %}
       {% include 'core/analysis/finding_sources.html' with sources=item.display_sources %}
     {% endif %}
@@ -162,7 +163,7 @@
     {% if item.collapse_measurements and item.measurements and not item.metadata_rows %}{% include 'core/analysis/measurements.html' with measurements=item.measurements only %}{% endif %}
     {% for message in item.message_details %}
     <section class="analysis-message-details">
-      <p><a href="{{ message.source.url }}">{{ message.source.label }}</a></p>
+      <p><a href="{% citation_link message.source.url finding_citation_origin case.pk 'Back to finding' %}">{{ message.source.label }}</a></p>
       {% if message.source.anchors %}<div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=message.source.anchors %}</div>{% endif %}
       {% if message.references %}{% include 'core/analysis/measurements.html' with measurements=message.references only %}{% endif %}
     </section>
@@ -170,7 +171,7 @@
     {% if focused_finding %}
       {% for source in item.source_details %}
         <section class="analysis-message-details">
-          <p><a href="{{ source.url }}">{{ source.label }}</a></p>
+          <p><a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{{ source.label }}</a></p>
           <div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=source.anchors %}</div>
         </section>
       {% endfor %}

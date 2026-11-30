@@ -2,7 +2,7 @@
 {% block title %}Import message CSV · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
+  <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header"><div><h1>Import message CSV</h1><p>Review one direct conversation and match its two participants.</p></div></header>
   <p>Up to {{ max_bytes|filesizeformat }} · No message-row limit</p>
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
@@ -37,7 +37,7 @@
     </details>
     <details class="disclosure"{% if form.title.value or form.source.value or form.title.errors or form.source.errors %} open{% endif %}><summary>Source details for a new CSV</summary><div class="form-layout">{% include 'ui/components/form_field.html' with field=form.title only %}{% include 'ui/components/form_field.html' with field=form.source only %}</div></details>
     <p class="muted">The original CSV stays in Evidence. Review the messages and participants before adding them.{% if form.errors and not form.document.value %} Select the file again to retry.{% endif %}</p>
-    <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}">Cancel</a></div>
+    <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>
 {% endblock %}

@@ -21,6 +21,7 @@ from core.analysis.errors import AnalysisError, error_message
 from core.analysis.import_checks import imported_sources
 from core.analysis.navigation import history_query, processing_back_query, query_suffix
 from core.analysis.operations import OPERATIONS
+from core.evidence.navigation import import_intake_url
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.models import AnalysisRun, CaseAnalysisBatch
 from phone.analysis.deterministic.imessage import (
@@ -28,7 +29,7 @@ from phone.analysis.deterministic.imessage import (
     message_import_roles,
     read_import_page,
 )
-from phone.conversations import conversation_url, reported_pair
+from phone.conversations import conversation_list_page, conversation_url, reported_pair
 from phone.imessage_forms import (
     IMessageConfirmForm,
     IMessagePersonForm,
@@ -138,15 +139,31 @@ def imessage_analysis_status(request, case_id, batch_id):
 def imessage_upload(request, case_id):
     case = get_case(request.user, case_id, edit=True)
     initial = {"timezone": request.user.timezone or "America/Toronto"}
-    if request.method == "GET" and request.GET.get("document"):
+    back_url = import_intake_url(request, case.pk)
+    back_label = "Back to Add evidence"
+    if request.GET.get("from") == "conversations":
+        page = conversation_list_page(request.GET.get("list_page"))
+        back_url = reverse(
+            "phone:conversation_list",
+            args=[case.pk],
+            query={"page": page} if page > 1 else None,
+        )
+        back_label = "Back to Conversations"
+    if value := request.GET.get("document"):
         try:
-            document_id = UUID(request.GET["document"])
-        except ValueError:
-            raise Http404("Document not found.") from None
-        document = get_evidence(case, "document", document_id)
-        if document.is_archived:
-            raise Http404("Restore this CSV before importing messages.")
-        initial["document"] = document.pk
+            document = get_evidence(case, "document", UUID(value))
+        except ValueError, Http404:
+            if request.method == "GET":
+                raise Http404("Document not found.") from None
+        else:
+            if document.is_archived and request.method == "GET":
+                raise Http404("Restore this CSV before importing messages.")
+            if not document.is_archived:
+                initial["document"] = document.pk
+                back_url = reverse(
+                    "core:evidence:detail", args=[case.pk, "document", document.pk]
+                )
+                back_label = "Back to source CSV"
     form = IMessageUploadForm(
         request.POST if request.method == "POST" else None,
         request.FILES if request.method == "POST" else None,
@@ -192,6 +209,8 @@ def imessage_upload(request, case_id):
             "form": form,
             "nav_section": "evidence",
             "max_bytes": import_file_limit(),
+            "back_url": back_url,
+            "back_label": back_label,
         },
         status=status,
     )

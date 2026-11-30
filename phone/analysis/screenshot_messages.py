@@ -320,12 +320,15 @@ def _read_screenshot(source, app, client):
     return snapshot | {"status": status, "messages": messages}
 
 
-def read_screenshots(sources, parameters, *, authorize, client, report_progress=None):
+def read_screenshots(
+    sources, parameters, *, authorize, client, report_progress=None, reviewed_images=()
+):
     validate_selection(parameters, [{"kind": source.kind} for source in sources])
     screenshots = []
     for index, source in enumerate(sources, 1):
-        authorize()
-        screenshots.append(_read_screenshot(source, parameters["app"], client))
+        if str(source.item.pk) not in reviewed_images:
+            authorize()
+            screenshots.append(_read_screenshot(source, parameters["app"], client))
         if report_progress is not None:
             report_progress(index * 95 // len(sources))
 
@@ -340,7 +343,7 @@ def read_screenshots(sources, parameters, *, authorize, client, report_progress=
     return output(
         f"Prepared {count} message candidates from {len(screenshots)} screenshots.",
         metrics={
-            "Screenshots selected": len(screenshots),
+            "Screenshots selected": len(sources),
             "Message candidates": count,
             "Screenshots with uncertain coverage": sum(
                 screenshot["status"] == "partial" for screenshot in screenshots

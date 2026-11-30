@@ -6,6 +6,15 @@ storage, and cross-type deletion. See [app ownership](architecture.md).
 
 ## Reading and editing evidence
 
+When **Add evidence** starts from the Evidence collection, cancelling keeps its
+filters and selected record. Opening a newly added record keeps the collection
+filters. Case Search links to exact text passages in the original. **Back to
+case search** restores the query from a quick match or the query and filters
+from the full results. **Back to finding** and
+**Back to reply** return from cited originals to their referring screens.
+Marking an original important or opening its notes keeps the quoted text,
+document page, or recording interval when the citation supplies that location.
+
 Readers keep originals beside their source-linked findings. **Findings (count)**
 near the title jumps to every current finding citing the record or its attachments,
 25 per page. **Info** holds provenance, integrity, saved descriptions and
@@ -23,8 +32,10 @@ The full original, saved title and import attribution remain available.
 ### Evidence packets
 
 Owners and editors can open **Evidence → Prepare evidence packet** to choose up
-to 12 active records across searches and pages. The picker shows the selected
-count and lets you remove sources. **Prepare exhibits** makes one exhibit per
+to 12 active records across searches and pages. **Case evidence** shows
+available sources. **Selected sources** shows what you have collected and
+lets you remove sources. **Clear filters** keeps those selections.
+**Prepare exhibits** makes one exhibit per
 source. Use the original to check wording and record a page, message or time
 reference. Number each exhibit, enter the disclosure copy, and remove sensitive
 details as needed. Mark it as supporting, contrary or unresolved. The packet
@@ -181,7 +192,9 @@ evidence; whole-case deletion removes both.
 
 From **Add evidence → Import records**, choose **Import call history CSV**.
 Choose the CSV file and continue. For a CSV already retained in the case, use
-**Import call history CSV** from its Document actions.
+**Import call history CSV** from its Document actions. **Cancel** returns to
+the selected Document or to Add evidence with its filters and selection. The
+uploaded CSV stays in Evidence if you leave during source review.
 
 In source review, choose or add the line or account before preparing the calls.
 Pandect defaults the export timezone to your account timezone, or
@@ -281,7 +294,8 @@ groups older, separately retained copies when their exports supplied an
 unambiguous matching native message ID and the same original wording,
 reported sender, recipient, and known time. Conflicting service identifiers,
 matching IDs across WhatsApp and other export formats, and ambiguous repeats
-remain separate. Use **Show retained copies** to inspect each original's export,
+remain separate. A new export retained separately leaves existing groups of
+older copies intact. Use **Show retained copies** to inspect each original's export,
 row and findings. Mixed-source transcripts include a short
 source reference per message. The reported participants alone do not establish
 native thread identity or a complete exchange.
@@ -332,6 +346,8 @@ analysis.
 **Open evidence** shows original, findings, integrity, native reply/thread links,
 and actions. **View in conversation** returns to that message with details open,
 beyond page one, preserving the conversation-list page.
+Message citations opened from Case Search or Evidence Chat also provide a link
+back to the filtered search or the cited reply.
 
 **Info → Imported source context** independently paginates native-thread messages
 and reply candidates at 25 in source order, covering the complete same-case/export

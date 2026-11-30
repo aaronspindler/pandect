@@ -1,23 +1,22 @@
 {% extends 'core/evidence_chat/base.html' %}
 {% block title %}Review proposed check · {{ case.name }}{% endblock %}
 {% block chat_content %}
-<div class="chat-reading-column">
+<div class="chat-reply-page">
   <a class="back-link" href="{{ reply_url }}">Back to reply</a>
   <header class="page-header"><h1>Review proposed check</h1></header>
   {% if unavailable %}
     <p role="alert">{{ unavailable }} Ask a new question to review the current sources and settings.</p>
-    <a class="button button-secondary" href="{{ reply_url }}">Back to reply</a>
   {% else %}
     <h2>Extract document text</h2>
     <p>{{ proposal.purpose }}</p>
     <p>Use <a href="{% url 'core:evidence:detail' case.pk 'document' proposal.document_id %}">{{ proposal.document.title }}</a> to answer “{{ turn.question }}”.</p>
     <p>Pandect extracts text embedded in the original PDF and reuses a matching extraction when available.</p>
     <details><summary>Source and method</summary>
-      <dl><dt>File</dt><dd>{{ proposal.document.original_filename }}</dd>
+      <dl class="metadata-list"><dt>File</dt><dd>{{ proposal.document.original_filename }}</dd>
       <dt>SHA-256</dt><dd>{{ proposal.sha256 }}</dd>
       <dt>Method version</dt><dd>{{ proposal.method_version }}</dd></dl>
     </details>
-    <p>The original question and selected passages go to {{ external_destination }} when this investigation resumes. Its original evidence cutoff still applies.</p>
+    <p class="chat-coverage">The original question and selected passages go to {{ external_destination }} when this investigation resumes. Its original evidence cutoff still applies.</p>
     <form method="post" class="actions">
       {% csrf_token %}<input type="hidden" name="confirmation" value="{{ confirmation }}">
       <button class="button button-primary" name="action" value="approve" type="submit">Approve and run</button>

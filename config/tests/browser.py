@@ -232,6 +232,61 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     page.get_by_label("Source collected at (America/Toronto)")
                 ).to_be_visible()
 
+    def test_filtered_case_directory_returns_from_account(self):
+        Case.objects.bulk_create(
+            [
+                Case(owner=self.owner, name=f"Harbour Route {number:02}")
+                for number in range(26)
+            ]
+        )
+        for engine in self.engines:
+            for scripting in (False, True):
+                with (
+                    self.subTest(engine=engine, scripting=scripting),
+                    self.browser_page(engine, java_script_enabled=scripting) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.sign_in(page)
+                    directory = self.url("cases:case_list")
+                    account = page.get_by_role("link", name="Account", exact=True)
+                    expect(account).to_have_attribute("href", reverse("account_email"))
+                    page.get_by_label("Ownership", exact=True).select_option("owned")
+                    search = page.get_by_role(
+                        "searchbox", name="Search cases", exact=True
+                    )
+                    search.fill("Harbour")
+                    page.get_by_role("button", name="Search", exact=True).click()
+                    page.get_by_role("link", name="Next", exact=True).click()
+                    self.assertEqual(parse_qs(urlsplit(page.url).query)["page"], ["2"])
+                    account.click()
+                    page.get_by_role("link", name="Back to all cases").click()
+                    self.assertEqual(parse_qs(urlsplit(page.url).query)["page"], ["2"])
+                    if scripting:
+                        search.fill("Harbour Route")
+                        page.wait_for_function(
+                            "(query) => new URL(location.href)"
+                            ".searchParams.get('q') === query",
+                            arg="Harbour Route",
+                        )
+                    else:
+                        search.fill("Harbour Route")
+                        page.get_by_role("button", name="Search", exact=True).click()
+                    account.click()
+                    page.get_by_role("link", name="Timezone", exact=True).click()
+                    page.get_by_label("Timezone", exact=True).select_option(
+                        "America/Toronto"
+                    )
+                    page.get_by_role("button", name="Save changes").click()
+                    page.get_by_role("link", name="Back to all cases").click()
+                    self.assertEqual(urlsplit(page.url).path, urlsplit(directory).path)
+                    self.assertEqual(
+                        parse_qs(urlsplit(page.url).query),
+                        {"q": ["Harbour Route"], "ownership": ["owned"]},
+                    )
+                    expect(search).to_have_value("Harbour Route")
+
     def test_shared_workspace_navigation_and_icon_tooltips(self):
         Person.objects.create(case=self.case, first_name="Synthetic contact")
         Vehicle.objects.create(
@@ -557,7 +612,7 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     "Add vehicle location",
                     "Add text message",
                     "Add phone call",
-                    "Add facetime",
+                    "Add FaceTime call",
                     "Import message CSV",
                     "Import message screenshots",
                     "Import vehicle locations",
@@ -730,6 +785,11 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                 ).press("Enter")
                 overview = page.get_by_role("region", name="Active evidence by type")
                 expect(overview).to_be_visible()
+                expect(overview.locator("dt")).to_have_count(10)
+                expect(
+                    overview.locator("dd").filter(has_text="0").first
+                ).to_be_visible()
+                expect(page.locator(".evidence-row").first).to_be_in_viewport()
                 self.capture(page, engine, "evidence-counts-390x844")
                 query_field = page.get_by_role("searchbox", name="Filter evidence")
                 panel = overview.bounding_box()
@@ -1631,7 +1691,12 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     page.get_by_role("navigation", name="Investigation").get_by_role(
                         "link", name="Case Tools", exact=True
                     )
-                ).to_have_attribute("aria-current", "page")
+                ).to_have_attribute("aria-current", "location")
+                expect(
+                    page.get_by_role(
+                        "navigation", name="Case destinations"
+                    ).get_by_role("link", name="Vehicles", exact=True)
+                ).to_have_attribute("aria-current", "location")
                 if engine == self.engines[0]:
                     expect(
                         page.get_by_role("heading", name="No vehicles yet")
@@ -2870,6 +2935,45 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     1,
                 )
 
+    def test_quick_case_search_match_returns_to_query_after_marking_important(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                case = self.db(
+                    Case.objects.create, owner=self.owner, name="Quick match"
+                )
+                record = self.db(
+                    TextEvidence.objects.create,
+                    case=case,
+                    uploaded_by=self.owner,
+                    title="Witness interview",
+                    body="The harbour office closed at noon.",
+                )
+                self.db(
+                    self.enterContext, indexed(case, [("original", "text", record.pk)])
+                )
+                self.sign_in(page)
+                page.goto(self.url("core:evidence:list", case_id=case.pk))
+                query = page.get_by_role("combobox", name="Search this case")
+                query.fill("harbour office")
+                expect(
+                    page.get_by_role("option", name="Witness interview")
+                ).to_be_visible()
+                query.press("ArrowDown")
+                query.press("Enter")
+                expect(page.locator("#cited-passage")).to_contain_text("harbour office")
+                page.get_by_role("button", name="Mark important", exact=True).click()
+                expect(
+                    page.get_by_role("link", name="Add note", exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to case search").click()
+                expect(
+                    page.get_by_role("heading", name="Ranked passages")
+                ).to_be_visible()
+                expect(query).to_have_value("harbour office")
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query), {"q": ["harbour office"]}
+                )
+
     @override_settings(PANDECT_MAX_BATCH_FILES=4, PANDECT_MAX_FILE_BYTES=128)
     def test_bulk_files_shared_details_append_pause_and_validation(self):
         originals = [
@@ -2889,12 +2993,21 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     for item in originals
                 ]
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
-                page.locator(".evidence-list-heading").get_by_role(
+                add_evidence = page.locator(".evidence-list-heading").get_by_role(
                     "link", name="Add evidence", exact=True
-                ).click()
-                expect(page).to_have_url(
-                    self.url("core:evidence:create", case_id=self.case.pk)
                 )
+                intake_url = self.url("core:evidence:create", case_id=self.case.pk)
+                intake_path = urlsplit(intake_url).path
+                expect(add_evidence).to_have_attribute("href", intake_path)
+                query = page.get_by_role("searchbox", name="Filter evidence")
+                query.fill("Interview")
+                expect(add_evidence).to_have_attribute(
+                    "href", f"{intake_path}?q=Interview"
+                )
+                query.fill("")
+                expect(add_evidence).to_have_attribute("href", intake_path)
+                add_evidence.click()
+                expect(page).to_have_url(intake_url)
                 expect(
                     page.get_by_role("heading", name="Add evidence", exact=True)
                 ).to_be_visible()

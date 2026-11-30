@@ -262,7 +262,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "Enter"
                 )
                 self.capture_layouts(page, engine, "case-tools")
-                browse = page.get_by_role("link", name="Findings", exact=True)
+                browse = page.get_by_role("main").get_by_role(
+                    "link", name="Findings", exact=True
+                )
                 browse.focus()
                 expect(browse).to_be_focused()
                 browse.press("Enter")
@@ -418,7 +420,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     )
                 ).to_be_visible()
                 self.capture_layouts(page, engine, "extracted-date-references")
-                page.get_by_role("link", name="Back to chronology").press("Enter")
+                page.get_by_role("navigation", name="Chronology views").get_by_role(
+                    "link", name="Recorded chronology", exact=True
+                ).press("Enter")
                 page.locator("details > summary").filter(
                     has_text="Filter chronology"
                 ).press("Enter")
@@ -605,7 +609,9 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
-                page.get_by_role("link", name="Chronology", exact=True).press("Enter")
+                page.get_by_role("main").get_by_role(
+                    "link", name="Chronology", exact=True
+                ).press("Enter")
                 expect(
                     page.get_by_role("heading", name="Daily timeline", exact=True)
                 ).to_be_visible()
@@ -833,6 +839,46 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(retry).to_have_count(0)
                 retried = self.db(AnalysisRun.objects.get, previous_run=prior)
                 self.assertEqual(retried.batch_id, self.batch.pk)
+
+    def test_account_returns_to_paged_preparation_history(self):
+        CaseAnalysisBatch.objects.bulk_create(
+            [
+                CaseAnalysisBatch(
+                    case=self.case, requested_by=self.owner, status="complete"
+                )
+                for _ in range(11)
+            ]
+        )
+        for engine in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.sign_in(page, self.viewer)
+                    page.goto(
+                        self.url("core:analysis:processing", case_id=self.case.pk)
+                    )
+                    section = page.locator("#batch-history")
+                    section.locator("summary").press("Enter")
+                    section.get_by_role("link", name="Next", exact=True).press("Enter")
+                    pager = section.get_by_role("navigation", name="Batch pages")
+                    expect(pager).to_contain_text("Page 2 of 2")
+                    first_batch = section.locator(
+                        ".analysis-history-row"
+                    ).first.get_attribute("href")
+                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Back to case", exact=True).press(
+                        "Enter"
+                    )
+                    expect(section).to_have_attribute("open", "")
+                    expect(pager).to_contain_text("Page 2 of 2")
+                    expect(
+                        section.locator(".analysis-history-row").first
+                    ).to_have_attribute("href", first_batch)
 
     def test_processing_history_filters_are_reachable_with_only_active_work(self):
         case = Case.objects.create(owner=self.owner, name="Synthetic active case")

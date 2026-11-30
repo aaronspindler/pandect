@@ -15,7 +15,7 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.evidence.navigation import query_suffix
+from core.evidence.navigation import import_intake_url, intake_params, query_suffix
 from core.evidence.queries import get_evidence
 from core.evidence.responses import detail_url
 from core.evidence.types import CALL_KINDS
@@ -96,11 +96,16 @@ def call_history_upload(request, case_id):
                 )
                 status = 503
             else:
+                query = {"document": document.pk}
+                if request.GET.get("from") == "intake":
+                    query = intake_params(request)
+                    query["from"] = "intake"
+                    query["document"] = str(document.pk)
                 return redirect(
                     reverse(
                         "phone:call_history_upload",
                         args=[case.pk],
-                        query={"document": document.pk},
+                        query=query,
                     )
                 )
     return render(
@@ -112,6 +117,7 @@ def call_history_upload(request, case_id):
             "max_csv_bytes": import_file_limit(),
             "max_csv_rows": f"{MAX_ROWS:,}",
             "nav_section": "evidence",
+            "back_url": import_intake_url(request, case.pk),
         },
         status=status,
     )
@@ -150,6 +156,7 @@ def _review_source(request, case, document):
                 status = 503
             else:
                 return redirect(CALL_HISTORY_REVIEW, case.pk, batch.pk)
+    from_intake = request.GET.get("from") == "intake"
     return render(
         request,
         "phone/call_history_source.html",
@@ -159,6 +166,14 @@ def _review_source(request, case, document):
             "source_document": document,
             "default_timezone": default_timezone,
             "nav_section": "evidence",
+            "back_url": import_intake_url(request, case.pk)
+            if from_intake
+            else reverse(
+                "core:evidence:detail", args=[case.pk, "document", document.pk]
+            ),
+            "back_label": "Back to Add evidence"
+            if from_intake
+            else "Back to source CSV",
         },
         status=status,
     )

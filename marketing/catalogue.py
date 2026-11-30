@@ -1,646 +1,991 @@
-"""Tailored public capability copy backed by the application's static operation data."""
+"""Public tool copy with inputs and setup tiers derived from registered operations."""
 
 from core.analysis.execution import GEOGRAPHIC as GEOGRAPHIC_OPERATIONS
 from core.analysis.execution import requires_inference
 from core.analysis.operations import OPERATIONS
+from core.evidence.types import (
+    CALL_KINDS,
+    COMMUNICATION_KINDS,
+    FILE_KINDS,
+    LOCATION_KINDS,
+)
 
 INCLUDED = "Included"
-OPTIONAL_AI = "Included; AI optional"
-MODEL = "Approved external AI"
-GEOGRAPHIC = "Configured geographic service"
+OPTIONAL_AI = "AI optional"
+MODEL = "Requires AI setup"
+GEOGRAPHIC = "Geographic setup"
 
-LOCATION_KINDS = ("location", "person-location", "vehicle-location")
-CALL_KINDS = ("phone-call", "facetime")
-COMMUNICATION_KINDS = ("text-message", *CALL_KINDS)
-FILE_KINDS = ("image", "audio", "document")
-
-TEXT_MODEL = (
-    "Enable external AI in Case Settings to use the configured model "
-    "through Cloudflare. Usable selected text is required."
+CONVERSATION_WALKTHROUGH = (
+    "Read the conversation",
+    "marketing:investigation_communications",
 )
-TEXT_PREREQUISITE = (
-    "Text analysis uses original text or an exact retained extraction or "
-    "transcript. Files and metadata alone do not supply usable text."
+LOCATION_WALKTHROUGH = (
+    "Compare the two locations",
+    "marketing:investigation_vehicle_location",
 )
-LOCATION_PREREQUISITE = (
-    "Spatial comparisons need reported coordinates or explicitly selected "
-    "geographic estimates. Movement tracks need timed person-location or "
-    "vehicle-location records linked to a person or vehicle. Unlinked locations "
-    "cannot form a subject’s track."
+PUBLIC_SOURCES_WALKTHROUGH = (
+    "Check the two notices",
+    "marketing:investigation_osint",
+)
+CHRONOLOGY_WALKTHROUGH = (
+    "Put the records in order",
+    "marketing:investigation_incidents",
 )
 
 EVIDENCE_TYPES = (
     {
         "kind": "document",
         "label": "Document",
-        "description": "Retain a source file and review derived text separately.",
+        "description": "Keep a source file and inspect text extracted from it.",
         "intake": (
-            "Upload a file or add an individual document; supported message exports "
-            "can be imported."
+            "Upload an original document, including a supported export for a "
+            "separate import."
         ),
         "formats": (
-            "Text extraction supports UTF-8 files, .eml email and unencrypted PDF, "
-            "up to 16 MiB input, 100 PDF pages and 2 MiB extracted text. "
-            "Local printed-English OCR supports JPEG/PNG images and PDF pages "
-            "without a text layer. Office extraction is unsupported."
+            "Local extraction accepts UTF-8 text, individual EML emails and "
+            "unencrypted PDFs. Limits are 16 MiB per source, 100 PDF pages and 2 "
+            "MiB of extracted text. Scanned PDF pages need separately approved "
+            "external OCR. Office formats can be retained but have no native text "
+            "extractor."
         ),
-        "prerequisites": TEXT_PREREQUISITE,
     },
     {
         "kind": "image",
         "label": "Image",
-        "description": "Retain an original image with its source details and checksum.",
-        "intake": "Upload images or add an individual image.",
-        "formats": (
-            "Analysis supports JPEG and single-frame PNG, up to 16 MiB and "
-            "50 million pixels. Multi-picture JPEG analysis covers only the "
-            "primary image. Native RAW and animated PNG analysis are unsupported."
+        "description": (
+            "Keep the original file, checksum and source details together."
         ),
-        "prerequisites": TEXT_PREREQUISITE,
+        "intake": (
+            "Upload an image. The file can be retained even when its format cannot "
+            "be analysed."
+        ),
+        "formats": (
+            "Analysis accepts JPEG and single-frame PNG, up to 16 MiB and 50 "
+            "million pixels. Multi-picture JPEG coverage is limited to the primary "
+            "image."
+        ),
     },
     {
         "kind": "audio",
         "label": "Audio",
         "description": (
-            "Retain a recording and inspect its properties or candidate transcript."
+            "Keep an original recording and inspect its properties or a suggested "
+            "transcript."
         ),
-        "intake": "Upload recordings or add an individual audio file.",
+        "intake": "Upload the recording with its source attribution.",
         "formats": (
-            "Analysis supports uncompressed signed 16-bit PCM WAV or AAC M4A, "
-            "mono/stereo, 8–48 kHz, up to 30 decoded minutes. Original and "
-            "decoded audio are each limited to 16 MiB. "
-            "Transcription supports English. Other originals can be retained "
-            "without supported analysis."
+            "Analysis accepts 16-bit PCM WAV or AAC in M4A, mono or stereo at 8–48 "
+            "kHz, up to 30 minutes. Original bytes and decoded audio each have a 16 "
+            "MiB limit. Transcription supports English."
         ),
-        "prerequisites": TEXT_PREREQUISITE,
     },
     {
         "kind": "text",
         "label": "Text",
-        "description": "Capture original text with its source attribution.",
+        "description": "Capture a passage and record where it came from.",
         "intake": (
-            "Add a text record. Use a Document upload when exact source-file bytes "
-            "matter."
+            "Enter original text. Upload a document when exact file bytes matter."
         ),
         "formats": (
-            "Text entered in the browser; writing analysis uses original writing "
-            "with adequate samples."
-        ),
-        "prerequisites": (
-            "Comparisons require deliberately selected sources and relevant writing "
-            "context."
+            "Text records preserve the entered wording. Original writing with "
+            "adequate coverage can also support style comparisons."
         ),
     },
     {
         "kind": "text-message",
         "label": "Text message",
         "description": (
-            "Retain message text, reported participants and an optional message time."
+            "Keep a message’s wording, reported participants, and any supplied date "
+            "or time."
         ),
-        "intake": "Add one message or import a supported iMessage or WhatsApp CSV.",
+        "intake": (
+            "Add a message, import a supported iMessage or WhatsApp CSV, or review "
+            "supported direct-chat screenshots."
+        ),
         "formats": (
-            "Individual messages and the documented iMessage and WhatsApp CSV "
-            "profiles. Imported attachment references stay linked to the source."
-        ),
-        "prerequisites": (
-            "Individual records link to people in the same case. Session and timing "
-            "analysis uses reported participants and message times."
+            "CSV imports accept the documented message-export profiles. Imported "
+            "attachment references stay with the source. Screenshot imports require "
+            "an approved vision model."
         ),
     },
     {
         "kind": "phone-call",
         "label": "Phone call",
         "description": (
-            "Record a reported call between case participants, with optional time "
-            "and duration."
+            "Record a reported call and keep its supplied transcript or recording "
+            "separately."
         ),
         "intake": (
-            "Add a call; optionally supply a transcript or audio. Later additions "
-            "retain their own attribution and checksums."
+            "Add a call record or import a supported call-history CSV. Later "
+            "transcript or audio additions keep their own source details."
         ),
         "formats": (
-            "Call metadata, supplied transcripts and supported PCM WAV or AAC M4A "
-            "additions; transcription supports English."
-        ),
-        "prerequisites": (
-            "Participants belong to the same case. Text analysis needs a selected "
-            "supplied transcript or retained transcription; call metadata supplies "
-            "no speech."
+            "The call can have an unknown duration. Audio analysis accepts "
+            "supported PCM WAV or AAC M4A. Text analysis needs supplied or "
+            "previously transcribed speech."
         ),
     },
     {
         "kind": "facetime",
         "label": "FaceTime",
         "description": (
-            "Record a reported FaceTime call and its participants, time or duration."
+            "Keep the reported participants, time and duration of a FaceTime call."
         ),
         "intake": (
-            "Add a FaceTime record with optional transcript or audio; later "
-            "additions retain earlier material."
+            "Add a FaceTime record, then attach supplied audio or a transcript "
+            "where available."
         ),
         "formats": (
-            "Call metadata, supplied transcripts and supported PCM WAV or AAC M4A "
-            "additions. FaceTime video upload and video analysis are unavailable."
-        ),
-        "prerequisites": (
-            "Participants belong to the same case. Text analysis needs a selected "
-            "supplied transcript or retained transcription; call metadata supplies "
-            "no speech."
+            "Supported PCM WAV or AAC M4A audio can be analysed. Video processing "
+            "is unavailable."
         ),
     },
     {
         "kind": "location",
         "label": "Location",
         "description": (
-            "Retain a reported address or position, with an optional observation time."
+            "Record a reported address or coordinate pair, with an observation time "
+            "when available."
         ),
-        "intake": (
-            "Add a location record with an address or WGS84 latitude/longitude pair."
-        ),
+        "intake": "Add an observation and its source details.",
         "formats": (
-            "Structured location records; recorded addresses and coordinates remain "
-            "distinct from geographic estimates."
+            "Use address text or WGS84 latitude and longitude. Looked-up positions "
+            "stay separate from reported coordinates."
         ),
-        "prerequisites": LOCATION_PREREQUISITE,
     },
     {
         "kind": "person-location",
         "label": "Person location",
-        "description": (
-            "Retain a reported location explicitly linked to a person in the case."
+        "description": "Attach a reported place to a selected person in the case.",
+        "intake": (
+            "Select the case person and add an address or position with its source."
         ),
-        "intake": "Add a person-location record and select an existing case person.",
         "formats": (
-            "An address or WGS84 coordinate pair, with an optional observation time."
+            "Use a reported address or WGS84 coordinates. Timing and position are "
+            "needed for movement comparisons."
         ),
-        "prerequisites": LOCATION_PREREQUISITE,
     },
     {
         "kind": "vehicle-location",
         "label": "Vehicle location",
-        "description": (
-            "Retain a reported vehicle position or address and its source context."
-        ),
+        "description": "Keep a vehicle’s reported place, time and source together.",
         "intake": (
-            "Add a record linked to a case vehicle, or review and import a "
-            "supported Asset Location CSV."
+            "Select a case vehicle or review and publish an Asset Location CSV."
         ),
         "formats": (
-            "Addresses or WGS84 coordinate pairs; supported CSV imports can also "
-            "retain source-provided speed, heading, receipt times and source rows."
+            "Use a reported address or WGS84 coordinates. The supported CSV also "
+            "retains source-provided speed, heading, receipt time and row "
+            "references when available."
         ),
-        "prerequisites": LOCATION_PREREQUISITE,
     },
 )
 
 ANALYSES = {
     "native_text": {
-        "label": "Extract document text",
-        "description": "Read document and email text with page or line references.",
-        "detail": (
-            "UTF-8 files, .eml email or unencrypted PDF. Pages without native text "
-            "can be submitted for case-approved Cloudflare OCR. Review the original "
-            "where recognition is missing or uncertain."
+        "label": "Read PDF pages and email text",
+        "description": (
+            "Extract text from a document and jump back to its original page or line."
         ),
+        "example": (
+            "Page 2 of Invitation.pdf reads “Dinner starts at 6 p.m. in the garden "
+            "room.” Open the cited page to see the printed time and place."
+        ),
+        "setup": (
+            "Included. Use UTF-8 text, an individual EML email, or an unencrypted PDF."
+        ),
+        "limit": (
+            "OCR for scanned pages needs separate case approval. On a PDF with "
+            "columns, the extracted reading order can differ from the page."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
     "image_metadata": {
-        "label": "Inspect image metadata",
+        "label": "Inspect an image’s recorded details",
         "description": (
-            "Inspect dimensions, embedded time/GPS/device claims and differences "
-            "from supplied details."
+            "Compare an image’s decoded dimensions with the time, location, camera "
+            "and software details embedded in the file."
         ),
-        "detail": (
-            "Supported JPEG/PNG. Embedded metadata is a source claim, not "
-            "verification of capture time or location."
+        "example": (
+            "A photo of an invitation is 2,400 × 1,600 pixels. Its camera timestamp "
+            "reads 18:17 and has no timezone."
         ),
+        "setup": "Included for supported JPEG and single-frame PNG files.",
+        "limit": (
+            "Camera tags can be edited or absent. A time without an offset can be "
+            "hard to line up with records from another timezone."
+        ),
+        "walkthrough": CHRONOLOGY_WALKTHROUGH,
     },
     "audio_metadata": {
-        "label": "Inspect audio metadata",
+        "label": "Inspect a recording",
         "description": (
-            "Inspect recording duration, format and numerical signal intervals."
+            "Read the recording’s duration, format, sample rate and channels, and "
+            "inspect intervals with unusual sample values."
         ),
-        "detail": (
-            "A supported PCM WAV or AAC M4A original or retained call audio "
-            "addition; no speech recognition is needed."
+        "example": (
+            "The call record reports two minutes. Its attached Message.wav contains "
+            "18 seconds of mono audio."
+        ),
+        "setup": "Included for supported WAV or M4A files and retained call audio.",
+        "limit": (
+            "The recording covers only those 18 seconds. Its sample levels cannot "
+            "explain why the durations differ."
         ),
     },
     "ocr": {
-        "label": "Read text in images",
+        "label": "Read printed text in images and scans",
         "description": (
-            "Read candidate printed-English text with links to its image regions."
+            "Review candidate printed-English text beside its source image or "
+            "scanned PDF page."
         ),
-        "detail": (
-            "JPEG/PNG pages use the case-approved vision model via Cloudflare. "
-            "Review "
-            "readings against the original."
+        "example": (
+            "For a photo of an invitation, the AI suggests “Garden Room”. Open the "
+            "original image to check whether the second word reads “Room” or "
+            "“Rooms”."
+        ),
+        "setup": (
+            "Requires a vision model approved by the case owner. Supports JPEG, PNG "
+            "and scanned PDF pages."
+        ),
+        "limit": (
+            "Characters can be misread. The result cites the source image or page, "
+            "and records omitted pages."
         ),
     },
     "plate_ocr": {
-        "label": "Find vehicle plates",
+        "label": "Read a possible vehicle plate",
         "description": (
-            "Find possible plate regions and candidate text readings for review."
+            "Inspect possible plate regions, their cropped images and suggested "
+            "characters."
         ),
-        "detail": (
-            "One JPEG/PNG image uses geometric detection and case-approved OCR. "
-            "Misses and false candidates are possible. Readings establish no owner or "
-            "driver."
+        "example": (
+            "On Yard.jpg, a highlighted crop has the AI reading “HBR 204.” Open the "
+            "crop to compare the middle character with the original."
+        ),
+        "setup": (
+            "Requires a case-approved vision model and one supported JPEG or PNG."
+        ),
+        "limit": (
+            "Angle, blur and plate layout affect detection. A reading alone cannot "
+            "identify an owner or driver."
         ),
     },
     "transcription": {
-        "label": "Transcribe recordings",
+        "label": "Transcribe a recording",
         "description": (
-            "Produce candidate English speech with recording timestamps and "
-            "coverage gaps."
+            "Review suggested English speech at the relevant point in a recording "
+            "and see which intervals were covered."
         ),
-        "detail": (
-            "Supported PCM WAV or AAC M4A audio. Enable external AI in Case Settings "
-            "to transcribe audio through "
-            "Cloudflare AI Gateway. No speaker identification."
+        "example": (
+            "In a fictional voicemail, the AI suggests “I’ll bring dessert” at "
+            "00:06–00:09. Replay those seconds to check the words."
+        ),
+        "setup": (
+            "Requires a case-approved transcription model and supported English WAV "
+            "or M4A audio."
+        ),
+        "limit": (
+            "The recording can contain gaps or indistinct speech. Speaker identity "
+            "remains unknown."
         ),
     },
     "narrative_relationships": {
-        "label": "Suggest narrative relationships",
-        "description": "Trace reported relationships to their source passages.",
-        "detail": (
-            "Review the quotation and speaker context, including any denial "
-            "or qualification in the source."
+        "label": "Review relationships described in text",
+        "description": (
+            "Find possible links that a source reports, denies or qualifies, with "
+            "the original quotation attached."
+        ),
+        "example": (
+            "A note reads “Lee gave Pat the spare key.” The AI suggests a reported "
+            "transfer and cites that sentence. The note leaves who currently holds "
+            "the key open."
+        ),
+        "setup": (
+            "Requires a case-approved text model and original text or a saved "
+            "extraction or transcript."
+        ),
+        "limit": (
+            "Check the speaker and the qualification. A quoted allegation or denial "
+            "leaves the underlying event open."
         ),
     },
     "entities": {
-        "label": "Extract identifiers and dates",
+        "label": "Find identifiers, dates and amounts",
         "description": (
-            "Find explicit identifiers, dates, amounts and coordinates with their "
-            "original wording."
+            "Find explicit items such as email addresses, dates, quoted amounts and "
+            "coordinates. Inspect each match in its original wording."
         ),
-        "detail": (
-            "Usable text is required. Identifier matches perform no DNS or "
-            "ownership lookup and prove no identity or association."
+        "example": (
+            "A reservation email contains “bookings@example.org” and “$45”. Open "
+            "each match in the saved email text to see what the amount was for."
         ),
+        "setup": (
+            "Included for usable original text and saved extractions or transcripts."
+        ),
+        "limit": (
+            "A shared identifier leaves ownership open. A currency symbol alone can "
+            "leave the currency ambiguous."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
     "style_profiles": {
-        "label": "Describe writing style",
+        "label": "Describe a writing sample",
         "description": (
-            "Measure vocabulary, punctuation, length and other observable writing "
-            "features."
+            "Measure word use, punctuation, greetings and sentence length in "
+            "selected original writing."
         ),
-        "detail": (
-            "Adequate original writing and supplied language/context; short samples "
-            "may be insufficient. Measurements establish no authorship or "
-            "personality."
+        "example": (
+            "The phrase “see you soon” occurs three times in a selection of "
+            "original messages. Open the examples to read how the phrase was used."
+        ),
+        "setup": (
+            "Included. Select original writing with enough usable words and supply "
+            "its language and context."
+        ),
+        "limit": (
+            "Quotations, shared accounts and writing for different audiences can "
+            "affect the measurements. Authorship remains open."
         ),
     },
     "style_change": {
-        "label": "Compare writing over time",
+        "label": "Compare writing across periods",
         "description": (
-            "Compare two writing samples, their differences and their coverage."
+            "Compare two groups of original writing and inspect the passages behind "
+            "differences in word use or punctuation."
         ),
-        "detail": (
-            "Select two disjoint groups of original writing and their context. "
-            "Reported times support period comparisons; differences establish no "
-            "change of writer."
+        "example": (
+            "October messages contain more question marks than November messages in "
+            "the selected samples. Check their sizes and the passages behind the "
+            "difference."
+        ),
+        "setup": (
+            "Included. Choose two disjoint groups of original text or messages with "
+            "comparable context and timing."
+        ),
+        "limit": (
+            "Differences in topic or sample size may explain a change. The "
+            "comparison cannot identify a new writer."
         ),
     },
     "copied_text": {
         "label": "Find repeated wording",
-        "description": "Compare matching passages and follow their source positions.",
-        "detail": (
-            "Multiple usable text sources. Matching wording does not establish "
-            "copying direction or a common author."
+        "description": (
+            "Find passages that appear in two or more sources and compare the "
+            "original spans."
+        ),
+        "example": (
+            "An invitation and a reminder both say “Dinner starts at 6 p.m. in the "
+            "garden room.” The matching passages lead back to each original."
+        ),
+        "setup": (
+            "Included. Select multiple sources with usable original or previously "
+            "extracted text."
+        ),
+        "limit": (
+            "Standard wording and quotations can create matches. The texts alone "
+            "leave the direction of copying open."
         ),
     },
     "text_topics": {
-        "label": "Inspect keywords and topics",
+        "label": "Count keywords and review topics",
         "description": (
-            "Count frequent words and optionally suggest cited topics or short "
-            "summaries."
+            "See which words recur. An optional AI summary suggests topics with "
+            "quotations from the selected material."
         ),
-        "detail": (
-            "Keywords need usable text only. Optional topic summaries need a "
-            "case-approved Cloudflare model."
+        "example": (
+            "“Dinner” appears in a set of messages about several meals. An optional "
+            "AI suggestion groups the discussion under “dinner plans” and quotes "
+            "the messages it used."
+        ),
+        "setup": (
+            "Keyword counts are included. Topic suggestions and summaries require a "
+            "case-approved text model."
+        ),
+        "limit": (
+            "Counts cover the selection. Common-word filtering is designed for "
+            "English, and any suggested theme needs review."
         ),
     },
     "content_events": {
-        "label": "Suggest claims and commitments",
+        "label": "Find reported plans and cancellations",
         "description": (
-            "Suggest attributed claims, plans, commitments, cancellations and "
-            "questions with source quotations."
+            "Review suggested claims, questions, commitments and cancellations with "
+            "the speaker’s words attached."
         ),
-        "detail": TEXT_MODEL + " Model interpretations are labelled as AI suggestions.",
+        "example": (
+            "In a separate message about a rehearsal, Lee writes “Please cancel my "
+            "seat for Sunday.” The AI suggests a cancellation and quotes Lee’s "
+            "words."
+        ),
+        "setup": (
+            "Requires a case-approved text model and usable original text, "
+            "extraction or transcript."
+        ),
+        "limit": (
+            "The message records a request. Whether anyone cancelled the seat "
+            "remains open."
+        ),
     },
     "claim_comparison": {
-        "label": "Compare a claim",
+        "label": "Compare a quoted claim with other sources",
         "description": (
-            "Review supporting, conflicting and unresolved evidence for one "
-            "quoted claim, with links to the retained sources."
+            "Select a statement and review passages that may support it, conflict "
+            "with it or leave it unresolved."
         ),
-        "detail": (
-            "Select a quoted message or call transcript and up to five other "
-            "retained text sources. Uses the text model approved for the case. "
-            "Exact copies are flagged and comparisons are labelled as AI suggestions."
+        "example": (
+            "A message says “The booking is for six.” A confirmation email says “7 "
+            "p.m.” The AI flags a possible conflict. Check both dates and booking "
+            "details before drawing a conclusion."
+        ),
+        "setup": (
+            "Requires a case-approved text model. Select a quote in a message or "
+            "call transcript and one to five other usable text sources."
+        ),
+        "limit": (
+            "Different dates or dependent sources can explain an apparent conflict. "
+            "The suggested comparison needs review."
         ),
     },
     "sessions": {
-        "label": "Read inferred message sessions",
+        "label": "Group messages into sessions",
         "description": (
-            "Group selected messages into inferred sessions with inspectable "
-            "boundaries."
+            "Group direct messages by reported participants and timing. Inspect the "
+            "messages and reasons at every inferred boundary."
         ),
-        "detail": (
-            "Reported participants and message times; gap assumptions and "
-            "boundaries can be adjusted. Missing exchanges remain unknown."
+        "example": (
+            "The dinner messages at 7:12 and 7:18 p.m. Toronto time appear in the "
+            "same inferred session under a 60-minute gap setting."
+        ),
+        "setup": (
+            "Included for direct text messages. Choose the gap and inspect the "
+            "source times and available reply references."
+        ),
+        "limit": (
+            "A pause can split an ongoing exchange. Missing messages can change "
+            "where a session appears to begin."
         ),
     },
     "comm_patterns": {
         "label": "Inspect message timing",
-        "description": "Compare message counts, intervals, turns and selected periods.",
-        "detail": (
-            "Reported times and participant context. Observed intervals are not "
-            "verified replies or evidence of motive."
+        "description": (
+            "Compare message counts, speaker changes and intervals between "
+            "consecutive messages from different reported senders."
         ),
+        "example": (
+            "On Thursday, 5 November 2026, Sam wrote at 7:12 p.m. and Jo at 7:18 "
+            "p.m. Toronto time. The two selected records are six minutes apart."
+        ),
+        "setup": (
+            "Included for direct messages with participant and timing information."
+        ),
+        "limit": (
+            "An elapsed interval cannot establish when a message was read or "
+            "whether the second message answered the first."
+        ),
+        "walkthrough": CONVERSATION_WALKTHROUGH,
     },
     "conversation_link": {
-        "label": "Compare exchanges across channels",
+        "label": "Compare messages and calls",
         "description": (
-            "Compare candidate message and call exchanges using reported timing and "
-            "wording."
+            "Find messages and calls close together in time. Optionally compare "
+            "their wording for a possible connection."
         ),
-        "detail": (
-            "Timing comparisons are included. Optional semantic links need usable "
-            "text plus the case-approved Cloudflare model. Adjacency "
-            "proves no shared event or causation."
+        "example": (
+            "In a separate exchange, a message about returning a key is followed by "
+            "a call record four minutes later. Open both records to check the "
+            "times."
+        ),
+        "setup": (
+            "Timing and shared-word comparisons run locally. Suggestions about a "
+            "specific connection need retained text and a case-approved model."
+        ),
+        "limit": (
+            "A short interval cannot establish what the call was about. Any AI "
+            "suggestion of a shared subject needs review."
         ),
     },
     "session_summaries": {
-        "label": "Summarize message sessions",
+        "label": "Summarize a message session",
         "description": (
-            "Suggest source-cited summaries of selected, inferred message sessions."
+            "Read a suggested summary with links to the messages it used and see "
+            "which parts of the session were covered."
         ),
-        "detail": TEXT_MODEL + " Summaries disclose selection and chunk coverage.",
+        "example": (
+            "The AI suggests “Sam asked about Friday dinner. Jo said they would "
+            "check their shift.” Its two citations lead to Messages.csv, rows 5 and "
+            "9. Whether Friday was confirmed remains open."
+        ),
+        "setup": (
+            "Requires a case-approved text model and selected direct messages "
+            "grouped into a session."
+        ),
+        "limit": (
+            "Missing passages and skipped ranges limit the summary. The cited words "
+            "give the reader a way to check it."
+        ),
     },
     "normalize_addresses": {
-        "label": "Compare recorded addresses",
-        "description": "Compare original and normalized address wording.",
-        "detail": (
-            "Recorded address text. This comparison performs no geocoding or "
-            "external reference lookup."
+        "label": "Compare address wording",
+        "description": (
+            "Compare recorded addresses side by side with a consistent form of "
+            "their spelling and spacing."
+        ),
+        "example": (
+            "Rows 6 and 12 say “14 Dock St” and “14 Dock Street”. Both produce the "
+            "same address comparison key."
+        ),
+        "setup": (
+            "Included for observations with address text. This comparison runs locally."
+        ),
+        "limit": (
+            "Similar wording can refer to different places. Unit numbers and the "
+            "original spelling remain visible."
         ),
     },
     "location_quality": {
-        "label": "Review observation quality",
+        "label": "Check location records for gaps or errors",
         "description": (
-            "Inspect missing positions or times, repeated rows, receipt delays and "
-            "discrepancies."
+            "Inspect missing fields, repeated rows, event times and delays between "
+            "observation and receipt."
         ),
-        "detail": "Uses retained observation fields; missing values stay unknown.",
+        "example": (
+            "One row reports a receipt at 08:10 UTC for an observation at 08:12 "
+            "UTC. The check flags that the receipt precedes the observation."
+        ),
+        "setup": (
+            "Included for retained location records. Available checks depend on the "
+            "fields recorded."
+        ),
+        "limit": (
+            "A missing time or position stays unknown. A repeated row may describe "
+            "the same observation."
+        ),
     },
     "spatial_groups": {
         "label": "Group nearby observations",
         "description": (
-            "Group positions using a chosen distance and inspect contributing "
-            "observations."
+            "Use a distance you choose to group nearby positions and inspect the "
+            "observations in each group."
         ),
-        "detail": (
-            "Use reported coordinates or selected address estimates and choose "
-            "the distance threshold."
+        "example": (
+            "With a 100 m radius, two points 40 m apart appear in one group. Both "
+            "original positions remain visible."
+        ),
+        "setup": (
+            "Included for recorded coordinates or address estimates you have "
+            "explicitly selected."
+        ),
+        "limit": (
+            "A nearby point may lie across a road, wall or property boundary. The "
+            "grouping cannot establish a visit."
         ),
     },
     "sighting_group": {
-        "label": "Review sighting groups",
-        "description": "Save selected direct connections and review their sources.",
-        "detail": (
-            "Choose an image or location observation with a retained plate "
-            "match, spatial comparison, or reported person or vehicle association. "
-            "Other evidence can supply supporting or contrary context."
+        "label": "Review a possible sighting",
+        "description": (
+            "Bring direct links around an image or location into one group and "
+            "attach supporting or contrary evidence."
+        ),
+        "example": (
+            "A yard photo already has a retained plate match. Add that link to a "
+            "sighting group and select a retained witness statement disputing the "
+            "reading as contrary evidence."
+        ),
+        "setup": (
+            "Included. Choose an image or location with an eligible existing plate "
+            "match, spatial comparison or reported person or vehicle link."
+        ),
+        "limit": (
+            "A saved group preserves the selected connections and their sources. "
+            "Its interpretation still needs review."
         ),
     },
     "proximity": {
-        "label": "Find observations in an area",
-        "description": "Find positions within a selected radius or polygon.",
-        "detail": (
-            "Usable coordinates and an investigator-supplied point/radius or area."
+        "label": "Find observations inside an area",
+        "description": (
+            "See which sampled positions fall inside a circle or polygon and which "
+            "lie near the boundary."
+        ),
+        "example": (
+            "Enter the depot’s coordinates and a 100 m radius. A recorded point 40 "
+            "m from the centre appears inside it."
+        ),
+        "setup": (
+            "Included. Supply a centre and radius or a polygon, and use recorded or "
+            "explicitly selected coordinates."
+        ),
+        "limit": (
+            "Boundary uncertainty and missing coordinates affect which records can "
+            "be classified."
         ),
     },
     "candidate_visits": {
-        "label": "Inspect candidate visits and frequent places",
+        "label": "Review possible stops and frequent places",
         "description": (
-            "Inspect possible stops, observed spans, frequent places and sampling gaps."
+            "Find runs of nearby samples for a person or vehicle and inspect the "
+            "observed time span and any sampling gaps."
         ),
-        "detail": (
-            "Timed positions and subject context. Candidates do not label a place "
-            "as home or work."
+        "example": (
+            "Three nearby van positions from 08:00 to 08:10 UTC form a possible "
+            "stop under a five-minute minimum span."
+        ),
+        "setup": (
+            "Included. Use timed coordinates linked to a subject and choose "
+            "distance, duration and gap settings."
+        ),
+        "limit": (
+            "The time span only covers the samples. Continuous presence and the "
+            "purpose of the visit remain unknown."
         ),
     },
     "candidate_trips": {
-        "label": "Inspect candidate journeys and drives",
+        "label": "Inspect journeys in a selection of positions",
         "description": (
-            "Inspect candidate journeys, observed endpoints and gaps in selected "
-            "positions."
+            "Look at possible journeys, endpoints and intervals within a selection "
+            "of timed positions."
         ),
-        "detail": (
-            "Usable timed positions. Straight connections represent observations, "
-            "not road routes or complete travel histories."
+        "example": (
+            "Three van positions progress from the depot past a junction toward "
+            "Dock Street. The result lists the samples and the largest gap between "
+            "them."
+        ),
+        "setup": (
+            "Included. Use timed coordinates for the same case person or vehicle "
+            "and choose movement settings."
+        ),
+        "limit": (
+            "Straight segments connect recorded points. The road taken between "
+            "those points remains unknown."
         ),
     },
     "movement_routines": {
-        "label": "Compare recurring movement patterns",
-        "description": "Compare directed journeys, periods and observation coverage.",
-        "detail": (
-            "Usable timed positions and selected periods. Sampling density and "
-            "missing observations limit comparisons."
+        "label": "Compare recurring journeys",
+        "description": (
+            "Compare how often selected journeys run between the same endpoints in "
+            "the same direction. Inspect coverage in each period."
+        ),
+        "example": (
+            "Depot-to-yard journeys appear three times in the first period and once "
+            "in the second. The comparison also shows how many observations each "
+            "period contains."
+        ),
+        "setup": (
+            "Included. Select timed positions for one or more subjects and choose "
+            "the periods to compare."
+        ),
+        "limit": (
+            "Fewer observations can make a journey appear less frequent. Return "
+            "trips count separately."
         ),
     },
     "colocation": {
-        "label": "Compare possible co-location",
+        "label": "Compare nearby samples from different subjects",
         "description": (
-            "Compare nearby samples from distinct person or vehicle associations."
+            "Find pairs of observations linked to different people or vehicles "
+            "within a chosen distance and time window."
         ),
-        "detail": (
-            "Usable positions/times and at least two distinct linked subjects. "
-            "Proximity establishes no meeting or relationship."
+        "example": (
+            "A van observation and a separate person observation fall 40 m and two "
+            "minutes apart under a 100 m, ten-minute search."
+        ),
+        "setup": (
+            "Included. Use positioned, timed observations with at least two "
+            "distinct case subjects."
+        ),
+        "limit": (
+            "The two samples leave a meeting, shared journey and duration of "
+            "presence unverified."
         ),
     },
     "travel_discrepancies": {
-        "label": "Review unusual location transitions",
+        "label": "Check unusual location changes",
         "description": (
-            "Flag rapid or equal-time transitions, ordering issues and unsupported "
-            "gaps."
+            "Flag jumps between samples that exceed a screening threshold, share a "
+            "timestamp or leave a large unsupported gap."
         ),
-        "detail": (
-            "Usable timed positions. Flags identify observations for review, not "
-            "verified travel or wrongdoing."
+        "example": (
+            "Two rows place the same van 3 km apart at 09:00 UTC. The equal-time "
+            "jump points back to both rows."
+        ),
+        "setup": (
+            "Included for timed positions linked to a subject. Choose the distance, "
+            "time and speed thresholds."
+        ),
+        "limit": (
+            "A clock, position or import error may explain a flag. The flag alone "
+            "cannot establish how anyone travelled."
         ),
     },
     "location_conflicts": {
-        "label": "Compare reported location conflicts",
-        "description": "Compare selected observations for the same claimed event.",
-        "detail": (
-            "At least two observations and an investigator-supplied event "
-            "description. Conflicting claims remain distinct."
+        "label": "Compare locations reported for one event",
+        "description": (
+            "Select records claimed to describe the same event and compare their "
+            "reported times, places and subjects."
+        ),
+        "example": (
+            "Two records for the same delivery give different entrances. Compare "
+            "the reported time, place and source of each account."
+        ),
+        "setup": (
+            "Included. Supply an event description and at least two observations."
+        ),
+        "limit": (
+            "A difference matters only if the reports refer to the same event. Both "
+            "original accounts remain available."
         ),
     },
     "journey_claims": {
-        "label": "Compare plans with locations",
-        "description": "Compare a quoted plan or reported event with location samples.",
-        "detail": (
-            "Select an exact passage and one or more observations, including samples "
-            "from a saved trip. Open the sources behind each comparison. Attendance, "
-            "driver identity and gaps in coverage remain open."
+        "label": "Compare a plan with location records",
+        "description": (
+            "Compare the exact words of a plan with selected location samples and "
+            "inspect supporting or contrary observations."
+        ),
+        "example": (
+            "“The van is due at Dock Street at 08:24” is compared with the 08:24 "
+            "UTC Dock Street vehicle record. Both sources appear in the comparison."
+        ),
+        "setup": (
+            "Included. Choose a quotation, interpret the subject, place and time, "
+            "and select observations or samples from a saved trip."
+        ),
+        "limit": (
+            "A matching observation supports the recorded place and time. The "
+            "driver and events between samples remain unknown."
         ),
     },
     "geocode_locations": {
-        "label": "Look up geographic coordinates or addresses",
+        "label": "Look up an address or position",
         "description": (
-            "Find candidate coordinates from an address, or nearby addresses from a "
-            "position."
+            "Look up possible coordinates for an address, or nearby addresses for a "
+            "position. Inspect candidates before selecting an estimate."
         ),
-        "detail": (
-            "Configure a Nominatim-compatible private service or approve an "
-            "external lookup. Select candidates before downstream "
-            "spatial use."
+        "example": (
+            "For “14 Dock Street”, the configured service returns two possible "
+            "matches. Review their labels before choosing one for the map."
+        ),
+        "setup": (
+            "Requires a configured Nominatim-compatible service. An external "
+            "destination needs case-owner approval."
+        ),
+        "limit": (
+            "A selected position remains an estimate. Pandect keeps the originally "
+            "reported address."
         ),
     },
     "geographic_context": {
-        "label": "Look up geographic context",
+        "label": "Inspect map features near an observation",
         "description": (
-            "Find contextual roads, venues, buildings and neighbourhood features "
-            "near observations."
+            "Look up nearby roads, buildings and venues with the map reference and "
+            "date used for the lookup."
         ),
-        "detail": (
-            "Configure an Overpass-compatible private service or approve an "
-            "external lookup. Needs usable coordinates; historical context also "
-            "needs matching dataset coverage. Map features remain contextual "
-            "candidates."
+        "example": (
+            "A lookup near the depot returns a mapped warehouse. Open its map "
+            "reference beside the vehicle observation."
+        ),
+        "setup": (
+            "Requires usable coordinates and a configured Overpass-compatible "
+            "service. An external destination needs case-owner approval."
+        ),
+        "limit": (
+            "Map coverage changes over time. A nearby mapped building leaves entry "
+            "or occupancy unknown."
         ),
     },
 }
 
 REPORTS = {
     "calls": {
-        "label": "Call patterns",
+        "label": "Review call patterns",
         "description": (
-            "Review reported call counts, durations, participants and timing."
+            "Count recorded calls and inspect known durations, missing durations, "
+            "participants and timing."
         ),
+        "example": (
+            "Of two retained call records, one reports two minutes. The other "
+            "supplies no duration. The report keeps both and totals the known "
+            "duration."
+        ),
+        "setup": (
+            "Included for phone and FaceTime call records. Recordings and "
+            "transcripts are optional."
+        ),
+        "limit": "A call record can leave who answered and what was said unknown.",
         "kinds": CALL_KINDS,
         "requirement": INCLUDED,
-        "detail": "Reported call metadata; recordings and transcripts are optional.",
     },
     "vehicle-trips": {
-        "label": "Vehicle trips",
+        "label": "Review possible vehicle trips",
         "description": (
-            "Review saved possible trips and their source observations across "
-            "complete eligible histories."
+            "Review possible trips across a vehicle’s eligible history. Open the "
+            "first and last observations and every contributing row."
         ),
+        "example": (
+            "Vehicle locations.csv records the depot at 08:12 UTC on row 18 and "
+            "Dock Street at 08:24 UTC on row 19. The possible trip spans 12 "
+            "minutes."
+        ),
+        "setup": (
+            "Included for timed vehicle observations. Recorded addresses can form "
+            "trips. Plotting an address needs a selected position estimate."
+        ),
+        "limit": (
+            "The two endpoints leave the road taken, intervening stops and driver "
+            "unknown."
+        ),
+        "walkthrough": LOCATION_WALKTHROUGH,
         "kinds": ("vehicle-location",),
         "requirement": INCLUDED,
-        "detail": (
-            "Timed vehicle observations. Trips can be built from addresses. "
-            "Choose an address estimate to plot its position. New observations "
-            "and supported imports queue trip preparation."
-        ),
     },
     "vehicle-coverage": {
-        "label": "Vehicle observation coverage",
+        "label": "Check vehicle observation coverage",
         "description": (
-            "Inspect observation counts, sampling gaps, repeated rows and receipt "
-            "delays."
+            "See how many observations a vehicle has, where long intervals occur "
+            "and whether receipt or duplicate-row issues affect coverage."
         ),
+        "example": (
+            "The retained series jumps from 08:24 to 10:24 UTC. The report exposes "
+            "a two-hour gap for review."
+        ),
+        "setup": (
+            "Included for retained vehicle observations. A receipt delay needs both "
+            "an observation time and a receipt time."
+        ),
+        "limit": (
+            "An empty interval describes the available records. It cannot show "
+            "whether the vehicle was stationary."
+        ),
+        "walkthrough": LOCATION_WALKTHROUGH,
         "kinds": ("vehicle-location",),
         "requirement": INCLUDED,
-        "detail": (
-            "Uses retained vehicle observation fields; no model or geographic "
-            "service is required."
-        ),
     },
     "vehicle-speed": {
-        "label": "Vehicle speed and heading",
+        "label": "Review reported speed and heading",
         "description": (
-            "Review source-provided speed, heading and changes between observations."
+            "Inspect source-provided speed and direction, including missing "
+            "readings and changes in reported heading."
+        ),
+        "example": (
+            "One CSV row reports 24 km/h eastbound. The next has a dash in Speed. "
+            "Only the first contributes a known speed."
+        ),
+        "setup": (
+            "Included when the source records speed or heading. Imported Asset "
+            "Location speeds use km/h."
+        ),
+        "limit": (
+            "A blank speed differs from a measured zero. Sparse readings cannot "
+            "establish speed between samples."
         ),
         "kinds": ("vehicle-location",),
         "requirement": INCLUDED,
-        "detail": (
-            "Requires source-provided telemetry for those measurements; speed is "
-            "not inferred from addresses."
-        ),
     },
     "duplicates": {
-        "label": "Exact file duplicates",
-        "description": "Group identical file bytes using retained SHA-256 checksums.",
+        "label": "Find files with identical bytes",
+        "description": (
+            "Group retained files and call audio additions by their SHA-256 checksums."
+        ),
+        "example": (
+            "Invitation.pdf and Invitation copy.pdf have the same SHA-256 checksum. "
+            "Open both records to check who supplied each file."
+        ),
+        "setup": (
+            "Included for original documents, images, recordings and retained call "
+            "audio."
+        ),
+        "limit": (
+            "A renamed byte-for-byte copy can match. A resaved or re-encoded "
+            "version can have a different checksum."
+        ),
         "kinds": (*FILE_KINDS, *CALL_KINDS),
         "requirement": INCLUDED,
-        "detail": (
-            "Original files or retained call audio. Byte equality does not "
-            "establish truth, common authorship or semantic similarity."
-        ),
     },
 }
 
 IMPORTS = {
     "imessage_import": {
-        "label": "Import message CSV",
+        "label": "Import a message CSV",
         "description": (
-            "Review one direct conversation and publish messages with their "
-            "retained source context."
+            "Review a supported iMessage or WhatsApp export and retain each "
+            "published message with its original CSV row."
         ),
+        "example": (
+            "In Messages.csv, row 9 reads “Let me check my shift.” Jo’s message at "
+            "7:18 p.m. Toronto time links back to that row."
+        ),
+        "setup": (
+            "Included. Use one conversation per supported UTF-8 CSV, up to 100 MiB. "
+            "Confirm the export timezone and map the participants."
+        ),
+        "limit": (
+            "Direct messages appear in the confirmed pair’s transcript. Group "
+            "imports link individual messages to their export and confirmed "
+            "senders."
+        ),
+        "walkthrough": CONVERSATION_WALKTHROUGH,
         "kinds": (*OPERATIONS["imessage_import"].kinds, "text-message"),
         "requirement": INCLUDED,
-        "detail": (
-            "Use the documented iMessage or WhatsApp UTF-8 CSV profile, up to "
-            "100 MiB. Confirm the timezone and participants. New messages receive "
-            "applicable checks using the case's configured settings."
-        ),
     },
     "screenshot_messages": {
-        "label": "Import message screenshots",
+        "label": "Import messages from screenshots",
         "description": (
-            "Review direct phone chat screenshots and save messages linked to "
-            "their original image regions and reported participants."
+            "Review suggested message text and direction, check overlaps, then save "
+            "approved messages linked to their source regions."
+        ),
+        "example": (
+            "From a separate chat screenshot, the AI suggests “I’ll bring dessert.” "
+            "Check the message bubble, confirm the sender and time, then inspect "
+            "the image region attached to the saved message."
+        ),
+        "setup": (
+            "Requires a case-approved vision model. Use up to eight JPEG or PNG "
+            "screenshots of one supported direct phone chat. Confirm both case "
+            "people."
+        ),
+        "limit": (
+            "Cropped text or times can be unclear. Hold uncertain messages for "
+            "review and label any time estimates."
         ),
         "kinds": (*OPERATIONS["screenshot_messages"].kinds, "text-message"),
         "requirement": MODEL,
-        "detail": (
-            "Use up to eight JPEG or PNG screenshots from iMessage, WhatsApp, "
-            "Snapchat, Instagram, or Facebook Messenger. The case owner approves "
-            "the vision route. Choose the case people, then verify sent times "
-            "or label estimates before publishing."
-        ),
     },
     "vehicle_locations": {
-        "label": "Import vehicle locations",
+        "label": "Import vehicle locations from CSV",
         "description": (
-            "Review Asset Location CSV rows and publish vehicle observations with "
-            "source-row provenance."
+            "Preview an Asset Location export and publish mapped vehicle "
+            "observations with their source rows."
         ),
+        "example": (
+            "Row 18 records the depot and row 19 records Dock Street. After the "
+            "timezone and van are confirmed, both addresses retain their original "
+            "row references."
+        ),
+        "setup": (
+            "Included for the nine-column UTF-8 Asset Location format, up to 100 "
+            "MiB and 100,000 rows. Confirm timezone, time interpretation and "
+            "vehicle mapping."
+        ),
+        "limit": (
+            "The export reports addresses. Positions plotted from address lookup "
+            "remain estimates."
+        ),
+        "walkthrough": LOCATION_WALKTHROUGH,
         "kinds": ("vehicle-location",),
         "requirement": INCLUDED,
-        "detail": (
-            "The documented nine-column UTF-8 CSV profile, up to 100 MiB/100,000 "
-            "rows. Confirm timezone, time interpretation and vehicle mappings. "
-            "New observations queue location analysis and saved trips. "
-            "Configured lookups can add geographic context."
-        ),
     },
 }
-
 
 EVIDENCE_FAMILIES = (
     {
         "id": "",
-        "label": "All analysis",
-        "description": "Explore supported methods, pattern reports and imports.",
-        "intake": (
-            "Add original files, text, messages, calls and locations. "
-            "Choose an evidence type to see its supported formats and limits."
-        ),
-        "kinds": tuple(evidence["kind"] for evidence in EVIDENCE_TYPES),
+        "label": "All tools",
+        "kinds": tuple(item["kind"] for item in EVIDENCE_TYPES),
     },
     {
         "id": "documents",
         "label": "Documents & text",
-        "description": "Extract usable text, compare writing and review what it says.",
-        "intake": (
-            "Upload a document or add original text. Use a document upload "
-            "when exact source-file bytes matter."
+        "description": (
+            "Read documents with source references, compare writing and inspect the "
+            "exact words behind a claim."
         ),
         "kinds": ("document", "text"),
     },
@@ -648,31 +993,26 @@ EVIDENCE_FAMILIES = (
         "id": "images",
         "label": "Images",
         "description": (
-            "Inspect image properties, read printed text and review possible plates."
-        ),
-        "intake": (
-            "Upload original images with their source details. "
-            "Analysis supports JPEG and single-frame PNG."
+            "Inspect recorded image details, read signs and check possible plate "
+            "readings against the original."
         ),
         "kinds": ("image",),
     },
     {
         "id": "audio",
         "label": "Audio",
-        "description": "Inspect recordings and review candidate transcripts.",
-        "intake": (
-            "Upload original recordings. Analysis supports the PCM WAV and AAC M4A "
-            "profiles described below; transcription supports English."
+        "description": (
+            "Inspect a recording’s properties or replay a passage alongside a "
+            "suggested transcript."
         ),
         "kinds": ("audio",),
     },
     {
         "id": "communications",
         "label": "Messages & calls",
-        "description": "Read conversations, inspect timing and compare what was said.",
-        "intake": (
-            "Add individual messages, phone calls or FaceTime records. "
-            "Import a supported iMessage or WhatsApp CSV."
+        "description": (
+            "Read conversations in order, check a message against its source and "
+            "compare recorded call activity."
         ),
         "kinds": COMMUNICATION_KINDS,
     },
@@ -680,22 +1020,12 @@ EVIDENCE_FAMILIES = (
         "id": "locations",
         "label": "Locations",
         "description": (
-            "Compare reported places, possible journeys and observation coverage."
-        ),
-        "intake": (
-            "Add locations, link observations to a case person or vehicle, "
-            "or import a supported vehicle-location CSV."
+            "Follow reported positions and addresses into possible trips, then "
+            "inspect the observations they depend on."
         ),
         "kinds": LOCATION_KINDS,
     },
 )
-
-SHORT_REQUIREMENTS = {
-    INCLUDED: "Included",
-    OPTIONAL_AI: "AI optional",
-    MODEL: "Requires AI setup",
-    GEOGRAPHIC: "Geographic setup",
-}
 
 
 def _analysis_requirement(name):
@@ -709,19 +1039,17 @@ def _analysis_requirement(name):
 
 
 def catalogue_context(family_id=""):
-    """Filter public presentation data without inspecting cases or live services."""
+    """Filter the public inventory without inspecting cases or contacting a service."""
     family = next(
-        (family for family in EVIDENCE_FAMILIES if family["id"] == family_id),
+        (item for item in EVIDENCE_FAMILIES if item["id"] == family_id),
         EVIDENCE_FAMILIES[0],
     )
-    profiles = [
-        evidence for evidence in EVIDENCE_TYPES if evidence["kind"] in family["kinds"]
-    ]
+    profiles = [item for item in EVIDENCE_TYPES if item["kind"] in family["kinds"]]
     sections = []
-    for category, title, inventory in (
-        ("analysis", "Analysis methods", ANALYSES),
-        ("reports", "Pattern reports", REPORTS),
-        ("imports", "Supported imports", IMPORTS),
+    for category, inventory in (
+        ("analysis", ANALYSES),
+        ("reports", REPORTS),
+        ("imports", IMPORTS),
     ):
         rows = []
         for identifier, row in inventory.items():
@@ -731,19 +1059,12 @@ def catalogue_context(family_id=""):
                     "requirement": _analysis_requirement(identifier),
                 }
             inputs = [
-                {"kind": evidence["kind"], "label": evidence["label"]}
-                for evidence in profiles
-                if evidence["kind"] in row["kinds"]
+                {"kind": item["kind"], "label": item["label"]}
+                for item in profiles
+                if item["kind"] in row["kinds"]
             ]
             if inputs:
-                rows.append(
-                    {
-                        "id": identifier,
-                        **row,
-                        "short_requirement": SHORT_REQUIREMENTS[row["requirement"]],
-                        "evidence_types": inputs,
-                    }
-                )
+                rows.append({**row, "id": identifier, "evidence_types": inputs})
         if category == "analysis" and family["id"] == "communications":
             first = (
                 "sessions",
@@ -757,13 +1078,12 @@ def catalogue_context(family_id=""):
                 )
             )
         if rows:
-            sections.append({"id": category, "title": title, "rows": rows})
+            sections.append({"id": category, "rows": rows})
     return {
-        "evidence_families": [
-            {**item, "selected": item["id"] == family["id"]}
-            for item in EVIDENCE_FAMILIES
-        ],
+        "evidence_families": EVIDENCE_FAMILIES,
         "selected_family": family,
+        "unknown_family": family_id != family["id"],
         "evidence_groups": profiles,
         "capability_sections": sections,
+        "tool_count": sum(len(section["rows"]) for section in sections),
     }

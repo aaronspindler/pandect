@@ -1,10 +1,10 @@
 {% extends "ui/base.html" %}
 {% block title %}{{ action }}{% endblock %}
 {% block content %}
-<p class="breadcrumb"><a href="{% url 'cases:case_settings' case.pk %}">Back to case settings</a></p>
+<div class="form-layout">
+<p class="breadcrumb"><a class="back-link" href="{{ settings_return }}">Back to case settings</a></p>
 <div class="page-header">
 <div>
-<p class="eyebrow">{{ case.name }}</p>
 <h1>{{ action }}?</h1>
 <p>
 <strong>{{ target }}</strong>
@@ -12,11 +12,12 @@
 <p>{{ explanation }}</p>
 </div>
 </div>
-<form method="post" class="form-panel">
+<form method="post" class="form-panel" data-unsaved-form>
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-danger" type="submit">{{ action }}</button>
-<a class="button" href="{% url 'cases:case_settings' case.pk %}">Cancel</a>
+<a class="button" href="{{ settings_return }}">Cancel</a>
 </div>
 </form>
+</div>
 {% endblock %}

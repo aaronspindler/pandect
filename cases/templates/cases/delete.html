@@ -2,7 +2,7 @@
 {% block title %}Delete case{% endblock %}
 {% block content %}
 <div class="form-layout">
-<p class="breadcrumb"><a href="{% url 'cases:case_settings' case.pk %}">Back to case settings</a></p>
+<p class="breadcrumb"><a class="back-link" href="{% url 'cases:case_settings' case.pk %}#case-retention">Back to case settings</a></p>
 <div class="page-header">
 <div>
 <p class="eyebrow">Permanent action</p>
@@ -49,7 +49,7 @@
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-danger" type="submit">Permanently delete case</button>
-<a class="button" href="{% url 'cases:case_settings' case.pk %}">Cancel</a>
+<a class="button" href="{% url 'cases:case_settings' case.pk %}#case-retention">Cancel</a>
 </div>
 </form>
 </div>

@@ -109,6 +109,25 @@ def open_private_file(record, case_id):
     return original.storage.open(original.name, "rb")
 
 
+def verify_file_contents(record, case_id):
+    """Verify an original in bounded chunks without decoding or retaining it."""
+    from core.analysis.errors import AnalysisError
+
+    digest = hashlib.sha256()
+    remaining = record.byte_size
+    try:
+        with open_private_file(record, case_id) as original:
+            while chunk := original.read(min(remaining + 1, 64 * 1024)):
+                remaining -= len(chunk)
+                if remaining < 0:
+                    raise AnalysisError("source_changed")
+                digest.update(chunk)
+    except OSError as error:
+        raise AnalysisError("source_unavailable") from error
+    if remaining or digest.hexdigest() != record.sha256:
+        raise AnalysisError("source_changed")
+
+
 def local_source_path(source):
     try:
         return private_file(source.item, source.item.case_id).path

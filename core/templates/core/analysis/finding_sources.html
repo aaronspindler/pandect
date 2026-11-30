@@ -1,11 +1,12 @@
+{% load evidence_links %}
 {% if sources %}
 <ul class="source-list analysis-finding-sources">
   {% for source in sources %}
   <li>
     <div class="analysis-source-links">
-      <a href="{{ source.url }}">{% if focused_finding and source.import_row %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
+      <a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{% if focused_finding and source.import_row %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
       {% if source.attachment_label %}<span class="muted">{{ source.attachment_label }}</span>{% endif %}
-      {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{{ source.original_url }}">Open original</a>{% endif %}
+      {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{% citation_link source.original_url finding_citation_origin case.pk 'Back to finding' %}">Open original</a>{% endif %}
       {% include 'core/analysis/citation_context_link.html' with link=source.context_link only %}
     </div>
     {% if source.coordinates %}

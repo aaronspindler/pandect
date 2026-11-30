@@ -1,80 +1,88 @@
+{% load evidence_links %}
 <article class="chat-turn" id="turn-{{ row.turn.pk }}" aria-labelledby="question-{{ row.turn.pk }}">
-  <div class="chat-question">
+  <div class="chat-question"{% if not single and forloop.last and not page_obj.has_next %} id="latest-turn"{% endif %}>
     <p class="chat-meta"><strong>{{ row.turn.asked_by.get_username }}</strong> · <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time></p>
     <h2 class="chat-bubble" id="question-{{ row.turn.pk }}">{{ row.turn.question }}</h2>
     <p class="chat-meta">{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}</p>
   </div>
 
-  <div class="chat-reply">
-    <p class="chat-meta"><strong>Evidence reply</strong></p>
+  <div class="chat-reply{% if row.error or row.withheld %} chat-reply-interrupted{% elif row.turn.status == 'queued' or row.turn.status == 'running' %} chat-reply-pending{% endif %}">
+    <div class="chat-byline">{% include 'ui/components/icon.html' with name='message' %}<strong>Evidence reply</strong>
+      {% if row.answer and not row.answer.clarification %}
+        {% if row.turn.plan.recorded_selection and not row.turn.plan.recorded_selection.context_only %}<span class="badge">Recorded field query</span>{% elif row.claims or row.turn.plan.review_kind == 'interpretive' %}<span class="badge">AI suggestion</span>{% endif %}
+      {% endif %}
+      {% if not single and row.answer and row.turn.gaps %}<a href="{{ row.url }}#coverage-gaps">Incomplete coverage ({{ row.turn.gaps }})</a>{% endif %}
+    </div>
     <div class="chat-reply-body">
       {% if row.deep_origin %}<p><a href="{{ row.deep_origin }}">Original reply before the deeper review</a></p>{% endif %}
-        {% if row.origin_reply %}<p><a href="{{ row.origin_reply }}">Original reply and approved check</a></p>{% endif %}
-      {% if row.activity %}{% include 'core/evidence_chat/activity.html' %}{% endif %}
+      {% if row.origin_reply %}<p><a href="{{ row.origin_reply }}">Original reply and approved check</a></p>{% endif %}
       {% if row.error %}
-        <p><strong>Needs attention</strong> · {{ row.error }}</p>
+        <p class="chat-answer"><strong>Needs attention</strong><br>{{ row.error }}</p>
         {% if can_edit and single %}
           {% if route_token %}
-          <form method="post" action="{% url 'core:chat:retry' case.pk thread.pk row.turn.pk %}">
+          <form class="chat-retry" method="post" action="{% url 'core:chat:retry' case.pk thread.pk row.turn.pk %}">
             {% csrf_token %}<input type="hidden" name="route" value="{{ route_token }}">
             {% include 'core/evidence_chat/transfer.html' %}
-            <button class="button button-secondary" type="submit">Retry question</button>
+            <button class="button button-primary" type="submit">Retry question</button>
           </form>
           {% elif unavailable and unavailable != row.error %}<p>{{ unavailable }}</p>{% endif %}
         {% endif %}
       {% elif row.withheld %}
-        <p>{{ row.withheld }}</p>
+        <p class="chat-answer">{{ row.withheld }}</p>
       {% elif row.turn.status == 'complete' %}
-        {% if row.turn.plan.agent_version %}
-          <p class="chat-meta">Evidence cutoff <time datetime="{{ row.turn.started_at|date:'c' }}">{{ row.turn.started_at|date:'j M Y, H:i T' }}</time>.{% if row.newer_material %} Case material has changed since this investigation.{% endif %}</p>
-          {% if row.newer_material and can_edit and route_token %}
-          <form method="post" action="{% url 'core:chat:update' case.pk row.turn.chat_id row.turn.pk %}">
-            {% csrf_token %}<input type="hidden" name="route" value="{{ route_token }}"><input type="hidden" name="submission_id" value="{{ row.update_submission }}">
-            <button class="button button-secondary" type="submit">Update with current evidence</button>
-          </form>{% endif %}
-          {% if row.turn.plan.updated_from %}<p><a href="{% url 'core:chat:reply' case.pk row.turn.chat_id row.turn.plan.updated_from %}">Original assessment</a></p>{% endif %}
-          {% with coverage=row.turn.plan.coverage %}
-            {% if coverage.queued or coverage.running or coverage.search_index == 'queued' or coverage.search_index == 'unprepared' %}<p class="chat-meta">Some evidence was still processing or indexing at the cutoff. A later investigation may have more evidence to review.</p>{% endif %}
-            {% if coverage.search_index == 'failed' %}<p class="chat-meta">Search indexing had failed for part of the case at the cutoff. The investigation used the available evidence. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% elif row.turn.plan.search_preparing and not coverage.search_index %}<p class="chat-meta">Some search passages were unavailable during this investigation.</p>{% endif %}
-            {% if coverage.failed or coverage.partial %}<p class="chat-meta">Case processing had incomplete coverage at the cutoff{% if coverage.failed %} · {{ coverage.failed }} failed check{{ coverage.failed|pluralize }}{% endif %}{% if coverage.partial %} · {{ coverage.partial }} partial check{{ coverage.partial|pluralize }}{% endif %}. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% endif %}
-          {% endwith %}
-          {% if row.turn.plan.relevant_gaps %}<details><summary>Processing gaps for reviewed evidence</summary>
-            <ul>{% for gap in row.turn.plan.relevant_gaps %}<li><a href="{% url 'core:analysis:detail' case.pk gap.run %}">{{ gap.method }}</a> · {{ gap.status }} at cutoff</li>{% endfor %}</ul>
-          </details>{% endif %}
-          {% if row.turn.plan.approved_result_at %}<p class="chat-meta">This answer also uses the approved extraction published {{ row.turn.plan.approved_result_at }}.</p>{% endif %}
-        {% endif %}
         {% if row.answer.clarification %}
           <p><strong>Clarification requested</strong></p><p class="chat-answer">{{ row.answer.clarification }}</p>
         {% else %}
-          {% if row.turn.plan.recorded_selection and not row.turn.plan.recorded_selection.context_only %}<p class="chat-meta">Recorded field query</p>{% elif row.claims or row.turn.plan.review_kind == 'interpretive' %}<p class="chat-meta"><span class="badge">AI suggestion</span></p>{% endif %}
-          {% if row.answer.summary %}<p class="chat-answer">{{ row.answer.summary }}</p>{% endif %}
-          {% if row.turn.plan.inspected_excerpts %}<p class="chat-meta">The answer model inspected {{ row.turn.plan.inspected_excerpts|length }} excerpt{{ row.turn.plan.inspected_excerpts|length|pluralize }}.{% if row.turn.plan.ranked_scope_limited %} More search matches were available.{% endif %}{% if row.turn.plan.forward_copies_skipped %} Forwarded copies with identical wording were grouped for this search.{% endif %}</p>{% endif %}
+          {% if row.answer.summary %}<p class="chat-answer chat-answer-summary">{{ row.answer.summary }}</p>{% endif %}
           {% for claim in row.claims %}
-          <p class="chat-answer">{{ claim.text }} {% for ref in claim.references %}<a href="{{ ref.citation.url }}" aria-label="Reference {{ ref.number }}: {{ ref.citation.label }}">[{{ ref.number }}]</a>{% if not forloop.last %} {% endif %}{% endfor %}</p>
+          <p class="chat-answer">{{ claim.text }} {% for ref in claim.references %}<a href="{% citation_link ref.citation.url row.url case.pk 'Back to reply' %}" aria-label="Reference {{ ref.number }}: {{ ref.citation.label }}">[{{ ref.number }}]</a>{% if not forloop.last %} {% endif %}{% endfor %}</p>
           {% if claim.references|length > 1 or claim.support.forwards or claim.support.partial %}{% if claim.support %}
           <p class="chat-meta">{% if claim.support.partial %}Original records in the citation sample{% else %}Underlying original records{% endif %}: {{ claim.support.originals }}.{% if claim.support.forwards %} Marked as forwarded: {{ claim.support.forwards }}.{% endif %}{% if claim.support.repeated_wording %} Additional records with identical wording: {{ claim.support.repeated_wording }}.{% endif %}{% if claim.support.forwards or claim.support.repeated_wording %} Independent authorship is unverified.{% endif %}</p>
           {% endif %}{% endif %}
           {% endfor %}
-          {% if row.references %}
+          {% if row.turn.plan.inspected_excerpts %}<p class="chat-meta">The answer model inspected {{ row.turn.plan.inspected_excerpts|length }} excerpt{{ row.turn.plan.inspected_excerpts|length|pluralize }}.{% if row.turn.plan.ranked_scope_limited %} More search matches were available.{% endif %}{% if row.turn.plan.forward_copies_skipped %} Forwarded copies with identical wording were grouped for this search.{% endif %}</p>{% endif %}
+        {% endif %}
+        {% if row.turn.plan.agent_version %}
+          {% with coverage=row.turn.plan.coverage %}
+            {% if coverage.queued or coverage.running or coverage.search_index == 'queued' or coverage.search_index == 'unprepared' %}<p class="chat-meta chat-coverage">Some evidence was still processing or indexing at the cutoff. A later investigation may have more evidence to review.</p>{% endif %}
+            {% if coverage.search_index == 'failed' %}<p class="chat-meta chat-coverage">Search indexing had failed for part of the case at the cutoff. The investigation used the available evidence. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% elif row.turn.plan.search_preparing and not coverage.search_index %}<p class="chat-meta chat-coverage">Some search passages were unavailable during this investigation.</p>{% endif %}
+            {% if coverage.failed or coverage.partial %}<p class="chat-meta chat-coverage">Case processing had incomplete coverage at the cutoff{% if coverage.failed %} · {{ coverage.failed }} failed check{{ coverage.failed|pluralize }}{% endif %}{% if coverage.partial %} · {{ coverage.partial }} partial check{{ coverage.partial|pluralize }}{% endif %}. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% endif %}
+          {% endwith %}
+        {% endif %}
+        {% if row.references %}
           {% partialdef source_quotes %}
           <ol class="chat-references">
           {% for reference in row.references %}<li>
-            <a href="{{ reference.url }}">{{ reference.label }}</a>
+            <a data-live-focus-key="reference-{{ forloop.counter }}" href="{% citation_link reference.url row.url case.pk 'Back to reply' %}">{{ reference.label }}</a>
+            {% if reference.original_url %}<a class="record-link" data-live-focus-key="original-{{ forloop.counter }}" href="{% citation_link reference.original_url row.url case.pk 'Back to reply' %}">Open original record</a>{% endif %}
             <blockquote>{{ reference.quote }}</blockquote>
           </li>{% endfor %}
           </ol>
           {% endpartialdef %}
           {% if single %}
-          <h3>Sources</h3>
+          <h3 id="sources-{{ row.turn.pk }}">Sources</h3>
           {% partial source_quotes %}
           {% else %}
-          <details class="chat-sources" id="sources-{{ row.turn.pk }}">
+          <details class="chat-sources" id="sources-{{ row.turn.pk }}" data-live-keep-focus>
             <summary>Sources ({{ row.references|length }})</summary>
             {% partial source_quotes %}
           </details>
           {% endif %}
-          {% endif %}
-          {% if row.answer.lead %}<h3>Suggested next check</h3><p class="chat-answer">{{ row.answer.lead }}</p>{% endif %}
+        {% endif %}
+        {% if not row.answer.clarification and row.answer.lead %}<h3>Suggested next check</h3><p class="chat-answer">{{ row.answer.lead }}</p>{% endif %}
+        {% if row.turn.plan.agent_version %}
+          <p class="chat-meta{% if row.newer_material %} chat-coverage{% endif %}">Evidence cutoff <time datetime="{{ row.turn.started_at|date:'c' }}">{{ row.turn.started_at|date:'j M Y, H:i T' }}</time>.{% if row.newer_material %} Case material has changed since this investigation.{% endif %}</p>
+          {% if row.newer_material and can_edit and route_token %}
+          <form method="post" action="{% url 'core:chat:update' case.pk row.turn.chat_id row.turn.pk %}">
+            {% csrf_token %}<input type="hidden" name="route" value="{{ route_token }}"><input type="hidden" name="submission_id" value="{{ row.update_submission }}">
+            {% if single %}{% include 'core/evidence_chat/transfer.html' %}{% endif %}
+            <button class="button button-secondary" type="submit">Update with current evidence</button>
+          </form>{% endif %}
+          {% if row.turn.plan.updated_from %}<p><a href="{% url 'core:chat:reply' case.pk row.turn.chat_id row.turn.plan.updated_from %}">Original assessment</a></p>{% endif %}
+          {% if row.turn.plan.relevant_gaps %}<details><summary>Processing gaps for reviewed evidence</summary>
+            <ul>{% for gap in row.turn.plan.relevant_gaps %}<li><a href="{% url 'core:analysis:detail' case.pk gap.run %}">{{ gap.method }}</a> · {{ gap.status }} at cutoff</li>{% endfor %}</ul>
+          </details>{% endif %}
+          {% if row.turn.plan.approved_result_at %}<p class="chat-meta">This answer also uses the approved extraction published {{ row.turn.plan.approved_result_at }}.</p>{% endif %}
         {% endif %}
         {% if row.turn.plan.recorded_selection.snapshot %}
           <p><a class="record-link" href="{% url 'core:chat:selection' case.pk thread.pk row.turn.pk %}">{% if row.turn.plan.recorded_selection.context_only %}Inspect records matching the filters{% else %}Inspect matching records{% endif %} ({{ row.turn.plan.recorded_selection.coverage.matched }})</a></p>
@@ -98,8 +106,8 @@
         {% if row.turn.mode == 'full' %}
         <p class="chat-meta">{% if row.turn.started_at %}Review started <time datetime="{{ row.turn.started_at|date:'c' }}">{{ row.turn.started_at|date:'j M Y, H:i T' }}</time>. {% endif %}Reviewed {{ row.turn.reviewed }} of {{ row.turn.total }} source entries.</p>
         {% endif %}
-        {% if row.turn.gaps %}<p><a href="{{ row.url }}#coverage-gaps">{{ row.turn.gaps }} source entr{{ row.turn.gaps|pluralize:"y,ies" }} with incomplete coverage</a></p>{% endif %}
       {% endif %}
+      {% if row.activity %}{% include 'core/evidence_chat/activity.html' %}{% endif %}
     </div>
     {% if row.answer or not single %}
     <div class="actions chat-reply-actions">

@@ -56,7 +56,7 @@
       {% if not can_edit %}<p class="role-note">An owner or editor can choose matches and publish calls.</p>{% endif %}
       {% if not counts.ready %}<p class="notice">No calls are ready to publish. Check the held rows and the source CSV.</p>{% endif %}
     {% endif %}
-    <nav class="actions" aria-label="Call history review">
+    <nav class="section-nav" aria-label="Call history review">
       {% for key,label in tabs.items %}
         {% if not completed or key != 'people' %}
           <a class="record-link" href="{% querystring view=key page=None row=None group=None earlier_page=None %}#call-review-choices"{% if view == key %} aria-current="page"{% endif %}>{{ label }}</a>

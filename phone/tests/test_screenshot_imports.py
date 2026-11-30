@@ -6,12 +6,14 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
 from django.db.models.deletion import RestrictedError
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from PIL import Image
 
 from cases.models import CaseMembership
@@ -34,6 +36,7 @@ from core.models import (
 )
 from core.parsers import read_source
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from image.models import ImageEvidence
 from people.models import Person
 from phone.analysis.screenshot_messages import OPERATION
@@ -321,6 +324,40 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             ["Original", "Recovered"],
         )
 
+    def test_retry_sends_only_images_without_published_messages(self):
+        prior = self.prepare([bubble("Original")], [])
+        review = self.setup_review(prior)
+        review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            prior.pk,
+            review["revision"],
+            rows={
+                review["rows"][0]["id"]: {
+                    "time_kind": "estimated_date",
+                    "time_value": "2026-11-12",
+                }
+            },
+        )
+        retry, created, issue = retry_analysis(self.owner, self.case.pk, prior.pk)
+        self.assertTrue(created, issue)
+        publish_ready(self.editor, self.case.pk, prior.pk, review["revision"])
+        with patch(
+            "core.analysis.gateway.GatewayClient.image_json",
+            return_value={
+                "messages": [bubble("Recovered")],
+                "group": False,
+                "partial": False,
+            },
+        ) as vision:
+            process_run(retry.pk)
+        vision.assert_called_once()
+        retry.refresh_from_db()
+        self.assertEqual(retry.status, "complete", retry.error_code)
+        reopened = get_review(self.owner, self.case.pk, retry.pk)
+        self.assertEqual(reopened["images"][0]["published_review"], prior.pk)
+        self.assertEqual([row["text"] for row in reopened["rows"]], ["Recovered"])
+
     def test_reusing_retained_image_preserves_its_published_and_held_rows(self):
         prior = self.prepare([bubble("Saved"), bubble("Held", y=0.6, partial=True)])
         draft = self.setup_review(prior)
@@ -343,22 +380,25 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             decisions={snapshot["sha256"]: (snapshot["evidence_id"], "")},
         )
         self.assertIsNone(run.previous_run_id)
+        metadata = AnalysisRun.objects.get(
+            case=self.case,
+            operation="image_metadata",
+            inputs__contains=[{"evidence_id": run.inputs[1]["evidence_id"]}],
+        )
+        self.assertEqual(
+            [entry["evidence_id"] for entry in metadata.inputs],
+            [run.inputs[1]["evidence_id"]],
+        )
         with patch(
             "core.analysis.gateway.GatewayClient.image_json",
-            side_effect=[
-                {
-                    "messages": [bubble("Another reading")],
-                    "group": False,
-                    "partial": False,
-                },
-                {
-                    "messages": [bubble("New material")],
-                    "group": False,
-                    "partial": False,
-                },
-            ],
-        ):
+            return_value={
+                "messages": [bubble("New material")],
+                "group": False,
+                "partial": False,
+            },
+        ) as vision:
             process_run(run.pk)
+        vision.assert_called_once()
         draft = self.setup_review(run)
         self.assertEqual(draft["images"][0]["published_review"], prior.pk)
         self.assertEqual([row["text"] for row in draft["rows"]], ["New material"])
@@ -379,12 +419,22 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             ),
             ["Saved", "New material"],
         )
+        self.login("editor")
+        processing_url = reverse("core:analysis:processing", args=[self.case.pk])
+        processing = self.client.get(processing_url)
+        self.assertIn(
+            prior.pk, [run.pk for run in processing.context["message_reviews"]]
+        )
         ScreenshotImportReview.objects.filter(run=prior).delete()
         review = get_review(self.owner, self.case.pk, run.pk)
         self.assertTrue(review["images"][0]["published_elsewhere"])
         self.assertIsNone(review["images"][0]["published_review"])
         self.assertFalse(get_review(self.owner, self.case.pk, prior.pk)["rows"])
         self.assertEqual([row["text"] for row in review["rows"]], ["New material"])
+        processing = self.client.get(processing_url)
+        self.assertNotIn(
+            prior.pk, [run.pk for run in processing.context["message_reviews"]]
+        )
 
     def test_cross_case_and_revoked_access_are_checked_before_publication(self):
         run = self.prepare([bubble("Recorded message")])
@@ -583,6 +633,74 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(TextMessageEvidence.objects.filter(case=self.case).exists())
         self.assertTrue(first.file.storage.exists(first.file.name))
 
+    def test_publication_verifies_the_separate_file_cited_for_recorded_time(self):
+        run = self.prepare([bubble("Recorded message")])
+        clock = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic clock reference",
+            file=ContentFile(b"Recorded at 16:20", name="clock.txt"),
+        )
+        review = self.setup_review(run)
+        review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            run.pk,
+            review["revision"],
+            rows={
+                review["rows"][0]["id"]: {
+                    "time_kind": "evidence",
+                    "time_value": "2026-11-12T16:20",
+                    "time_zone": "America/Toronto",
+                    "time_source_kind": "document",
+                    "time_source_id": str(clock.pk),
+                }
+            },
+        )
+        with clock.file.storage.open(clock.file.name, "wb") as stream:
+            stream.write(b"Recorded at 16:30")
+        with self.assertRaisesMessage(AnalysisError, "source_changed"):
+            publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        clock.file.storage.delete(clock.file.name)
+        with self.assertRaisesMessage(AnalysisError, "source_unavailable"):
+            publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        self.assertFalse(TextMessageEvidence.objects.filter(case=self.case).exists())
+        clock.file.storage.save(clock.file.name, ContentFile(b"Recorded at 16:20"))
+        publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        saved = TextMessageEvidence.objects.get(case=self.case)
+        self.assertEqual(saved.occurred_at, datetime(2026, 11, 12, 21, 20, tzinfo=UTC))
+
+    def test_approval_bounds_total_additional_clock_files_before_reading(self):
+        run = self.prepare([bubble("First"), bubble("Second", y=0.6)])
+        review = self.setup_review(run)
+        clocks = {}
+        for index, row in enumerate(review["rows"]):
+            clock = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=f"Synthetic time reference {index}",
+                file=ContentFile(bytes([65 + index]) * 64, name=f"clock-{index}.txt"),
+            )
+            clocks[row["id"]] = {
+                "time_kind": "evidence",
+                "time_value": "2026-11-12T16:20",
+                "time_zone": "UTC",
+                "time_source_kind": "document",
+                "time_source_id": str(clock.pk),
+            }
+        review = save_and_reopen(
+            self.editor, self.case.pk, run.pk, review["revision"], rows=clocks
+        )
+        self.assertEqual(review["counts"]["ready"], 2)
+        with (
+            self.settings(PANDECT_MAX_FILE_BYTES=100),
+            patch("phone.screenshot_imports.storage_identity") as identify,
+            self.assertRaisesMessage(ValidationError, "too large to verify together"),
+        ):
+            publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        identify.assert_not_called()
+        self.assertFalse(TextMessageEvidence.objects.filter(case=self.case).exists())
+
     def test_retained_links_survive_one_image_deletion_and_remove_last_derivation(self):
         run = self.prepare([bubble(OVERLAP)], [bubble(OVERLAP)])
         review = self.setup_review(run)
@@ -635,6 +753,11 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             ScreenshotMessageSource.objects.get(message=saved).image_id,
             second["image"].pk,
         )
+        batch = CaseAnalysisBatch.objects.get(case=self.case, scope__type="messages")
+        self.assertEqual(prepare_case_analysis_batch(batch.pk), "queued")
+        batch.refresh_from_db()
+        self.assertEqual(batch.processed_sources, 1)
+        self.assertEqual(batch.error_code, "")
         with self.assertRaises(RestrictedError):
             second["image"].delete()
         metadata, _, dependencies = original_metadata(saved, "text-message")

@@ -6,10 +6,12 @@ from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.evidence.navigation import import_intake_url
 from geo.import_forms import VehicleImportReviewForm, VehicleImportUploadForm
 from geo.models import VehicleLocationImport
 from geo.vehicle_import_jobs import (
@@ -75,13 +77,23 @@ def vehicle_import_upload(request, case_id):
                 return redirect(
                     "geo:vehicle_import_review", case_id=case.pk, import_id=batch.pk
                 )
+    if vehicle_hint:
+        back_url = reverse("vehicle:detail", args=[case.pk, vehicle_hint.pk])
+        back_label = "Back to vehicle"
+    elif request.GET.get("from") == "intake":
+        back_url = import_intake_url(request, case.pk)
+        back_label = "Back to Add evidence"
+    else:
+        back_url = reverse("core:evidence:list", args=[case.pk])
+        back_label = "Back to evidence"
     return render(
         request,
         "geo/import_upload.html",
         {
             **case_context(case, request.user),
             "form": form,
-            "launch_vehicle": vehicle_hint,
+            "back_url": back_url,
+            "back_label": back_label,
             "nav_section": "evidence",
             "max_csv_bytes": min(MAX_BYTES, settings.PANDECT_MAX_FILE_BYTES),
             "max_csv_rows": f"{MAX_ROWS:,}",

@@ -40,6 +40,7 @@ CONTEXT_PARAMETERS = (
     "weak",
     "q",
     "match",
+    "source_return",
 )
 
 

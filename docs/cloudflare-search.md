@@ -11,6 +11,12 @@ reflect the ranked passages returned. **Browse case evidence** opens the
 retained collection. Clear the query to browse collections when hosted search
 is unavailable.
 
+For retained text, a passage link highlights the verified portion of the
+original. When a search chunk also contains metadata, a phrase in the original
+can still be highlighted. A metadata-only match opens the record. A direct
+message match opens its conversation at the message. **Back to case search**
+restores the query and filters from both kinds of reader.
+
 ## Configure the production namespace
 
 1. Create a private AI Search namespace named `production`. Give tests separate

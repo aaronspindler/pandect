@@ -7,6 +7,7 @@
   <h1>Daily timeline</h1>
   {% include 'ui/components/form_errors.html' %}
   <div data-timeline-controls>
+    {% include 'core/evidence/_chronology_views.html' with active='day' %}
     <div class="day-controls">
       <form data-workspace-form method="get" class="day-picker" aria-label="Choose a day">
         <input type="hidden" name="view" value="day">
@@ -24,11 +25,6 @@
       </div>
       {% endif %}
     </div>
-    <nav class="actions day-other-views" aria-label="Chronology views">
-      <a data-workspace-link class="record-link" href="{% url 'core:evidence:chronology' case.pk %}">Recorded chronology</a>
-      <a data-workspace-link class="record-link" href="{% url 'core:evidence:chronology' case.pk %}?view=unplaced">Unplaced evidence and time claims</a>
-      <a data-workspace-link class="record-link" href="{% url 'core:evidence:chronology' case.pk %}?view=references">Extracted date references</a>
-    </nav>
   </div>
   {% if day %}
   <p class="help-text day-status" role="status" data-timeline-status></p>

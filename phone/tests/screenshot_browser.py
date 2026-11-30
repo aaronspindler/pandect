@@ -78,9 +78,19 @@ class ScreenshotImportBrowserTests(BrowserTestCase):
                     page.get_by_label("Screenshots").set_input_files(files)
                     prepare.press("Enter")
                 page.wait_for_url(re.compile(r"/screenshots/[\da-f-]+/$"))
-                run_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                review_path = urlsplit(page.url).path
+                run_id = UUID(review_path.rstrip("/").rsplit("/", 1)[-1])
                 self.db(process_example, run_id)
                 page.get_by_role("link", name="Refresh status").press("Enter")
+                expect(page.get_by_text("Snapchat", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Back to Processing").press("Enter")
+                attention = page.get_by_role("region", name="Needs attention")
+                review_link = attention.locator(f'a[href="{review_path}"]')
+                expect(review_link).to_contain_text("Ready to review")
+                for width in (1440, 390):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    self.capture(page, engine, f"processing-screenshot-review-{width}")
+                review_link.press("Enter")
                 expect(page.get_by_text("Snapchat", exact=True)).to_be_visible()
                 page.get_by_role("button", name="Confirm screenshot order").press(
                     "Enter"

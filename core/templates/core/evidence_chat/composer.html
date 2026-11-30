@@ -1,20 +1,26 @@
 {% if unavailable %}
-  <p role="status">{{ unavailable }}{% if is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
+<p class="chat-unavailable" role="status">{{ unavailable }}{% if is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
 {% endif %}
 {% if route_token or form.is_bound %}
-<form class="chat-composer" method="post" aria-label="{% if thread %}Ask a follow-up{% else %}Ask the evidence{% endif %}">
+<form class="chat-composer" method="post" data-unsaved-form{% if form.is_bound %} data-live-dirty{% endif %} aria-label="{% if thread %}Ask a follow-up{% else %}Ask the evidence{% endif %}">
   {% csrf_token %}
   {% include 'ui/components/form_errors.html' with form=form %}
   {% for field in form.hidden_fields %}{{ field }}{% endfor %}
   <div class="chat-compose-box">
-    {% include 'ui/components/form_field.html' with field=form.question only %}
-    <div class="chat-composer-controls">
-      <div class="chat-disclosures">
-        <p class="help-text">Your question and reply are shared with current case collaborators.</p>
-        {% include 'core/evidence_chat/transfer.html' %}
-      </div>
-      <button class="button button-primary" type="submit"{% if not route_token %} disabled{% endif %}>{% if thread %}Ask follow-up{% else %}Ask question{% endif %}</button>
-    </div>
+    <label class="visually-hidden" for="{{ form.question.id_for_label }}">{% if thread %}Follow-up question{% else %}Question{% endif %}</label>
+    {{ form.question }}
+    <button class="button button-primary" type="submit"{% if not route_token %} disabled{% endif %}>Send</button>
   </div>
+  {{ form.question.errors }}
+  <div class="chat-composer-meta">
+    <span class="chat-sharing">{% include 'ui/components/icon.html' with name='users' %} Shared with case members</span>
+    {% if thread and question_starters %}
+    <details class="chat-follow-up-ideas" id="follow-up-ideas">
+      <summary>Question ideas</summary>
+      {% include 'core/evidence_chat/starters.html' %}
+    </details>
+    {% endif %}
+  </div>
+  {% include 'core/evidence_chat/transfer.html' %}
 </form>
 {% endif %}

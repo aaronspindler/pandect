@@ -1,6 +1,9 @@
-"""Navigation shared by searchable record lists."""
+"""Navigation shared by searchable record lists and original readers."""
 
 from urllib.parse import urlencode
+
+AUDIO_INTERVAL_PATTERN = r"[0-9]{1,10}(?:\.[0-9]{1,9})?,[0-9]{1,10}(?:\.[0-9]{1,9})?"
+PASSAGE_PATTERN = r"([0-9]{1,9})-([0-9]{1,9})"
 
 
 def list_query(request):

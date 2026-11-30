@@ -1,10 +1,15 @@
 """Inline playback only after bounded inspection of the selected recording."""
 
+import re
+from urllib.parse import urlsplit
+
 from django import template
+from django.http import QueryDict
 from django.urls import reverse
 
 from audio.previews import inspect_recording, playback_message
 from core.analysis.errors import AnalysisError
+from ui.navigation import AUDIO_INTERVAL_PATTERN
 
 register = template.Library()
 
@@ -25,4 +30,17 @@ def audio_reader(context, item, attachment=None):
     if attachment:
         route = "phone:attachment_play"
         kwargs |= {"kind": kind, "attachment_id": attachment.pk}
-    return result | {"play_url": reverse(route, kwargs=kwargs), "recording": parsed}
+    play_url = reverse(route, kwargs=kwargs)
+    if citation := context.get("citation_reader_url"):
+        original = urlsplit(citation)
+        query = QueryDict(original.query)
+        selected_attachment = original.fragment.removeprefix("attachment-")
+    else:
+        query = context["request"].GET
+        selected_attachment = query.get("audio_attachment")
+    interval = query.get("audio_interval", "")
+    if (
+        attachment is None or selected_attachment == str(attachment.pk)
+    ) and re.fullmatch(AUDIO_INTERVAL_PATTERN, interval):
+        play_url += f"#t={interval}"
+    return result | {"play_url": play_url, "recording": parsed}

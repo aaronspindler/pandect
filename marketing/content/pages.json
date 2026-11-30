@@ -1,0 +1,865 @@
+{
+  "home": {
+    "id": "home",
+    "title": "Make sense of messages and dates",
+    "intro": "Find what someone said, put the messages in order and check the wording for yourself.",
+    "seo_title": "Make sense of messages and dates · Pandect",
+    "seo_description": "Find a message, put dates in order and check the original wording. Explore fictional examples before deciding whether to use Pandect for your own records.",
+    "sections": [
+      {
+        "id": "conversations",
+        "title": "Did we agree on Friday?",
+        "paras": [
+          "Read what Sam and Jo said about changing their dinner plans."
+        ],
+        "rows": [
+          {
+            "label": "Row 5 · 7:12 p.m.",
+            "text": "Could we move dinner to Friday?"
+          },
+          {
+            "label": "Row 9 · 7:18 p.m.",
+            "text": "Let me check my shift."
+          },
+          {
+            "label": "Sam · 7:12 p.m.",
+            "text": "Could we move dinner to Friday?"
+          },
+          {
+            "label": "Jo · 7:18 p.m.",
+            "text": "Let me check my shift."
+          }
+        ],
+        "links": [
+          {
+            "label": "Follow the conversation",
+            "route": "marketing:investigation_communications"
+          },
+          {
+            "label": "Who can see what I add?",
+            "route": "marketing:trust",
+            "fragment": "access"
+          }
+        ],
+        "tab_label": "Conversations",
+        "example_label": "Fictional conversation",
+        "source_heading": "Messages.csv",
+        "source_caption": "Two rows from a fictional iMessage export. The person adding it confirmed the two participants and the Toronto timezone.",
+        "result_heading": "Sam and Jo",
+        "result_caption": "Thursday 5 November 2026 · Toronto time (UTC−5)",
+        "interpretation": "Sam suggested Friday. Jo said they would check their shift. These two messages leave the dinner date open.",
+        "source_disclosure": "Check the original messages"
+      },
+      {
+        "id": "vehicle-locations",
+        "title": "How much time passed between the van’s two readings?",
+        "paras": [
+          "A delivery van’s log lists two places on the same morning."
+        ],
+        "rows": [
+          {
+            "label": "Row 18 · 08:12 UTC",
+            "text": "Depot"
+          },
+          {
+            "label": "Row 19 · 08:24 UTC",
+            "text": "Dock Street"
+          },
+          {
+            "label": "08:12 UTC",
+            "text": "Depot"
+          },
+          {
+            "label": "08:24 UTC",
+            "text": "Dock Street"
+          }
+        ],
+        "links": [
+          {
+            "label": "Follow the van log example",
+            "route": "marketing:investigation_vehicle_location"
+          }
+        ],
+        "tab_label": "Vehicle locations",
+        "example_label": "Fictional example",
+        "source_heading": "Vehicle locations.csv",
+        "source_caption": "Selected fields from two rows for the same delivery van.",
+        "result_heading": "Two readings for the van",
+        "result_caption": "Wednesday 14 October 2026 · UTC",
+        "interpretation": "The readings are 12 minutes apart. The log leaves the driver and the route between them unknown.",
+        "source_disclosure": "Check the two rows in the van log"
+      },
+      {
+        "id": "documents",
+        "title": "What time does the invitation give?",
+        "paras": [
+          "The invitation runs to three pages. Read the sentence about dinner, then open page 2 to check it for yourself."
+        ],
+        "rows": [
+          {
+            "label": "Invitation.pdf · Page 2",
+            "text": "Dinner in the garden room"
+          },
+          {
+            "label": "Original wording",
+            "text": "Dinner starts at 6 p.m. in the garden room."
+          },
+          {
+            "label": "Dinner details",
+            "text": "Dinner starts at 6 p.m. in the garden room."
+          },
+          {
+            "label": "Where it appears",
+            "text": "Page 2 of 3"
+          }
+        ],
+        "links": [
+          {
+            "label": "See how Pandect reads a PDF",
+            "route": "marketing:evidence",
+            "query": {"type": "documents"},
+            "fragment": "analysis-native_text"
+          }
+        ],
+        "tab_label": "Documents",
+        "example_label": "Fictional example",
+        "source_heading": "Original invitation",
+        "source_caption": "Invitation.pdf · Page 2 of 3",
+        "result_heading": "Passage from the invitation",
+        "result_caption": "Invitation.pdf · Page 2",
+        "interpretation": "The invitation gives a start time and a room. It leaves open who attended.",
+        "source_disclosure": "See page 2 of the invitation"
+      }
+    ],
+    "links": [
+      {
+        "label": "View all tools and analysis",
+        "route": "marketing:evidence"
+      },
+      {
+        "label": "Browse all examples",
+        "route": "marketing:investigations"
+      }
+    ],
+    "preview_note": "You can read these fictional examples without signing in or uploading anything.",
+    "tasks": [
+      {
+        "label": "Find a message",
+        "route": "marketing:investigation_communications"
+      },
+      {
+        "label": "Put events in order",
+        "route": "marketing:investigation_incidents"
+      },
+      {
+        "label": "Check where a detail came from",
+        "route": "marketing:home",
+        "query": {"example": "documents"},
+        "fragment": "documents"
+      }
+    ]
+  },
+  "features": {
+    "id": "features",
+    "title": "Find a tool for your records",
+    "intro": "Start with what you have, whether that’s a message, a photo, a document or a dated entry. Each tool includes an example and explains what you can learn from it.",
+    "seo_title": "Tools for messages, dates and records · Pandect",
+    "seo_description": "Explore tools for reading messages, comparing dates, opening original records and checking what a result means. See examples and setup requirements.",
+    "ui": {
+      "filter_label": "What kind of record do you have?",
+      "analysis_heading": "Analysis tools",
+      "reports_heading": "Reports",
+      "imports_heading": "Bring records into a case",
+      "example_label": "Fictional example",
+      "details_label": "How it works",
+      "inputs_label": "Works with",
+      "setup_label": "Setup",
+      "limit_label": "What to keep in mind",
+      "formats_link": "See file types and limits",
+      "empty_heading": "No tools match this choice",
+      "empty_body": "Choose another kind of record or browse all tools.",
+      "reset_label": "Show all tools",
+      "unknown_filter": "This kind of record is unavailable. Showing all tools."
+    },
+    "sections": [
+      {
+        "id": "workspace",
+        "title": "Working with your records",
+        "paras": [
+          "A case is a private collection of records. These fictional examples show how you can use its everyday tools."
+        ],
+        "rows": [
+          {
+            "label": "Find a message",
+            "text": "Search Sam and Jo’s conversation for “Friday” to find Sam’s 7:12 p.m. question. Read the reply underneath, or open the original message in Messages.csv, row 5. This search works with external AI off."
+          },
+          {
+            "label": "Read two conversations side by side",
+            "text": "On a wide screen, put two conversations side by side. Scroll to a message at 7:12 p.m. and see the nearest recorded time in the other conversation. Similar times alone do not tell you what the people were discussing."
+          },
+          {
+            "label": "See one day’s messages",
+            "text": "Daily breakdown lists how many messages each person sent. In the Thursday dinner example, Sam and Jo each sent one. The case owner can also enable automatic daily reports, set a reporting timezone, and approve the message-session summary route to generate an AI summary with links to the messages."
+          },
+          {
+            "label": "Put events in order",
+            "text": "Chronology keeps an event’s reported time separate from when you acquired the evidence. If you received a photo at 2 p.m. and recorded that time, it appears as Collected even when its capture time is unknown.",
+            "id": "chronology"
+          },
+          {
+            "label": "Save a detail for later",
+            "text": "Mark the finding about the invitation’s 6 p.m. start time as Important and add a dated note. Anyone with current access to the case can read the note and open page 2."
+          },
+          {
+            "label": "Read a van log",
+            "text": "Choose a van and a date. The possible trip from the depot to Dock Street has two readings 12 minutes apart. Open either reading to see the row it came from."
+          },
+          {
+            "label": "Look through photos",
+            "text": "Choose a thumbnail in Images to see a larger preview. The case keeps the original photo alongside any saved findings, so you can inspect the details yourself."
+          },
+          {
+            "label": "Read a call log",
+            "text": "Import a supported Phone or FaceTime call-history CSV and confirm its line and timezone. If a call records zero seconds, Pandect keeps that value and the original row. The row alone leaves open whether anyone answered."
+          },
+          {
+            "label": "Find a passage across records",
+            "text": "With hosted search enabled, search a case for “garden room” and open a matching passage in the invitation. You can also search across eligible cases you can access. The owner must approve a private Cloudflare search index for each case."
+          },
+          {
+            "label": "Ask a question about a case",
+            "text": "Ask Case Chat a question about your records. In this fictional example, follow a numbered citation from the answer back to Jo’s own words.",
+            "id": "case-chat"
+          },
+          {
+            "label": "Revisit a saved answer",
+            "text": "In a saved question-driven analysis, read the quoted lines behind an AI suggestion and check what remains unresolved. A proposed date and a reply about checking a shift leave room for a later conversation. Use Case Chat for a new question."
+          },
+          {
+            "label": "Prepare a copy to share",
+            "text": "Choose the invitation and its page reference, write the excerpt you intend to share, then preview the packet. Download it as an HTML file that someone can open offline.",
+            "links": [
+              {
+                "label": "See what a reader receives",
+                "route": "marketing:share_records"
+              }
+            ]
+          }
+        ],
+        "links": [
+          {
+            "label": "Read Sam and Jo’s exchange",
+            "route": "marketing:investigation_communications"
+          },
+          {
+            "label": "See the van log",
+            "route": "marketing:investigation_vehicle_location"
+          }
+        ]
+      },
+      {
+        "id": "requirements",
+        "title": "What each tool needs",
+        "paras": [
+          "The case owner chooses which outside services may receive records."
+        ],
+        "rows": [
+          {
+            "label": "Included",
+            "text": "Runs where Pandect is installed. You can use it with external AI off."
+          },
+          {
+            "label": "AI optional",
+            "text": "The tool works locally. Its description says which extra suggestions use an approved AI model."
+          },
+          {
+            "label": "Requires AI setup",
+            "text": "The operator sets up the service. The case owner then approves which destination may receive records for this kind of task."
+          },
+          {
+            "label": "Geographic setup",
+            "text": "Needs a map or address lookup service. The case owner approves lookups that share addresses or coordinates outside the installation."
+          }
+        ],
+        "links": [
+          {
+            "label": "Who can see what I add?",
+            "route": "marketing:trust",
+            "fragment": "processing"
+          }
+        ]
+      },
+      {
+        "id": "formats",
+        "title": "Files and formats",
+        "paras": [
+          "Check which file types each tool can read and how large a file it accepts. You can also keep an original even when a tool cannot read it."
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "Browse examples",
+        "route": "marketing:investigations"
+      },
+      {
+        "label": "Read the analysis guide",
+        "target": "https://github.com/aaronspindler/pandect/blob/main/docs/analysis.md"
+      }
+    ]
+  },
+  "trust": {
+    "id": "trust",
+    "title": "Who can see what I add?",
+    "intro": "These public examples use made-up records. Your own records go into a separate case. Its owner chooses who can open it and which outside services may receive material from it.",
+    "seo_title": "Who can see your records? · Pandect",
+    "seo_description": "Find out who can open a private case, what stays with an original file and when tools can share material with outside services.",
+    "sections": [
+      {
+        "id": "access",
+        "title": "Who can open my case?",
+        "paras": [
+          "If you create a case, you are its owner. You can invite someone to read it or help you work on it. You can also remove their access. Pandect checks access again when someone opens a record, downloads a file or searches the case."
+        ],
+        "rows": [
+          {
+            "label": "Viewer",
+            "text": "Read records and notes, inspect findings and download originals."
+          },
+          {
+            "label": "Editor",
+            "text": "Add and edit records, archive or restore material, and add notes to items marked Important."
+          },
+          {
+            "label": "Owner",
+            "text": "Manage invitations and settings, approve outside services and confirm deletion of the whole case."
+          }
+        ],
+        "links": [
+          {
+            "label": "Read about case permissions",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/cases.md#investigator-workflow"
+          }
+        ]
+      },
+      {
+        "id": "originals",
+        "title": "Can I still check the exact words?",
+        "paras": [
+          "Yes. Open Jo’s reply in the dinner example and follow it to row 9 of the original message export. A note you write or an AI suggestion stays separate from the wording you imported.",
+          "Pandect keeps original files and records a checksum when it takes them in. That value lets you check whether a file’s bytes have changed."
+        ],
+        "links": [
+          {
+            "label": "Open the conversations walkthrough",
+            "route": "marketing:investigation_communications"
+          }
+        ]
+      },
+      {
+        "id": "processing",
+        "title": "When could material leave my installation?",
+        "heading_id": "processing-heading",
+        "paras": [
+          "External AI starts turned off. You can read your records, search within a conversation and use built-in tools such as PDF text extraction without enabling it."
+        ],
+        "rows": [
+          {
+            "label": "Search across records",
+            "text": "When the owner enables external AI, eligible text and details can go into a private Cloudflare search index for that case. These can include passages, contact details and findings. Indexing leaves the original files on the installation."
+          },
+          {
+            "label": "AI questions, images and audio",
+            "text": "Case Chat sends the question and relevant case material to approved Cloudflare services. Reading text in a scan can send an image. Transcribing a recording can send audio. The owner can review the destination and what it may receive before approval."
+          },
+          {
+            "label": "Turn external AI off",
+            "text": "This stops new hosted work and queues deletion of the private search index. Case members can still read their records and saved results whose sources remain available."
+          }
+        ],
+        "links": [
+          {
+            "label": "Read about external processing approvals",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/cases.md#external-ai-and-hosted-search"
+          }
+        ]
+      },
+      {
+        "id": "maps",
+        "title": "What does a map provider see?",
+        "paras": [
+          "An address lookup may send the address or a nearby area to an outside service the owner has approved. An operator can also configure a private service.",
+          "If a map uses an external provider’s background tiles, opening it shares your browser’s IP address, the site origin and the area you view. You can read the list of recorded locations without background tiles."
+        ],
+        "links": [
+          {
+            "label": "Read about map privacy",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/maps.md#external-tiles-and-privacy"
+          }
+        ]
+      },
+      {
+        "id": "retention",
+        "title": "What happens to records I put away?",
+        "paras": [
+          "Archiving takes a record out of active views and keeps the original and its history. An owner or editor can restore it. Permanently deleting one source requires a superuser with current access to the case, who must first confirm the full list of affected records.",
+          "Only the owner can confirm deletion of the whole case, including archived records. A copy someone already downloaded, such as a shared evidence packet, stays outside Pandect’s access controls."
+        ],
+        "links": [
+          {
+            "label": "Read the retention and deletion guide",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/evidence.md#permanent-deletion"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "Share selected records",
+        "route": "marketing:share_records"
+      },
+      {
+        "label": "Explore the tools",
+        "route": "marketing:evidence"
+      }
+    ]
+  },
+  "roadmap": {
+    "id": "roadmap",
+    "title": "What’s next for Pandect",
+    "intro": "We want it to be easier to check where a detail came from and spot questions the records leave open. These plans have no release dates yet.",
+    "seo_title": "What’s next for Pandect",
+    "seo_description": "See what is planned for checking answers, reading documents and working with pictures. Follow links to the tools you can use today.",
+    "sections": [
+      {
+        "id": "next",
+        "title": "Planned work",
+        "heading_id": "planned-heading",
+        "paras": [],
+        "rows": [
+          {
+            "label": "Test how well answers handle uncertainty",
+            "text": "A question about Friday and a confirmed dinner date are different things. We plan to test whether answers keep that distinction, recognise a change of plan and show the wording they used."
+          },
+          {
+            "label": "Connect dates and possible links to their sources",
+            "text": "We want to make it easier to review a date mentioned in a note and inspect the records behind a possible connection. Broader date interpretation and a graph of possible links are planned."
+          },
+          {
+            "label": "Offer managed hosting",
+            "text": "We plan to offer a version of Pandect that we run for you. Timing and pricing remain open."
+          }
+        ]
+      },
+      {
+        "id": "research",
+        "title": "Under consideration",
+        "heading_id": "exploring-heading",
+        "paras": [
+          "These ideas are being explored. Which ones go forward depends on people’s needs and on how reliably the tools work."
+        ],
+        "rows": [
+          {
+            "label": "Read tables and forms",
+            "text": "Keep a value beside its row, column and unit. Someone reviewing an amount could check which line and heading it belongs to."
+          },
+          {
+            "label": "Compare similar pictures",
+            "text": "Explore how to show two pictures that may resemble one another and the details that differ. Proposed improvements to plate reading would keep uncertain characters visible."
+          },
+          {
+            "label": "Work with more media",
+            "text": "Consider new formats, including video. A result about a video would need to point back to the right frame or moment."
+          }
+        ]
+      },
+      {
+        "id": "feedback",
+        "title": "Suggest something you would use",
+        "paras": [
+          "Tell us what you are trying to find, which records you would start with and how you would check the answer. Keep personal details out of public suggestions. A made-up example works well."
+        ],
+        "links": [
+          {
+            "label": "Suggest an improvement on GitHub",
+            "target": "https://github.com/aaronspindler/pandect/issues"
+          },
+          {
+            "label": "Read the analysis roadmap",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/evidence-analysis-roadmap.md"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "See available tools",
+        "route": "marketing:evidence"
+      }
+    ]
+  },
+  "examples": {
+    "id": "examples",
+    "title": "Examples you can follow",
+    "intro": "Start with a question like one you’ve asked yourself. Each example uses made-up records you can read here without signing in or adding your own.",
+    "seo_title": "Messages, dates and records in context · Pandect",
+    "seo_description": "Read four fictional examples about dinner plans, two van records, a photo and a notice. See what each original record can tell you.",
+    "sections": [
+      {
+        "title": "Did we agree on Friday?",
+        "paras": [
+          "Sam suggests changing dinner plans. Read Jo’s reply, then check what the two messages actually say."
+        ],
+        "links": [
+          {
+            "label": "Read the conversation",
+            "route": "marketing:investigation_communications"
+          }
+        ]
+      },
+      {
+        "title": "Where was the van recorded?",
+        "paras": [
+          "Two entries place a van at the depot and on Dock Street. See what the times tell you about the gap between them."
+        ],
+        "links": [
+          {
+            "label": "Compare the two locations",
+            "route": "marketing:investigation_vehicle_location"
+          }
+        ]
+      },
+      {
+        "title": "When was the gate blocked?",
+        "paras": [
+          "You have a message and a photo from the same morning. Work out which time describes the report and which describes when the photo was received."
+        ],
+        "links": [
+          {
+            "label": "Put the records in order",
+            "route": "marketing:investigation_incidents"
+          }
+        ]
+      },
+      {
+        "title": "Do these notices point to the same website?",
+        "paras": [
+          "A permit notice and a bulletin give a web address for updates. Check where the address appears in each one."
+        ],
+        "links": [
+          {
+            "label": "Check the two notices",
+            "route": "marketing:investigation_osint"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "Browse all tools and analysis",
+        "route": "marketing:evidence"
+      }
+    ]
+  },
+  "conversations": {
+    "id": "conversations",
+    "title": "Did we agree on Friday?",
+    "intro": "You remember talking about dinner on Friday. Was it a firm plan? Read Sam and Jo’s fictional exchange and see where they left things.",
+    "seo_title": "Did we agree on Friday? A conversation example · Pandect",
+    "seo_description": "Read two fictional messages about moving dinner. Find the words in context and follow each message back to the original export.",
+    "sections": [
+      {
+        "title": "Read the conversation",
+        "heading_id": "workflow-heading",
+        "paras": [
+          "Thursday, 5 November 2026 · Toronto time"
+        ],
+        "rows": [
+          {
+            "label": "Sam · 7:12 p.m.",
+            "text": "Could we move dinner to Friday?"
+          },
+          {
+            "label": "Jo · 7:18 p.m.",
+            "text": "Let me check my shift."
+          }
+        ]
+      },
+      {
+        "title": "Was Friday settled?",
+        "paras": [
+          "Sam suggested Friday. Jo wanted to check a shift before answering. These two messages leave the dinner date open. A later exchange could change that reading."
+        ]
+      },
+      {
+        "title": "Find those words again",
+        "paras": [
+          "In Conversations, searching for “Friday” takes you to Sam’s message. Read the next message as well. Jo’s reply gives you the context you would miss by reading the search match alone."
+        ],
+        "links": [
+          {
+            "label": "See how to search your messages",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/evidence.md#reading-conversations"
+          }
+        ]
+      },
+      {
+        "title": "Check the original messages",
+        "paras": [
+          "Open a message’s source to see the line in Messages.csv. Row 5 has Sam’s question. Row 9 has Jo’s reply. The file is an iMessage export. When adding it to a case, you confirm the two people and the timezone used by the export.",
+          "For these records, Toronto time is Eastern Standard Time (UTC−5). Keep that in mind if you compare the exchange with a record that uses another clock."
+        ],
+        "links": [
+          {
+            "label": "How message imports work",
+            "route": "marketing:evidence",
+            "query": {"type": "communications"},
+            "fragment": "imports-imessage_import"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "See tools for messages and calls",
+        "route": "marketing:evidence",
+        "query": {"type": "communications"}
+      },
+      {
+        "label": "Compare two vehicle locations",
+        "route": "marketing:investigation_vehicle_location"
+      },
+      {
+        "label": "Start your first case",
+        "route": "marketing:first_case"
+      },
+      {
+        "label": "All examples",
+        "route": "marketing:investigations"
+      }
+    ]
+  },
+  "vehicle-locations": {
+    "id": "vehicle-locations",
+    "title": "Where was the van recorded?",
+    "intro": "A van log has two entries from one morning. This fictional example shows which places and times you can read from those entries, and where the record has a gap.",
+    "seo_title": "Where was the van recorded? A location example · Pandect",
+    "seo_description": "Compare two fictional van records made 12 minutes apart. Read the places and times, then check the rows they came from.",
+    "sections": [
+      {
+        "title": "Read the two entries",
+        "heading_id": "workflow-heading",
+        "paras": [
+          "Both records refer to the same delivery van on 14 October 2026. The clock uses UTC."
+        ],
+        "rows": [
+          {
+            "label": "8:12 a.m. UTC",
+            "text": "Depot"
+          },
+          {
+            "label": "8:24 a.m. UTC",
+            "text": "Dock Street"
+          }
+        ]
+      },
+      {
+        "title": "What happened in between?",
+        "paras": [
+          "Open the possible trip in Trips. Its first record gives Depot and its last gives Dock Street. Those readings are 12 minutes apart. The log has no entry between them. It leaves the route, the person driving and the time spent on the road open."
+        ],
+        "links": [
+          {
+            "label": "See how possible trips work",
+            "route": "marketing:evidence",
+            "query": {"type": "locations"},
+            "fragment": "reports-vehicle-trips"
+          }
+        ]
+      },
+      {
+        "title": "Check the times in the file",
+        "paras": [
+          "Follow the first observation back to row 18 of Vehicle locations.csv. Row 19 holds the second. The original Created Time cells read 08:12 and 08:24. Reading the rows together explains where the 12-minute interval comes from."
+        ]
+      },
+      {
+        "title": "How the records got there",
+        "paras": [
+          "When you add a supported vehicle location file, you choose which vehicle the rows refer to and confirm the export clock. In this example, Created Time records when the delivery van was observed. Times for receiving the data are kept separately."
+        ],
+        "links": [
+          {
+            "label": "How vehicle location imports work",
+            "route": "marketing:evidence",
+            "query": {"type": "locations"},
+            "fragment": "imports-vehicle_locations"
+          }
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "See tools for location records",
+        "route": "marketing:evidence",
+        "query": {"type": "locations"}
+      },
+      {
+        "label": "Read the vehicle import guide",
+        "target": "https://github.com/aaronspindler/pandect/blob/main/docs/vehicle-location-imports.md#import-workflow"
+      },
+      {
+        "label": "Start your first case",
+        "route": "marketing:first_case"
+      },
+      {
+        "label": "All examples",
+        "route": "marketing:investigations"
+      }
+    ]
+  },
+  "incidents": {
+    "id": "incidents",
+    "title": "When was the gate blocked?",
+    "intro": "You’re trying to remember when a pallet blocked the service gate. You have a message about it and a photo from the same morning. Which time belongs to which record?",
+    "seo_title": "Put a message and photo in order · Pandect",
+    "seo_description": "Read a fictional gate message beside a photo received that morning. See when the blockage was reported and which times remain unknown.",
+    "sections": [
+      {
+        "title": "A message and a photo",
+        "heading_id": "workflow-heading",
+        "paras": [
+          "These fictional records are from 14 October 2026. Both times use UTC."
+        ],
+        "rows": [
+          {
+            "label": "10:04 a.m. · Message sent",
+            "text": "“The service gate is blocked.”"
+          },
+          {
+            "label": "10:20 a.m. · Photo received",
+            "text": "Gate.jpg shows a pallet across the entrance."
+          }
+        ]
+      },
+      {
+        "title": "Which time is which?",
+        "paras": [
+          "In the day view, entries run from earliest to latest. Open an entry to find the time its original record actually supplies."
+        ],
+        "links": [
+          {
+            "label": "How to read a day in Chronology",
+            "target": "https://github.com/aaronspindler/pandect/blob/main/docs/chronology.md#reading-a-day"
+          }
+        ]
+      },
+      {
+        "title": "Check the photo",
+        "paras": [
+          "Open Gate.jpg and look at the details saved inside the image. This photo has no capture time. Keep the time you received it separate from the time someone took it."
+        ],
+        "links": [
+          {
+            "label": "See what an image can tell you",
+            "route": "marketing:evidence",
+            "query": {"type": "images"},
+            "fragment": "analysis-image_metadata"
+          }
+        ]
+      },
+      {
+        "title": "What can you say about that morning?",
+        "paras": [
+          "The gate had been reported blocked by 10:04 a.m. The photo was in hand by 10:20 a.m. You would need another record to say when the pallet was first put there."
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "See tools for photos",
+        "route": "marketing:evidence",
+        "query": {"type": "images"}
+      },
+      {
+        "label": "All examples",
+        "route": "marketing:investigations"
+      }
+    ]
+  },
+  "osint": {
+    "id": "osint",
+    "title": "Do these notices point to the same website?",
+    "intro": "You’re looking for updates about work near your street. A permit notice and a bulletin each give a web address. Here’s how to check whether they point you to the same place.",
+    "seo_title": "Check a detail in two notices · Pandect",
+    "seo_description": "See the exact lines where two fictional public notices mention a website. Trace each mention back to the page or line where it appears.",
+    "sections": [
+      {
+        "title": "Read what each notice says",
+        "heading_id": "workflow-heading",
+        "paras": [
+          "These fictional records use a sample web address."
+        ],
+        "rows": [
+          {
+            "label": "Permit notice.pdf · Page 2",
+            "text": "“Works notices will be posted at northyard.example.com.”"
+          },
+          {
+            "label": "Contractor bulletin.txt · Line 4",
+            "text": "“Access updates: northyard.example.com.”"
+          }
+        ]
+      },
+      {
+        "title": "Start at the original page",
+        "paras": [
+          "Open the text taken from the permit PDF. Its link takes you back to page 2, where the sentence appears. In the bulletin, open line 4 to see the address beside the words “Access updates”."
+        ],
+        "links": [
+          {
+            "label": "See how to read text from a file",
+            "route": "marketing:evidence",
+            "query": {"type": "documents"},
+            "fragment": "analysis-native_text"
+          }
+        ]
+      },
+      {
+        "title": "Find the same detail elsewhere",
+        "paras": [
+          "Open Repeated identifiers in the case and choose northyard.example.com. Pandect brings the two mentions together. Follow either one back to its original sentence to check how it was used."
+        ],
+        "links": [
+          {
+            "label": "See how Pandect finds web addresses",
+            "route": "marketing:evidence",
+            "query": {"type": "documents"},
+            "fragment": "analysis-entities"
+          }
+        ]
+      },
+      {
+        "title": "What does the shared address mean?",
+        "paras": [
+          "Both notices point to the same website for updates. They could be repeating the same information. Neither says who runs the site or wrote the other notice."
+        ]
+      }
+    ],
+    "links": [
+      {
+        "label": "See tools for documents and text",
+        "route": "marketing:evidence",
+        "query": {"type": "documents"}
+      },
+      {
+        "label": "Read about repeated identifiers",
+        "target": "https://github.com/aaronspindler/pandect/blob/main/docs/analysis.md#findings-and-related-records"
+      },
+      {
+        "label": "All examples",
+        "route": "marketing:investigations"
+      }
+    ]
+  }
+}

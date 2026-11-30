@@ -15,7 +15,10 @@
 {% if detail %}<a class="back-link" href="{{ back_url }}#trip-list">Back to trips</a>{% endif %}
 <header class="page-header">
   <h1>{% if detail %}Possible trip{% else %}Trips{% endif %}</h1>
-  {% if not detail %}<a class="record-link" href="#map-heading">View map</a>{% endif %}
+  {% if not detail %}<div class="actions">
+    <a class="record-link" href="#map-heading">View map</a>
+    <a class="record-link" href="#poi-list">Points of interest</a>
+  </div>{% endif %}
 </header>
 {% if detail %}{% include 'geo/trip_outcome.html' %}{% endif %}
 {% if form %}
@@ -36,17 +39,9 @@
   <a class="record-link" href="{{ clear_trip_url }}">Clear selection</a>
   {% endif %}
 </form>
-<details class="map-search">
-  <summary>Search POIs{% if query %} · {{ query }}{% endif %}</summary>
-  <form method="get" action="{{ map_url }}#poi-list" class="map-filters" aria-label="Search points of interest">
-    {% for key,value in map_params.items %}{% if key != 'q' and key != 'poi_page' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
-    <div class="field"><label for="poi-search">Search POIs</label><input type="search" id="poi-search" name="q" value="{{ query }}" maxlength="200"></div>
-    <button class="button button-secondary" type="submit">Search</button>
-    {% if query %}<a class="record-link" href="{% querystring map_params q=None poi_page=None %}#poi-list">Clear POI search</a>{% endif %}
-  </form>
-</details>
 {% endif %}
-{% if not detail %}
+{% if not detail %}<div class="trip-overview">
+<div class="trip-results">
 {% if pending or failed or needs_prepare %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef progress inline %}
 <div id="map-progress" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}">
@@ -90,7 +85,7 @@
 </section>
 </div>
 {% endpartialdef %}
-{% endif %}
+</div>{% endif %}
 <section class="case-map-section" aria-labelledby="map-heading" data-case-map data-geometry-url="{{ geometry_url }}" {% if can_edit %}data-poi-create-url="{{ poi_create_url }}"{% endif %} data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
   <div class="section-header">
     <div>
@@ -131,9 +126,21 @@
     <p id="map-help">Focus the map to pan with arrow keys and zoom with + or −, or use the zoom buttons. {% if detail %}See trip observations for the source records.{% else %}Open a trip from the list to inspect its sources.{% endif %}</p>
   </details>
 </section>
+{% if not detail %}</div>{% endif %}
 {% block trip_detail %}{% endblock %}
-{% if poi_page or query or can_edit %}<section class="content-section" aria-labelledby="poi-list">
-  <div class="section-header"><h2 id="poi-list">Points of interest</h2>{% if can_edit %}<a class="record-link" href="{{ poi_create_url }}">Add POI</a>{% endif %}</div>
+{% if form or poi_page or query or can_edit %}<section class="content-section" aria-labelledby="poi-list">
+  <div class="section-header"><h2 id="poi-list" tabindex="-1">Points of interest</h2>{% if can_edit %}<a class="record-link" href="{{ poi_create_url }}">Add POI</a>{% endif %}</div>
+{% if form %}
+<details class="map-search">
+  <summary>Search POIs{% if query %} · {{ query }}{% endif %}</summary>
+  <form method="get" action="{{ map_url }}#poi-list" class="map-filters" aria-label="Search points of interest">
+    {% for key,value in map_params.items %}{% if key != 'q' and key != 'poi_page' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
+    <div class="field"><label for="poi-search">Search POIs</label><input type="search" id="poi-search" name="q" value="{{ query }}" maxlength="200"></div>
+    <button class="button button-secondary" type="submit">Search</button>
+    {% if query %}<a class="record-link" href="{% querystring map_params q=None poi_page=None %}#poi-list">Clear POI search</a>{% endif %}
+  </form>
+</details>
+{% endif %}
   {% include "geo/poi_list.html" %}
 </section>{% endif %}
 

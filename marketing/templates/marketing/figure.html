@@ -1,0 +1,27 @@
+{% load static %}
+<section class="interface-example" id="{{ figure_id|default:figure.anchor }}" aria-labelledby="{{ figure_id|default:figure.anchor }}-title">
+  {% if heading_level == 'h3' %}
+    <h3 id="{{ figure_id|default:figure.anchor }}-title">{{ figure.title }}</h3>
+  {% else %}
+    <h2 id="{{ figure_id|default:figure.anchor }}-title">{{ figure.title }}</h2>
+  {% endif %}
+  <p class="interface-lead">{{ figure.lead }}</p>
+  <figure>
+    <img class="interface-image" src="{% static figure.image %}" width="{{ figure.width }}" height="{{ figure.height }}" alt="{{ figure.alt }}" {% if not figure_id %}loading="lazy"{% endif %}>
+    <figcaption>{{ figure.caption }}</figcaption>
+  </figure>
+  <div class="screen-actions">
+    <a class="inspect-figure" href="{% static figure.image %}" data-enlarge aria-label="View full size: {{ figure.title }}">View full size</a>
+    {% if figure.pdf_label %}
+      <a class="textlink" href="{% url 'marketing:invitation' %}#page=2">{{ figure.pdf_label }}</a>
+      <a class="textlink" href="{% url 'marketing:invitation' %}?download=1" download="Invitation.pdf">{{ figure.download_label }}</a>
+    {% endif %}
+  </div>
+  {% if figure.source %}
+    <details class="step-source">
+      <summary>{{ figure.source.link_label }}</summary>
+      {% include 'marketing/figure.html' with figure=figure.source heading_level='h3' only %}
+    </details>
+  {% endif %}
+  {% if figure.setup %}<p class="interface-setup">{{ figure.setup }}</p>{% endif %}
+</section>

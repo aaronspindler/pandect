@@ -4,32 +4,29 @@
 {% block chat_main_class %} chat-main-conversation{% endblock %}
 {% block chat_main %}
 <header class="chat-heading">
-  <div class="actions chat-navigation">
-    <a class="record-link" href="{% url 'core:chat:list' case.pk %}#saved-chats">All saved chats</a>
-    {% if can_edit %}<a class="button button-secondary" href="{% url 'core:chat:list' case.pk %}">New chat</a>{% endif %}
-  </div>
   <div class="chat-heading-title">
+    <a class="chat-library-link" href="{% url 'core:chat:list' case.pk %}#saved-chats">{% include 'ui/components/icon.html' with name='chevron-left' %} Saved chats</a>
     <h1>{{ thread.title }}</h1>
-    <div class="actions">
-      {% if can_edit %}<a class="record-link" href="#follow-up">Jump to follow-up</a>{% endif %}
-      {% include 'ui/components/live_updates.html' %}
-    </div>
   </div>
+  {% if route_token %}<a class="button chat-new" href="{% url 'core:chat:list' case.pk %}">{% include 'ui/components/icon.html' with name='pencil' %} New chat</a>{% endif %}
+  {% include 'ui/components/live_updates.html' %}
 </header>
 {% partialdef live inline %}
 <section class="chat-transcript" id="chat-transcript" tabindex="0" aria-label="Conversation" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}"{% if not pending %} data-live-outcome="Evidence chat updated."{% endif %}>
   <div class="chat-reading-column">
-  {% include 'core/important/pagination.html' with page_label='Conversation pages' %}
-  {% for row in rows %}{% include 'core/evidence_chat/turn.html' %}{% endfor %}
+    {% if route_token and not active_turn %}<a class="skip-link" href="#id_question">Jump to follow-up</a>{% endif %}
+    {% include 'core/important/pagination.html' with page_label='Conversation pages' %}
+    {% for row in rows %}{% include 'core/evidence_chat/turn.html' %}{% endfor %}
   </div>
 </section>
-<div id="follow-up" tabindex="-1" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}"{% if not can_edit %} hidden{% endif %}>
-{% if can_edit %}
-<section class="chat-follow-up chat-reading-column" aria-labelledby="follow-up-heading">
-  <h2 class="visually-hidden" id="follow-up-heading">Ask a follow-up</h2>
-  {% if active_turn and not form.is_bound %}<p>You can ask a follow-up when the current reply is ready.</p>{% else %}{% include 'core/evidence_chat/composer.html' %}{% endif %}
-</section>
-{% endif %}
+<div id="follow-up" tabindex="-1" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}">
+  <div class="chat-follow-up chat-reading-column">
+    {% if can_edit %}
+      {% if active_turn and not form.is_bound %}<p class="chat-idle">You can ask a follow-up when the current reply is ready.</p>{% else %}{% include 'core/evidence_chat/composer.html' %}{% endif %}
+    {% else %}
+      <p class="chat-idle">You have read-only access to this chat.</p>
+    {% endif %}
+  </div>
 </div>
 {% endpartialdef %}
 {% endblock %}

@@ -1,13 +1,17 @@
 {% extends "account/base_manage.html" %}
-{% block head_title %}Sign out{% endblock %}
+{% block head_title %}{% if account_invitation_switch %}Switch accounts{% else %}Sign out{% endif %}{% endblock %}
 {% block content %}
-<h1>Sign out</h1>
-<p>End your session in this browser.</p>
-<form method="post" action="{% url 'account_logout' %}" class="form-panel">
+<h1>{% if account_invitation_switch %}Switch accounts{% else %}Sign out{% endif %}</h1>
+<p>{% if account_invitation_switch %}Sign out, then sign in with the invited email address to continue.{% else %}End your session in this browser.{% endif %}</p>
+<form method="post" action="{% url 'account_logout' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}" class="form-panel">
   {% csrf_token %}{{ redirect_field }}
   <div class="form-actions">
     <button class="button button-primary" type="submit">Sign out</button>
-    <a class="button button-secondary" href="{% url 'account_email' %}">Cancel</a>
+    {% if account_invitation_switch %}
+      <a class="button button-secondary" href="{{ account_invitation }}">Cancel</a>
+    {% else %}
+      <a class="button button-secondary" href="{% url 'account_email' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}">Cancel</a>
+    {% endif %}
   </div>
 </form>
 {% endblock %}

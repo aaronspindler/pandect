@@ -264,8 +264,10 @@ CSV profiles below. Previously retained HTML source documents, messages, and
 imported context remain readable. Use CSV to prepare a new import.
 
 Choose **Import message CSV** from Conversations, Add evidence, or a retained
-document's **More** menu. Upload or select an active CSV and confirm its export
-timezone. Restore any source archived during review before continuing.
+document's **More** menu. **Cancel** returns to that entry point, including the
+current Conversations list page or Add evidence selection and filters. Upload or
+select an active CSV and confirm its export timezone. To continue with a CSV
+archived during review, restore it first. You can also select a new CSV.
 **Limit by date** accepts either or both boundaries, inclusive of the complete
 day in the export timezone. Leave both blank to review all dates. Pandect
 detects the format from the exact headers in any order.
@@ -384,6 +386,7 @@ iMessage, WhatsApp, Snapchat, Instagram, or Facebook Messenger and add up to
 eight JPEG or PNG screenshots of one direct chat from a phone. The form shows
 the upload limits, up to 8 MiB per file and 32 MiB per import. Choose
 **Prepare message review** to retain the images and start background extraction.
+If you exceed the file count, choose the screenshots again within the limit.
 If an upload matches an active case original, select the files again and choose
 a retained image to use, or confirm **Add duplicate anyway**.
 Preparation uses the case's
@@ -394,6 +397,8 @@ The review highlights those regions and accepts additional visible message regio
 from the full image. Layouts where Pandect
 cannot find reliable regions use a metadata-free preview and model-suggested
 highlights. Follow progress or retry failed preparation in **Processing**.
+Open **Needs attention** to return to extracted candidates that still need
+review.
 
 Screenshot extraction defaults to GPT-6 Luna. The case owner can choose a
 different vision model under **Settings → Models by task**.
@@ -417,6 +422,11 @@ To clear a second decision, choose **No sent time on this row**.
 
 For each message, confirm a sent date and time with its time zone. Use the
 visible sent time or paste a link to supporting evidence in the same case.
+Approval verifies the retained original used for the time. If that original
+is unavailable, choose another supporting source or record an estimate.
+Each approval verifies up to 1 GiB of additional files cited for sent times.
+For a larger selection, clear some time decisions, approve the remaining
+messages, then review the other times.
 A time suggestion fills the review field only when it agrees with the complete
 date and clock in an unambiguous visible label.
 When the sources give no sent time, enter an **Estimated date** or **Estimated
@@ -427,9 +437,10 @@ reuses its saved messages. A preparation retry can supply a fresh reading of an
 image that has no published messages. Once any message from an image is saved,
 that image’s saved and held rows stay in their original review, including when
 another import reuses the retained image. Retried and later imports link
-back to it and preserve its interpretation, including any remaining gaps.
+back to that review and skip sending the already reviewed image to vision.
+Reusing a retained image also reuses its original metadata work.
 
-**View conversation** opens the existing pair with the saved messages. Open
+**View conversation** opens the existing pair at the first active saved message. Open
 **Message source** to see the linked image regions, cited time source, and
 who confirmed or estimated the time. See
 [reading conversations](evidence.md#reading-conversations) for estimate labels

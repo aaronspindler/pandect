@@ -212,6 +212,7 @@ def packet_picker(request, case_id):
             "nav_section": "evidence",
             "selection": token,
             "selected_sources": sources,
+            "clear_filters_url": _picker_url(case, token),
             "limit": MAX_EXHIBITS,
             "can_add_sources": can_add_sources,
             "can_add_from_page": can_add_sources

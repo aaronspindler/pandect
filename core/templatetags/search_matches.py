@@ -5,13 +5,15 @@ import re
 from django import template
 from django.utils.html import format_html
 
+from ui.navigation import PASSAGE_PATTERN
+
 register = template.Library()
 
 
 @register.filter
 def highlight_passage(value, offsets):
     """Mark one exact character range in the authorized original reader."""
-    match = re.fullmatch(r"([0-9]{1,9})-([0-9]{1,9})", offsets or "")
+    match = re.fullmatch(PASSAGE_PATTERN, offsets or "")
     if not match:
         return value
     start, end = map(int, match.groups())

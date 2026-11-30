@@ -6,11 +6,16 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 ## Navigation and screens
 
 - Cases open to **Case Tools**. The labeled rail links directly to **Case Tools**,
-  **Evidence**, and **Processing**. On narrow screens it becomes top navigation.
+  **Evidence**, and **Processing**. Wide screens also link to Findings, Evidence
+  chat, Important items, Conversations, Trips, Chronology, People, and Vehicles.
+  On narrow screens the rail becomes top navigation. The same tools are
+  available in the case directory. Case Tools puts the latest records alongside
+  the directory at desktop widths and provides section jumps at every width.
   **All cases** switches cases and filters accessible names and descriptions by
   ownership. Public and account workflows are covered in
   [marketing](marketing.md) and [cases](cases.md#account-settings).
-- **Search this case** sits beside the case name and wraps below it at narrow
+- The case header identifies the active case, current role and owner settings.
+  **Search this case** sits beside the case name and wraps below it at narrow
   widths. Ctrl/Cmd+K focuses it. Queries of two or more characters offer up to
   six quick matches. Arrow keys and Enter select a result, and Escape closes
   suggestions. **Search all results** submits the typed query. **Filter
@@ -105,6 +110,8 @@ their full originals. Use the display timezone for date separators and retain
 the reported calendar date when an original supplies a date alone.
 A real message link opens the named details panel and **View in conversation**
 returns to that message and page. Close or Escape returns focus to the message.
+When a citation opens a conversation, keep its return link to the original
+search or reply visible while the investigator reads the messages.
 
 At the desktop split-view size, **Compare with…** opens a second conversation
 from the same case. Give both transcripts a participant heading and a
@@ -153,7 +160,9 @@ details** resets an override.
 queue after completion. Explain file reselection if leaving the page or reloading
 would drop files. See [intake and duplicate review](evidence.md#investigator-workflow).
 
-Vehicle imports lead with mapping, duplicates, and rows needing correction.
+Import forms opened from Add evidence return to its import section with the
+original evidence filters and selection. Vehicle imports lead with mapping,
+duplicates, and rows needing correction.
 Completion links to the source CSV and, when observations were retained, to the
 map. Message review uses one **Person** chooser per participant, with inline
 creation. Call history upload asks for the file, then the source line and export
@@ -166,21 +175,31 @@ and flags unresolved times. See the [vehicle](vehicle-location-imports.md),
 
 ### Case Tools and chat
 
-Lead with **Explore evidence** in a full-width responsive grid. Give Findings,
-Conversations, Trips, Images, Chronology, Evidence chat, and Important larger
-links with a short description of what opens. Below the tools, keep **Case
+Keep **Latest records** and **Explore evidence** together. Use a reading order
+that starts with the latest records on a phone and section links that jump
+directly to the tools. Give each tool a short description. Below the tools, keep **Case
 records** and **Reports** as compact link groups. Owners and editors have
 **Add evidence** and direct method setup links.
 **Latest records** interleaves up to three active originals and three saved
 findings, newest first, with type and localized time.
 
-Show the ten most recent saved chats beside the wide transcript, highlighting
-the open chat. **All saved chats** opens the paginated list. Put investigator
-questions in right-aligned bubbles with author, time, and source scope. Keep
-reply text in an open reading column. Numbered citations open their sources,
-with quotations available in the transcript and on the reply page. Keep the
-follow-up composer below the transcript, using separate transcript scrolling
-when space permits.
+Start an available chat with an editable question box and three example questions
+for finding passages, ordering events and comparing accounts. Selecting an
+example fills the draft. **Send** submits it. Show case sharing and the approved
+processing destination beside the composer. Viewers open saved chats from the
+same entry point.
+
+Show the ten most recent chats beside the wide transcript and highlight the
+open chat. **All saved chats** opens the paginated list. On narrow screens,
+**Saved chats** returns to that list. Opening a saved chat lands on the latest
+exchange. Investigator questions appear in right-aligned bubbles with author,
+time and source scope. Replies have an open reading column with inline numbered
+citations and a **Sources** disclosure for quotations. The individual reply
+shows those quotations in full. **Back to conversation** returns to that
+exchange on its transcript page.
+
+Keep the follow-up composer below the transcript, using separate transcript
+scrolling when space permits. Keep follow-up examples under **Question ideas**.
 
 Pending replies show the worker step and available counts. **Review activity**
 remains available after completion and full-review replies link to paginated
@@ -192,7 +211,7 @@ items](cases.md#important-items).
 
 **Browse findings**, **Choose analysis**, and **Reprocess evidence** are direct
 header actions, with setup and reprocessing limited to owners and editors.
-The overview counts work across the case even when history is filtered. Page
+The overview follows current work and counts activity across the case even when history is filtered. Page
 links jump to **Needs attention**, **In progress**, and **History**. Attention
 and active work sit side by side on wide screens and stack in that order on
 narrow screens. **Needs attention** leads to required reviews and current
@@ -269,7 +288,7 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
 - Hide timing-only message pairs by default in run, catalogue, person,
   conversation and case highlight views. Show the hidden count and
   **Show all findings**. Preserve the reveal setting and direct finding URLs.
-- Reports show totals, scope and warnings before records. Filters update
+- Reports show totals, scope and warnings before records. Section links jump to totals, participant pairs and records when present. Filters update
   results in place and preserve the selection in the URL. Disclose methods under
   **About this report**. Totals cover the full filtered scope. Paginate grouped
   and long structured lists independently and keep complete downloads available.

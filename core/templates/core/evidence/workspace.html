@@ -14,8 +14,8 @@
     <div class="evidence-list-toolbar">
       <div class="evidence-list-heading">
         {% if item %}<h2>Evidence</h2>{% else %}<h1>Evidence</h1>{% endif %}
-        {% if can_edit and not item %}<a class="record-link" href="{% url 'core:evidence:packet' case.pk %}">Prepare evidence packet</a>{% endif %}
-        {% if can_edit %}<a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}">Add evidence</a>{% endif %}
+        {% if can_edit %}<a data-collection-context class="button button-primary" href="{% url 'core:evidence:create' case.pk %}{% if item %}{% querystring intake_query from_kind=kind from_evidence=item.pk %}{% elif intake_query %}{% querystring intake_query %}{% endif %}">Add evidence</a>{% endif %}
+        {% if can_edit and not item %}<a class="record-link evidence-packet-link" href="{% url 'core:evidence:packet' case.pk %}">Prepare evidence packet</a>{% endif %}
       </div>
       {% if evidence_summary %}
         {% partialdef summary inline %}
@@ -85,7 +85,7 @@
   {% if item %}
   <section class="evidence-reader" id="evidence-reader" tabindex="0" aria-label="Selected evidence">
     <div class="evidence-content">
-    {% if important_back_url %}<a class="record-link" href="{{ important_back_url }}">Back to Important</a>{% elif selected_kind == 'image' and request.GET.view == 'gallery' %}<a data-collection-context class="record-link" href="{{ list_url }}#image-{{ item.pk }}">Back to images</a>{% else %}<a data-collection-context class="back-link" href="{{ list_url }}">Back to evidence</a>{% endif %}
+    {% if important_back_url %}<a class="record-link" href="{{ important_back_url }}">Back to Important</a>{% elif citation_back_url %}<a class="back-link" data-workspace-link href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% elif selected_kind == 'image' and request.GET.view == 'gallery' %}<a data-collection-context class="record-link" href="{{ list_url }}#image-{{ item.pk }}">Back to images</a>{% else %}<a data-collection-context class="back-link" href="{{ list_url }}">Back to evidence</a>{% endif %}
     <header class="evidence-reader-header">
       {% partialdef record_heading inline %}<div id="evidence-record-title" data-record-part data-record-title="{{ item.title }}"><h1>{{ display_title|default:item.title }}</h1><p class="evidence-meta">{{ kind_label }}{% if item.source %} · {{ item.source }}{% endif %}{% if item.collected_at %} · Collected {{ item.collected_at|date:"d M Y" }}{% endif %}{% if item.is_archived %} · Archived{% endif %}</p></div>
       {% endpartialdef %}<div class="actions">

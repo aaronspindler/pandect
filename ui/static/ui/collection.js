@@ -4,6 +4,7 @@ window.PandectPage((signal) => {
   if (!results) return;
   const summary = document.querySelector("[data-collection-summary]");
   const form = document.querySelector("[data-collection-form]");
+  const directoryAccount = document.querySelector("[data-directory-account]");
   const input = form?.elements.q;
   const hidesEmptySearch = form?.hasAttribute("data-collection-hide-empty");
   const status = document.createElement("span");
@@ -107,6 +108,13 @@ window.PandectPage((signal) => {
       else if (fromTyping) {
         if (window.PandectWorkspace) window.PandectWorkspace.replaceLocal(url, {evidenceScroll: 0});
         else history.replaceState({...history.state, evidenceScroll: 0}, "", url);
+      }
+      if (directoryAccount) {
+        const accountUrl = new URL(directoryAccount.href);
+        const returnTo = fresh.dataset.accountReturn;
+        if (returnTo) accountUrl.searchParams.set("return_to", returnTo);
+        else accountUrl.searchParams.delete("return_to");
+        directoryAccount.href = accountUrl.href;
       }
       results.replaceChildren(...fresh.childNodes);
       if (hidesEmptySearch) {

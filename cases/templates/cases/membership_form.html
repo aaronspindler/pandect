@@ -1,18 +1,20 @@
 {% extends "ui/base.html" %}
 {% block title %}Change collaborator access{% endblock %}
 {% block content %}
-<p class="breadcrumb"><a href="{% url 'cases:case_settings' case.pk %}">Back to case settings</a></p>
+<div class="form-layout">
+<p class="breadcrumb"><a class="back-link" href="{{ settings_return }}">Back to case settings</a></p>
 <div class="page-header">
 <div>
 <h1>Change access for {{ membership.user.get_username }}</h1>
 <p class="muted">Changes take effect on the next request. You remain the owner.</p>
 </div>
 </div>
-<form method="post" class="form-panel">
+<form method="post" class="form-panel" data-unsaved-form>
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-primary" type="submit">Save access</button>
-<a class="button" href="{% url 'cases:case_settings' case.pk %}">Cancel</a>
+<a class="button" href="{{ settings_return }}">Cancel</a>
 </div>
 </form>
+</div>
 {% endblock %}

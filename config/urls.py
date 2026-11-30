@@ -5,7 +5,7 @@ from django.apps import apps
 from django.contrib import admin
 from django.urls import include, path
 
-from accounts.views import timezone_settings
+from accounts.views import AccountEmailView, timezone_settings
 from cases.activity import stream_unavailable
 from cases.collaboration_views import invitation_accept
 from request_activity.views import request_activity
@@ -22,6 +22,7 @@ urlpatterns = [
     path("events/cases/<uuid:case_id>/", stream_unavailable, name="case_events"),
     path("", include("marketing.urls")),
     path("health/", health, name="health"),
+    path("accounts/email/", AccountEmailView.as_view(), name="account_email"),
     path("accounts/timezone/", timezone_settings, name="account_timezone"),
     path("accounts/", include("allauth.urls")),
     path("cases/", include("cases.urls")),

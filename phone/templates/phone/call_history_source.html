@@ -2,8 +2,7 @@
 {% block title %}Review call history source · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  {% url 'core:evidence:detail' case.pk 'document' source_document.pk as back_url %}
-  <a class="back-link" href="{{ back_url }}">Back to source CSV</a>
+  <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header"><div>
     <h1>Review call history source</h1>
     <p>{{ source_document.original_filename }}</p>

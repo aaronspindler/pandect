@@ -300,7 +300,8 @@ FILE_UPLOAD_HANDLERS = [
     "django.core.files.uploadhandler.TemporaryFileUploadHandler",
 ]
 DATA_UPLOAD_MAX_MEMORY_SIZE = max(2 * 1024 * 1024, PANDECT_MAX_TEXT_BYTES + 65536)
-DATA_UPLOAD_MAX_NUMBER_FILES = PANDECT_MAX_SCREENSHOT_FILES
+# Let the screenshot handler reject the first extra part with a form error.
+DATA_UPLOAD_MAX_NUMBER_FILES = PANDECT_MAX_SCREENSHOT_FILES + 1
 FILE_UPLOAD_PERMISSIONS = 0o600
 LOGGING = {
     "version": 1,

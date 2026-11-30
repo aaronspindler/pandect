@@ -7,11 +7,8 @@
       <h1>{% if references %}Extracted date references{% else %}Unplaced evidence and time claims{% endif %}</h1>
       <p class="help-text">{% if references %}Dates quoted in retained sources may describe different events or depend on missing context.{% else %}These sources and interpretations have no established place in event order.{% endif %}</p>
     </div>
-    <nav class="actions" aria-label="Chronology views">
-      <a data-workspace-link class="button button-secondary" href="{% url 'core:evidence:chronology' case.pk %}?view=day">Daily timeline</a>
-      <a class="button button-secondary" href="{% url 'core:evidence:chronology' case.pk %}{% querystring view=None page=None originals_page=None start=None end=None %}">Back to chronology</a>
-    </nav>
   </div>
+  {% include 'core/evidence/_chronology_views.html' with active=view_name %}
   <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter {% if references %}date references{% else %}sources{% endif %}{% if form.type.value or form.person.value %} · Applied{% endif %}</summary><div class="disclosure-body">
     <form method="get" class="filter-form" aria-label="Filter sources">
       <input type="hidden" name="view" value="{{ view_name }}">

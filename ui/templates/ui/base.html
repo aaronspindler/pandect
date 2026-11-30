@@ -40,7 +40,11 @@
     {% if case %}
     <header class="case-header">
       {% if case_activity_versions %}{{ case_activity_versions|json_script:'case-activity-versions' }}{% endif %}
+      <div class="case-identity">
       {% block case_context %}<a class="case-context" href="{% url 'core:analysis:index' case.pk %}"><span class="muted">Case</span> <span class="case-context-name">{{ case.name|default:case }}</span></a>{% endblock %}
+      {% if case_role %}<span class="case-role">{% if case_role == 'viewer' %}Viewer · Read only{% else %}{{ case_role|capfirst }}{% endif %}</span>{% endif %}
+      </div>
+      {% if is_owner %}<a class="case-settings-link" href="{% url 'cases:case_settings' case.pk %}"{% if request.resolver_match.view_name == 'cases:case_settings' %} aria-current="page"{% endif %}>{% include 'ui/components/icon.html' with name='settings' %}<span>Case settings</span></a>{% endif %}
       {% include 'ui/components/case_search.html' %}
     </header>
     <div class="actions" data-activity-feedback hidden>

@@ -8,6 +8,10 @@ activity. Scroll down for older dates or up for newer dates, skipping empty days
 Days follow the account or browser timezone and its daylight-saving transitions.
 **Show UTC times** changes the clock while keeping the selected local day.
 
+Use the Chronology views links to switch between the daily timeline, recorded
+chronology, unplaced evidence and time claims, and extracted date references.
+The current view is marked.
+
 ## Reading a day
 
 Entries run earliest first, with 25 per page after grouping. Each links to its

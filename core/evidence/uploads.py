@@ -109,6 +109,9 @@ class LimitedUploadHandler(FileUploadHandler):
             else 1
         )
         if self.file_count > max_files:
+            if match.view_name == SCREENSHOT_UPLOAD:
+                self.request.screenshot_upload_too_many_files = True
+                raise StopUpload(connection_reset=False)
             raise TooManyFilesSent("The number of files exceeds this upload's limit.")
         super().new_file(*args, **kwargs)
         self.received = 0

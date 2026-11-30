@@ -1,7 +1,7 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %} · {{ case }}{% endblock %}
 {% block content %}
-<p class="breadcrumb">{% if review_url %}<a href="{{ review_url }}">Back to import review</a>{% else %}<a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% endif %}</p>
+<p class="breadcrumb">{% if review_url %}<a href="{{ review_url }}">Back to import review</a>{% elif creating %}<a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% else %}<a href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicle</a>{% endif %}</p>
 <div class="page-header"><div><h1>{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
 <p class="help-text">Enter at least a make, model, license plate, or VIN. Partial details are enough to start.</p>

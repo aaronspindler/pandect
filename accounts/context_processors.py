@@ -1,12 +1,208 @@
-"""Account registration availability for shared navigation."""
+"""Account links and registration availability for shared navigation."""
 
+import json
+import re
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit, urlunsplit
+
+from allauth.account.adapter import get_adapter
 from django.conf import settings
+from django.urls import Resolver404, resolve, reverse
+from django.urls.converters import UUIDConverter
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from config.privacy import private_session
+from ui.navigation import AUDIO_INTERVAL_PATTERN, PASSAGE_PATTERN
+
+CASE_RETURN_FILTERS = (
+    "q",
+    "ownership",
+    "type",
+    "kind",
+    "state",
+    "view",
+    "tab",
+    "person",
+    "vehicle",
+    "vehicle_id",
+    "method",
+    "finding",
+    "history",
+    "status",
+    "clock",
+    "date",
+    "day",
+    "start",
+    "end",
+    "from",
+    "to",
+    "report_day",
+)
+
+
+# These selectors are interpreted by the destination reader. Send the same
+# patterns to the browser so an in-place selection and a full visit agree.
+PAGE = r"[0-9]{1,9}"
+# Common list positions can travel with records through several case screens.
+COMMON_PAGES = (
+    "page",
+    "list_page",
+    "evidence_page",
+    "findings_page",
+    "messages_page",
+    "message_page",
+    "daily_page",
+    "trips_page",
+    "poi_page",
+    "locations_page",
+    "reply_page",
+    "history_page",
+    "important_page",
+    "results_page",
+)
+ROUTE_PAGES = {
+    "core:analysis:processing": (
+        "active_daily_page",
+        "active_imports_page",
+        "active_page",
+        "active_trips_page",
+        "batches_page",
+        "call_imports_page",
+        "imports_page",
+        "preparing_page",
+    ),
+    "core:analysis:report": ("pair_page",),
+    "core:analysis:detail": ("source_page", "layout_page"),
+    "core:analysis:create": (
+        "sources_page",
+        "claim_derived_page",
+        "movement_derived_page",
+    ),
+    "core:chat:reply": ("gaps_page",),
+    "core:evidence:chronology": ("originals_page",),
+    "core:evidence:detail": ("conversation_list_page", "source_page", "thread_page"),
+    "core:evidence:delete": ("review_page",),
+    "geo:case_map": ("gap_page",),
+    "geo:trip_detail": ("gap_page", "sources_page"),
+    "people:writing_style": ("writing_page",),
+    "phone:call_history_review": ("earlier_page",),
+    "phone:conversation_detail": (
+        "analysis_page",
+        "conversation_analysis_page",
+        "copy_page",
+        "return_page",
+    ),
+    "phone:instance_summaries": ("review_page",),
+    "phone:instance_summary": ("review_page",),
+    "vehicle:detail": ("gap_page",),
+}
+UUID = UUIDConverter.regex
+PROCESSING_SELECTION = {"reviews": "messages", "imports": "review", "batch": UUID}
+CONVERSATION_SELECTION = {
+    **dict.fromkeys(
+        ("message", "focus", "instance", "contains", "full_summary", "copies"), UUID
+    ),
+    "match": PAGE,
+    "compare": f"{UUID},{UUID}",
+    "weak": "1",
+}
+AUDIO_SELECTION = {"audio_interval": AUDIO_INTERVAL_PATTERN}
+EVIDENCE_SELECTION = {
+    "audio": AUDIO_SELECTION,
+    "phone-call": AUDIO_SELECTION | {"audio_attachment": UUID},
+    "facetime": AUDIO_SELECTION | {"audio_attachment": UUID},
+    "document": {"document_page": r"(?:[1-9][0-9]?|100)"},
+    "text": {"passage": PASSAGE_PATTERN},
+    "image": {"message_region": UUID, "message_time_region": UUID},
+}
+
+
+def _reader_selectors(route):
+    selectors = dict.fromkeys(
+        (*COMMON_PAGES, *ROUTE_PAGES.get(route.view_name, ())), PAGE
+    )
+    if route.view_name == "phone:conversation_detail":
+        selectors.update(CONVERSATION_SELECTION)
+    elif route.view_name == "core:analysis:processing":
+        selectors.update(PROCESSING_SELECTION)
+    elif route.view_name == "core:evidence:detail":
+        selectors["info"] = "1"
+        selectors.update(EVIDENCE_SELECTION.get(route.kwargs["kind"], {}))
+    return selectors
+
+
+def _safe_case_return(destination, route=None):
+    case_list = reverse("cases:case_list")
+    if not (
+        destination.startswith(case_list)
+        and url_has_allowed_host_and_scheme(destination, allowed_hosts=set())
+    ):
+        return ""
+    parts = urlsplit(destination)
+    if set(unquote(parts.path).replace("\\", "/").split("/")) & {".", ".."}:
+        return ""
+    if route is None:
+        try:
+            route = resolve(parts.path)
+        except Resolver404:
+            return ""
+    selectors = _reader_selectors(route)
+    query = urlencode(
+        [
+            (key, value)
+            for key, value in parse_qsl(parts.query)
+            if len(value) <= 500
+            and (
+                key in CASE_RETURN_FILTERS
+                or (key in selectors and re.fullmatch(selectors[key], value))
+            )
+        ]
+    )
+    fragment = (
+        parts.fragment if re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", parts.fragment) else ""
+    )
+    return urlunsplit(("", "", parts.path, query, fragment))
+
+
+def account_case_return(request):
+    return _safe_case_return(request.GET.get("return_to", ""))
 
 
 def registration(request):
-    return {
+    context = {
         "allow_signups": settings.PANDECT_ALLOW_SIGNUPS,
         "private_session": private_session(request),
     }
+    route = request.resolver_match
+    if (
+        request.user.is_authenticated
+        and route
+        and request.method == "GET"
+        and request.path.startswith(reverse("cases:case_list"))
+    ):
+        context.update(
+            account_case_location=_safe_case_return(request.get_full_path(), route),
+            account_reader_selectors=json.dumps(
+                _reader_selectors(route), separators=(",", ":")
+            ),
+            account_return_filters=" ".join(CASE_RETURN_FILTERS),
+        )
+    if (
+        request.user.is_authenticated
+        and route
+        and (route.url_name or "").startswith("account_")
+    ):
+        invitation = get_adapter(request).pending_invitation(request)
+        return_to = account_case_return(request)
+        context.update(
+            account_return=return_to,
+            account_return_is_directory=(
+                urlsplit(return_to).path == reverse("cases:case_list")
+            ),
+            account_invitation=invitation,
+            account_invitation_switch=(
+                route.url_name == "account_logout"
+                and bool(invitation)
+                and (request.POST.get("next") or request.GET.get("next")) == invitation
+            ),
+        )
+    return context

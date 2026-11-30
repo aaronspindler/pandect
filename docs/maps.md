@@ -2,7 +2,10 @@
 
 **Case Tools → Trips** brings saved possible trips, location coverage gaps, and
 the map together for all case roles. Owners and editors can also **Add POI**.
-Existing Vehicle trips report links redirect here with supported filters.
+The vehicle and date controls apply to the trip list. On wide screens the map
+sits beside that list. Use **View map** or **Points of interest** at the top
+to jump to either section. **Search POIs** is in Points of interest. Existing Vehicle trips report links redirect
+here with supported filters.
 
 ## Person points of interest
 

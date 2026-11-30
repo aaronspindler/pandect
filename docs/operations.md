@@ -355,9 +355,11 @@ eligibility checks.
 
 ## Upload limits and request handling
 
-Uploads stream one file per request, with a 1 GiB per-file limit. The browser
-queues up to 100 sequential requests; captured text, manually added messages and
-supplied transcripts allow 10 MiB UTF-8. These application limits are defined in
+Ordinary uploads stream one file per request, with a 1 GiB per-file limit. The
+browser queues up to 100 sequential requests. Message screenshot imports accept
+up to eight files per request, with 8 MiB per file and 32 MiB total. Captured
+text, manually added messages and supplied transcripts allow 10 MiB UTF-8.
+These application limits are defined in
 `config/settings.py`, not environment variables. Django's memory threshold controls
 temporary storage, not file size. Call audio uses normal file limits/private
 storage; transcription is a separate [analysis operation](analysis.md).

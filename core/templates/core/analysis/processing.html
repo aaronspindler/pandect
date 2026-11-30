@@ -15,11 +15,6 @@
   </div>
 </header>
 
-{% partialdef overview inline %}
-<div id="processing-summary-live" data-live-region data-live-poll="false">
-  {% include 'ui/case_summary.html' with summary_heading='Processing overview' summary_id='processing-summary' summary_items=processing_summary summary_note='Case-wide work items, including earlier attempts. Checks can cover multiple sources.' only %}
-</div>
-{% endpartialdef %}
 <div class="processing-toolbar">
   <nav class="actions" aria-label="On this page">
     <a class="record-link" href="#needs-attention-heading">Needs attention</a>
@@ -169,6 +164,12 @@
 </section>
 </div>
 {% endpartialdef %}
+{% partialdef overview inline %}
+<div id="processing-summary-live" data-live-region data-live-poll="false">
+  {% include 'ui/case_summary.html' with summary_heading='Processing overview' summary_id='processing-summary' summary_items=processing_summary summary_note='Case-wide work items, including earlier attempts. Checks can cover multiple sources.' only %}
+</div>
+{% endpartialdef %}
+
 <details data-workspace-region class="disclosure processing-disclosure processing-search" id="case-search-index"{% if search_pending or search_needs_attention %} open{% endif %}>
   <summary>Cloudflare AI Search indexing</summary>
   {% partialdef search_progress inline %}

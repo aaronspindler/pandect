@@ -30,6 +30,7 @@ from phone.daily_conversations import (
     daily_enabled,
 )
 from phone.models import CallHistoryImport
+from phone.screenshot_imports import pending_screenshot_reviews
 from ui.live import render_live
 
 ACTIVE_RUNS = ("queued", "running")
@@ -143,6 +144,7 @@ def _processing_summary(
 @require_safe
 def index(request, case_id):
     case = get_case(request.user, case_id)
+    context = case_context(case, request.user)
     case_runs = AnalysisRun.objects.filter(case=case)
     all_runs = case_runs.defer("parameters", "inputs").annotate(
         first_kind=F("inputs__0__kind"),
@@ -199,6 +201,11 @@ def index(request, case_id):
         .alias(document_key=KeyTextTransform.from_lookup("inputs__0__evidence_id"))
         .filter(~Exists(followups), document_key__in=active_documents)
     )
+    if context["can_edit"]:
+        ready_messages = all_runs.filter(
+            Q(pk__in=ready_messages.values("pk"))
+            | Q(pk__in=pending_screenshot_reviews(case))
+        )
     showing_message_reviews = request.GET.get("reviews") == "messages" and not batch
     if showing_message_reviews:
         runs = ready_messages
@@ -417,7 +424,6 @@ def index(request, case_id):
     )
     search_index = search_index_status(case)
     search_pending = search_index["status"] in ("queued", "running")
-    context = case_context(case, request.user)
     run_counts, analysis_run_counts = _run_counts(case_runs)
     has_failed_runs = run_counts[AnalysisRun.Status.FAILED] > 0
     can_retry_failed = (

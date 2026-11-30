@@ -98,8 +98,15 @@ available after verification. Start a new proposal to use newer comparisons.
 ## Evidence chat
 
 A verified owner or editor can ask a question when the owner has enabled external
-AI and approved the configured Cloudflare destinations. Evidence chat saves
-the question, cutoff and processing coverage at submission. The
+AI and approved the configured Cloudflare destinations. In **Case Tools →
+Evidence chat**, write a question or choose an example to find passages, trace
+a timeline, or compare accounts. An example opens in the question box for
+editing. **Send** shares the question with current case members and starts the
+investigation. The composer identifies the external destination before sending.
+Once a reply is ready, **Question ideas** offers follow-ups about its sources
+and uncertainty.
+
+Evidence chat saves the question, cutoff and processing coverage at submission. The
 Cloudflare investigation Agent searches the private case index, follows material
 leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.

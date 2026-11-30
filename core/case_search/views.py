@@ -15,6 +15,7 @@ from django.views.decorators.http import require_POST, require_safe
 
 from cases.permissions import accessible_cases, case_context, get_case
 from config.access import product_login_required
+from core.evidence.citation_navigation import citation_link
 
 from .cloudflare import check_deadline
 from .hosted import NOTICES, HostedSearchError, hits
@@ -22,6 +23,7 @@ from .indexing import prepare_case_search, search_index_status
 from .material import kind_label
 from .sources import TYPE_CHOICES
 
+SEARCH_FILTER_FIELDS = ("type", "start", "end")
 CASE_RESULT_LIMIT = 30
 CROSS_CASE_RESULT_LIMIT = 4
 CROSS_CASE_SEARCH_SECONDS = 8
@@ -87,17 +89,20 @@ def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
     ):
         url = found.url
         loc = found.locator
-        if (
-            loc["surface"] == "original"
-            and loc["kind"] == "text"
-            and start + len(text) <= loc["metadata_start"]
-        ):
-            url = reverse(
-                "core:evidence:detail",
-                args=(case.pk, "text", loc["pk"]),
-                query={"passage": f"{start}-{start + len(text)}"},
-                fragment="cited-passage",
-            )
+        if loc["surface"] == "original" and loc["kind"] == "text":
+            # Indexed text has a newline between the original and its metadata.
+            # A mixed chunk can identify an original passage when the investigator's
+            # phrase is present within the verified body portion.
+            original = text[: max(0, loc["metadata_start"] - 1 - start)]
+            if original and (
+                len(original) == len(text) or query.casefold() in original.casefold()
+            ):
+                url = reverse(
+                    "core:evidence:detail",
+                    args=(case.pk, "text", loc["pk"]),
+                    query={"passage": f"{start}-{start + len(original)}"},
+                    fragment="cited-passage",
+                )
         rows.append(
             {
                 "title": loc["label"],
@@ -106,6 +111,13 @@ def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
                 "excerpt": text[:360],
             }
         )
+    return rows
+
+
+def _with_case_search_return(case, rows, query):
+    origin = reverse("core:search:results", args=[case.pk], query=query)
+    for row in rows:
+        row["url"] = citation_link(row["url"], origin, case.pk, "Back to case search")
     return rows
 
 
@@ -120,10 +132,23 @@ def results(request, case_id):
         "index": search_index_status(case, count_passages=False),
         "result_limit": CASE_RESULT_LIMIT,
     }
-    if form.is_valid() and (query := form.cleaned_data["q"]):
+    valid = form.is_valid()
+    if valid:
+        context["filters_applied"] = any(
+            form.cleaned_data[key] for key in SEARCH_FILTER_FIELDS
+        )
+    if valid and (query := form.cleaned_data["q"]):
         try:
-            context["rows"] = result_rows(
+            rows = result_rows(
                 case, request.user, query, CASE_RESULT_LIMIT, form.filters()
+            )
+            params = {
+                key: form.cleaned_data[key]
+                for key in SEARCH_FILTER_FIELDS
+                if form.cleaned_data[key]
+            }
+            context["rows"] = _with_case_search_return(
+                case, rows, {"q": query, **params}
             )
         except HostedSearchError as exc:
             context["notice"] = NOTICES.get(exc.code, NOTICES["search_unavailable"])
@@ -143,7 +168,9 @@ def suggestions(request, case_id):
     results = []
     if 2 <= len(query) <= 200:
         try:
-            results = result_rows(case, request.user, query, 6)
+            results = _with_case_search_return(
+                case, result_rows(case, request.user, query, 6), {"q": query}
+            )
         except HostedSearchError:
             pass
     return JsonResponse(

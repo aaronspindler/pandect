@@ -1,7 +1,7 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add person{% else %}Edit person{% endif %}{% endblock %}
 {% block content %}
-<p class="breadcrumb"><a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a></p>
+<p class="breadcrumb">{% if creating %}<a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>{% else %}<a href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>{% endif %}</p>
 <div class="page-header"><div><h1>{% if creating %}Add person{% else %}Edit person{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
 <p class="help-text">Enter at least a first name, last name, phone number, or email. Unknown names are fine.</p>

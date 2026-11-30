@@ -4,10 +4,12 @@ from contextlib import ExitStack
 from datetime import date, datetime
 from uuid import UUID, uuid5
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q, UUIDField
+from django.db.models.expressions import RawSQL
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 
@@ -19,11 +21,18 @@ from core.analysis.reprocessing import analysis_scope
 from core.analysis.services import start_run
 from core.analysis.sources import Source
 from core.case_search.indexing import add_sources
+from core.evidence.queries import scoped_evidence
 from core.evidence.retention import duplicate_review
+from core.evidence.types import FILE_KINDS
 from core.evidence.uploads import screenshot_batch_limit, screenshot_file_limit
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.parsers import read_source
-from core.storage import retain_uploaded_originals, staged_file_upload, storage_identity
+from core.storage import (
+    retain_uploaded_originals,
+    staged_file_upload,
+    storage_identity,
+    verify_file_contents,
+)
 from image.models import ImageEvidence
 from phone.analysis.screenshot_messages import OPERATION, screenshot_limit
 from phone.models import TextMessageEvidence
@@ -147,6 +156,7 @@ def start_import(actor, case_id, files, app, submission_id, *, decisions=None):
             raise ScreenshotDuplicates(matching)
 
         selections = []
+        added = []
         for index, (checksum, file) in enumerate(uploads.items()):
             if checksum in reused:
                 selections.append({"kind": "image", "id": reused[checksum]})
@@ -161,7 +171,9 @@ def start_import(actor, case_id, files, app, submission_id, *, decisions=None):
             image.full_clean()
             image.save()
             originals.append(image.file)
-            selections.append({"kind": "image", "id": str(image.pk)})
+            selection = {"kind": "image", "id": str(image.pk)}
+            selections.append(selection)
+            added.append(selection)
         run, _ = start_run(
             actor,
             case.pk,
@@ -173,13 +185,14 @@ def start_import(actor, case_id, files, app, submission_id, *, decisions=None):
             external_grant_revision=grant,
             require_configured_inference=True,
         )
-        start_run(
-            actor,
-            case.pk,
-            "image_metadata",
-            selections,
-            submission_id=uuid5(submission_id, "screenshot-image-metadata"),
-        )
+        if added:
+            start_run(
+                actor,
+                case.pk,
+                "image_metadata",
+                added,
+                submission_id=uuid5(submission_id, "screenshot-image-metadata"),
+            )
         return run
 
 
@@ -190,7 +203,7 @@ def _run(case, run_id, *, lock=False):
     return get_object_or_404(runs, pk=run_id)
 
 
-def _published_images(run):
+def published_screenshot_images(run):
     ids = {entry["evidence_id"] for entry in run.inputs}
     # A retained source can outlive its review, e.g. when one image from a
     # matched pair is deleted. Its provenance still reserves the surviving image.
@@ -199,6 +212,7 @@ def _published_images(run):
             case_id=run.case_id,
             image__case_id=run.case_id,
             image_id__in=ids,
+            source_sha256=F("image__sha256"),
             message__case_id=run.case_id,
             message__screenshot_context__case_id=run.case_id,
         )
@@ -236,7 +250,7 @@ def _published_images(run):
 
 
 def published_screenshot_review(run):
-    owners = _published_images(run)
+    owners = published_screenshot_images(run)
     if not run.inputs or len(owners) != len(run.inputs):
         return None
     run_ids = set(owners.values())
@@ -253,8 +267,73 @@ def published_screenshot_review(run):
     return run
 
 
+def pending_screenshot_reviews(case):
+    """Select runs with a visible candidate still awaiting a review decision."""
+    return RawSQL(
+        """
+        SELECT run.id
+        FROM core_analysisrun AS run
+        JOIN core_analysisresult AS result
+          ON result.run_id = run.id AND result.case_id = run.case_id
+        LEFT JOIN phone_screenshotimportreview AS review ON review.run_id = run.id
+        WHERE run.case_id = %s AND run.operation = %s
+          AND run.status IN ('complete', 'partial')
+          AND EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(result.data -> 'screenshots') AS shot
+            JOIN image_imageevidence AS image
+              ON image.id = (shot ->> 'evidence_id')::uuid
+              AND image.case_id = run.case_id
+            CROSS JOIN LATERAL jsonb_array_elements(shot -> 'messages') AS message
+            CROSS JOIN LATERAL (
+              VALUES (image.id::text || ':' || (message ->> 'ordinal'))
+            ) AS candidate(key)
+            WHERE NOT image.is_archived AND image.sha256 = shot ->> 'sha256'
+              AND review.state -> 'published' -> candidate.key IS NULL
+              AND review.state -> 'rows' -> candidate.key ->> 'excluded'
+                  IS DISTINCT FROM 'true'
+              AND NOT EXISTS (
+                SELECT 1
+                FROM phone_screenshotmessagesource AS source
+                JOIN phone_screenshotmessagecontext AS context
+                  ON context.message_id = source.message_id
+                JOIN phone_textmessageevidence AS retained
+                  ON retained.id = source.message_id
+                WHERE source.image_id = image.id AND source.case_id = run.case_id
+                  AND source.source_sha256 = image.sha256
+                  AND context.case_id = run.case_id
+                  AND retained.case_id = run.case_id
+                  AND (
+                    context.import_id <> run.id
+                    OR NOT EXISTS (
+                      SELECT 1
+                      FROM jsonb_object_keys(review.state -> 'published') AS owned(key)
+                      WHERE starts_with(owned.key, image.id::text || ':')
+                    )
+                  )
+              )
+              AND NOT EXISTS (
+                SELECT 1
+                FROM core_analysisrun AS prior
+                JOIN phone_screenshotimportreview AS saved ON saved.run_id = prior.id
+                CROSS JOIN LATERAL jsonb_object_keys(saved.state -> 'published')
+                  AS receipt(key)
+                WHERE prior.case_id = run.case_id AND prior.operation = run.operation
+                  AND prior.id <> run.id
+                  AND prior.inputs @> jsonb_build_array(
+                    jsonb_build_object('kind', 'image', 'evidence_id', image.id::text)
+                  )
+                  AND starts_with(receipt.key, image.id::text || ':')
+              )
+          )
+        """,
+        (case.pk, OPERATION),
+        output_field=UUIDField(),
+    )
+
+
 def _images(run, state):
-    owners = _published_images(run)
+    owners = published_screenshot_images(run)
     other_reviews = set(
         ScreenshotImportReview.objects.filter(
             run_id__in=set(owners.values()) - {run.pk},
@@ -294,7 +373,7 @@ def _images(run, state):
         images.append(
             {
                 "image": image,
-                "status": entry["status"] if entry else run.status,
+                "status": entry["status"] if entry else "",
                 "reason": entry.get("reason", "") if entry else "",
                 "messages": [
                     row
@@ -524,6 +603,55 @@ def _queue_checks(actor, case, run, revision, published):
     )
 
 
+def _approval_files(case, review):
+    files, clocks = {}, {}
+    for primary, duplicates, clock in review["_ready"]:
+        for row in (primary, *duplicates):
+            image = row["image"]
+            files["image", str(image.pk)] = (image, screenshot_file_limit())
+        if clock["time_source_kind"] in FILE_KINDS:
+            key = clock["time_source_kind"], clock["time_source_id"]
+            clocks[key] = clock["time_source_sha256"]
+    for kind in FILE_KINDS:
+        ids = [
+            key
+            for source_kind, key in clocks.keys() - files.keys()
+            if source_kind == kind
+        ]
+        if ids:
+            files.update(
+                ((kind, str(item.pk)), (item, None))
+                for item in scoped_evidence(case, kind).filter(
+                    pk__in=ids, is_archived=False
+                )
+            )
+    if any(
+        key not in files or files[key][0].sha256 != checksum
+        for key, checksum in clocks.items()
+    ):
+        raise AnalysisError("source_changed")
+    clock_bytes = sum(item.byte_size for item, limit in files.values() if limit is None)
+    if clock_bytes > settings.PANDECT_MAX_FILE_BYTES:
+        raise ValidationError(
+            "The files cited for sent times are too large to verify together. "
+            "Clear some sent times, approve the remaining messages, then review "
+            "the other times."
+        )
+    return files
+
+
+def _file_version(source):
+    item = source.item
+    return (item.file.name, item.sha256, item.byte_size, storage_identity(source))
+
+
+def _verify_approval_file(source, limit):
+    if limit is None:
+        verify_file_contents(source.item, source.item.case_id)
+    else:
+        read_source(source, maximum=limit)
+
+
 def publish_ready(actor, case_id, run_id, revision, *, review=None, approved=None):
     case = get_case(actor, case_id, edit=True)
     run = _run(case, run_id)
@@ -549,23 +677,15 @@ def publish_ready(actor, case_id, run_id, revision, *, review=None, approved=Non
     # Read the large originals before serializing case writes. Validate the same
     # local file identity under the lock. Other storage uses a locked digest.
     staged = {}
-    for primary, duplicates, _ in review["_ready"]:
-        for row in (primary, *duplicates):
-            image = row["image"]
-            if image.pk in staged:
-                continue
-            source = Source(str(image.pk), "image", image)
-            identity = storage_identity(source)
-            if identity is not None:
-                read_source(source, maximum=screenshot_file_limit())
-                if storage_identity(source) != identity:
-                    raise AnalysisError("source_changed")
-            staged[image.pk] = (
-                image.file.name,
-                image.sha256,
-                image.byte_size,
-                identity,
-            )
+    for key, (item, limit) in _approval_files(case, review).items():
+        kind, identifier = key
+        source = Source(identifier, kind, item)
+        version = _file_version(source)
+        if version[-1] is not None:
+            _verify_approval_file(source, limit)
+            if _file_version(source) != version:
+                raise AnalysisError("source_changed")
+        staged[key] = version
     return _publish_staged(actor, case_id, run_id, revision, groups, staged)
 
 
@@ -586,17 +706,17 @@ def _publish_staged(actor, case_id, run_id, revision, groups, staged):
         )
     if not current:
         raise ValidationError("This review has no ready messages to publish.")
-    for entry in images:
-        image = entry["image"]
-        if image.pk not in staged:
-            continue
-        source = Source(str(image.pk), "image", image)
-        identity = storage_identity(source)
-        version = (image.file.name, image.sha256, image.byte_size, identity)
-        if version != staged[image.pk]:
+    files = _approval_files(case, review)
+    if files.keys() != staged.keys():
+        raise AnalysisError("source_changed")
+    for key, (item, limit) in files.items():
+        kind, identifier = key
+        source = Source(identifier, kind, item)
+        version = _file_version(source)
+        if version != staged[key]:
             raise AnalysisError("source_changed")
-        if identity is None:
-            read_source(source, maximum=screenshot_file_limit())
+        if version[-1] is None:
+            _verify_approval_file(source, limit)
     state["published"] = state.get("published", {}).copy()
     state["rows"] = state.get("rows", {}).copy()
     published, contexts, links = [], [], []

@@ -41,26 +41,24 @@ def imported_sources(case, scope):
             import_batch=batch
         )
     if scope.get("type") == "messages":
+        if "message_ids" in scope:
+            # Screenshot approval pins exact message IDs and their import provenance.
+            # A surviving message can outlive the multi-image extraction run.
+            return "text-message", scoped_evidence(case, "text-message").filter(
+                pk__in=scope["message_ids"],
+                screenshot_context__case=case,
+                screenshot_context__import_id=identifier,
+            )
         try:
             run = AnalysisRun.objects.get(
                 pk=identifier,
                 case=case,
-                operation__in=(
-                    "conversation_import",
-                    "imessage_import",
-                    "screenshot_messages",
-                ),
+                operation__in=("conversation_import", "imessage_import"),
                 status__in=("complete", "partial"),
                 result__case=case,
             )
         except AnalysisRun.DoesNotExist:
             raise Http404("Completed import not found.") from None
-        if run.operation == "screenshot_messages":
-            return "text-message", scoped_evidence(case, "text-message").filter(
-                pk__in=scope.get("message_ids", []),
-                screenshot_context__case=case,
-                screenshot_context__import_id=run.pk,
-            )
         if (
             run.operation == "imessage_import"
             and run.parameters.get("phase") != "import"

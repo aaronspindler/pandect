@@ -8,7 +8,8 @@ Matching names or contact details establish neither identity nor a link.
 Open **Case Tools → People**. Owners and editors can **Add person** with at
 least one name, phone number or email. All case members can browse and, when
 enabled, use [hosted search](cloudflare-search.md). Return links retain search
-and page during record changes.
+and page during record changes. The full-page edit form also links back to
+the person being edited.
 
 **Edit person** corrects name and contact details. Stale edits preserve the
 draft beside newer values for **Save reviewed changes**. Records belong to

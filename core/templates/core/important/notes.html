@@ -2,7 +2,7 @@
 {% block title %}Notes · {{ case.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
-  <div><h1>Notes</h1><p>{{ target.title }}</p><p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p></div>
+  <div><h1>Notes</h1><p class="notes-target"><strong>{{ target.title }}</strong></p><p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p></div>
   <div class="actions">
     {% if back_url %}<a class="button button-secondary" href="{{ back_url }}">Back to Important</a>{% endif %}
     <a class="button button-secondary" href="{{ source_url }}">Open source</a>
@@ -16,7 +16,7 @@
     {% if quick_dialog %}<p>{{ target.title }}</p>{% endif %}
     {% include 'ui/components/form_errors.html' %}
     {% include 'ui/components/form_field.html' with field=form.body %}
-    <div class="actions"><button class="button button-primary" type="submit">Add note</button></div>
+    <div class="actions"><button class="button button-primary" type="submit">Add note</button>{% if not quick_dialog %}<a class="button button-secondary" href="{{ back_url|default:source_url }}">Cancel</a>{% endif %}</div>
   </form>
 {% elif can_edit %}
   <p>Mark this item important to add another note.</p>

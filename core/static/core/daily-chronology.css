@@ -10,7 +10,6 @@
   padding-block: .25rem .75rem;
 }
 .day-clock .help-text { margin: 0; }
-.day-other-views { gap: .25rem 1rem; }
 .day-status { margin: 0; }
 .day-edge { min-height: 1px; }
 .timeline-day {

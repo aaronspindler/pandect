@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
 from config.access import product_login_required
@@ -27,6 +28,10 @@ from .permissions import get_case
 from .responses import render_case
 
 
+def _settings_link(case_id, fragment):
+    return reverse("cases:case_settings", args=(case_id,), fragment=fragment)
+
+
 def _invitation_sent(request, case_id, delivered):
     if delivered:
         messages.success(request, "Invitation sent.")
@@ -36,7 +41,7 @@ def _invitation_sent(request, case_id, delivered):
             "Invitation saved, but the email could not be sent. Check email "
             "configuration and use Resend invitation to try again.",
         )
-    return redirect("cases:case_settings", case_id=case_id)
+    return redirect(_settings_link(case_id, "case-invitations"))
 
 
 @product_login_required
@@ -55,6 +60,7 @@ def invitation_create(request, case_id):
         case,
         form=form,
         creating=True,
+        settings_return=_settings_link(case.pk, "case-collaborators"),
         invitation_days=settings.PANDECT_INVITATION_DAYS,
     )
 
@@ -79,6 +85,7 @@ def invitation_edit(request, case_id, invitation_id):
         form=form,
         invitation=invitation,
         creating=False,
+        settings_return=_settings_link(case.pk, f"invitation-{invitation.pk}"),
     )
 
 
@@ -96,7 +103,7 @@ def invitation_revoke(request, case_id, invitation_id):
     if request.method == "POST" and form.is_valid():
         revoke_invitation(request.user, case_id, invitation_id)
         messages.success(request, "Invitation revoked.")
-        return redirect("cases:case_settings", case_id=case_id)
+        return redirect(_settings_link(case_id, "case-invitations"))
     case = get_case(request.user, case_id, owner=True)
     invitation = get_object_or_404(case.invitations, pk=invitation_id)
     return render_case(
@@ -106,6 +113,7 @@ def invitation_revoke(request, case_id, invitation_id):
         form=form,
         action="Revoke invitation",
         target=invitation.email,
+        settings_return=_settings_link(case.pk, f"invitation-{invitation.pk}"),
         explanation="This invitation link will no longer grant access.",
     )
 
@@ -126,13 +134,14 @@ def membership_edit(request, case_id, membership_id):
         if request.method == "POST" and form.is_valid():
             form.save()
             messages.success(request, "Collaborator access updated.")
-            return redirect("cases:case_settings", case_id=case.pk)
+            return redirect(_settings_link(case.pk, f"collaborator-{membership.pk}"))
     return render_case(
         request,
         "cases/membership_form.html",
         case,
         form=form,
         membership=membership,
+        settings_return=_settings_link(case.pk, f"collaborator-{membership.pk}"),
     )
 
 
@@ -153,7 +162,7 @@ def membership_remove(request, case_id, membership_id):
             messages.success(
                 request, "Collaborator removed. Their evidence is retained."
             )
-            return redirect("cases:case_settings", case_id=case.pk)
+            return redirect(_settings_link(case.pk, "case-collaborators"))
     return render_case(
         request,
         "cases/access_confirm.html",
@@ -161,6 +170,7 @@ def membership_remove(request, case_id, membership_id):
         form=form,
         action="Remove collaborator",
         target=target,
+        settings_return=_settings_link(case.pk, f"collaborator-{membership.pk}"),
         explanation=(
             "This person will lose access on subsequent requests. Their uploaded "
             "evidence and attribution remain with the case."

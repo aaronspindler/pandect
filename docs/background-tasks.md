@@ -38,8 +38,8 @@ insufficient evidence, or unsupported input. Pending review, cancelled and
 superseded work are outside the totals.
 
 **In progress** shows queued and running work. **Needs attention** shows
-pending CSV reviews, current failures, and stopped work. Imports and batch
-preparation report counts as they become available. **Checks queued** means
+pending CSV and screenshot reviews, current failures, and stopped work. Imports
+and batch preparation report counts as they become available. **Checks queued** means
 preparation finished, while individual checks and follow-ups may still be
 running. See the [Processing workflow](interface-design.md#case-tools-processing-and-additional-analysis)
 for the investigator's view.
@@ -66,9 +66,11 @@ original worker has stopped. See [vehicle CSV imports](vehicle-location-imports.
 and [call history CSV imports](evidence.md#call-history-csv-import).
 
 Screenshot preparation checks the case's vision approval before each image
-request. Processing links to the saved review and offers a retry when
-preparation stops. Approving a set of ready messages queues analysis only for
-the messages saved in that approval. See
+request. Images with published reviews reuse those reviews. Processing links to
+pending decisions and offers a retry when preparation stops. Approving a set of
+ready messages queues analysis for the messages saved in that approval. If a
+screenshot is deleted, queued checks can still prepare surviving messages from
+their retained provenance. See
 [message screenshot imports](analysis-communications.md#message-screenshot-imports).
 
 ## Evidence chat recovery

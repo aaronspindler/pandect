@@ -7,6 +7,7 @@ from django.db.models import Case as CaseExpression
 from django.db.models import Count, OuterRef, Q, Subquery, Value, When
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_http_methods
 
@@ -47,11 +48,24 @@ def _archive_counts(queryset):
     )
 
 
+def _case_list_query(request):
+    query = {}
+    if term := request.GET.get("q", "")[:200].strip():
+        query["q"] = term
+    if (ownership := request.GET.get("ownership")) in {"all", "owned", "shared"}:
+        query["ownership"] = ownership
+    page = request.GET.get("page", "")
+    if page.isascii() and page.isdecimal() and len(page) <= 12:
+        query["page"] = page
+    return query
+
+
 @product_login_required
 @require_http_methods(["GET"])
 def case_list(request):
-    query = request.GET.get("q", "")[:200].strip()
-    ownership = request.GET.get("ownership", "all")
+    parameters = _case_list_query(request)
+    query = parameters.get("q", "")
+    ownership = parameters.get("ownership", "all")
     membership_role = CaseMembership.objects.filter(
         case_id=OuterRef("pk"), user=request.user
     ).values("role")[:1]
@@ -78,10 +92,21 @@ def case_list(request):
     page = Paginator(
         queryset.order_by("-updated_at", "-created_at", "pk"), 25
     ).get_page(request.GET.get("page"))
+    account_directory_location = (
+        reverse("cases:case_list", query=parameters)
+        if query or ownership != "all" or page.number > 1
+        else ""
+    )
     return render_live(
         request,
         "cases/list.html",
-        {"page_obj": page, "query": query, "ownership": ownership},
+        {
+            "page_obj": page,
+            "query": query,
+            "ownership": ownership,
+            "create_case_url": reverse("cases:case_create", query=parameters),
+            "account_directory_location": account_directory_location,
+        },
         collection=True,
     )
 
@@ -98,7 +123,16 @@ def case_create(request):
             request, "Case created. Add evidence to begin your investigation."
         )
         return redirect("core:analysis:index", case_id=case.pk)
-    return render(request, "cases/form.html", {"form": form, "creating": True})
+    return render(
+        request,
+        "cases/form.html",
+        {
+            "form": form,
+            "case_list_url": reverse(
+                "cases:case_list", query=_case_list_query(request)
+            ),
+        },
+    )
 
 
 @product_login_required

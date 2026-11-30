@@ -9,13 +9,15 @@ evidence explicitly to a vehicle in the same case.
 Open **Case Tools → Vehicles**. Owners and editors can **Add vehicle** with at
 least one make, model, plate or VIN. All case members can browse 25 records
 per page and use [hosted search](cloudflare-search.md) when enabled. Return links
-retain the search and page during record changes.
+retain the search and page during record changes. The full-page edit form links
+back to the selected vehicle.
 
 **Edit vehicle** corrects reported details. Stale forms preserve the draft beside
 all current details and require **Save reviewed changes**; deleted records cannot
 be recreated. Case reassignment is unsupported.
 
-Details show reported identifiers, locations, and an unverified-record caption.
+The vehicle page shows reported identifiers above location and trip history.
+The caption identifies unverified associations.
 **Record details** holds saved read-only notes, component fields, and timestamps.
 Owner-only **Delete vehicle** is visible below that disclosure and opens the
 separate confirmation.

@@ -1,0 +1,10 @@
+<ul class="chat-starters">
+  {% for starter in question_starters %}
+  <li>
+    <a data-workspace-link href="{% querystring starter=starter.key %}#id_question">
+      <strong>{% include 'ui/components/icon.html' with name=starter.icon %} {{ starter.label }}</strong>
+      <span>{{ starter.question }}</span>
+    </a>
+  </li>
+  {% endfor %}
+</ul>

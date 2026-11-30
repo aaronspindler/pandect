@@ -718,8 +718,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "Awaiting preparation")
         self.assertContains(response, "Ready to review")
         self.assertLess(
-            response.content.index(b"Processing overview"),
-            response.content.index(b"Needs attention"),
+            response.content.index(b'id="needs-attention-heading"'),
+            response.content.index(b'id="processing-summary-heading"'),
         )
         self.assertEqual(response.context["active_imports"].paginator.count, 0)
         self.assertFalse(response.context["live_pending"])

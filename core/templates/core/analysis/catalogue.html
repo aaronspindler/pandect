@@ -51,7 +51,7 @@
 {% elif form.q.value or advanced_filters or evidence_title %}
 <section class="empty-state compact-empty">
   <h2>No matching findings</h2>
-  <p>Try a different search or reset the filters.</p>
+  <p>Try a name or a short phrase from a source, such as “delivery receipt”, or reset the filters.</p>
   <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Show all findings</a>
 </section>
 {% else %}
