@@ -19,12 +19,16 @@ restores the query and filters from both kinds of reader.
 
 ## Configure the production namespace
 
-1. Create a private AI Search namespace named `production`. Give tests separate
-   credentials and a namespace with its public endpoint disabled.
+1. Use the private `openpandect` AI Search namespace for OpenPandect. For other
+   installations, create a private namespace for the deployment. Give tests
+   separate credentials and a namespace with its public endpoint disabled.
 2. On web and worker, set `PANDECT_CLOUDFLARE_SEARCH_TOKEN` to an account token
-   with AI Search Edit and Run permissions. Set
-   `PANDECT_CLOUDFLARE_ACCOUNT_ID` if it differs from `PANDECT_AI_ACCOUNT_ID`
-   and `PANDECT_CLOUDFLARE_SEARCH_NAMESPACE` for a different namespace.
+   with AI Search Edit and Run permissions. Set the same
+   `PANDECT_CLOUDFLARE_SEARCH_NAMESPACE` on both services. The
+   [OpenPandect Dokploy example](../.env.dokploy.example) sets it to `openpandect`.
+   In the OpenPandect production deployment, both services reference the shared
+   Dokploy project variable. Set `PANDECT_CLOUDFLARE_ACCOUNT_ID` if it differs
+   from `PANDECT_AI_ACCOUNT_ID`.
 3. Review retention and logging. Pandect checks namespace and instance privacy
    and the current case grant before uploads and queries. Requests set Gateway
    headers to skip logging and caching. Service retention terms still apply.

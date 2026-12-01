@@ -94,6 +94,7 @@ class CaseTransferBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Upload package").press("Enter")
                 page.get_by_label("Recovery code").fill(code)
                 page.get_by_role("button", name="Verify package").press("Enter")
+                expect(page.get_by_text("Queued", exact=True)).to_be_visible()
                 self.db(self.run_worker, CaseTransfer.Direction.IMPORT)
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 expect(
@@ -124,6 +125,7 @@ class CaseTransferBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Import case", exact=True).press(
                     "Enter"
                 )
+                expect(page.get_by_text("Importing", exact=True)).to_be_visible()
                 self.db(self.run_worker, CaseTransfer.Direction.IMPORT)
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 page.get_by_role("link", name="Open case").press("Enter")
@@ -147,6 +149,7 @@ class CaseTransferBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Continue to export status").press(
                     "Enter"
                 )
+                expect(page.get_by_text("Queued", exact=True)).to_be_visible()
                 self.db(self.run_worker, CaseTransfer.Direction.EXPORT)
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 with page.expect_download() as event:

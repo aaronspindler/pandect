@@ -112,6 +112,9 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 publish.focus()
                 expect(publish).to_be_focused()
                 publish.press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Publishing calls", exact=True)
+                ).to_be_visible()
                 self.assertEqual(self.db(_run_import, batch_id), "completed")
                 page.get_by_role("link", name="Refresh status", exact=True).click()
                 expect(
