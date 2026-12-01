@@ -102,21 +102,23 @@ When a saved trip still needs address checks, an owner or editor can open it
 to start the background work. Pandect reuses compatible retained lookups. Older
 candidates whose retained address is insufficient for a clear comparison can
 get a new private lookup using the original address.
+After the operator rebuilds the National Address Register index, open **Trips**
+with all vehicles selected to start checking eligible saved addresses across
+the case again. Use **Prepare trips** if automatic preparation is unavailable.
 If a saved lookup still awaits a check after preparation finishes, choose
 **Check saved addresses again** on the trip to queue the checks for that vehicle.
 
 Configure the private geocoder on web and worker. The worker first sends the
-original address. The optional local National Address Register can corroborate
-a Canadian mailing postal code or supply the address for one further private
-geocoder request after a completed no-match result. See [geocoder configuration](analysis-locations.md#geocoding-configuration-and-estimate-selection).
+original address. The optional local National Address Register can corroborate a
+Canadian mailing postal code and use a unique building point for an inconclusive
+or failed lookup. See [register setup and comparison rules](analysis-locations.md#optional-local-national-address-register).
 
 A clear address match plots as an estimate without a confirmation step. Reported
 coordinates take precedence, followed by an investigator's explicit choice for
-that source. When the geocoder and source postal codes differ, the register must
-corroborate the candidate's code before it can connect the trip. The observation
-list links to the underlying check and original evidence. If the result is
-inconclusive, the map shows a flagged estimate where
-one plausible point exists. Otherwise it shows a gap. Open **Processing → Pending
+that source. The observation list links to the original evidence and the address
+check, including the register point and its source when used. If the result is
+inconclusive, the map shows a flagged estimate where one plausible point exists.
+Otherwise it shows a gap. Open **Processing → Pending
 → Needs review** to find these cases across a case. **Mark reviewed** clears the
 Processing item and preserves the map state and review history. A changed result
 can need review again. Selecting or clearing an estimate refreshes geometry and

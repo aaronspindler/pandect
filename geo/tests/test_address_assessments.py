@@ -8,7 +8,7 @@ from uuid import UUID
 
 from django.apps import apps
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -19,6 +19,7 @@ from core.models import AnalysisRun
 from core.task_delivery import TaskDelivery
 from geo.address_assessments import (
     RETRY_DEADLINE,
+    _assess,
     _retry,
     assess_lookup,
     assessments_for_observations,
@@ -55,6 +56,135 @@ def candidate(postal="K1A 0A1"):
             "postcode": postal,
         },
     }
+
+
+def building_reference(postal="K1A 0A1", *, revision="building-revision"):
+    return RegisterResult(
+        "matched",
+        release="2026-06-26",
+        reference="synthetic-address",
+        location_reference="synthetic-building",
+        latitude=43.6502,
+        longitude=-79.39,
+        postal_code=postal,
+        attribution="Synthetic register attribution",
+        revision=revision,
+    )
+
+
+class RegisterPointAssessmentTests(SimpleTestCase):
+    def test_register_point_resolves_different_failed_or_uncertain_lookups(self):
+        wrong_address = candidate()
+        wrong_address["address_components"]["house_number"] = "12"
+        close = candidate("K1A 0A2") | {"finding_index": 7}
+        far = candidate() | {"latitude": 43.66, "finding_index": 8}
+        with patch(
+            "geo.address_assessments.lookup_address", return_value=building_reference()
+        ):
+            for results, kwargs in (
+                ([], {"no_match": True}),
+                ([], {"failure": "geocoder_unavailable"}),
+                ([wrong_address], {}),
+                ([close | {"granularity": "place"}], {}),
+                ([close], {}),
+                ([far, close], {}),
+            ):
+                with self.subTest(results=results, kwargs=kwargs):
+                    outcome, reason, point, attribution, details = _assess(
+                        ADDRESS, results, register_version="building-revision", **kwargs
+                    )
+                    self.assertEqual((outcome, reason), ("clear", "register_position"))
+                    self.assertEqual(point, [43.6502, -79.39])
+                    self.assertEqual(attribution, "Synthetic register attribution")
+                    self.assertEqual(
+                        details["register_location_reference"], "synthetic-building"
+                    )
+                    self.assertNotIn("retry_query", details)
+                    if close in results:
+                        self.assertEqual(details["candidate_finding_index"], 7)
+                        self.assertAlmostEqual(
+                            details["register_distance_m"], 22.2, delta=0.1
+                        )
+                    if "failure" in kwargs:
+                        self.assertEqual(details["failure_code"], kwargs["failure"])
+
+    def test_distant_precise_candidate_and_unconfirmed_postal_conflict_stay_flagged(
+        self,
+    ):
+        for reference, results, expected_reason in (
+            (
+                building_reference(),
+                [candidate("K1A 0A2") | {"latitude": 43.66}],
+                "register_position_conflict",
+            ),
+            (
+                building_reference(),
+                [candidate("K1A 0A2; K1A 0A1") | {"latitude": 43.66}],
+                "register_position_conflict",
+            ),
+            (building_reference("K1A 0A3"), [candidate("K1A 0A2")], "postal_disagrees"),
+            (
+                building_reference("K1A 0A2"),
+                [candidate("K1A 0A2")],
+                "register_position",
+            ),
+            (
+                building_reference(""),
+                [candidate("K1A 0A2")],
+                "register_postal_unresolved",
+            ),
+        ):
+            with (
+                self.subTest(expected_reason=expected_reason),
+                patch("geo.address_assessments.lookup_address", return_value=reference),
+            ):
+                outcome, reason, point, _, _ = _assess(
+                    ADDRESS, results, register_version=reference.revision
+                )
+                self.assertEqual(reason, expected_reason)
+                self.assertEqual(
+                    outcome, "clear" if reason == "register_position" else "flagged"
+                )
+                self.assertEqual(point, [43.6502, -79.39])
+
+    def test_comparison_links_the_candidate_that_decides_the_postal_outcome(self):
+        close = candidate() | {"latitude": 43.6502, "finding_index": 2}
+        different = candidate("K1A 0A2") | {"finding_index": 3}
+        for postal, expected in (
+            ("K1A 0A2", ("clear", "register_position")),
+            ("", ("flagged", "register_postal_unresolved")),
+        ):
+            reference = building_reference(postal)
+            with (
+                self.subTest(postal=postal),
+                patch("geo.address_assessments.lookup_address", return_value=reference),
+            ):
+                outcome, reason, _, _, details = _assess(
+                    ADDRESS, [close, different], register_version=reference.revision
+                )
+                self.assertEqual((outcome, reason), expected)
+                self.assertEqual(details["candidate_finding_index"], 3)
+                self.assertEqual(details["candidate_postal_code"], "K1A 0A2")
+                self.assertAlmostEqual(details["register_distance_m"], 22.2, delta=0.1)
+
+    def test_missing_or_stale_reference_point_never_breaks_a_location_tie(self):
+        for reference in (
+            RegisterResult("ambiguous", revision="building-revision"),
+            building_reference(revision="different-revision"),
+        ):
+            with (
+                self.subTest(reference=reference),
+                patch("geo.address_assessments.lookup_address", return_value=reference),
+            ):
+                outcome, reason, point, _, details = _assess(
+                    ADDRESS,
+                    [candidate(), candidate() | {"latitude": 43.66}],
+                    register_version="building-revision",
+                )
+                self.assertEqual(
+                    (outcome, reason, point), ("unmapped", "location_ambiguous", None)
+                )
+                self.assertNotIn("register_position", details)
 
 
 @override_settings(**LOCAL_GEOCODER, PANDECT_ADDRESS_REGISTER_PATH="")
@@ -550,6 +680,82 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
         )
         self.assertEqual(assess_lookup(lookup.pk, self.owner.pk), "complete")
         self.assertEqual(current_address_assessments(self.case).get().outcome, "clear")
+
+    def test_case_trip_preparation_rechecks_existing_postal_conflicts(self):
+        lookup = self.lookup([candidate("K1A 0A2")])
+        prior_reference = RegisterResult(
+            "matched", postal_code="K1A 0A1", revision="postal-only"
+        )
+        with (
+            patch(
+                "geo.address_assessments.address_register_revision",
+                return_value="postal-only",
+            ) as revision,
+            patch(
+                "geo.address_assessments.lookup_address", return_value=prior_reference
+            ) as register,
+        ):
+            assess_lookup(lookup.pk, self.owner.pk)
+            old = current_address_assessments(self.case).get(outcome="flagged")
+            old.reviewed_at = timezone.now()
+            old.reviewed_by = self.owner
+            old.save(update_fields=("reviewed_at", "reviewed_by"))
+            TaskDelivery.objects.filter(
+                task_path=assess_trip_address_lookup.module_path
+            ).delete()
+            VehicleTripGeneration.objects.filter(pk=self.generation.pk).update(
+                geocode_status="complete",
+                geocode_assessment_revision=f"{old.method_version}:postal-only",
+            )
+
+            revision.return_value = "building-revision"
+            register.return_value = building_reference()
+            self.client.force_login(self.owner)
+            self.assertContains(
+                self.client.get(reverse("geo:case_map", args=(self.case.pk,))),
+                "Prepare trips",
+            )
+            self.assertEqual(
+                self.client.post(
+                    reverse("geo:prepare_trips", args=(self.case.pk,))
+                ).status_code,
+                302,
+            )
+            self.generation.refresh_from_db()
+            self.assertEqual(self.generation.geocode_status, "queued")
+            with patch.object(Geocoder, "lookup") as outbound:
+                self.assertEqual(
+                    prepare_addresses(self.generation.pk, self.generation.token),
+                    "complete",
+                )
+                self.assertTrue(
+                    TaskDelivery.objects.filter(
+                        task_path=assess_trip_address_lookup.module_path,
+                        args_kwargs__args=[str(lookup.pk), str(self.owner.pk)],
+                    ).exists()
+                )
+                self.assertEqual(assess_lookup(lookup.pk, self.owner.pk), "complete")
+            outbound.assert_not_called()
+            current = current_address_assessments(self.case).get()
+            self.assertEqual(
+                (current.outcome, current.reason), ("clear", "register_position")
+            )
+            self.assertEqual(current.sources.count(), 2)
+            self.assertEqual(current.details["candidate_postal_code"], "K1A 0A2")
+            old.refresh_from_db()
+            self.assertEqual(old.outcome, "flagged")
+            self.assertEqual(old.reviewed_by, self.owner)
+            self.assertNotEqual(current.pk, old.pk)
+
+            trip = saved_trips(self.case).get()
+            self.client.force_login(self.viewer)
+            position = self.client.get(
+                reverse("geo:trip_detail", args=(self.case.pk, trip.pk)),
+                {"cursor": 0},
+                HTTP_ACCEPT="application/json",
+            ).json()["positions"][0]
+            self.assertEqual(position["position"], [43.6502, -79.39])
+            self.assertTrue(position["connect"])
 
     def test_owner_can_recheck_retained_lookup_after_editor_loses_access(self):
         lookup = self.lookup([candidate()], actor=self.editor)

@@ -34,18 +34,18 @@ make run
 ```
 
 Use `make run` for subsequent starts and rebuilds. It builds first, then waits for
-workers' active jobs to finish before stopping the web and publisher. Committed
-jobs survive rebuilds in the outbox and Redis. Run one rebuild at a time. If you
-interrupt the wait, let Docker finish stopping the workers before retrying.
+the worker's active jobs to finish before stopping the web and publisher.
+Committed jobs survive rebuilds in the outbox and Redis. Run one rebuild at a
+time. If you interrupt the wait, let Docker finish stopping the worker before retrying.
 Check `/events/health/` for event listener readiness.
 
 Run the [worker probes](background-tasks.md#startup-and-diagnostics) to verify
 execution on both queues.
 `docker compose stop` retains the database, evidence and Redis volumes.
 
-If you use a local Compose override, give `worker-analysis` the same private
-storage and service settings as `worker`. Apply analysis replica overrides to
-`worker-analysis`.
+If you customize private storage or service settings in a local Compose
+override, align them across `web` and `worker`. See the
+[upgrade steps for installations with separate workers](operations.md#switch-to-one-local-celery-worker).
 
 Open <http://localhost:8000/> (or `PANDECT_WEB_PORT`), create an account, and verify
 its email before opening case material. The local Compose web command applies
@@ -83,7 +83,7 @@ With the intended database and storage configured, run:
 
 ```sh
 docker compose stop web
-docker compose stop --timeout -1 worker worker-analysis
+docker compose stop --timeout -1 worker
 docker compose stop task-publisher
 docker compose up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
@@ -130,6 +130,7 @@ search, chat, or model processing.
 | `POSTGRES_DB`, `POSTGRES_USER` | Default to `pandect`. |
 | `POSTGRES_PASSWORD` | Required by Compose; use a generated local password. |
 | `PANDECT_CELERY_BROKER_URL` | Private Redis broker for the publisher and workers. Defaults to `redis://redis:6379/0` inside Compose and `redis://127.0.0.1:6379/0` on the host. Set explicitly for the Dokploy worker. |
+| `PANDECT_CELERY_CONCURRENCY` | Number of child processes in the local Compose worker's Celery prefork pool. Defaults to `2`. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host commands default to `127.0.0.1:5432`; `POSTGRES_PORT` also selects Compose's loopback database port. Containers use `db:5432`. |
 | `PANDECT_WEB_PORT` | Compose's loopback web port for pages and case events, default `8000`. |
 | `PANDECT_MEDIA_BACKEND` | `filesystem` by default. Set `r2` with the credentials and bucket in [private Cloudflare R2 media storage](operations.md#private-cloudflare-r2-media-storage). Match the selection across web and workers. |

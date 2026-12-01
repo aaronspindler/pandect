@@ -134,14 +134,14 @@ class ComposeSmokeCommandTests(TestCase):
         self.assertIn("--build", starts[0])
         for command in starts[1:]:
             self.assertIn("--no-build", command)
-        stop = commands.index(["stop", "worker", "worker-analysis"])
+        stop = commands.index(["stop", "worker"])
         broker_stop = commands.index(["stop", "redis"], stop)
         restarts = [
             command[-1] for command in commands[broker_stop:] if command[0] == "up"
         ]
         self.assertEqual(
             restarts,
-            ["web", "redis", "web", "worker", "task-publisher", "worker-analysis"],
+            ["web", "redis", "web", "worker", "task-publisher"],
         )
         web_recreate, broker_restart = starts[1:3]
         self.assertIn("--force-recreate", web_recreate)
@@ -157,10 +157,25 @@ class ComposeSmokeCommandTests(TestCase):
             enqueue,
             commands[offline_check + 1 : commands.index(broker_restart, broker_stop)],
         )
-        analysis_restart = commands.index(starts[-1], broker_stop)
+        publisher_restart = commands.index(starts[-1], broker_stop)
+        hosted_start = commands.index(
+            [
+                "run",
+                "--detach",
+                "--rm",
+                "--no-deps",
+                "worker",
+                "sh",
+                "/app/scripts/docker-entrypoint-worker.sh",
+            ],
+            publisher_restart,
+        )
+        self.assertEqual(
+            commands[hosted_start - 1], ["stop", "worker", "task-publisher"]
+        )
         self.assertIn(
             ["check_task_worker", "--queue-name", "analysis", "--timeout", "30"],
-            [command[-5:] for command in commands[analysis_restart:]],
+            [command[-5:] for command in commands[publisher_restart:hosted_start]],
         )
         self.assert_isolated_and_cleaned(entries)
 
@@ -180,8 +195,8 @@ class ComposeSmokeCommandTests(TestCase):
         )
         compose = [entry for entry in entries if entry["args"][0] == "compose"]
         override = compose[0]["override_content"]
-        self.assertEqual(override.count("image: " + IMAGE_ID), 4)
-        self.assertEqual(override.count("pull_policy: never"), 4)
+        self.assertEqual(override.count("image: " + IMAGE_ID), 3)
+        self.assertEqual(override.count("pull_policy: never"), 3)
         for command in self.compose_commands(entries):
             self.assertNotIn("--build", command)
             if command[0] == "up":
@@ -204,7 +219,6 @@ class ComposeSmokeCommandTests(TestCase):
         for overrides in (
             {"SMOKE_RUNNING_IMAGE": "sha256:" + "c" * 64},
             {"SMOKE_WRONG_WORKER_IMAGE": "worker"},
-            {"SMOKE_WRONG_WORKER_IMAGE": "worker-analysis"},
             {"SMOKE_WRONG_WORKER_IMAGE": "task-publisher"},
         ):
             with self.subTest(overrides=overrides):

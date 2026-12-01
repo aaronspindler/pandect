@@ -32,17 +32,10 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-# Exercise the production worker entrypoint while keeping the Compose queues isolated.
-cat > "$smoke_override" <<'YAML'
+if [ -n "$prebuilt_image" ]; then
+    cat > "$smoke_override" <<YAML
 services:
   worker:
-    command: ["sh", "/app/scripts/docker-entrypoint-worker.sh", "default"]
-YAML
-if [ -n "$prebuilt_image" ]; then
-    cat >> "$smoke_override" <<YAML
-    image: $prebuilt_image
-    pull_policy: never
-  worker-analysis:
     image: $prebuilt_image
     pull_policy: never
   task-publisher:
@@ -52,6 +45,8 @@ if [ -n "$prebuilt_image" ]; then
     image: $prebuilt_image
     pull_policy: never
 YAML
+else
+    printf 'services:\n  worker: {}\n' > "$smoke_override"
 fi
 cat > "$smoke_env" <<'ENV'
 DJANGO_DEBUG=false
@@ -91,7 +86,7 @@ else
     compose up --build --wait --wait-timeout 180
 fi
 web_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q web)")
-for service in worker worker-analysis task-publisher; do
+for service in worker task-publisher; do
     worker_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q "$service")")
     test "$web_image" = "$worker_image"
 done
@@ -137,7 +132,7 @@ chunk = run_parser("audio_chunk", recording, options={"start_frame": 0, "frame_c
 assert base64.b64decode(chunk["audio"])[:4] == b"RIFF"
 print("Bounded AAC M4A decoding and WAV chunks in the production container: OK")
 PY
-compose stop worker worker-analysis
+compose stop worker
 compose stop redis
 compose up --no-build --force-recreate --wait --wait-timeout 180 web
 test -z "$(compose ps --status running -q redis)"
@@ -406,42 +401,25 @@ import time
 
 from core.task_delivery import TaskDelivery, TaskStatus
 
-# The publisher is still stopped. This delivery must come from Redis persistence.
-result = TaskDelivery.objects.get(
-    queue_name="default",
-    args_kwargs={"args": ["compose-worker-restart-default"], "kwargs": {}},
-)
+# The publisher is still stopped. Both deliveries must come from Redis persistence.
 deadline = time.monotonic() + 30
-while result.status in {TaskStatus.READY, TaskStatus.RUNNING} and time.monotonic() < deadline:
-    time.sleep(0.1)
-    result.refresh_from_db()
-assert result.status == TaskStatus.SUCCESSFUL, "Redis did not retain the pending delivery."
-
-result = TaskDelivery.objects.get(
-    queue_name="analysis",
-    args_kwargs={"args": ["compose-worker-restart-analysis"], "kwargs": {}},
-)
-assert result.status == TaskStatus.READY
-assert result.published_at is not None
-assert result.started_at is None
-PY
-compose up --no-build -d --wait --wait-timeout 180 task-publisher
-compose exec -T web python manage.py check_task_worker --timeout 30
-compose up --no-build -d --wait --wait-timeout 180 worker-analysis
-compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
-compose exec -T web python manage.py shell <<'PY'
-import time
-
-from core.task_delivery import TaskDelivery, TaskStatus
-
 for queue in ("default", "analysis"):
     nonce = f"compose-worker-restart-{queue}"
     result = TaskDelivery.objects.get(
         queue_name=queue,
         args_kwargs={"args": [nonce], "kwargs": {}},
     )
-    assert result.status == TaskStatus.SUCCESSFUL
+    while result.status in {TaskStatus.READY, TaskStatus.RUNNING} and time.monotonic() < deadline:
+        time.sleep(0.1)
+        result.refresh_from_db()
+    assert result.status == TaskStatus.SUCCESSFUL, f"Redis did not retain the {queue} delivery."
     assert result.return_value == nonce
+PY
+compose up --no-build -d --wait --wait-timeout 180 task-publisher
+compose exec -T web python manage.py check_task_worker --timeout 30
+compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
+compose exec -T web python manage.py shell <<'PY'
+import time
 
 from core.models import AnalysisRun, ExtractedPassage
 from core.models import GatewayRequest, HostedSearchIndex
@@ -595,3 +573,9 @@ YAML
         --file "$smoke_override" --project-directory "$smoke_root" \
         --project-name "$project" --env-file "$smoke_env"
 fi
+
+# Verify the hosted entrypoint using the same disposable stack and image.
+compose stop worker task-publisher
+compose run --detach --rm --no-deps worker sh /app/scripts/docker-entrypoint-worker.sh
+compose exec -T web python manage.py check_task_worker --timeout 30
+compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30

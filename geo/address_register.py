@@ -1,4 +1,4 @@
-"""Build and read a local index of Canadian civic addresses and postal codes."""
+"""Build and read a local index of Canadian addresses and building points."""
 
 import csv
 import re
@@ -12,6 +12,8 @@ from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
 from django.conf import settings
+
+from geo.coordinates import coordinate
 
 _PROVINCE_NAMES = (
     ("10", "NL", "Newfoundland and Labrador", "Terre-Neuve-et-Labrador"),
@@ -95,7 +97,8 @@ _CIVIC_LINE = re.compile(
 )
 _UNIT_LABEL = re.compile(r"(?:unit|apt\.?|apartment|suite) ([\w-]+)|# ?([\w-]+)")
 _COUNTRY_NAMES = {"ca", "can", "canada"}
-_INDEX_SCHEMA = 1
+_POSTAL_INDEX_SCHEMA = 1
+_INDEX_SCHEMA = 2
 _REQUIRED_FIELDS = {
     "ADDR_GUID",
     "APT_NO_LABEL",
@@ -114,6 +117,7 @@ _REQUIRED_FIELDS = {
     "MAIL_PROV_ABVN",
     "MAIL_POSTAL_CODE",
 }
+_LOCATION_FIELDS = {"LOC_GUID", "BG_LATITUDE", "BG_LONGITUDE"}
 
 
 def _text(value):
@@ -239,6 +243,9 @@ class RegisterResult:
     query: str = ""
     attribution: str = ""
     revision: str = ""
+    latitude: float | None = None
+    longitude: float | None = None
+    location_reference: str | None = None
 
 
 def _open_register(path):
@@ -248,11 +255,12 @@ def _open_register(path):
 
 def _metadata(database):
     row = database.execute("SELECT version, release, revision FROM metadata").fetchone()
-    if row is None or row[0] != _INDEX_SCHEMA:
+    if row is None or row[0] not in (_POSTAL_INDEX_SCHEMA, _INDEX_SCHEMA):
         raise ValueError("Unsupported address register index")
-    if date.fromisoformat(row[1]).isoformat() != row[1]:
+    version, release, revision = row
+    if date.fromisoformat(release).isoformat() != release:
         raise ValueError("Invalid address register release")
-    return row[1], UUID(row[2]).hex
+    return version, release, UUID(revision).hex
 
 
 def address_register_revision():
@@ -260,7 +268,7 @@ def address_register_revision():
     if path:
         try:
             with closing(_open_register(path)) as database:
-                _, revision = _metadata(database)
+                _, _, revision = _metadata(database)
                 return revision
         except OSError, sqlite3.Error, TypeError, ValueError:
             pass
@@ -273,44 +281,69 @@ def lookup_address(address):
         return RegisterResult("disabled")
     if address is None:
         return RegisterResult("unsupported")
+    where = "WHERE number=? AND street=? AND municipality=? AND province=? "
+    parameters = address.key[:-1]
+    if address.unit:
+        where += "AND unit=? "
+        parameters = address.key
+    point = None
     try:
         with closing(_open_register(path)) as database:
-            release, revision = _metadata(database)
-            # Without a unit, search all units to detect ambiguity, then only
-            # accept a unique record explicitly describing a unitless address.
+            version, release, revision = _metadata(database)
             rows = database.execute(
-                "SELECT reference, postal, unit FROM address "
-                "WHERE number=? AND street=? AND municipality=? AND province=? "
-                + ("AND unit=? " if address.unit else "")
-                + "LIMIT 2",
-                address.key if address.unit else address.key[:-1],
+                f"SELECT reference, postal, unit FROM address {where}LIMIT 2",
+                parameters,
             ).fetchall()
+            if version == _INDEX_SCHEMA and rows:
+                # A building point can apply across units only when every
+                # qualifying row identifies the same physical location.
+                point = database.execute(
+                    "SELECT reference, latitude, longitude FROM location "
+                    "WHERE latitude IS NOT NULL AND reference = ("
+                    "SELECT MIN(location) FROM address "
+                    f"{where}HAVING MIN(location) = MAX(location))",
+                    parameters,
+                ).fetchone()
     except OSError, sqlite3.Error, TypeError, ValueError:
         return RegisterResult("unavailable")
-    if not rows:
-        return RegisterResult("no_match", release=release, revision=revision)
-    if len(rows) != 1 or rows[0][2] != address.unit:
-        return RegisterResult("ambiguous", release=release, revision=revision)
-    reference, postal, _ = rows[0]
-    if not postal:
-        return RegisterResult("no_match", release=release, revision=revision)
+    reference = postal = ""
+    status = "no_match"
+    # An omitted unit can corroborate a mailing code only for a unique,
+    # explicitly unitless address record.
+    if rows and (len(rows) != 1 or rows[0][2] != address.unit):
+        status = "ambiguous"
+    elif rows:
+        reference, postal, _ = rows[0]
+        if postal:
+            status = "matched"
+    if not (postal or point):
+        return RegisterResult(status, release=release, revision=revision)
+    attribution = _register_attribution(release, address.province)
+    location_reference, latitude, longitude = point or (None, None, None)
+    return RegisterResult(
+        status,
+        release=release,
+        reference=reference,
+        postal_code=postal,
+        query=address.query(postal) if postal else "",
+        attribution=attribution,
+        revision=revision,
+        latitude=latitude,
+        longitude=longitude,
+        location_reference=location_reference,
+    )
+
+
+def _register_attribution(release, province):
     attribution = (
         f"Adapted from Statistics Canada, National Address Register, {release}. "
         "This does not constitute an endorsement by Statistics Canada of this product."
     )
-    if address.province == "YT":
+    if province == "YT":
         attribution += (
             " Contains information licensed under the Open Government Licence – Yukon."
         )
-    return RegisterResult(
-        "matched",
-        release=release,
-        reference=reference,
-        postal_code=postal,
-        query=address.query(postal),
-        attribution=attribution,
-        revision=revision,
-    )
+    return attribution
 
 
 def _street_forms(name, designator, direction):
@@ -323,17 +356,21 @@ def _street_forms(name, designator, direction):
     return forms
 
 
-def _address_rows(path):
+def _address_rows(path, *, with_locations):
+    fields = _REQUIRED_FIELDS | {"LOC_GUID"} if with_locations else _REQUIRED_FIELDS
     with path.open(encoding="utf-8-sig", newline="") as source:
         reader = csv.DictReader(source, strict=True)
-        if not _REQUIRED_FIELDS <= set(reader.fieldnames or ()):
+        if not fields <= set(reader.fieldnames or ()):
             raise ValueError(f"{path.name} lacks required Address register columns")
         for row in reader:
-            if None in row or any(row[field] is None for field in _REQUIRED_FIELDS):
+            if None in row or any(row[field] is None for field in fields):
                 raise ValueError(f"Malformed address record at row {reader.line_num}")
             postal = normalize_postal_code(row["MAIL_POSTAL_CODE"])
+            location = row["LOC_GUID"].strip() if with_locations else ""
             try:
                 reference = str(UUID(row["ADDR_GUID"].strip()))
+                if location:
+                    location = str(UUID(location))
             except ValueError as error:
                 raise ValueError(
                     f"Invalid address identifier at row {reader.line_num}"
@@ -365,15 +402,41 @@ def _address_rows(path):
                             postal_code=postal,
                         )
                         if address:
-                            yield (*address.key[:-1], unit, reference, postal)
+                            yield (*address.key[:-1], unit, reference, postal, location)
 
 
-def build_address_register(sources, output, *, release):
+def _location_rows(path):
+    with path.open(encoding="utf-8-sig", newline="") as source:
+        reader = csv.DictReader(source, strict=True)
+        if not _LOCATION_FIELDS <= set(reader.fieldnames or ()):
+            raise ValueError(f"{path.name} lacks required Location register columns")
+        for row in reader:
+            if None in row or any(row[field] is None for field in _LOCATION_FIELDS):
+                raise ValueError(f"Malformed location record at row {reader.line_num}")
+            try:
+                reference = str(UUID(row["LOC_GUID"].strip()))
+                latitude = row["BG_LATITUDE"].strip()
+                longitude = row["BG_LONGITUDE"].strip()
+                point = (
+                    coordinate(latitude, longitude) if latitude and longitude else None
+                )
+            except ValueError as error:
+                raise ValueError(
+                    f"Invalid location record at row {reader.line_num}"
+                ) from error
+            # Null Island cannot represent a Canadian building point.
+            if point == (0.0, 0.0):
+                point = None
+            yield (reference, *(point or (None, None)))
+
+
+def build_address_register(sources, output, *, release, locations=()):
     if date.fromisoformat(release).isoformat() != release:
         raise ValueError("Use the release date in YYYY-MM-DD format")
     sources = [Path(source).resolve() for source in sources]
+    locations = [Path(source).resolve() for source in locations]
     output = Path(output).resolve()
-    if output in sources:
+    if output in sources or output in locations:
         raise ValueError("The output path must differ from the supplied files")
     with NamedTemporaryFile(
         prefix=".address-register-", dir=output.parent, delete=False
@@ -385,20 +448,45 @@ def build_address_register(sources, output, *, release):
                 CREATE TABLE metadata (version INTEGER, release TEXT, revision TEXT);
                 CREATE TABLE address (
                     number TEXT, street TEXT, municipality TEXT, province TEXT,
-                    unit TEXT, reference TEXT, postal TEXT,
+                    unit TEXT, reference TEXT, postal TEXT, location TEXT NOT NULL,
                     PRIMARY KEY (province, municipality, street, number,
                                  unit, reference, postal)
                 ) WITHOUT ROWID;
+                CREATE TABLE location (
+                    reference TEXT PRIMARY KEY, latitude REAL, longitude REAL
+                ) WITHOUT ROWID;
                 """)
             for source in sources:
+                # Conflicting location IDs preserve the address but remove the point.
                 database.executemany(
-                    "INSERT INTO address VALUES (?, ?, ?, ?, ?, ?, ?) "
-                    "ON CONFLICT DO NOTHING",
-                    _address_rows(source),
+                    "INSERT INTO address VALUES (?, ?, ?, ?, ?, ?, ?, ?) "
+                    "ON CONFLICT DO UPDATE SET location='' "
+                    "WHERE address.location != excluded.location",
+                    _address_rows(source, with_locations=bool(locations)),
                 )
-            count = database.total_changes
+            count = database.execute("SELECT COUNT(*) FROM address").fetchone()[0]
             if not count:
                 raise ValueError("No indexable address records")
+            for source in locations:
+                # A coordinate conflict for the same location cannot select a point.
+                database.executemany(
+                    "INSERT INTO location VALUES (?, ?, ?) "
+                    "ON CONFLICT DO UPDATE SET latitude=NULL, longitude=NULL "
+                    "WHERE location.latitude IS NOT excluded.latitude "
+                    "OR location.longitude IS NOT excluded.longitude",
+                    _location_rows(source),
+                )
+            if (
+                locations
+                and not database.execute(
+                    "SELECT 1 FROM address JOIN location "
+                    "ON location.reference=address.location "
+                    "WHERE location.latitude IS NOT NULL LIMIT 1"
+                ).fetchone()
+            ):
+                raise ValueError(
+                    "No address records link to usable building coordinates"
+                )
             database.execute(
                 "INSERT INTO metadata VALUES (?, ?, ?)",
                 (_INDEX_SCHEMA, release, uuid4().hex),

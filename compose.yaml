@@ -128,7 +128,7 @@ services:
     environment:
       <<: *app_environment
       PANDECT_CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
-    command: ["celery", "-A", "config.celery:app", "worker", "--queues", "default", "--concurrency", "1"]
+    command: ["celery", "-A", "config.celery:app", "worker", "--pool", "prefork", "--queues", "default,analysis", "--concurrency", "${PANDECT_CELERY_CONCURRENCY:-2}"]
     restart: unless-stopped
     stop_grace_period: 15m
     networks:
@@ -141,9 +141,6 @@ services:
         condition: service_healthy
       task-publisher:
         condition: service_started
-  worker-analysis:
-    <<: *background_worker
-    command: ["celery", "-A", "config.celery:app", "worker", "--queues", "analysis", "--concurrency", "1"]
   task-publisher:
     <<: *background_worker
     command: ["python", "manage.py", "publish_task_deliveries"]

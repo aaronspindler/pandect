@@ -74,7 +74,11 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
     def test_mark_reviewed_only_removes_pending_item_and_keeps_first_receipt(self):
         self.client.force_login(self.editor)
         self.assertContains(self.client.get(self.processing), self.detail)
-        self.assertContains(self.client.get(self.detail), "Synthetic register value")
+        comparison = self.client.get(self.detail)
+        self.assertContains(comparison, "Synthetic register value")
+        self.assertNotContains(comparison, "Register coordinates")
+        self.assertNotContains(comparison, "Distance to compared geocoder point")
+        self.assertNotContains(comparison, "Yukon licence")
         self.case.activity.refresh_from_db()
         previous_work = self.case.activity.work
         self.assertRedirects(self.client.post(self.mark), self.detail)
@@ -101,6 +105,36 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         self.assertEqual(self.assessment.reviewed_by, self.editor)
         self.assertEqual(self.assessment.outcome, "flagged")
         self.assertFalse(self.assessment.lookup.reviews.exists())
+
+    def test_review_shows_register_point_provenance_and_zero_distance(self):
+        self.assessment.details.update(
+            register_position=[60.712345, -135.012345],
+            register_distance_m=0,
+            register_location_reference="10000000-0000-4000-8000-000000000001",
+            register_attribution=(
+                "Synthetic national address register release. "
+                "Contains information licensed under the "
+                "Open Government Licence – Yukon."
+            ),
+            register_province="YT",
+        )
+        self.assessment.save(update_fields=("details",))
+        self.client.force_login(self.viewer)
+        comparison = self.client.get(self.detail)
+        self.assertContains(comparison, "Register coordinates (latitude, longitude)")
+        self.assertContains(comparison, "60.712345, -135.012345")
+        self.assertContains(comparison, "Distance to compared geocoder point")
+        self.assertContains(comparison, "<dd>0 m</dd>", html=True)
+        self.assertContains(comparison, "10000000-0000-4000-8000-000000000001")
+        self.assertContains(comparison, "2026-06-26")
+        self.assertContains(comparison, "Synthetic national address register release")
+        self.assertContains(
+            comparison,
+            'href="https://yukon.ca/en/your-government/open-government/'
+            'open-government-licence-yukon" rel="noreferrer"',
+        )
+        self.assertContains(comparison, "building, driveway, or road access")
+        self.assertContains(comparison, "Open original geocoder result")
 
     def test_older_revision_cannot_clear_new_review_and_failed_stays_separate(self):
         current = self.assess(register_revision="new")

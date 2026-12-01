@@ -41,7 +41,7 @@ sync:
 
 run:
 	docker compose build
-	docker compose stop --timeout -1 worker worker-analysis
+	docker compose stop --timeout -1 worker
 	docker compose stop task-publisher web
 	docker compose up --no-build --wait
 

@@ -33,6 +33,18 @@ class TripAddressAssessment(models.Model):
             "register_ambiguous",
             "The local register does not give a unique match.",
         )
+        REGISTER_POSITION = (
+            "register_position",
+            "The local register gives a civic address point.",
+        )
+        REGISTER_POSITION_CONFLICT = (
+            "register_position_conflict",
+            "The register and geocoder disagree on the address point.",
+        )
+        REGISTER_POSTAL_UNRESOLVED = (
+            "register_postal_unresolved",
+            "The local register could not confirm the postal code.",
+        )
         POSTAL_DISAGREES = (
             "postal_disagrees",
             "The local register gives a different postal code.",

@@ -6,7 +6,7 @@ email, and debug configuration are for local use.
 
 ```sh
 docker compose ps
-docker compose logs --tail 100 web worker worker-analysis task-publisher db redis
+docker compose logs --tail 100 web worker task-publisher db redis
 docker compose stop
 docker compose down
 ```
@@ -25,6 +25,26 @@ Compose sets `PGOPTIONS=-c jit=off` for web queries and gives PostgreSQL 512 MiB
 of dynamic shared memory. If PostgreSQL reports `could not resize shared memory
 segment`, inspect `docker compose exec -T db df -h /dev/shm`. Capacity there is
 separate from free space on the database volume.
+
+## Switch to one local Celery worker
+
+If your installed Compose configuration has a `worker-analysis` service, drain
+both services and remove the retired containers using that configuration:
+
+```sh
+docker compose stop --timeout -1 worker worker-analysis
+docker compose rm -f worker-analysis
+```
+
+Update the checkout. Remove the `worker-analysis` service from any local Compose
+override and keep any required private mounts and settings on `worker`. If you
+already updated, list the old containers with `docker compose ps --all --orphans`
+and use `docker stop --timeout -1` and then `docker rm` on the listed
+`worker-analysis` containers for this project.
+
+Set [local worker concurrency](background-tasks.md#local-worker-concurrency) as
+needed, run `make run`, and run the [probes for both queues](background-tasks.md#startup-and-diagnostics).
+The worker consumes the existing Redis queues and pending deliveries.
 
 ## Case transfer
 
@@ -99,7 +119,7 @@ the PostgreSQL queue, follow that release's backup procedure instead.
   printf 'Snapshot directory: %s\n' "$snapshot"
 
   docker compose stop web
-  docker compose stop --timeout -1 worker worker-analysis
+  docker compose stop --timeout -1 worker
   docker compose stop task-publisher
   docker compose stop redis
   docker compose exec -T db sh -c \

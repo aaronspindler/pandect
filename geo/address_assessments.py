@@ -31,16 +31,19 @@ from geo.address_register import (
     address_register_revision,
     civic_address,
     lookup_address,
+    normalize_postal_code,
     parse_civic_address,
 )
 from geo.analysis.external.geocoding import Geocoder, GeocodingError
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
-from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE, coordinate
+from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE, coordinate, distance_m
 from geo.trip_models import VehicleTripSource
 from geo.trip_processing import _current_generation_states, _trips
 
-METHOD_VERSION = "trip-address.2"
+METHOD_VERSION = "trip-address.3"
 RETRY_DEADLINE = timedelta(minutes=2)
+REGISTER_AGREEMENT_M = 50
+PRECISE_ADDRESS_TYPES = {"house", "building", "address", "apartments", "detached"}
 Outcome = TripAddressAssessment.Outcome
 Reason = TripAddressAssessment.Reason
 
@@ -268,7 +271,11 @@ def _refresh_legacy_addresses(result, rows):
             continue
         raw = row["address"]
         address = parse_civic_address(raw)
-        if address and not _plausible_candidate(raw, address, values)[1]:
+        if (
+            address
+            and len(_matching_candidates(raw, address, values)) != 1
+            and _register_point(lookup_address(address)) is None
+        ):
             row.setdefault("geocode", {})["new"] = True
 
 
@@ -293,7 +300,7 @@ def _candidate_address(candidate):
             ),
             province=province,
             unit=facts.get("unit", ""),
-            postal_code=facts.get("postcode", ""),
+            postal_code=normalize_postal_code(facts.get("postcode", "")),
         )
     text = candidate.get("address", "")
     if not isinstance(text, str):
@@ -331,7 +338,7 @@ def _exact_foreign_address(raw, candidate):
     )
 
 
-def _plausible_candidate(raw, address, candidates):
+def _matching_candidates(raw, address, candidates):
     plausible = []
     for candidate in candidates:
         returned = _candidate_address(candidate)
@@ -348,6 +355,17 @@ def _plausible_candidate(raw, address, candidates):
             continue
         if abs(position[0]) <= WEB_MERCATOR_MAX_LATITUDE:
             plausible.append((candidate, returned, list(position)))
+    return plausible
+
+
+def _precise_candidate(candidate):
+    return (
+        candidate.get("granularity") in PRECISE_ADDRESS_TYPES
+        or candidate.get("object_type") in PRECISE_ADDRESS_TYPES
+    )
+
+
+def _plausible_candidate(address, plausible):
     if len(plausible) != 1:
         reason = (
             Reason.ADDRESS_UNSUPPORTED if address is None else Reason.ADDRESS_DISAGREES
@@ -356,32 +374,98 @@ def _plausible_candidate(raw, address, candidates):
             reason = Reason.LOCATION_AMBIGUOUS
         return reason, None, None
     candidate, returned, position = plausible[0]
-    fine = {"house", "building", "address", "apartments", "detached"}
-    precise = (
-        candidate.get("granularity") in fine or candidate.get("object_type") in fine
-    )
     return (
-        Reason.CLEAR if precise else Reason.LOCATION_UNCERTAIN,
+        Reason.CLEAR if _precise_candidate(candidate) else Reason.LOCATION_UNCERTAIN,
         (candidate, returned),
         position,
     )
 
 
-def _record_register(details, address, register_version):
-    reference = lookup_address(address)
-    if reference.revision != register_version:
-        return Reason.REGISTER_UNAVAILABLE, ""
-    details.update(
-        register_release=reference.release,
-        register_reference=reference.reference,
-        register_postal_code=reference.postal_code,
-        register_attribution=reference.attribution,
-    )
+def _record_register(details, reference, *, province):
+    if reference.release or reference.status in {"ambiguous", "no_match", "matched"}:
+        details.update(
+            register_release=reference.release,
+            register_province=province,
+            register_reference=reference.reference,
+            register_postal_code=reference.postal_code,
+            register_attribution=reference.attribution,
+        )
     return {
         "ambiguous": Reason.REGISTER_AMBIGUOUS,
         "no_match": Reason.REGISTER_NO_MATCH,
         "matched": Reason.POSTAL_CHECKED,
-    }.get(reference.status, Reason.REGISTER_UNAVAILABLE), reference.query
+    }.get(reference.status, Reason.REGISTER_UNAVAILABLE)
+
+
+def _register_point(reference):
+    if not reference.location_reference:
+        return None
+    try:
+        point = coordinate(reference.latitude, reference.longitude)
+    except ValueError:
+        return None
+    return list(point) if abs(point[0]) <= WEB_MERCATOR_MAX_LATITUDE else None
+
+
+def _record_candidate(details, prefix, candidate, returned):
+    details.update(
+        {
+            f"{prefix}_address": candidate.get("address", ""),
+            f"{prefix}_postal_code": returned.postal_code if returned else "",
+            f"{prefix}_reference": candidate.get("reference_id", ""),
+        }
+    )
+    if "finding_index" in candidate:
+        details["candidate_finding_index"] = candidate["finding_index"]
+
+
+def _assess_register_point(address, reference, point, matches, details):
+    details.update(
+        register_position=point,
+        register_location_reference=reference.location_reference,
+    )
+    distances = [
+        (distance_m(point, position), candidate, returned)
+        for candidate, returned, position in matches
+    ]
+    precise = [entry for entry in distances if _precise_candidate(entry[1])]
+    nearby = [entry for entry in precise if entry[0] <= REGISTER_AGREEMENT_M]
+    postal_conflict = (
+        address.postal_code
+        and reference.postal_code
+        and address.postal_code != reference.postal_code
+    )
+    corroborating = (
+        [entry for entry in nearby if entry[2].postal_code == reference.postal_code]
+        if postal_conflict
+        else []
+    )
+    conflicting = (
+        [
+            entry
+            for entry in (nearby if precise else distances)
+            if entry[2].postal_code and entry[2].postal_code != address.postal_code
+        ]
+        if address.postal_code and not reference.postal_code
+        else []
+    )
+    if distances:
+        distance, candidate, returned = min(
+            corroborating or conflicting or precise or distances,
+            key=lambda entry: entry[0],
+        )
+        _record_candidate(details, "candidate", candidate, returned)
+        details["register_distance_m"] = round(distance, 1)
+
+    if precise and not nearby:
+        outcome, reason = Outcome.FLAGGED, Reason.REGISTER_POSITION_CONFLICT
+    elif postal_conflict and not corroborating:
+        outcome, reason = Outcome.FLAGGED, Reason.POSTAL_DISAGREES
+    elif conflicting:
+        outcome, reason = Outcome.FLAGGED, Reason.REGISTER_POSTAL_UNRESOLVED
+    else:
+        outcome, reason = Outcome.CLEAR, Reason.REGISTER_POSITION
+    return outcome, reason, point, reference.attribution, details
 
 
 def _uses_register(reason, details):
@@ -398,44 +482,54 @@ def _assess(
         "original_postal_code": address.postal_code if address else "",
     }
     if failure:
-        return (
-            Outcome.FAILED,
-            Reason.LOOKUP_FAILED,
-            None,
-            "",
-            details | {"failure_code": failure},
-        )
+        details["failure_code"] = failure
+    matches = _matching_candidates(raw, address, candidates)
+    reason, plausible, position = _plausible_candidate(address, matches)
+    if plausible is not None:
+        _record_candidate(details, prefix, *plausible)
+    elif candidates:
+        details[f"{prefix}_address"] = candidates[0].get("address", "")
+
+    postal_conflict = bool(
+        address and plausible and plausible[1].postal_code != address.postal_code
+    )
+    reference = None
+    postal_reason = Reason.REGISTER_UNAVAILABLE
+    if (
+        address
+        and not retry
+        and (failure or no_match or reason != Reason.CLEAR or postal_conflict)
+    ):
+        reference = lookup_address(address)
+        if reference.revision == register_version:
+            postal_reason = _record_register(
+                details, reference, province=address.province
+            )
+            if point := _register_point(reference):
+                return _assess_register_point(
+                    address, reference, point, matches, details
+                )
+
+    if failure:
+        return Outcome.FAILED, Reason.LOOKUP_FAILED, None, "", details
     if no_match:
         if address is None:
             return Outcome.UNMAPPED, Reason.ADDRESS_UNSUPPORTED, None, "", details
         if retry:
             return Outcome.UNMAPPED, Reason.RETRY_NO_MATCH, None, "", details
-        reason, query = _record_register(details, address, register_version)
-        if reason == Reason.POSTAL_CHECKED and query:
-            details["retry_query"] = query
+        if reference and postal_reason == Reason.POSTAL_CHECKED and reference.query:
+            details["retry_query"] = reference.query
             return Outcome.QUEUED, Reason.RETRY_PENDING, None, "", details
-        return Outcome.UNMAPPED, reason, None, "", details
-    reason, plausible, position = _plausible_candidate(raw, address, candidates)
+        return Outcome.UNMAPPED, postal_reason, None, "", details
     if plausible is None:
-        if candidates:
-            details[f"{prefix}_address"] = candidates[0].get("address", "")
         return Outcome.UNMAPPED, reason, None, "", details
     candidate, returned = plausible
-    details.update(
-        {
-            f"{prefix}_address": candidate.get("address", ""),
-            f"{prefix}_postal_code": returned.postal_code if returned else "",
-            f"{prefix}_reference": candidate.get("reference_id", ""),
-        }
-    )
-    if "finding_index" in candidate:
-        details["candidate_finding_index"] = candidate["finding_index"]
     attribution = " · ".join(
         dict.fromkeys(
             candidate[key] for key in ("Attribution", "licence") if candidate.get(key)
         )
     )[:4000]
-    if address and returned.postal_code != address.postal_code:
+    if postal_conflict:
         if retry:
             return (
                 Outcome.FLAGGED,
@@ -444,7 +538,6 @@ def _assess(
                 attribution,
                 details,
             )
-        postal_reason, _ = _record_register(details, address, register_version)
         if (
             postal_reason == Reason.POSTAL_CHECKED
             and details["register_postal_code"] != returned.postal_code

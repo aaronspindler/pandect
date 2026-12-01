@@ -21,8 +21,4 @@ PY
 
 python manage.py migrate --noinput
 printf 'PANDECT_WORKER_PREPARED %s\n' "$APP_COMMIT_SHA"
-# Compose smoke uses a separate publisher service and exercises one queue here.
-if [ "$#" -eq 1 ]; then
-    exec celery -A config.celery:app worker --queues "$1" --concurrency 1
-fi
 exec python /app/scripts/run-hosted-task-worker.py
