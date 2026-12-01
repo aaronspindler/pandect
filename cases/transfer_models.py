@@ -40,6 +40,7 @@ class CaseTransfer(models.Model):
     wrapped_code = models.BinaryField(blank=True, default=b"")
     upload_token = models.UUIDField(null=True, blank=True)
     upload_until = models.DateTimeField(null=True, blank=True)
+    expected_upload_bytes = models.PositiveBigIntegerField(null=True, blank=True)
     input_generation = models.UUIDField(null=True, blank=True)
     verify_generation = models.UUIDField(null=True, blank=True)
     generation = models.UUIDField(null=True, blank=True)

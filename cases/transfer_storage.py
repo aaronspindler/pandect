@@ -74,6 +74,20 @@ def write_new(path):
         os.fsync(file.fileno())
 
 
+@contextmanager
+def append_upload(path, offset):
+    fd = os.open(path, os.O_RDWR | os.O_NOFOLLOW)
+    with os.fdopen(fd, "r+b") as file:
+        if os.fstat(fd).st_size < offset:
+            raise TransferError("storage")
+        # A terminated request may have written bytes before its DB commit.
+        file.truncate(offset)
+        file.seek(offset)
+        yield file
+        file.flush()
+        os.fsync(fd)
+
+
 def original_path(key, case_id, model=None):
     if not case_storage_key(key, case_id, model_name=model):
         raise TransferError("invalid")

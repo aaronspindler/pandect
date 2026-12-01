@@ -1,10 +1,11 @@
-"""Walk a private case package through native pages without JavaScript."""
+"""Walk private case packages through native and enhanced transfer pages."""
 
 import re
 from datetime import timedelta
 from pathlib import Path
 from tempfile import TemporaryFile
 from unittest import skipUnless
+from unittest.mock import patch
 
 from django.conf import settings
 from django.utils import timezone
@@ -188,6 +189,115 @@ class CaseTransferBrowserTests(BrowserTestCase):
                     timeout=10_000
                 )
                 expect(page.locator("#transfer-announcement")).to_have_text("Ready")
+
+    def test_chunked_import_recovers_when_accepted_responses_are_lost(self):
+        self.enable_transfer()
+        self.owner = self.make_user("receiving-owner")
+        source_owner = self.make_user("source-owner")
+        chunk_size = 512
+        self.enterContext(
+            patch("core.evidence.uploads.TRANSFER_CHUNK_BYTES", chunk_size)
+        )
+        for engine in self.engines:
+            source_id, code, package = self.db(self.source_package, source_owner)
+            self.assertGreater(len(package), chunk_size)
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                requests = []
+                responses = []
+                page.on(
+                    "request", lambda request, events=requests: events.append(request)
+                )
+                page.on(
+                    "response",
+                    lambda response, events=responses: events.append(response),
+                )
+                page.add_init_script(
+                    """
+                    (() => {
+                      const fetchOriginal = window.fetch;
+                      const dropped = new Set();
+                      let staleOffset;
+                      window.fetch = async (url, options) => {
+                        const response = await fetchOriginal(url, options);
+                        if (!String(url).endsWith("/upload-chunk/") || !response.ok) {
+                          return response;
+                        }
+                        if (options?.method !== "POST") {
+                          if (staleOffset === undefined) return response;
+                          const previous = {
+                            received: staleOffset, complete: false, next: null,
+                          };
+                          staleOffset = undefined;
+                          return new Response(JSON.stringify(previous), {
+                            headers: response.headers,
+                          });
+                        }
+                        const offset = options.headers["X-Pandect-Upload-Offset"];
+                        const {complete} = await response.clone().json();
+                        if ((offset === "0" || complete) && !dropped.has(offset)) {
+                          dropped.add(offset);
+                          if (complete) staleOffset = Number(offset);
+                          throw new TypeError("Simulate losing an accepted response");
+                        }
+                        return response;
+                      };
+                    })();
+                    """
+                )
+                self.sign_in(page)
+                page.get_by_role("link", name="Import case").click()
+                page.get_by_role("button", name="Start import").click()
+                page.get_by_label("Case package", exact=True).set_input_files(
+                    {
+                        "name": "local.pandect",
+                        "mimeType": "application/octet-stream",
+                        "buffer": package,
+                    }
+                )
+                page.get_by_role("button", name="Upload package").click()
+                expect(
+                    page.get_by_role("progressbar", name="Case package upload progress")
+                ).to_be_visible()
+                expect(page.get_by_label("Recovery code")).to_be_visible()
+                chunk_requests = [
+                    request
+                    for request in requests
+                    if request.url.endswith("/upload-chunk/")
+                ]
+                offsets = [
+                    int(request.headers["x-pandect-upload-offset"])
+                    for request in chunk_requests
+                    if request.method == "POST"
+                ]
+                expected_offsets = list(range(0, len(package), chunk_size))
+                self.assertEqual(offsets, [*expected_offsets, expected_offsets[-1]])
+                self.assertEqual(
+                    sum(request.method == "GET" for request in chunk_requests), 4
+                )
+                self.assertEqual(
+                    sum(
+                        response.url.endswith("/upload-chunk/")
+                        and response.status == 409
+                        for response in responses
+                    ),
+                    1,
+                )
+
+                page.get_by_label("Recovery code").fill(code)
+                page.get_by_role("button", name="Verify package").click()
+                expect(page.get_by_text("Queued", exact=True)).to_be_visible()
+                self.db(self.run_worker, CaseTransfer.Direction.IMPORT)
+                expect(page.get_by_role("heading", name="Review import")).to_be_visible(
+                    timeout=10_000
+                )
+                page.get_by_role("button", name="Import case", exact=True).click()
+                expect(page.get_by_text("Importing", exact=True)).to_be_visible()
+                self.db(self.run_worker, CaseTransfer.Direction.IMPORT)
+                expect(page.get_by_role("link", name="Open case")).to_be_visible(
+                    timeout=10_000
+                )
+                case = self.db(Case.objects.get, pk=source_id)
+                self.assertEqual(case.owner_id, self.owner.pk)
 
     def test_import_returns_to_the_live_case_filter(self):
         self.enable_transfer()

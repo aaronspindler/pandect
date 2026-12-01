@@ -22,9 +22,11 @@ from cases.permissions import get_case
 from core.evidence.uploads import (
     CASE_FILE_FORMS,
     TRANSFER_MULTIPART_OVERHEAD,
-    TRANSFER_UPLOAD,
+    TRANSFER_UPLOAD_CHUNK,
+    TRANSFER_UPLOAD_ROUTES,
     admin_accepts_file,
     request_file_limit,
+    transfer_chunk_headers,
 )
 
 FORM_BODY_LIMIT = 256 * 1024
@@ -110,7 +112,7 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
         allow_files = (
             multipart and match.app_name == "admin" and admin_accepts_file(request)
         )
-        if writes and match.view_name == TRANSFER_UPLOAD:
+        if writes and match.view_name in TRANSFER_UPLOAD_ROUTES:
             return self.transfer_upload(request, body, match)
         if body is None:
             return None
@@ -153,7 +155,12 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
         return response
 
     def transfer_upload(self, request, body, match):
-        from cases.transfer import TransferError, claim_upload
+        from cases.transfer import (
+            TransferError,
+            check_upload,
+            claim_upload,
+            upload_attempt_limit,
+        )
 
         if request.content_type != "multipart/form-data":
             return self.transfer_rejection(
@@ -162,12 +169,27 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
                 status=415,
                 code="package_required",
             )
-        limit = request_file_limit(match) + TRANSFER_MULTIPART_OVERHEAD
+        limit = request_file_limit(match)
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (
             not length.isascii() or not length.isdecimal() or len(length) > 20
         ):
             return HttpResponseBadRequest()
+        chunk = None
+        if match.view_name == TRANSFER_UPLOAD_CHUNK:
+            try:
+                chunk = transfer_chunk_headers(request)
+            except ValueError:
+                return self.transfer_rejection(
+                    request,
+                    "The package upload details are invalid.",
+                    status=400,
+                    code="invalid_upload",
+                )
+            _, offset, total = chunk
+            if offset < total:
+                limit = min(limit, total - offset)
+        limit += TRANSFER_MULTIPART_OVERHEAD
         if length and int(length) > limit:
             return self.too_large(request)
         if body is not None and not body.admit(private=True):
@@ -177,13 +199,21 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             token = claim_upload(
                 request.user,
                 job_id,
-                claimed_bytes=int(length) if length else limit,
+                claimed_bytes=int(length) if length else None,
+                chunk=chunk,
             )
+            request.transfer_upload_claim = (job_id, token)
+            if body is not None and not length and chunk is None:
+                job = check_upload(request.user, job_id, token)
+                limit = min(
+                    limit, upload_attempt_limit(job) + TRANSFER_MULTIPART_OVERHEAD
+                )
         except TransferError as error:
             return self.transfer_rejection(
                 request, str(error), status=409, code=error.code
             )
-        request.transfer_upload_claim = (job_id, token)
+        if chunk is not None:
+            request.transfer_chunk = chunk
         if body is not None:
             return self.read_body(
                 request, body, limit, length, allow_files=True, private=True
@@ -237,7 +267,7 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
     @staticmethod
     def too_large(request):
         message = "The request exceeds the configured upload limit."
-        if request.resolver_match.view_name == TRANSFER_UPLOAD:
+        if request.resolver_match.view_name in TRANSFER_UPLOAD_ROUTES:
             return ProductUploadAccessMiddleware.transfer_rejection(
                 request, message, status=413, code="file_too_large"
             )

@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 from django.apps import apps
 from django.contrib import messages
 from django.core import signing
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -19,6 +19,7 @@ from django.views.decorators.http import (
 )
 
 from config.access import product_login_required
+from core.evidence.uploads import transfer_chunk_headers, transfer_chunk_limit
 from ui.live import render_live
 
 from . import transfer
@@ -31,6 +32,7 @@ from .transfer_forms import (
     UnlockPackageForm,
     UploadPackageForm,
 )
+from .transfer_models import CaseTransfer
 from .views import _case_list_query
 
 INVENTORY_SALT = "pandect.case-transfer.export-inventory"
@@ -241,10 +243,17 @@ def _render_status(request, job, *, response_status=200, **extra):
                 "form", AcknowledgeExportForm(initial={"digest": job.digest})
             )
     else:
+        package_limit = (
+            transfer.upload_attempt_limit(job)
+            if job.status == CaseTransfer.Status.AWAITING_UPLOAD
+            else transfer.upload_limit()
+        )
         context.update(
             receiving_host=request.get_host(),
-            max_package_bytes=transfer.upload_limit(),
+            max_package_bytes=package_limit,
             upload_url=_url(request, "transfer_upload", job_id=job.pk),
+            upload_chunk_url=_url(request, "transfer_upload_chunk", job_id=job.pk),
+            max_upload_chunk_bytes=min(transfer_chunk_limit(), package_limit),
             unlock_url=_url(request, "transfer_unlock", job_id=job.pk),
             confirm_url=_url(request, "transfer_confirm", job_id=job.pk),
         )
@@ -298,6 +307,89 @@ def upload(request, job_id):
         form.add_error("package", str(error))
         return _render_status(request, job, response_status=409, form=form)
     return redirect(_status_url(request, job))
+
+
+def _upload_progress(request, job):
+    complete = job.status != CaseTransfer.Status.AWAITING_UPLOAD
+    return JsonResponse(
+        {
+            "received": job.bytes,
+            "complete": complete,
+            "next": _status_url(request, job) if complete else None,
+        }
+    )
+
+
+def _upload_chunk_error(error, status=409):
+    return JsonResponse({"code": error.code, "message": str(error)}, status=status)
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+def upload_chunk(request, job_id):
+    _require_enabled()
+    if request.method == "GET":
+        job = transfer.get_job(request.user, job_id, direction="import")
+        try:
+            upload_id, _offset, total = transfer_chunk_headers(request)
+        except ValueError:
+            return JsonResponse(
+                {
+                    "code": "invalid_upload",
+                    "message": "Invalid package upload details.",
+                },
+                status=400,
+            )
+        error = None
+        limit = (
+            transfer.upload_attempt_limit(job)
+            if job.status == CaseTransfer.Status.AWAITING_UPLOAD
+            else transfer.upload_limit()
+        )
+        if not 1 <= total <= limit:
+            error = transfer.TransferError("limit")
+        elif job.expires_at <= timezone.now():
+            error = transfer.TransferError("expired")
+        elif job.status in {
+            CaseTransfer.Status.FAILED,
+            CaseTransfer.Status.CANCELLED,
+        } or (
+            job.input_generation is not None
+            and (
+                job.input_generation != upload_id or job.expected_upload_bytes != total
+            )
+        ):
+            error = transfer.TransferError("state")
+        if error is not None:
+            return _upload_chunk_error(error)
+        return _upload_progress(request, job)
+
+    claim = getattr(request, "transfer_upload_claim", None)
+    chunk = getattr(request, "transfer_chunk", None)
+    if not claim or claim[0] != job_id or chunk is None:
+        raise Http404("Upload attempt unavailable.")
+    form = UploadPackageForm(request.POST, request.FILES)
+    if getattr(request, "evidence_upload_too_large", False):
+        return _upload_chunk_error(transfer.TransferError("limit"), status=413)
+    if not form.is_valid():
+        return JsonResponse(
+            {"code": "package_required", "message": "The package chunk is missing."},
+            status=400,
+        )
+    upload_id, offset, total = chunk
+    try:
+        job = transfer.accept_upload_chunk(
+            request.user,
+            job_id,
+            form.cleaned_data["package"],
+            claim[1],
+            upload_id=upload_id,
+            offset=offset,
+            total=total,
+        )
+    except transfer.TransferError as error:
+        return _upload_chunk_error(error)
+    return _upload_progress(request, job)
 
 
 @product_login_required

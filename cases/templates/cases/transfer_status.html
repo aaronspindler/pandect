@@ -1,5 +1,5 @@
 {% extends 'ui/base.html' %}
-{% load static %}
+{% load l10n static %}
 {% block title %}{% if job.direction == 'export' %}Case export{% else %}Case import{% endif %}{% endblock %}
 {% block extra_js %}<script src="{% static 'cases/transfer-status.js' %}" defer></script>{% endblock %}
 {% block content %}
@@ -24,9 +24,19 @@
         <div><dt>Receiving installation</dt><dd>{{ receiving_host }}</dd></div>
         <div><dt>Maximum package size</dt><dd>{{ max_package_bytes|filesizeformat }} ({{ max_package_bytes }} bytes)</dd></div>
       </dl>
-      <form class="form-layout" method="post" action="{{ upload_url }}" enctype="multipart/form-data">
+      <form class="form-layout" method="post" action="{{ upload_url }}" enctype="multipart/form-data"
+            data-upload-chunk-url="{{ upload_chunk_url }}" data-max-upload-chunk-bytes="{{ max_upload_chunk_bytes|unlocalize }}"
+            data-max-package-bytes="{{ max_package_bytes|unlocalize }}">
         {% csrf_token %}
         {% include 'ui/components/form_fields.html' with form=form %}
+        {% if max_upload_chunk_bytes < max_package_bytes %}
+          <noscript><p>Enable JavaScript to upload a package larger than {{ max_upload_chunk_bytes|filesizeformat }} in parts.</p></noscript>
+        {% endif %}
+        <p class="message error" role="alert" tabindex="-1" data-upload-error hidden></p>
+        <div data-upload-progress hidden>
+          <p role="status" data-upload-status></p>
+          <progress class="work-progress" aria-label="Case package upload progress" data-upload-bar></progress>
+        </div>
         <button class="button button-primary" type="submit">Upload package</button>
       </form>
     {% elif job.status == 'awaiting_code' %}

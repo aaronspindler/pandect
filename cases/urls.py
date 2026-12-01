@@ -18,6 +18,11 @@ urlpatterns = [
         name="transfer_upload",
     ),
     path(
+        "transfers/<uuid:job_id>/upload-chunk/",
+        transfer_views.upload_chunk,
+        name="transfer_upload_chunk",
+    ),
+    path(
         "transfers/<uuid:job_id>/unlock/",
         transfer_views.unlock,
         name="transfer_unlock",

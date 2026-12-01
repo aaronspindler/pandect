@@ -44,8 +44,10 @@ metadata. See [case transfer limits](operations.md#case-transfer).
 
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit, upload the
-package, then enter its recovery code. Review the verified counts and
-omissions. You can change the destination case name before confirming.
+package, then enter its recovery code. Keep the upload page open until Pandect
+asks for the code. If a large upload is interrupted, retry from the same page
+with the same file to continue from the last saved part. Review the verified
+counts and omissions. You can change the destination case name before confirming.
 **Open case** leads to **Case Tools**, where the new owner can open the receipt.
 You can return to the transfer from the same status page during background work.
 

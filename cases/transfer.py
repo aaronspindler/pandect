@@ -14,7 +14,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from accounts.verification import has_verified_email
-from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD
+from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD, transfer_chunk_limit
 
 from .models import CaseTransfer, CaseTransferDeletion, CaseTransferReceipt
 from .permissions import get_case
@@ -26,6 +26,8 @@ from .transfer_archive import (
     wrap_identity,
 )
 from .transfer_storage import (
+    append_upload,
+    clear_workspace,
     exclusive_writer,
     filesystem_available,
     workspace,
@@ -36,6 +38,7 @@ Direction = CaseTransfer.Direction
 Status = CaseTransfer.Status
 LIFETIME = timedelta(hours=24)
 UPLOAD_LEASE = timedelta(minutes=10)
+IMPORT_RESERVATION_FACTOR = 4
 
 
 def enabled():
@@ -49,6 +52,10 @@ def enabled():
 
 def upload_limit():
     return settings.PANDECT_CASE_TRANSFER_MAX_BYTES
+
+
+def upload_attempt_limit(job):
+    return min(upload_limit(), job.reservation // IMPORT_RESERVATION_FACTOR)
 
 
 def _verified(user_id, *, lock=False):
@@ -134,7 +141,9 @@ def export_preview(case):
 
 
 def _reserve(actor, direction, **fields):
-    reservation = upload_limit() * (4 if direction == Direction.IMPORT else 2)
+    reservation = upload_limit() * (
+        IMPORT_RESERVATION_FACTOR if direction == Direction.IMPORT else 2
+    )
     jobs = _lock_reservations()
     if jobs.filter(actor=actor, direction=direction).count() >= 2:
         raise TransferError("busy")
@@ -170,7 +179,9 @@ def reserve_large_transfer(job, metadata_limit):
     )
     if current is None or current.expires_at <= timezone.now():
         raise TransferError("state")
-    reservation = upload_limit() * (4 if job.direction == Direction.IMPORT else 2)
+    reservation = upload_limit() * (
+        IMPORT_RESERVATION_FACTOR if job.direction == Direction.IMPORT else 2
+    )
     reservation += metadata_limit
     if reservation > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
         raise TransferError("staging_limit")
@@ -259,16 +270,37 @@ def start_import(actor):
     )
 
 
-@transaction.atomic
-def claim_upload(actor, job_id, *, claimed_bytes):
+def _check_chunk_request(job, upload_id, offset, total):
     if (
-        claimed_bytes is not None
-        and claimed_bytes > upload_limit() + TRANSFER_MULTIPART_OVERHEAD
+        not isinstance(upload_id, UUID)
+        or type(offset) is not int
+        or type(total) is not int
     ):
+        raise TransferError("invalid")
+    if not 1 <= total <= upload_attempt_limit(job):
         raise TransferError("limit")
+    if not 0 <= offset < total or offset > job.bytes or offset % transfer_chunk_limit():
+        raise TransferError("state")
+    if job.expected_upload_bytes is not None and (
+        upload_id != job.input_generation or total != job.expected_upload_bytes
+    ):
+        raise TransferError("state")
+
+
+@transaction.atomic
+def claim_upload(actor, job_id, *, claimed_bytes, chunk=None):
     job = _get(actor, job_id, Direction.IMPORT, lock=True, current=True)
     now = timezone.now()
     if job.status != Status.AWAITING_UPLOAD or not job.reservation:
+        raise TransferError("state")
+    if (
+        claimed_bytes is not None
+        and claimed_bytes > upload_attempt_limit(job) + TRANSFER_MULTIPART_OVERHEAD
+    ):
+        raise TransferError("limit")
+    if chunk is not None:
+        _check_chunk_request(job, *chunk)
+    elif job.expected_upload_bytes is not None:
         raise TransferError("state")
     if job.upload_until and job.upload_until > now:
         raise TransferError("busy")
@@ -278,8 +310,8 @@ def claim_upload(actor, job_id, *, claimed_bytes):
     return job.upload_token
 
 
-def check_upload(actor, job_id, token):
-    job = _get(actor, job_id, Direction.IMPORT, current=True)
+def check_upload(actor, job_id, token, *, lock=False):
+    job = _get(actor, job_id, Direction.IMPORT, lock=lock, current=True)
     if (
         not token
         or job.upload_token != token
@@ -298,38 +330,91 @@ def release_upload(job_id, token):
         )
 
 
+def _write_upload(upload, destination, size):
+    written = 0
+    for chunk in upload.chunks():
+        written += len(chunk)
+        if written > size:
+            raise TransferError("limit")
+        destination.write(chunk)
+    if written != size:
+        raise TransferError("invalid")
+
+
 def accept_upload(actor, job_id, upload, token):
     size = upload.size
-    if not 1 <= size <= upload_limit():
-        raise TransferError("limit")
     with exclusive_writer(job_id):
-        check_upload(actor, job_id, token)
+        job = check_upload(actor, job_id, token)
+        if not 1 <= size <= upload_attempt_limit(job):
+            raise TransferError("limit")
+        if job.expected_upload_bytes is not None:
+            raise TransferError("state")
         target = workspace(job_id, token) / "encrypted"
         # Stale unfinalized upload directories can only belong to this attempt.
-        from .transfer_storage import clear_workspace
-
         clear_workspace(job_id)
-        written = 0
         try:
             with write_new(target) as destination:
-                for chunk in upload.chunks():
-                    written += len(chunk)
-                    if written > size:
-                        raise TransferError("limit")
-                    destination.write(chunk)
-            if written != size:
-                raise TransferError("invalid")
+                _write_upload(upload, destination, size)
             with transaction.atomic():
                 job = _get(actor, job_id, Direction.IMPORT, lock=True, current=True)
                 if job.upload_token != token or job.status != Status.AWAITING_UPLOAD:
                     raise TransferError("state")
                 job.status = Status.AWAITING_CODE
                 job.input_generation = token
-                job.bytes = written
+                job.bytes = size
                 job.error = ""
                 job.save(update_fields=("status", "input_generation", "bytes", "error"))
         except OSError as exc:
             raise TransferError("storage") from exc
+    return job
+
+
+def accept_upload_chunk(actor, job_id, upload, token, *, upload_id, offset, total):
+    size = upload.size
+    if not 1 <= size <= transfer_chunk_limit():
+        raise TransferError("limit")
+    with exclusive_writer(job_id):
+        job = check_upload(actor, job_id, token)
+        _check_chunk_request(job, upload_id, offset, total)
+        expected_size = min(transfer_chunk_limit(), total - offset)
+        if size != expected_size:
+            raise TransferError("limit" if size > expected_size else "invalid")
+        end = offset + size
+        if end <= job.bytes:
+            return job
+        if offset != job.bytes:
+            raise TransferError("state")
+
+        path = workspace(job_id, upload_id) / "encrypted"
+        try:
+            if offset == 0:
+                # No generation has been committed. Discard any interrupted start.
+                clear_workspace(job_id)
+                writer = write_new(path)
+            else:
+                writer = append_upload(path, offset)
+            with writer as destination:
+                _write_upload(upload, destination, size)
+        except OSError as exc:
+            raise TransferError("storage") from exc
+
+        with transaction.atomic():
+            job = check_upload(actor, job_id, token, lock=True)
+            job.input_generation = upload_id
+            job.expected_upload_bytes = total
+            job.bytes = end
+            if end == total:
+                job.status = Status.AWAITING_CODE
+                job.error = ""
+            job.save(
+                update_fields=(
+                    "input_generation",
+                    "expected_upload_bytes",
+                    "bytes",
+                    "status",
+                    "error",
+                )
+            )
     return job
 
 
