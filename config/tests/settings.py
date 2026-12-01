@@ -1,7 +1,7 @@
 """Isolated tests: fast password fixtures and source assets without a manifest."""
 
 from ..settings import *  # noqa: F403
-from ..settings import INSTALLED_APPS, MIDDLEWARE, PANDECT_AI_GATEWAY, STORAGES
+from ..settings import INSTALLED_APPS, MIDDLEWARE, PANDECT_AI_GATEWAY
 
 DEBUG = False
 CELERY_BROKER_URL = "memory://"
@@ -36,8 +36,9 @@ PANDECT_AI_GATEWAY = PANDECT_AI_GATEWAY | {
     },
 }
 
+PANDECT_MEDIA_BACKEND = "filesystem"
 STORAGES = {
-    **STORAGES,
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
 }
 

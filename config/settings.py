@@ -3,6 +3,7 @@
 import os
 from ipaddress import ip_address
 from pathlib import Path
+from re import fullmatch
 from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
@@ -272,6 +273,34 @@ STORAGES = {
 MEDIA_ROOT = Path(
     os.environ.get("PANDECT_MEDIA_ROOT", str(BASE_DIR / "data" / "media"))
 )
+PANDECT_MEDIA_BACKEND = os.environ.get("PANDECT_MEDIA_BACKEND", "filesystem")
+if PANDECT_MEDIA_BACKEND == "r2":
+    r2_credentials = {
+        "account_id": os.environ.get("PANDECT_R2_ACCOUNT_ID", ""),
+        "bucket_name": os.environ.get("PANDECT_R2_BUCKET", ""),
+        "access_key": os.environ.get("PANDECT_R2_ACCESS_KEY_ID", ""),
+        "secret_key": os.environ.get("PANDECT_R2_SECRET_ACCESS_KEY", ""),
+    }
+    if (
+        not fullmatch(r"[0-9a-f]{32}", r2_credentials["account_id"])
+        or not fullmatch(
+            r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", r2_credentials["bucket_name"]
+        )
+        or any(
+            not value or any(character.isspace() for character in value)
+            for value in r2_credentials.values()
+        )
+    ):
+        raise ImproperlyConfigured(
+            "R2 media requires a valid PANDECT_R2_ACCOUNT_ID, PANDECT_R2_BUCKET, "
+            "PANDECT_R2_ACCESS_KEY_ID, and PANDECT_R2_SECRET_ACCESS_KEY."
+        )
+    STORAGES["default"] = {
+        "BACKEND": "core.r2_storage.PrivateR2Storage",
+        "OPTIONS": r2_credentials,
+    }
+elif PANDECT_MEDIA_BACKEND != "filesystem":
+    raise ImproperlyConfigured("PANDECT_MEDIA_BACKEND must be filesystem or r2.")
 
 SESSION_COOKIE_SECURE = not DEBUG
 CSRF_COOKIE_SECURE = not DEBUG

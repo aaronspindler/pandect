@@ -150,8 +150,8 @@ identifiers or evidence records. Sent requests cannot be recalled.
 
 Runs allow 25 distinct queries, sharing identical queries only within that case/run.
 Responses allow five matches and 256 KiB. Lookup addresses above 2,000 characters
-are unsupported; originals can be longer. Requests reject redirects. An empty
-private lookup can qualify for the separate postal reference retry below.
+are unsupported; originals can be longer. Requests reject redirects. An
+inconclusive private lookup can qualify for the local register check below.
 
 For imported comma-delimited Canadian addresses containing street, municipality,
 province, `CAN` and trailing Canadian-format postcode, forward lookup sends
@@ -183,58 +183,76 @@ map and leave a break in the trip line. Use the observation's address details
 to see the source and the lookup. Saved spatial analyses still require explicit
 selection and original evidence stays intact.
 
-### Optional local postal code reference
+### Optional local National Address Register
 
 The [Statistics Canada National Address Register](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022022001-eng.htm)
-can corroborate Canadian mailing postal codes. Pandect uses a local copy of a
-dated release. The register supplies a postal code, and the private geocoder
-supplies the estimated coordinates. Compare the civic address independently
-of the reported code. The check distinguishes street direction, a supplied
-unit, and the complete civic and mailing address variants. Unsupported address
-formats and ambiguous units remain available for review.
+can corroborate Canadian mailing postal codes and supply address points. Pandect
+uses a local copy of a dated release with coverage determined by the imported
+provinces and territories. It compares the civic address independently of the
+reported code, including street direction, a supplied unit, and the complete
+civic and mailing address variants.
 
-When the source and candidate postal codes differ, the register must
-corroborate the candidate before the map connects that estimate to the trip.
-When it corroborates only the source, the estimate remains flagged and the
-address check retains all three codes. The upgrade records a corrected
-assessment for affected current legacy estimates and keeps the previous
-assessment and geocoder result in their history.
+After an inconclusive or failed private forward lookup, a matching civic address
+with one usable register building point can supply the trip's address estimate.
+This covers no matches, mismatched addresses or postal codes, imprecise matches,
+and competing geocoder candidates. The proposed point stays flagged if all
+precise, exact civic geocoder candidates are more than 50 m away. A reported
+postal code that differs from the register also keeps the point flagged unless
+a precise geocoder candidate within 50 m supports the register's postal code.
+If the register supplies a point without a postal code, a conflicting reported
+and geocoder code still needs review. Ambiguity about which building matches the
+reported address remains unresolved.
 
-An empty private forward lookup with one clear register match can trigger one
-bounded automatic lookup using the corrected query. Network failures and
-ambiguous candidates follow their own review or recovery paths. Register fields
-and retry output are kept in the case's local geographic assessment. The
-register is useful for address corroboration as of its release date. It offers
-no evidence of travel, occupancy, or identity.
+The building point can represent a driveway or road access. The check retains
+the original lookup, register release and records, and register coordinates. If
+geocoder results match the civic address, it shows the distance to the
+candidate used to resolve or flag a postal conflict, or to the nearest precise
+match otherwise. If only imprecise matches exist, it shows the nearest one.
+A register point provides address context as of the release date. Travel,
+occupancy, and identity require separate evidence.
+
+Without a usable register point, Pandect keeps the postal checks. If the source
+and candidate codes differ, the register must support the candidate's code for
+the geocoder estimate to connect the trip. A completed no-match and a unique
+register mailing code can trigger one bounded private lookup using the corrected
+query. An eligible register point avoids that extra request. Prior assessments
+and their review history stay available when a rebuilt index produces a revised
+assessment.
 
 Before enabling the register, verify that its regional coverage and [licence](https://www.statcan.gc.ca/en/terms-conditions/open-licence)
-fit the intended address corroboration. The licence limits linkage for the
-purpose of identifying a person, business, or organization. Follow the notice
-requirements and any additional terms in the [release guide](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022026001-eng.htm),
-including the Yukon licence where applicable.
+fit the intended address corroboration. The licence prohibits linking data for
+the purpose of attempting to identify a person, business, or organization.
+Follow the notice requirements in the [release guide](https://www150.statcan.gc.ca/n1/pub/46-26-0002/462600022026001-eng.htm)
+and the [Yukon licence](https://yukon.ca/en/your-government/open-government/open-government-licence-yukon)
+where applicable.
 
-Download the chosen release separately. Extract the `Addresses/Address_*.csv`
-files for the provinces and territories you need. The `Locations/` files
-contain coordinate and geography data and are unnecessary for this index.
-For example, the June 2026 Ontario set can be prepared in the ignored `data/`
-directory from the downloaded archive:
+Download the chosen release from Statistics Canada. For Canada-wide coverage,
+extract all `Addresses/Address_*.csv` and `Locations/Location_*.csv` files from
+the same release. To limit coverage, use the files for the same set of provinces
+and territories from both folders. The following example builds the national
+June 2026 index in the ignored `data/` directory.
 
 ```sh
-mkdir -p data/nar data/reference
-unzip -j /path/to/202606.zip 'Addresses/Address_35_part_*.csv' -d data/nar
+mkdir -p data/nar/2026-06-26 data/reference
+unzip -j /path/to/202606.zip 'Addresses/Address_*.csv' 'Locations/Location_*.csv' \
+  -d data/nar/2026-06-26
 uv run --locked --env-file .env python manage.py build_address_register \
-  data/nar/Address_35_part_*.csv --release 2026-06-26 \
-  --output data/reference/address-register.sqlite3
+  data/nar/2026-06-26/Address_*.csv \
+  --locations data/nar/2026-06-26/Location_*.csv \
+  --release 2026-06-26 --output data/reference/address-register.sqlite3
 chmod a+r data/reference/address-register.sqlite3
 ```
 
-Pass only Address files from a single release and use its publication date.
-The command builds a read-only SQLite reference artifact separately from the
-PostgreSQL application database. It installs the artifact after the build
-completes. Rebuild it when changing the release or coverage.
+Use the publication date of the files supplied to the command. Existing
+postal-only indexes remain readable. The `--locations` option adds building
+points to a new index. The national archive and extracted CSVs require several
+gigabytes of disk space, plus space for the SQLite index while it builds. The
+command builds the read-only SQLite artifact separately from PostgreSQL and
+installs it after the build completes. Rebuild it when changing the release or
+coverage.
 
 Set `PANDECT_ADDRESS_REGISTER_PATH` to the absolute index path in the web and
-worker environments. An empty setting leaves the postal check disabled. Give
+worker environments. An empty setting disables the register checks. Give
 the application's service user read access to the index after each build. In
 containers, place the file in a separate read-only directory shared by web and
 worker so evidence backups can remain independent of this rebuildable public
@@ -256,6 +274,11 @@ Start Compose with `docker compose -f compose.yaml -f compose.address-register.y
 For native hosted services, mount the directory read-only at the same location
 in web and worker. For the host development server and worker, set the absolute
 path on the host. Both processes must see the same index release.
+After rebuilding the index, open **Trips** with all vehicles selected as a case
+owner or editor to start reassessment of eligible saved addresses in that case.
+Use **Prepare trips** if automatic preparation is unavailable. The
+[trip map](maps.md#local-address-lookup) also offers a targeted recheck when a
+saved result still awaits a check.
 
 ## Automatic vehicle trips
 

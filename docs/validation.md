@@ -51,8 +51,9 @@ or by their module labels.
 `make compose-smoke` needs Docker with Compose v2 and host `python3`. It uses a
 temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
-image, both Redis queues, private storage and processing. It also checks dispatch
-recovery after a broker outage and retained messages after a Redis restart.
+image, both Redis queues through one local worker, private storage and processing.
+It checks dispatch recovery after a broker outage, retained messages after a
+Redis restart, and queue execution through the hosted worker entrypoint.
 See the [smoke script](../scripts/compose-smoke.sh). Use
 `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
 The database and optional proxy images can still be pulled.

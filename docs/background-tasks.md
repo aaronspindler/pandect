@@ -5,14 +5,12 @@ domain write in PostgreSQL, then a separate publisher hands the committed job to
 Redis. Redis messages carry only delivery UUIDs. Case permissions, progress and
 recovery remain in Pandect's domain workflows. Development uses the same setup.
 
-| Queue | Work | Compose service |
-| --- | --- | --- |
-| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search | `worker` |
-| `analysis` | New analysis runs that use a configured inference or geographic service, and generation of daily conversation reports | `worker-analysis` |
+| Queue | Work |
+| --- | --- |
+| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search |
+| `analysis` | New analysis runs that use a configured inference or geographic service, and generation of daily conversation reports |
 
-The dedicated analysis worker keeps long service calls from occupying the
-worker that prepares and schedules other jobs. Existing pending deliveries retain
-their route and schedule during the [queue cutover](operations.md#celery-queue-cutover).
+The local Compose `worker` consumes both queues with one Celery prefork pool.
 
 Case transfer uses private attempt rows for export, package verification, and
 final publication. The queue receives only the attempt ID. The worker checks
@@ -140,16 +138,16 @@ After [local setup](development.md#first-run), verify execution and inspect logs
 ```sh
 docker compose exec web python manage.py check_task_worker --timeout 30
 docker compose exec web python manage.py check_task_worker --queue-name analysis --timeout 30
-docker compose logs --tail 100 redis task-publisher worker worker-analysis
+docker compose logs --tail 100 redis task-publisher worker
 ```
 
-Compose workers share web's image, configuration and private volume. The
+The Compose worker shares web's image, configuration and private volume. The
 publisher starts after Redis and the migrated web service are healthy.
 Web can start and accept new work while Redis is unavailable. The publisher
 sends that work when the broker is reachable.
-[`make run`](development.md#first-run) drains both pools before restarting.
-A regular `docker compose stop` gives each worker 15 minutes to finish its
-current task. The hosted worker Application starts a publisher and one Celery
+[`make run`](development.md#first-run) drains active tasks before restarting.
+A regular `docker compose stop` gives the worker 15 minutes to finish its
+active tasks. The hosted worker Application starts a publisher and one Celery
 worker for both queues after migrations. See
 [Dokploy deployment](operations.md#first-dokploy-deployment).
 
@@ -160,7 +158,7 @@ The timeout defaults to 30 seconds. A timed-out probe stays in the task store
 and can finish later.
 
 `docker compose up --wait` checks HTTP/database readiness and whether the worker
-containers are running. Use the probes after startup or deployment to verify
+container is running. Use the probes after startup or deployment to verify
 queue execution. Each probe adds a delivery, so use the read-only status command
 for inspecting queue pressure:
 
@@ -170,32 +168,25 @@ docker compose exec web python manage.py check_task_worker --status
 
 Status distinguishes eligible jobs awaiting their first publish from those sent
 to Redis. It also reports scheduled jobs, running jobs, recent failures and job
-ages. Use queue age alongside domain outcomes when deciding whether a queue
-needs more workers. For host development, run these commands through the
+ages. Use queue age alongside domain outcomes when tuning concurrency.
+For host development, run these commands through the
 [host Django environment](development.md#run-python-on-the-host).
 
-### Parallel local workers
+### Local worker concurrency
 
-Each Compose Celery worker executes one task at a time. To add analysis workers in
-the existing local Compose project, set the total number of replicas for that
-service:
+The worker starts two child processes by default. Set a positive integer for
+`PANDECT_CELERY_CONCURRENCY` in `.env` to change the number. Drain active tasks
+before recreating the worker with the new setting:
 
 ```sh
-docker compose up -d --no-deps --no-build --pull never --no-recreate \
-  --scale worker-analysis=4 worker-analysis
-docker compose ps worker worker-analysis
+docker compose stop --timeout -1 worker
+docker compose up --wait --no-deps --no-build --pull never worker
 ```
 
-Verify that the local image tag matches the image used by running web and worker
-containers before scaling. Celery distributes jobs within each queue. Scale
-`worker` separately when work accumulates on `default`. Each added
-replica can increase concurrent calls to the model, search or geographic
-services used by that queue. Check their limits and monitor completed domain
-runs and request failures after scaling. Keep the intended replica count
-explicit in later scaling commands.
-
-Let active tasks finish before reducing replicas or restarting workers. Forced
-shutdown can leave running work that requires the recovery steps below.
+Both queues draw from the same pool, so long analysis jobs can delay work on
+`default`. More processes can increase concurrent calls to external services
+and resource use on the host. Check queue age and request failures after
+changing concurrency.
 
 ## Failure inspection and recovery
 

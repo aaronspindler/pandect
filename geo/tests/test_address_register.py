@@ -1,4 +1,6 @@
 import csv
+import sqlite3
+from contextlib import closing
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -21,6 +23,7 @@ class AddressRegisterTests(SimpleTestCase):
     def setUp(self):
         directory = self.enterContext(TemporaryDirectory())
         self.source = Path(directory) / "addresses.csv"
+        self.locations = Path(directory) / "locations.csv"
         self.index = Path(directory) / "address-register.sqlite3"
         self.release = "2026-06-26"
         self.address = {
@@ -43,18 +46,33 @@ class AddressRegisterTests(SimpleTestCase):
             "MAIL_POSTAL_CODE": "K1A0A1",
             "BG_X": "1234567",
         }
+        self.location = {
+            "LOC_GUID": self.address["LOC_GUID"],
+            "BG_LATITUDE": "45.1",
+            "BG_LONGITUDE": "-75.1",
+            "BF_REPPOINT_LATITUDE": "45.2",
+            "BF_REPPOINT_LONGITUDE": "-75.2",
+        }
         self.enterContext(
             override_settings(PANDECT_ADDRESS_REGISTER_PATH=str(self.index))
         )
 
-    def build(self, *rows):
+    def build(self, *rows, locations=()):
         with self.source.open("w", encoding="utf-8-sig", newline="") as source:
             writer = csv.DictWriter(source, fieldnames=self.address)
             writer.writeheader()
             writer.writerows(rows)
+        location_args = []
+        if locations:
+            with self.locations.open("w", encoding="utf-8-sig", newline="") as source:
+                writer = csv.DictWriter(source, fieldnames=self.location)
+                writer.writeheader()
+                writer.writerows(locations)
+            location_args = ["--locations", str(self.locations)]
         call_command(
             "build_address_register",
             str(self.source),
+            *location_args,
             output=self.index,
             release=self.release,
             stdout=StringIO(),
@@ -129,6 +147,125 @@ class AddressRegisterTests(SimpleTestCase):
         self.assertEqual(result.status, "ambiguous")
         self.assertEqual(result.postal_code, "")
         self.assertEqual(result.query, "")
+
+    def test_building_coordinates_join_by_location_as_a_separate_reference(self):
+        self.build(self.address)
+        previous = address_register_revision()
+        self.build(self.address, locations=[self.location, self.location])
+        result = self.lookup("123 Sample Rd N, Sample Postal Town, ON")
+        self.assertNotEqual(result.revision, previous)
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.postal_code, "K1A 0A1")
+        self.assertEqual(result.reference, self.address["ADDR_GUID"])
+        self.assertEqual(result.location_reference, self.location["LOC_GUID"])
+        self.assertEqual((result.latitude, result.longitude), (45.1, -75.1))
+
+    def test_coordinate_can_be_retained_when_the_postal_code_is_missing(self):
+        self.build(self.address | {"MAIL_POSTAL_CODE": ""}, locations=[self.location])
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "no_match")
+        self.assertEqual(result.reference, self.address["ADDR_GUID"])
+        self.assertEqual(result.location_reference, self.location["LOC_GUID"])
+        self.assertEqual((result.latitude, result.longitude), (45.1, -75.1))
+        self.assertEqual(result.query, "")
+
+    def test_all_matching_units_must_share_the_building_point(self):
+        first_unit = self.address | {"APT_NO_LABEL": "1"}
+        second_unit = self.address | {"APT_NO_LABEL": "2", "ADDR_GUID": str(uuid4())}
+        self.build(first_unit, second_unit, locations=[self.location])
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "ambiguous")
+        self.assertEqual(result.location_reference, self.location["LOC_GUID"])
+        self.assertEqual(result.query, "")
+
+        other_location = self.location | {"LOC_GUID": str(uuid4())}
+        self.build(
+            first_unit,
+            second_unit | {"LOC_GUID": other_location["LOC_GUID"]},
+            locations=[self.location, other_location],
+        )
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "ambiguous")
+        self.assertIsNone(result.location_reference)
+        self.assertEqual(
+            self.lookup("1-123 Sample Rd N, Sample Township, ON").location_reference,
+            self.location["LOC_GUID"],
+        )
+
+    def test_blank_or_conflicting_locations_cannot_supply_a_point(self):
+        blockface_only = self.location | {"BG_LATITUDE": "", "BG_LONGITUDE": ""}
+        other_location = self.location | {"LOC_GUID": str(uuid4())}
+        self.build(
+            self.address,
+            self.address | {"CIVIC_NO": "456", "LOC_GUID": other_location["LOC_GUID"]},
+            locations=[blockface_only, other_location],
+        )
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "matched")
+        self.assertIsNone(result.location_reference)
+        self.assertIsNone(result.latitude)
+
+        self.build(
+            self.address,
+            self.address | {"CIVIC_NO": "456", "LOC_GUID": other_location["LOC_GUID"]},
+            locations=[
+                self.location,
+                other_location,
+                self.location | {"BG_LATITUDE": "50"},
+            ],
+        )
+        self.assertIsNone(
+            self.lookup("123 Sample Rd N, Sample Township, ON").location_reference
+        )
+
+    def test_conflicting_building_ids_preserve_an_agreed_postal_record(self):
+        other_location = self.location | {"LOC_GUID": str(uuid4())}
+        self.build(
+            self.address,
+            self.address | {"LOC_GUID": other_location["LOC_GUID"]},
+            self.address,
+            self.address | {"CIVIC_NO": "456", "ADDR_GUID": str(uuid4())},
+            locations=[self.location, other_location],
+        )
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.postal_code, "K1A 0A1")
+        self.assertIsNone(result.location_reference)
+
+    def test_existing_postal_only_index_is_readable(self):
+        revision = uuid4().hex
+        with closing(sqlite3.connect(self.index)) as database, database:
+            database.executescript("""
+                CREATE TABLE metadata (version INTEGER, release TEXT, revision TEXT);
+                CREATE TABLE address (number TEXT, street TEXT, municipality TEXT,
+                    province TEXT, unit TEXT, reference TEXT, postal TEXT);
+                """)
+            database.execute(
+                "INSERT INTO metadata VALUES (1, ?, ?)", (self.release, revision)
+            )
+            database.execute(
+                "INSERT INTO address VALUES ('123', 'sample road n', "
+                "'sample township', 'ON', '', ?, 'K1A 0A1')",
+                (self.address["ADDR_GUID"],),
+            )
+        result = self.lookup("123 Sample Rd N, Sample Township, ON")
+        self.assertEqual(result.status, "matched")
+        self.assertEqual(result.postal_code, "K1A 0A1")
+        self.assertEqual(result.revision, revision)
+        self.assertIsNone(result.location_reference)
+
+    def test_invalid_or_unjoined_location_input_retains_the_previous_index(self):
+        self.build(self.address)
+        previous = address_register_revision()
+        with self.assertRaisesMessage(CommandError, "Invalid location record"):
+            self.build(self.address, locations=[self.location | {"BG_LATITUDE": "nan"}])
+        with self.assertRaisesMessage(
+            CommandError, "No address records link to usable building coordinates"
+        ):
+            self.build(
+                self.address, locations=[self.location | {"LOC_GUID": str(uuid4())}]
+            )
+        self.assertEqual(address_register_revision(), previous)
 
     def test_unsupported_unit_still_counts_when_the_original_has_no_unit(self):
         self.build(

@@ -1087,6 +1087,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
     def test_flagged_pin_breaks_both_sides_at_geometry_page_boundary(self):
         vehicle = Vehicle.objects.create(case=self.case, make="Synthetic flagged van")
         start = datetime(2026, 11, 2, 12, tzinfo=UTC)
+        returned_address = "509 Synthetic Avenue, Example City, Ontario K1A 0A2"
         records = []
         for index in range(501):
             flagged = index == 499
@@ -1095,7 +1096,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 uploaded_by=self.owner,
                 vehicle=vehicle,
                 title=f"Flagged trip source {index}",
-                address=f"{index + 10} Synthetic Avenue",
+                address=(
+                    "509 Synthetic Avenue, Example City, Ontario K1A 0A1"
+                    if flagged
+                    else f"{index + 10} Synthetic Avenue"
+                ),
                 latitude=None if flagged else "43.64",
                 longitude=None if flagged else "-79.40" if index == 500 else "-79.38",
                 observed_at=start + timedelta(seconds=index),
@@ -1124,8 +1129,8 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             return_value=[
                 {
                     "latitude": 43.64,
-                    "longitude": -79.39,
-                    "address": "509 Synthetic Avenue, Example City, Ontario K1A 0A2",
+                    "longitude": -79.38895,
+                    "address": returned_address,
                     "granularity": "house",
                     "reference_id": "node:509",
                 }
@@ -1140,10 +1145,22 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             finding_index=0,
             method_version=ADDRESS_METHOD_VERSION,
             outcome="flagged",
-            reason="postal_disagrees",
+            reason="register_position_conflict",
             position=[43.64, -79.39],
             attribution="Synthetic reference",
-            details={"original_address": flagged_source.address},
+            details={
+                "original_address": flagged_source.address,
+                "original_postal_code": "K1A 0A1",
+                "candidate_address": returned_address,
+                "candidate_postal_code": "K1A 0A2",
+                "register_postal_code": "K1A 0A1",
+                "register_position": [43.64, -79.39],
+                "register_distance_m": 84.5,
+                "register_reference": "20000000-0000-4000-8000-000000000002",
+                "register_location_reference": "10000000-0000-4000-8000-000000000001",
+                "register_release": "2026-06-26",
+                "register_attribution": "Synthetic national address register release",
+            },
         )
         TripAddressAssessmentSource.objects.create(
             case=self.case,
@@ -1164,7 +1181,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     )
                     browser = getattr(playwright, engine).launch()
                     context = browser.new_context(
-                        viewport={"width": 390, "height": 844}
+                        viewport={"width": 390, "height": 844}, reduced_motion="reduce"
                     )
                     self.authenticate(context)
                     self.mock_tiles(context, [])
@@ -1202,7 +1219,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     marker.press("Enter")
                     popup = page.locator(".leaflet-popup-content")
                     expect(popup).to_contain_text(
-                        "The local register gives a different postal code."
+                        "The register and geocoder disagree on the address point."
                     )
                     page.wait_for_function(
                         """() => {
@@ -1217,6 +1234,31 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(
                         page.get_by_role("heading", name="Trip address check")
                     ).to_be_visible()
+                    comparison = page.get_by_role("region", name="Address comparison")
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        expect(comparison.get_by_text("43.64, -79.39")).to_be_visible()
+                        expect(comparison.get_by_text("84.5 m")).to_be_visible()
+                        expect(
+                            comparison.get_by_text("Register location record")
+                        ).to_be_visible()
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), width
+                        )
+                        self.capture(page, engine, f"address-check-{width}x{height}")
+                    page.emulate_media(color_scheme="dark")
+                    self.capture(page, engine, "address-check-dark")
+                    if engine == "chromium":
+                        page.emulate_media(forced_colors="active")
+                        self.capture(page, engine, "address-check-forced-colors")
+                    page.emulate_media(color_scheme="light", forced_colors="none")
+                    page.set_viewport_size({"width": 390, "height": 844})
                     page.get_by_role("link", name="Back to Processing").press("Enter")
                     review = page.locator(
                         f'#trip-address-reviews a[href="{review_url}"]'
@@ -1237,4 +1279,17 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(marker).to_be_visible()
                     expect(page.locator("[data-trip-legend]")).to_be_hidden()
                     context.close()
+                    fallback = browser.new_context(java_script_enabled=False)
+                    self.authenticate(fallback)
+                    fallback_page = fallback.new_page()
+                    fallback_page.goto(self.live_server_url + review_url)
+                    expect(
+                        fallback_page.get_by_role("region", name="Address comparison")
+                    ).to_contain_text("84.5 m")
+                    expect(
+                        fallback_page.get_by_role(
+                            "link", name="Open original geocoder result"
+                        )
+                    ).to_be_visible()
+                    fallback.close()
                     browser.close()

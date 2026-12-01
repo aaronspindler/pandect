@@ -94,9 +94,9 @@ attachment, record or finding.
 
 Each case can upload four receipts at once, with privacy and approval checked
 per upload. The worker can check 50 recent item statuses, up to ten exact
-receipt filenames, and up to two additional items individually. Additional
-[worker replicas](background-tasks.md#parallel-local-workers) reduce queue wait
-for independent work. The per-case limit still applies.
+receipt filenames, and up to two additional items individually. Increasing
+[local worker concurrency](background-tasks.md#local-worker-concurrency) can
+reduce queue wait for independent work. The per-case limit still applies.
 
 Web and workers share a PostgreSQL request budget of 3.5 requests per second
 per Cloudflare account, with a burst of 24. HTTP 429 shares a cooldown using
