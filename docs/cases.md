@@ -38,6 +38,10 @@ package. Pandect shows the code once. If you lose it, prepare another export.
 Download the package from the export status page when it is ready. The source
 case and unsubmitted work remain available.
 
+Large cases use a newer encrypted package format. Check that the destination
+supports version 2 and has enough capacity for the package and its expanded
+metadata. See [case transfer limits](operations.md#case-transfer).
+
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit, upload the
 package, then enter its recovery code. Review the verified counts and

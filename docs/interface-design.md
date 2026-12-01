@@ -14,8 +14,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   **All cases** switches cases and filters accessible names and descriptions by
   ownership. Public and account workflows are covered in
   [marketing](marketing.md) and [cases](cases.md#account-settings).
-- When case transfer is enabled, **All cases** places **Import case** beside
-  **Create case**. Case owners start an export from **Case settings**.
+- In **All cases**, the empty state centers its actions beneath the message.
+  **Import case** appears beside **Create case** when case transfer is enabled.
+  Case owners start an export from **Case settings**.
   Upload, unlock, inventory review, and progress use dedicated pages, with
   a native file picker, manual status refresh, and a receipt on **Case Tools**.
   See [transfer a case](cases.md#transfer-a-case).

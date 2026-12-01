@@ -66,14 +66,30 @@ Drain or expire pending attempts before rotating it. Keep protected backups
 of the database and private storage. Backups can retain staging files and
 wrapped codes until their own retention period ends.
 
-The default encrypted upload limit is 64 MiB
-(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`), with up to 64 KiB of multipart
-overhead. `PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must
-cover at least four times the upload limit. Qualify the exact configured cap
-through the receiving proxy with a synthetic package, including slow and
-interrupted uploads. Allow for request spooling, private staging, and final
-copies. The feature supports a single bounded upload per attempt. A larger
-package requires an independently qualified receiving setup.
+The encrypted package limit defaults to 64 MiB
+(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`) and can be raised to 1 GiB. The
+receiving proxy needs to accept the configured limit plus up to 64 KiB of
+multipart overhead. Qualify that size with a synthetic package, including slow
+and interrupted uploads. Pandect allows up to 180 seconds to receive the
+request body. Each attempt accepts one package.
+
+Pandect writes version 1 packages when the case fits the encrypted package
+limit, the 16 MiB metadata limit, and the 300,000-record limit. Larger cases use
+version 2 with compressed metadata. Both installations need version 2 support
+for those transfers. The receiving
+installation still accepts version 1 packages. Version 2 supports up to
+1,000,000 records and expanded metadata up to four times the installation's
+encrypted package limit, capped at 2 GiB. Both versions support up to 10,000
+original files. Check the limits at both installations before transferring a
+large case.
+
+`PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must cover at
+least four times the configured package limit. A standard export reserves two
+times that limit and an import reserves four times. A version 2 attempt also
+reserves space for the full expanded metadata limit. For example, with a 512 MiB
+package limit, budget at least 4 GiB for one version 2 import. Increase the
+budget for concurrent or unexpired attempts. Allow free disk space for request
+spooling, private staging, and final copies.
 
 Server staging expires after 24 hours. Use regular bounded cleanup to recover
 space from expired, interrupted, and abandoned transfers. Preview it with

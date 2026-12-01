@@ -135,15 +135,10 @@ def export_preview(case):
 
 def _reserve(actor, direction, **fields):
     reservation = upload_limit() * (4 if direction == Direction.IMPORT else 2)
-    with connection.cursor() as cursor:
-        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [3270441882026314179])
-    jobs = CaseTransfer.objects.filter(reservation__gt=0)
-    reserved = jobs.aggregate(total=Sum("reservation"))["total"] or 0
-    if (
-        reserved + reservation > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES
-        or jobs.filter(actor=actor, direction=direction).count() >= 2
-    ):
+    jobs = _lock_reservations()
+    if jobs.filter(actor=actor, direction=direction).count() >= 2:
         raise TransferError("busy")
+    _check_reservation(jobs, reservation)
     return CaseTransfer.objects.create(
         actor=actor,
         direction=direction,
@@ -151,6 +146,38 @@ def _reserve(actor, direction, **fields):
         reservation=reservation,
         **fields,
     )
+
+
+def _lock_reservations():
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_advisory_xact_lock(%s)", [3270441882026314179])
+    return CaseTransfer.objects.filter(reservation__gt=0)
+
+
+def _check_reservation(jobs, additional):
+    reserved = jobs.aggregate(total=Sum("reservation"))["total"] or 0
+    if reserved + additional > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
+        raise TransferError("busy")
+
+
+@transaction.atomic
+def reserve_large_transfer(job, metadata_limit):
+    jobs = _lock_reservations()
+    current = (
+        jobs.select_for_update()
+        .filter(pk=job.pk, generation=job.generation, status=job.status)
+        .first()
+    )
+    if current is None or current.expires_at <= timezone.now():
+        raise TransferError("state")
+    reservation = upload_limit() * (4 if job.direction == Direction.IMPORT else 2)
+    reservation += metadata_limit
+    if reservation > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
+        raise TransferError("staging_limit")
+    if reservation > current.reservation:
+        _check_reservation(jobs, reservation - current.reservation)
+        current.reservation = reservation
+        current.save(update_fields=("reservation",))
 
 
 def _enqueue(job):

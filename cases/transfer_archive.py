@@ -20,6 +20,7 @@ RECIPIENT = re.compile(r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}\Z")
 CHUNK_SIZE = 256 * 1024
 MAX_MANIFEST = 16 * 1024 * 1024
 MAX_FILES = 10000
+MAX_RECORDS = 300_000
 TIMEOUT = 180
 
 
@@ -27,11 +28,15 @@ class TransferError(ValueError):
     messages = {
         "disabled": "Case transfer is unavailable on this installation.",
         "limit": "This transfer exceeds an installation limit.",
+        "metadata_limit": "Case metadata exceeds the case package limit.",
+        "record_limit": "The case contains too many records for a case package.",
+        "file_limit": f"The case exceeds the {MAX_FILES:,}-file package limit.",
+        "staging_limit": "The installation has too little case transfer staging space.",
         "busy": "This transfer is busy. Try again shortly.",
         "expired": "This transfer has expired. Start a new transfer.",
         "state": "The transfer has changed. Reload its status and try again.",
         "key": "The package could not be unlocked. Check the recovery code and file.",
-        "format": "This package format is unsupported. Pandect can read version 1.",
+        "format": "Unsupported package format. Pandect can read versions 1 and 2.",
         "invalid": "The package contains records or files that failed verification.",
         "source": "A source file changed or is unavailable. Prepare a new export.",
         "conflict": "The case could not be imported because a record already exists.",
@@ -197,13 +202,15 @@ def _manifest_bytes(manifest):
     except (TypeError, ValueError, UnicodeError, RecursionError) as exc:
         raise TransferError("invalid") from exc
     if not 1 <= len(raw) <= MAX_MANIFEST:
-        raise TransferError("limit")
+        raise TransferError("metadata_limit")
     return raw
 
 
 def write_package(output, recipient, manifest, files, open_source, limit):
     raw = _manifest_bytes(manifest)
-    if len(files) > MAX_FILES or len(raw) + sum(file["size"] for file in files) > limit:
+    if len(files) > MAX_FILES:
+        raise TransferError("file_limit")
+    if len(raw) + sum(file["size"] for file in files) > limit:
         raise TransferError("limit")
     with TemporaryFile() as plaintext:
         plaintext.write(MAGIC)
@@ -240,8 +247,10 @@ def read_manifest(source):
         raise TransferError("format")
     size_bytes = source.read(8)
     size = int.from_bytes(size_bytes, "big")
-    if len(size_bytes) != 8 or not 1 <= size <= MAX_MANIFEST:
+    if len(size_bytes) != 8 or size < 1:
         raise TransferError("limit")
+    if size > MAX_MANIFEST:
+        raise TransferError("metadata_limit")
     raw = source.read(size)
     if len(raw) != size:
         raise TransferError("invalid")

@@ -3,10 +3,10 @@
 import hashlib
 import json
 import re
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from datetime import date, datetime, timedelta
 from decimal import Decimal
-from itertools import batched
+from itertools import batched, groupby
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -17,6 +17,7 @@ from django.db.models import Q
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.utils.duration import duration_iso_string
+from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive
 
 from core.analysis.errors import AnalysisError
@@ -28,9 +29,11 @@ from core.parser_contract import valid_region
 from core.storage import case_storage_key
 
 from .deletion import CASE_PATHS
-from .transfer_archive import MAX_FILES, MAX_MANIFEST
+from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
 from .transfer_attribution import actor_records, export_actor, import_actors
 from .transfer_graph_schema import FIELDS
+from .transfer_large_archive import MAX_LARGE_RECORDS
+from .transfer_large_records import DiskRecords
 
 HASH = re.compile(r"[0-9a-f]{64}\Z")
 EVIDENCE = frozenset(model._meta.label_lower for model in KINDS.values())
@@ -39,8 +42,13 @@ PAIR = "phone.conversationpairrevision"
 DAILY = "phone.dailyconversationreport"
 ARTIFACT = "core.analysisartifact"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
-MAX_RECORDS = 300_000
 BATCH = 500
+RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
+LARGE_RECORD_ORDER = {
+    "core.analysisfindingsource": ("finding__result__run_id", "finding_id", "pk"),
+    "core.analysisfinding": ("result_id", "pk"),
+    "core.analysisresult": ("run_id", "pk"),
+}
 
 # Retain published records and history. Working copies remain on the source.
 FILTERS = {
@@ -231,7 +239,7 @@ def _capture_file(label, row, value, files):
     if not value:
         return ""
     if len(files) >= MAX_FILES:
-        raise GraphError("The case exceeds the supported transfer file limit.")
+        raise TransferError("file_limit")
     if not case_storage_key(value.name, row.case_id, model_name=row._meta.model_name):
         raise GraphError("An original file has an invalid case storage key.")
     checksum = (
@@ -343,11 +351,14 @@ def _historical_fields(label, row):
     return row
 
 
-def capture(case):
+def capture(case, *, records=None):
     """Capture retained metadata within the caller's repeatable-read snapshot."""
     actors = {}
     files = []
-    records = {}
+    disk_records = isinstance(records, DiskRecords)
+    if records is None:
+        records = {}
+    max_records = MAX_LARGE_RECORDS if disk_records else MAX_RECORDS
     actor_keys = {}
     for history in _model("accounts.historicalactor").objects.filter(case=case):
         key = str(history.source_key)
@@ -371,17 +382,18 @@ def capture(case):
             for field in fields
             if field.is_relation and field.related_model._meta.label_lower == ACTOR
         ]
-        query = _retained(label, case.pk).select_related(*actor_fields).order_by("pk")
+        ordering = LARGE_RECORD_ORDER.get(label, ("pk",)) if disk_records else ("pk",)
+        query = (
+            _retained(label, case.pk).select_related(*actor_fields).order_by(*ordering)
+        )
         rows = []
         wide = any(
             isinstance(field, models.JSONField | models.TextField) for field in fields
         )
         for row in query.iterator(chunk_size=4 if wide else BATCH):
             count += 1
-            if count > MAX_RECORDS:
-                raise GraphError(
-                    "The case exceeds the supported transfer record limit."
-                )
+            if count > max_records:
+                raise TransferError("record_limit")
             wire = {}
             for field in fields:
                 value = getattr(row, field.attname)
@@ -391,6 +403,9 @@ def capture(case):
                     value = _capture_file(label, row, value, files)
                 wire[field.attname] = _wire(value)
             record = _historical_fields(label, wire)
+            if disk_records:
+                records.add(label, record)
+                continue
             try:
                 encoded_size += len(
                     json.dumps(
@@ -403,7 +418,7 @@ def capture(case):
             except ValueError, UnicodeError, RecursionError:
                 raise GraphError("A retained record cannot be transferred.") from None
             if encoded_size > MAX_MANIFEST:
-                raise GraphError("The case metadata exceeds the package limit.")
+                raise TransferError("metadata_limit")
             rows.append(record)
         if rows:
             records[label] = rows
@@ -414,7 +429,7 @@ def capture(case):
     _remove_unfinished_links(case.pk, records)
     graph = {
         "case_id": str(case.pk),
-        "name": records["cases.case"][0]["name"],
+        "name": next(iter(records["cases.case"]))["name"],
         "summary": _summary(records, files),
         "omissions": _omissions(case.pk),
         "actors": sorted(actors.values(), key=lambda actor: actor["key"]),
@@ -431,8 +446,19 @@ def capture(case):
     return graph, files
 
 
+def _record_ids(records):
+    if isinstance(records, DiskRecords):
+        return {label: rows.ids() for label, rows in records.items()}
+    return {label: {row["id"] for row in rows} for label, rows in records.items()}
+
+
 def _remove_unfinished_links(case_id, records):
-    available = {label: {row["id"] for row in rows} for label, rows in records.items()}
+    available = _record_ids(records)
+
+    def save(label, row):
+        if isinstance(records, DiskRecords):
+            records.replace(label, row)
+
     for label, names in OPTIONAL_WORK.items():
         for field in _fields(label):
             if field.attname not in names:
@@ -445,11 +471,13 @@ def _remove_unfinished_links(case_id, records):
                 if not _scope(target, case_id).filter(pk=pk).exists():
                     raise GraphError("A retained record links outside its case.")
                 row[field.attname] = None
+                save(label, row)
 
     for row in records.get("core.caseanalysisbatch", ()):
         if row["status"] == "queued":
             row["status"] = "failed"
             row["error_code"] = "transfer_source_work"
+            save("core.caseanalysisbatch", row)
     proposals = records.get("core.chatanalysisproposal", ())
     for row in proposals:
         if row["run_id"] and row["run_id"] not in available.get("core.analysisrun", ()):
@@ -461,12 +489,15 @@ def _remove_unfinished_links(case_id, records):
                 raise GraphError("A saved proposal links outside its case.")
             row["run_id"] = None
             row["status"] = "stopped"
-        if row["status"] == "approved" and row["continuation_id"] is None:
+        elif row["status"] == "approved" and row["continuation_id"] is None:
             row["status"] = "stopped"
+        else:
+            continue
+        save("core.chatanalysisproposal", row)
 
 
 def _uuid(value):
-    if type(value) is not str:
+    if type(value) is not str or len(value) != 36:
         raise GraphError("Invalid record identity in case package.")
     try:
         identifier = UUID(value)
@@ -513,8 +544,10 @@ def _actor_index(actors):
 
 
 def _file_index(files):
-    if type(files) is not list or len(files) > MAX_FILES:
+    if type(files) is not list:
         raise GraphError("Invalid file inventory.")
+    if len(files) > MAX_FILES:
+        raise TransferError("file_limit")
     index = {}
     for file in files:
         if type(file) is not dict or set(file) != {"id", "sha256", "size", "model"}:
@@ -581,32 +614,137 @@ def _field_value(field, value, actors):
     return converted
 
 
+class _DiskInstances:
+    """Materialize one row at a time, with a small cache for related rows."""
+
+    def __init__(self, records, actors):
+        self.records = records
+        self.actors = actors
+        self.fields = {label: _fields(label) for label in FIELDS}
+        self.cache = OrderedDict()
+        self.cache_bytes = 0
+
+    def build(self, label, record):
+        item = _make_instance(label, self.fields[label], record, self.actors)
+        for field in self.fields[label]:
+            if isinstance(field, models.ForeignKey):
+                target = field.related_model._meta.label_lower
+                pk = getattr(item, field.attname)
+                if target != ACTOR and pk is not None:
+                    field.set_cached_value(
+                        item,
+                        SimpleLazyObject(
+                            lambda target=target, pk=pk: self.lookup(target, pk)
+                        ),
+                    )
+        return item
+
+    def lookup(self, label, pk):
+        identifier = str(pk)
+        key = (label, identifier)
+        if key in self.cache:
+            self.cache.move_to_end(key)
+            record, _size = self.cache[key]
+        else:
+            rows = self.records[label]
+            record = rows.get(identifier)
+            size = rows.encoded_size(identifier)
+            while (
+                len(self.cache) >= 128
+                or self.cache_bytes + size > RELATED_RECORD_CACHE_BYTES
+            ):
+                _, (_, evicted_size) = self.cache.popitem(last=False)
+                self.cache_bytes -= evicted_size
+            # A resolved Django relation can retain another large row.
+            self.cache[key] = (record, size)
+            self.cache_bytes += size
+        return self.build(label, record)
+
+    def __getitem__(self, label):
+        return _DiskModelRows(self, label)
+
+
+class _DiskModelRows:
+    def __init__(self, instances, label):
+        self.instances = instances
+        self.label = label
+        self.rows = instances.records.get(label)
+
+    def __contains__(self, pk):
+        return self.rows is not None and str(pk) in self.rows.ids()
+
+    def __getitem__(self, pk):
+        return self.instances.lookup(self.label, pk)
+
+    def values(self):
+        for row in self.rows or ():
+            yield self.instances.build(self.label, row)
+
+
+def _make_instance(label, fields, record, actors):
+    return _model(label)(
+        **{
+            field.attname: _field_value(field, record[field.attname], actors)
+            for field in fields
+        }
+    )
+
+
 def _instances(graph, actors, files):
     records = graph["records"]
+    disk = isinstance(records, DiskRecords)
     if (
-        type(records) is not dict
+        (not disk and type(records) is not dict)
         or "cases.case" not in records
         or set(records) - FIELDS.keys()
-        or any(type(rows) is not list or not rows for rows in records.values())
-        or sum(map(len, records.values())) > MAX_RECORDS
+        or any(
+            (not disk and type(rows) is not list) or not rows
+            for rows in records.values()
+        )
     ):
         raise GraphError("Invalid case record inventory.")
+    if sum(map(len, records.values())) > (MAX_LARGE_RECORDS if disk else MAX_RECORDS):
+        raise TransferError("record_limit")
 
-    instances = {}
+    instances = _DiskInstances(records, actors) if disk else {}
+    record_ids = {label: rows.ids() for label, rows in records.items()} if disk else {}
     used_files = set()
     case_id = _uuid(graph["case_id"])
+    case_rows = records["cases.case"]
+    if len(case_rows) != 1:
+        raise GraphError("The records do not match the case inventory.")
+    case_row = next(iter(case_rows))
+    if (
+        type(case_row) is not dict
+        or case_row.get("id") != graph["case_id"]
+        or case_row.get("name") != graph["name"]
+        or not graph["name"].strip()
+    ):
+        raise GraphError("The records do not match the case inventory.")
     for label in FIELDS:
         fields = _fields(label)
         names = {f.attname for f in fields}
+        relations = [
+            (field.attname, field.related_model._meta.label_lower)
+            for field in fields
+            if isinstance(field, models.ForeignKey)
+            and field.related_model._meta.label_lower != ACTOR
+        ]
         rows = {}
         for record in records.get(label, ()):
             if type(record) is not dict or set(record) != names:
                 raise GraphError("Unexpected fields in a retained case record.")
-            kwargs = {
-                field.attname: _field_value(field, record[field.attname], actors)
-                for field in fields
-            }
-            item = _model(label)(**kwargs)
+            if disk:
+                _data(record, depth=3)
+                for name, target in relations:
+                    if record[name] is not None and (
+                        type(record[name]) is not str
+                        or record[name] not in record_ids.get(target, ())
+                    ):
+                        raise GraphError(
+                            "A case record has a missing or unrelated reference."
+                        )
+            item = _make_instance(label, fields, record, actors)
             if item.pk in rows:
                 raise GraphError("Duplicate record in case package.")
             if hasattr(item, "case_id") and item.case_id != case_id:
@@ -635,16 +773,15 @@ def _instances(graph, actors, files):
                 ):
                     raise GraphError("A file does not match its retained record.")
                 used_files.add(identifier)
-            rows[item.pk] = item
-        instances[label] = rows
+            if not disk:
+                rows[item.pk] = item
+        if not disk:
+            instances[label] = rows
 
-    if (
-        set(instances["cases.case"]) != {case_id}
-        or instances["cases.case"][case_id].name != graph["name"]
-        or not graph["name"].strip()
-        or used_files != files.keys()
-    ):
+    if used_files != files.keys():
         raise GraphError("The records do not match the case inventory.")
+    if disk:
+        return instances
 
     for label, rows in instances.items():
         for field in _fields(label):
@@ -685,15 +822,19 @@ def _validated(graph):
         or type(graph["name"]) is not str
         or type(graph["summary"]) is not dict
         or type(graph["omissions"]) is not dict
-        or any(
-            key not in OMISSIONS
-            or type(value) is not int
-            or not 0 < value <= MAX_RECORDS
-            for key, value in graph["omissions"].items()
-        )
     ):
         raise GraphError("Invalid case inventory.")
-    _data(graph)
+    disk = isinstance(graph["records"], DiskRecords)
+    record_limit = MAX_LARGE_RECORDS if disk else MAX_RECORDS
+    if any(
+        key not in OMISSIONS or type(value) is not int or not 0 < value <= record_limit
+        for key, value in graph["omissions"].items()
+    ):
+        raise GraphError("Invalid case inventory.")
+    if disk:
+        _data({key: value for key, value in graph.items() if key != "records"})
+    else:
+        _data(graph)
     actors = _actor_index(graph["actors"])
     files = _file_index(graph["files"])
     instances = _instances(graph, actors, files)
@@ -722,6 +863,12 @@ def validate(graph):
     """Verify the wire schema and relationships without trusting destination rows."""
     _validated(graph)
     return graph
+
+
+def _run_sources(run):
+    if not hasattr(run, "_transfer_sources"):
+        run._transfer_sources = {item["id"]: item for item in run.inputs}
+    return run._transfer_sources
 
 
 def _domain(instances):
@@ -858,10 +1005,6 @@ def _domain(instances):
             != row.parameters
         ):
             raise GraphError("Invalid saved analysis state in case package.")
-    source_indexes = {
-        run.pk: {item["id"]: item for item in run.inputs}
-        for run in instances["core.analysisrun"].values()
-    }
     for row in instances["core.analysisresult"].values():
         if (
             _historical_fields("core.analysisresult", {"provenance": row.provenance})[
@@ -872,7 +1015,7 @@ def _domain(instances):
             raise GraphError("Invalid saved analysis provenance in case package.")
         # Some historical results omitted an empty summary. The owning result
         # validator checks item shapes, source keys and bounded anchor types.
-        lengths = dict.fromkeys(source_indexes[row.run_id], 2**31 - 1)
+        lengths = dict.fromkeys(_run_sources(row.run), 2**31 - 1)
         try:
             validate_output({"summary": "", **row.data}, (), source_lengths=lengths)
         except AnalysisError, TypeError, KeyError:
@@ -884,7 +1027,7 @@ def _domain(instances):
         finding = row.finding
         result = finding.result
         item = result.data["items"][finding.item_index]
-        original = source_indexes[result.run_id].get(str(row.source_id))
+        original = _run_sources(result.run).get(str(row.source_id))
         if (
             original is None
             or str(row.source_id) not in item.get("source_ids", ())
@@ -1014,8 +1157,14 @@ def _typed_references(rows):
             people = parameters.get("people", {})
             if type(people) is not dict:
                 raise GraphError("A saved import has invalid participant links.")
-            for person in people.values():
-                yield "people.person", person
+            for selection in people.values():
+                if type(selection) is dict:
+                    if set(selection) != {"id", "create"}:
+                        raise GraphError(
+                            "A saved import has invalid participant links."
+                        )
+                    selection = selection["id"]
+                yield "people.person", selection
         source_keys = set()
         for source in row["inputs"]:
             if type(source) is not dict or not {"kind", "id"} <= source.keys():
@@ -1132,12 +1281,24 @@ def _locator_references(locator):
 
 def _missing_references(graph):
     rows = graph["records"]
-    known = {label: {item["id"] for item in items} for label, items in rows.items()}
+    known = _record_ids(rows)
     missing = defaultdict(set)
+    disk = isinstance(rows, DiskRecords)
+    remaining_header = min(MAX_MANIFEST, rows.metadata_limit) if disk else None
     for label, identifier in _typed_references(rows):
-        _uuid(identifier)
-        if identifier not in known.get(label, ()):
-            missing[label].add(identifier)
+        present = type(identifier) is str and identifier in known.get(label, ())
+        if not disk or not present:
+            _uuid(identifier)
+        if present or identifier in missing[label]:
+            continue
+        if remaining_header is not None:
+            # Each missing reference must fit in the bounded metadata header.
+            remaining_header -= (
+                len(label) + len(identifier) + len('{"id":"","model":""},')
+            )
+            if remaining_header < 0:
+                raise TransferError("metadata_limit")
+        missing[label].add(identifier)
     return missing
 
 
@@ -1170,11 +1331,17 @@ def validate_files(graph, open_file):
     from core.analysis.artifacts import MAX_ARTIFACT_BYTES, decode_artifact
 
     records = graph["records"]
-    runs = {row["id"]: row for row in records.get("core.analysisrun", ())}
-    results = {row["id"]: row for row in records.get("core.analysisresult", ())}
+    artifacts = records.get(ARTIFACT, ())
+    if not artifacts:
+        return
+    runs = records["core.analysisrun"]
+    results = records["core.analysisresult"]
+    if not isinstance(records, DiskRecords):
+        runs = {row["id"]: row for row in runs}
+        results = {row["id"]: row for row in results}
 
-    for artifact in records.get(ARTIFACT, ()):
-        run = runs[results[artifact["result_id"]]["run_id"]]
+    for artifact in artifacts:
+        run = runs.get(results.get(artifact["result_id"])["run_id"])
         source_ids = {item["id"] for item in run["inputs"]}
         with open_file(artifact["file"]) as handle:
             raw = handle.read(MAX_ARTIFACT_BYTES + 1)
@@ -1203,11 +1370,29 @@ def validate_files(graph, open_file):
             raise GraphError("A retained analysis artifact is invalid.") from None
 
 
-def _raw_insert(label, items):
+def _insert_batches(items, record_sizes):
+    if record_sizes is None:
+        yield from batched(items, BATCH, strict=False)
+        return
+    group = []
+    size = 0
+    for item in items:
+        item_size = record_sizes.encoded_size(str(item.pk))
+        if group and (len(group) == BATCH or size + item_size > 8 * 1024 * 1024):
+            yield group
+            group = []
+            size = 0
+        group.append(item)
+        size += item_size
+    if group:
+        yield group
+
+
+def _raw_insert(label, items, record_sizes=None):
     model = _model(label)
     query = model._base_manager.all()
     fields = model._meta.local_concrete_fields
-    for batch in batched(items, BATCH, strict=False):
+    for batch in _insert_batches(items, record_sizes):
         # This calls the pinned Django INSERT builder with raw fields. In
         # particular, auto_now(_add) must not replace source capture times.
         query._insert(batch, fields, raw=True, using=connection.alias)
@@ -1222,8 +1407,32 @@ def _pair_receivers(instances, case):
             second_person_id=source.second_person_id,
         )
         pair_ids[source.pk] = pair.pk
-    for report in instances[DAILY].values():
-        report.pair_id = pair_ids[report.pair_id]
+    return pair_ids
+
+
+def _publication_rows(label, instances, files, actor_ids, pair_ids):
+    fields = _fields(label)
+    file_fields = [
+        field.attname for field in fields if isinstance(field, models.FileField)
+    ]
+    actor_fields = [
+        field.attname
+        for field in fields
+        if isinstance(field, models.ForeignKey)
+        and field.related_model._meta.label_lower == ACTOR
+    ]
+    for item in instances[label].values():
+        for name in file_fields:
+            descriptor = getattr(item, name)
+            if descriptor:
+                setattr(item, name, files[descriptor.name])
+        for name in actor_fields:
+            key = getattr(item, name)
+            if key is not None:
+                setattr(item, name, actor_ids[str(key)])
+        if label == DAILY:
+            item.pair_id = pair_ids[item.pair_id]
+        yield item
 
 
 def insert(graph, owner, name, files):
@@ -1246,7 +1455,10 @@ def insert(graph, owner, name, files):
         )
     ):
         raise GraphError("The import has an invalid final file inventory.")
-    for label, identifiers in _missing_references(graph).items():
+    for label, unavailable in groupby(
+        graph["unavailable"], key=lambda row: row["model"]
+    ):
+        identifiers = (row["id"] for row in unavailable)
         for chunk in batched(identifiers, BATCH, strict=False):
             if _model(label)._base_manager.filter(pk__in=chunk).exists():
                 raise GraphError(
@@ -1262,39 +1474,31 @@ def insert(graph, owner, name, files):
     case._state.adding = False
     case._state.db = connection.alias
     actor_ids = import_actors(case, graph["actors"])
+    graph_records = graph["records"]
+    disk = isinstance(graph_records, DiskRecords)
+    pair_ids = {}
     for label in FIELDS:
         if label in {"cases.case", PAIR}:
             continue
         if label == DAILY:
-            _pair_receivers(instances, case)
-        items = instances[label].values()
-        for field in _fields(label):
-            if isinstance(field, models.FileField):
-                for item in items:
-                    descriptor = getattr(item, field.attname)
-                    if descriptor:
-                        setattr(item, field.attname, files[descriptor.name])
-            if (
-                isinstance(field, models.ForeignKey)
-                and field.related_model._meta.label_lower == ACTOR
-            ):
-                for item in items:
-                    key = getattr(item, field.attname)
-                    if key is not None:
-                        setattr(item, field.attname, actor_ids[str(key)])
-        _raw_insert(label, items)
+            pair_ids = _pair_receivers(instances, case)
+        _raw_insert(
+            label,
+            _publication_rows(label, instances, files, actor_ids, pair_ids),
+            graph_records.get(label) if disk else None,
+        )
 
-    indexes = []
-    for result in instances["core.analysisresult"].values():
-        metrics = result.data.get("metrics")
-        indexes.append(
-            AnalysisReportIndex(
+    def report_indexes():
+        for result in instances["core.analysisresult"].values():
+            metrics = result.data.get("metrics")
+            yield AnalysisReportIndex(
                 result_id=result.pk,
                 text=measurements_v1(result.run.operation, metrics),
                 timing_values=timing_values_v1(result.run.operation, metrics),
             )
-        )
-    AnalysisReportIndex.objects.bulk_create(indexes, batch_size=BATCH)
+
+    for batch in batched(report_indexes(), BATCH, strict=False):
+        AnalysisReportIndex.objects.bulk_create(batch)
     # Fallible checks run before the caller records a successful receipt.
     with connection.cursor() as cursor:
         cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")

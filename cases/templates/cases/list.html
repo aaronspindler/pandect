@@ -64,7 +64,7 @@
 {% if query or ownership != 'all' %}Try a different name or clear your filters.{% else %}Create a case to start collecting evidence.{% endif %}
 </p>
 {% if not query and ownership == 'all' %}
-<div class="actions">
+<div class="actions actions-centered">
 <a class="button button-primary" href="{% url 'cases:case_create' %}">Create case</a>
 {% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">Import case</a>{% endif %}
 </div>

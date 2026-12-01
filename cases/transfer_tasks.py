@@ -4,7 +4,9 @@ import hashlib
 import json
 import logging
 from collections import defaultdict
+from contextlib import ExitStack, contextmanager
 from itertools import batched
+from tempfile import TemporaryFile
 from uuid import UUID, uuid4
 
 from django.apps import apps
@@ -22,9 +24,14 @@ from core.task_delivery import task
 from . import transfer_graph
 from .models import Case, CaseTransfer, CaseTransferReceipt
 from .permissions import get_case
-from .transfer import _authorize, _verified, check_transfer_target, upload_limit
+from .transfer import (
+    _authorize,
+    _verified,
+    check_transfer_target,
+    reserve_large_transfer,
+    upload_limit,
+)
 from .transfer_archive import (
-    MAX_FILES,
     MAX_MANIFEST,
     TransferError,
     _manifest_bytes,
@@ -34,6 +41,14 @@ from .transfer_archive import (
     unwrap_identity,
     write_package,
 )
+from .transfer_large_archive import (
+    LARGE_MAGIC,
+    MAX_LARGE_METADATA,
+    read_large_manifest,
+    stage_large_manifest,
+    write_large_package,
+)
+from .transfer_large_records import DiskRecords
 from .transfer_storage import (
     clear_workspace,
     exclusive_writer,
@@ -98,7 +113,7 @@ def _summary(manifest):
     }
 
 
-def _export(job):
+def _capture_export(job, records=None):
     # This transaction captures metadata only. Immutable blobs are subsequently
     # streamed and checked against the captured descriptors.
     with transaction.atomic():
@@ -108,32 +123,67 @@ def _export(job):
         actor = _authorize_job(current)
         case = get_case(actor, current.case_id, owner=True)
         captured_at = timezone.now().isoformat()
-        graph, files = transfer_graph.capture(case)
+        graph, files = transfer_graph.capture(case, records=records)
     manifest = {
         "snapshot_at": captured_at,
         "revision": settings.APP_COMMIT_SHA,
         "graph": graph,
     }
+    return manifest, files
+
+
+def _large_metadata_limit():
+    return min(MAX_LARGE_METADATA, 4 * upload_limit())
+
+
+@contextmanager
+def _large_records(directory, metadata_limit):
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with TemporaryFile(dir=directory) as spool:
+        yield DiskRecords(spool, metadata_limit)
+
+
+def _export(job):
+    def open_original(descriptor):
+        return original_path(descriptor["key"], job.case_id, descriptor["model"]).open(
+            "rb"
+        )
+
     clear_workspace(job.pk)
     target = workspace(job.pk, job.generation) / "encrypted"
-    with write_new(target) as output:
-        write_package(
-            output,
-            job.recipient,
-            manifest,
-            files,
-            lambda descriptor: original_path(
-                descriptor["key"], case.pk, descriptor["model"]
-            ).open("rb"),
-            upload_limit(),
-        )
-        size = output.tell()
+    try:
+        manifest, files = _capture_export(job)
+        with write_new(target) as output:
+            write_package(
+                output, job.recipient, manifest, files, open_original, upload_limit()
+            )
+            size = output.tell()
+        digest = hashlib.sha256(_manifest_bytes(manifest)).hexdigest()
+    except TransferError as error:
+        if error.code not in {"metadata_limit", "record_limit", "limit"}:
+            raise
+        target.unlink(missing_ok=True)
+        metadata_limit = _large_metadata_limit()
+        reserve_large_transfer(job, metadata_limit)
+        with _large_records(target.parent, metadata_limit) as records:
+            manifest, files = _capture_export(job, records)
+            with write_new(target) as output:
+                digest = write_large_package(
+                    output,
+                    job.recipient,
+                    manifest,
+                    files,
+                    open_original,
+                    upload_limit(),
+                    metadata_limit,
+                )
+                size = output.tell()
     with transaction.atomic():
         current = _current(job, lock=True)
         _authorize_job(current)
         current.bytes = size
         current.manifest = _summary(manifest)
-        current.digest = hashlib.sha256(_manifest_bytes(manifest)).hexdigest()
+        current.digest = digest
         current.status = Status.READY
         current.save(update_fields=("bytes", "manifest", "digest", "status"))
 
@@ -147,18 +197,28 @@ def _verify_import(job):
     source_path = workspace(job.pk, job.input_generation) / "encrypted"
     target = workspace(job.pk, job.generation)
     clear_workspace(job.pk, keep=(job.input_generation,))
-    with source_path.open("rb") as encrypted:
+    with ExitStack() as stack, source_path.open("rb") as encrypted:
         if encrypted.seek(0, 2) != job.bytes or not 1 <= job.bytes <= upload_limit():
             raise TransferError("limit")
         encrypted.seek(0)
         with decrypted_package(encrypted, identity, upload_limit()) as source:
-            manifest, digest = read_manifest(source)
+            large = source.read(len(LARGE_MAGIC)) == LARGE_MAGIC
+            source.seek(0)
+            if large:
+                metadata_limit = _large_metadata_limit()
+                reserve_large_transfer(job, metadata_limit)
+                records = stack.enter_context(_large_records(target, metadata_limit))
+                with write_new(target / "manifest") as output:
+                    stage_large_manifest(source, output, upload_limit())
+                with (target / "manifest").open("rb") as staged_manifest:
+                    manifest, digest = read_large_manifest(
+                        staged_manifest, records, metadata_limit
+                    )
+            else:
+                manifest, digest = read_manifest(source)
             graph = transfer_graph.validate(manifest["graph"])
             files = graph["files"]
-            if (
-                len(files) > MAX_FILES
-                or sum(row["size"] for row in files) > upload_limit()
-            ):
+            if sum(row["size"] for row in files) > upload_limit():
                 raise TransferError("limit")
             staged = {}
             for index, descriptor in enumerate(files):
@@ -168,9 +228,10 @@ def _verify_import(job):
                 staged[descriptor["id"]] = path
             if source.read(1):
                 raise TransferError("invalid")
-    transfer_graph.validate_files(graph, lambda file_id: staged[file_id].open("rb"))
-    with write_new(target / "manifest") as output:
-        output.write(_manifest_bytes(manifest))
+        transfer_graph.validate_files(graph, lambda file_id: staged[file_id].open("rb"))
+        if not large:
+            with write_new(target / "manifest") as output:
+                output.write(_manifest_bytes(manifest))
     with transaction.atomic():
         check_transfer_target(job, graph["case_id"])
         current = _current(job, lock=True)
@@ -275,11 +336,27 @@ def _publish(job):
     if Case.objects.filter(pk=job.manifest["case_id"]).exists():
         raise TransferError("conflict")
     verified = workspace(job.pk, job.verify_generation)
-    with (verified / "manifest").open("rb") as source:
-        raw = source.read(MAX_MANIFEST + 1)
-    if len(raw) > MAX_MANIFEST or hashlib.sha256(raw).hexdigest() != job.digest:
-        raise TransferError("invalid")
-    manifest = json.loads(raw)
+    with ExitStack() as stack, (verified / "manifest").open("rb") as source:
+        large = source.read(len(LARGE_MAGIC)) == LARGE_MAGIC
+        source.seek(0)
+        if large:
+            metadata_limit = _large_metadata_limit()
+            reserve_large_transfer(job, metadata_limit)
+            records = stack.enter_context(_large_records(verified, metadata_limit))
+            manifest, _digest = read_large_manifest(
+                source, records, metadata_limit, expected_digest=job.digest
+            )
+        else:
+            raw = source.read(MAX_MANIFEST + 1)
+            if len(raw) > MAX_MANIFEST:
+                raise TransferError("metadata_limit")
+            if hashlib.sha256(raw).hexdigest() != job.digest:
+                raise TransferError("invalid")
+            manifest = json.loads(raw)
+        _publish_manifest(job, manifest, verified)
+
+
+def _publish_manifest(job, manifest, verified):
     # These exact bytes were validated before review. Insert revalidates the
     # graph in the publication transaction.
     graph = manifest["graph"]

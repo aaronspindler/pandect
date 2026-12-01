@@ -1,6 +1,6 @@
 from datetime import timedelta
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 from unittest import skipUnless
 from unittest.mock import patch
 
@@ -8,17 +8,26 @@ from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import Http404
 from django.test import TransactionTestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from accounts.tests.testing import verify_test_email
 from cases import transfer
 from cases.deletion import delete_case_record
 from cases.models import Case, CaseMembership, CaseTransfer, CaseTransferReceipt
-from cases.transfer_archive import TransferError, generate_identity, tools_available
+from cases.transfer_archive import (
+    MAGIC,
+    TransferError,
+    decrypted_package,
+    generate_identity,
+    tools_available,
+)
+from cases.transfer_large_archive import LARGE_MAGIC
 from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
 from core.models import AnalysisRun
 from document.models import DocumentEvidence
+from text.models import TextEvidence
 
 Status = CaseTransfer.Status
 ORIGINAL = b"Synthetic original for case transfer.\n" * 256
@@ -123,8 +132,83 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self.assertEqual(fresh.status, Status.COMPLETE, fresh.error_message)
         self.assertEqual(fresh.receipt.case_id, self.case_id)
 
+    def _assert_package_header(self, ciphertext, code, expected):
+        with TemporaryFile() as package:
+            package.write(ciphertext)
+            package.seek(0)
+            with decrypted_package(package, code, transfer.upload_limit()) as plain:
+                self.assertEqual(plain.readline(), expected)
+
+    @override_settings(
+        PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,
+        PANDECT_CASE_TRANSFER_STORAGE_BYTES=4 * 64 * 1024**2,
+    )
+    def test_large_export_releases_staging_if_reservation_cannot_grow(self):
+        preview = transfer.export_preview(self.source)
+        job, _code = transfer.start_export(
+            self.source_owner, self.source, preview["omissions"]
+        )
+        with patch("cases.transfer_graph.MAX_MANIFEST", 1):
+            self._run(job)
+
+        self.assertEqual(job.status, Status.FAILED)
+        self.assertEqual(job.error, "staging_limit")
+        self.assertEqual(job.reservation, 0)
+        self.assertFalse(workspace(job.pk).exists())
+        self.client.force_login(self.source_owner)
+        status = self.client.get(reverse("cases:transfer_status", args=[job.pk]))
+        self.assertContains(status, job.error_message)
+
+    @override_settings(
+        PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,
+        PANDECT_CASE_TRANSFER_STORAGE_BYTES=1024**3,
+    )
+    def test_large_encrypted_round_trip_preserves_records_and_originals(self):
+        note = TextEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Retained text",
+            body="Synthetic interview — second line.\n" * 128,
+        )
+        with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
+            export, code, ciphertext = self._export()
+
+        self._assert_package_header(ciphertext, code, LARGE_MAGIC)
+        delete_case_record(self.source, self.case_id)
+
+        job = self._upload(ciphertext)
+        self._verify(job, code)
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+        self.assertEqual(job.digest, export.digest)
+        self.assertEqual(job.reservation, 8 * transfer.upload_limit())
+        with self.assertRaises(Http404):
+            transfer.confirm_import(self.unrelated, job.pk, job.digest, "Other case")
+        self._publish(job)
+
+        self.assertEqual(job.status, Status.COMPLETE, job.error_message)
+        self.assertEqual(job.receipt.case_id, self.case_id)
+        self.assertEqual(job.receipt.case.owner, self.importer)
+        self.assertEqual(job.reservation, 0)
+        self.assertFalse(workspace(job.pk).exists())
+        restored = TextEvidence.objects.get(pk=note.pk, case_id=self.case_id)
+        self.assertEqual(restored.body, note.body)
+        self.assertEqual(restored.sha256, note.sha256)
+        self.assertEqual(restored.created_at, note.created_at)
+        self.assertEqual(
+            restored.uploaded_by.historical_attribution.label,
+            self.source_editor.username,
+        )
+        document = DocumentEvidence.objects.get(
+            pk=self.document.pk, case_id=self.case_id
+        )
+        self.assertTrue(document.is_archived)
+        self.assertEqual(document.sha256, self.document.sha256)
+        with document.file.open("rb") as original:
+            self.assertEqual(original.read(), ORIGINAL)
+
     def test_encrypted_round_trip_with_wrong_key_and_idempotent_retry(self):
         _export, code, ciphertext = self._export()
+        self._assert_package_header(ciphertext, code, MAGIC)
         delete_case_record(self.source, self.case_id)
         self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
 

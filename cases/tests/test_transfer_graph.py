@@ -1,8 +1,10 @@
 from copy import deepcopy
+from csv import DictWriter
 from datetime import UTC, date, datetime, timedelta
+from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from uuid import uuid4
+from tempfile import TemporaryDirectory, TemporaryFile
+from uuid import uuid4, uuid5
 
 from allauth.account.models import EmailAddress
 from django.apps import apps
@@ -15,6 +17,8 @@ from django.utils import timezone
 from cases.models import Case, CaseMembership
 from cases.transfer_graph import GraphError, capture, insert, inventory, validate
 from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
+from cases.transfer_large_records import DiskRecords
+from core.analysis.worker import process_run
 from core.evidence_chat import corpus, services
 from core.evidence_chat.checkpoints import source_row
 from core.evidence_chat.trips import trip_materials
@@ -32,7 +36,9 @@ from geo.models import VehicleLocationEvidence
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from people.models import Person
+from phone.analysis.deterministic.imessage import HEADERS
 from phone.grouping_models import ConversationPairRevision, DailyConversationReport
+from phone.imessage_imports import confirm_import, start_preview
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
 from text.models import TextEvidence
 from vehicle.models import Vehicle
@@ -317,9 +323,11 @@ class TransferGraphTests(TestCase):
                 ):
                     validate(modified)
 
-        self.case.delete()
-        with transaction.atomic():
-            insert(graph, self.importer, "Destination case", {})
+        with TemporaryFile() as spool:
+            disk_graph, _ = capture(self.case, records=DiskRecords(spool, 1024**2))
+            self.case.delete()
+            with transaction.atomic():
+                insert(disk_graph, self.importer, "Destination case", {})
         self.assertEqual(
             AnalysisResult.objects.get(pk=result.pk).provenance, provenance
         )
@@ -417,6 +425,84 @@ class TransferGraphTests(TestCase):
         self.assertEqual(graph["omissions"], {"core.analysisrun": 1})
         self.assertNotIn("core.analysisresult", graph["records"])
         self.assertTrue(AnalysisResult.objects.filter(pk=draft_result.pk).exists())
+
+    def test_export_preserves_confirmed_message_import_participants(self):
+        EmailAddress.objects.create(
+            user=self.owner, email="source-owner@example.test", verified=True
+        )
+        account = Person.objects.create(case=self.case, first_name="Export account")
+        source = StringIO(newline="")
+        writer = DictWriter(source, HEADERS)
+        writer.writeheader()
+        writer.writerow(
+            {
+                "Chat Session": "Synthetic correspondent",
+                "Message ID": "synthetic-message",
+                "Message Date": "2026-07-29 21:23:10",
+                "Service": "iMessage",
+                "Type": "Incoming",
+                "Sender ID": "15555550101",
+                "Text": "A retained message.",
+            }
+        )
+        with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):
+            preview, _ = start_preview(
+                self.owner,
+                self.case.pk,
+                {
+                    "file": ContentFile(
+                        source.getvalue().encode(), name="messages.csv"
+                    ),
+                    "submission_id": uuid4(),
+                    "timezone": "UTC",
+                },
+            )
+            process_run(preview.pk)
+            people = {
+                "account": {"id": str(account.pk), "create": None},
+                "correspondent": {
+                    "id": str(uuid5(preview.pk, "correspondent")),
+                    "create": {"first_name": "Correspondent"},
+                },
+            }
+            run, _ = confirm_import(self.owner, self.case.pk, preview.pk, people)
+            process_run(run.pk)
+            run.refresh_from_db()
+            self.assertEqual(run.status, AnalysisRun.Status.COMPLETE, run.error_code)
+
+            graph, _ = capture(self.case)
+            imported = next(
+                record
+                for record in graph["records"]["core.analysisrun"]
+                if record["id"] == str(run.pk)
+            )
+            self.assertEqual(imported["parameters"]["people"], people)
+            self.assertEqual(len(graph["records"]["phone.communicationcontext"]), 1)
+            self.assertEqual(graph["unavailable"], [])
+
+            foreign_case = Case.objects.create(owner=self.importer, name="Other case")
+            foreign = Person.objects.create(
+                case=foreign_case, first_name="Other person"
+            )
+            cases = (
+                ("invalid", "Invalid record identity"),
+                (str(foreign.pk), "A saved source points outside the source case"),
+            )
+            parameters = deepcopy(run.parameters)
+            for identifier, error in cases:
+                with self.subTest(error=error):
+                    parameters["people"]["account"]["id"] = identifier
+                    AnalysisRun.objects.filter(pk=run.pk).update(parameters=parameters)
+                    with self.assertRaisesMessage(GraphError, error):
+                        capture(self.case)
+
+            missing = str(uuid4())
+            parameters["people"]["account"]["id"] = missing
+            AnalysisRun.objects.filter(pk=run.pk).update(parameters=parameters)
+            historical, _ = capture(self.case)
+            self.assertEqual(
+                historical["unavailable"], [{"model": "people.person", "id": missing}]
+            )
 
     def test_restores_file_original_and_composite_call_addition(self):
         with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):
