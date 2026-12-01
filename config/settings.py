@@ -226,6 +226,8 @@ ACCOUNT_LOGIN_METHODS = {"username", "email"}
 ACCOUNT_FORMS = {"login": "accounts.forms.PandectLoginForm"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
+# Force HTTPS account email links when the public origin uses HTTPS.
+ACCOUNT_DEFAULT_HTTP_PROTOCOL = origin.scheme
 ACCOUNT_ADAPTER = "accounts.adapter.PandectAccountAdapter"
 # Full CSV verification is deliberate work; summaries and progress do not consume it.
 ACCOUNT_RATE_LIMITS = {

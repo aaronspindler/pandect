@@ -59,6 +59,7 @@ class DeploymentSettingsTests(SimpleTestCase):
             settings["CSRF_TRUSTED_ORIGINS"], ["https://cases.example.test:8443"]
         )
         self.assertEqual(settings["DEFAULT_FROM_EMAIL"], "pandect@cases.example.test")
+        self.assertEqual(settings["ACCOUNT_DEFAULT_HTTP_PROTOCOL"], "https")
         self.assertFalse(settings["DEBUG"])
         self.assertIsNone(settings["SECURE_PROXY_SSL_HEADER"])
         self.assertFalse(settings["SECURE_SSL_REDIRECT"])
@@ -137,6 +138,7 @@ class DeploymentSettingsTests(SimpleTestCase):
             with self.subTest(origin=origin):
                 settings = self.load_settings(PANDECT_PUBLIC_ORIGIN=origin)
                 self.assertEqual(settings["DEFAULT_FROM_EMAIL"], "pandect@localhost")
+                self.assertEqual(settings["ACCOUNT_DEFAULT_HTTP_PROTOCOL"], "http")
                 with override_settings(ALLOWED_HOSTS=settings["ALLOWED_HOSTS"]):
                     self.assertEqual(
                         RequestFactory().get("/", HTTP_HOST=host).get_host(), host

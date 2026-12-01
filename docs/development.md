@@ -121,7 +121,7 @@ search, chat, or model processing.
 | --- | --- |
 | `DJANGO_SECRET_KEY` | Required in every mode; generate a unique secret. |
 | `DJANGO_DEBUG` | Defaults to `false`; `.env.example` enables local debug and console email. |
-| `PANDECT_PUBLIC_ORIGIN` | Public HTTP(S) origin used in invitation emails. Compose defaults to `http://localhost:<PANDECT_WEB_PORT>`; host Django defaults to `http://localhost:8000`. No path, credentials, query, or fragment; override for another deployment address. |
+| `PANDECT_PUBLIC_ORIGIN` | Public HTTP(S) origin used in invitation emails. An HTTPS origin also forces HTTPS in account emails, including password reset and verification links, even if Django receives the request over HTTP. Compose defaults to `http://localhost:<PANDECT_WEB_PORT>` and host Django to `http://localhost:8000`. The origin can contain a port. Omit paths, credentials, queries, and fragments. |
 | `DJANGO_ALLOWED_HOSTS` | Optional comma-separated override; defaults to the public-origin hostname and loopback names. |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | Optional comma-separated override; defaults to the public origin. |
 | `DJANGO_SECURE_HSTS_SECONDS` | Defaults to `86400` for an HTTPS public origin and `0` for HTTP. An explicit value overrides the default; Django must recognize HTTPS to emit the header. |
