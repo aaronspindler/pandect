@@ -156,7 +156,7 @@ jobs:
       matrix:
         engine: [chromium, webkit]
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       DJANGO_SECRET_KEY: synthetic-browser-ci-secret-not-for-deployment
       POSTGRES_DB: pandect_browser
@@ -197,12 +197,20 @@ jobs:
           save-cache: false
       - name: Install locked dependencies
         run: uv sync --locked
-      - name: Install the selected browser and Linux dependencies
+      - name: Install Ubuntu dependencies for browser and case transfer journeys
+        timeout-minutes: 10
+        run: |
+          # The regional EC2 mirror repeatedly stalls during WebKit downloads.
+          for source in /etc/apt/sources.list.d/ubuntu.sources /etc/apt/apt-mirrors.txt; do
+            if [ -f "$source" ]; then
+              sudo sed -i -E 's#https?://us-west-2\.ec2\.archive\.ubuntu\.com/ubuntu/?([[:space:]]|$)#https://archive.ubuntu.com/ubuntu/\1#g' "$source"
+            fi
+          done
+          uv run --locked playwright install-deps "$PANDECT_BROWSER_ENGINES"
+          sudo apt-get install -y --no-install-recommends age
+      - name: Install the selected Playwright browser
         timeout-minutes: 5
-        run: uv run --locked playwright install --with-deps "$PANDECT_BROWSER_ENGINES"
-      - name: Install age for case transfer journeys
-        timeout-minutes: 5
-        run: sudo apt-get install -y --no-install-recommends age
+        run: uv run --locked playwright install "$PANDECT_BROWSER_ENGINES"
       - name: Exercise core user journeys and responsive layouts
         run: make --keep-going --jobs=2 --output-sync=target browser-check-group-1 browser-check-group-2
 
