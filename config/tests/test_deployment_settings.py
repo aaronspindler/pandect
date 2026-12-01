@@ -1,9 +1,12 @@
 import os
 import runpy
 from pathlib import Path
+from smtplib import SMTP, SMTP_SSL
 from unittest.mock import patch
 
 from django.core.exceptions import ImproperlyConfigured
+from django.core.mail import mailers
+from django.core.mail.backends.console import EmailBackend as ConsoleEmailBackend
 from django.http import HttpResponse
 from django.middleware.security import SecurityMiddleware
 from django.test import RequestFactory, SimpleTestCase, override_settings
@@ -59,6 +62,47 @@ class DeploymentSettingsTests(SimpleTestCase):
         self.assertFalse(settings["DEBUG"])
         self.assertIsNone(settings["SECURE_PROXY_SSL_HEADER"])
         self.assertFalse(settings["SECURE_SSL_REDIRECT"])
+
+    def test_smtp_uses_starttls_with_default_host_and_port(self):
+        settings = self.load_settings()
+        with self.settings(MAILERS=settings["MAILERS"]):
+            connection = mailers.default
+        self.assertEqual(connection.host, "localhost")
+        self.assertEqual(connection.port, 587)
+        self.assertIs(connection.connection_class, SMTP)
+        self.assertTrue(connection.use_tls)
+
+    def test_smtp_uses_implicit_tls_with_default_or_configured_port(self):
+        for port, expected_port in (("", 465), ("2465", 2465)):
+            with self.subTest(port=port):
+                settings = self.load_settings(
+                    DJANGO_EMAIL_SECURITY="implicit-tls",
+                    DJANGO_EMAIL_HOST="smtp.example.test",
+                    DJANGO_EMAIL_PORT=port,
+                    DJANGO_EMAIL_HOST_USER="synthetic-user",
+                    DJANGO_EMAIL_HOST_PASSWORD="synthetic-password",
+                )
+                with self.settings(MAILERS=settings["MAILERS"]):
+                    connection = mailers.default
+                self.assertEqual(connection.host, "smtp.example.test")
+                self.assertEqual(connection.port, expected_port)
+                self.assertEqual(connection.username, "synthetic-user")
+                self.assertEqual(connection.password, "synthetic-password")
+                self.assertIs(connection.connection_class, SMTP_SSL)
+                self.assertFalse(connection.use_tls)
+
+    def test_debug_uses_console_without_loading_smtp_settings(self):
+        settings = self.load_settings(
+            DJANGO_DEBUG="true",
+            DJANGO_EMAIL_SECURITY="invalid",
+            DJANGO_EMAIL_PORT="invalid",
+        )
+        with self.settings(MAILERS=settings["MAILERS"]):
+            self.assertIsInstance(mailers.default, ConsoleEmailBackend)
+
+    def test_invalid_smtp_security_fails_startup(self):
+        with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_EMAIL_SECURITY"):
+            self.load_settings(DJANGO_EMAIL_SECURITY="plaintext")
 
     def test_empty_overrides_use_defaults_and_explicit_overrides_replace_them(self):
         settings = self.load_settings(
