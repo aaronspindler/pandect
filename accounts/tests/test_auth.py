@@ -54,6 +54,35 @@ class AuthenticationTests(TestCase):
         for action in ("action_primary", "action_send", "action_remove"):
             self.assertNotContains(response, f'name="{action}"')
 
+    @override_settings(
+        ACCOUNT_DEFAULT_HTTP_PROTOCOL="https", SECURE_PROXY_SSL_HEADER=None
+    )
+    def test_account_email_action_links_use_https_on_http_requests(self):
+        self.client.force_login(self.user)
+        secondary_email = "secondary@example.com"
+        email_url = reverse("account_email")
+        response = self.client.post(
+            email_url, {"email": secondary_email, "action_add": ""}, secure=False
+        )
+        self.assertRedirects(response, email_url)
+        self.assertEqual(len(mail.outbox), 1)
+        self.assertEqual(mail.outbox[0].to, [secondary_email])
+        self.assertRegex(
+            mail.outbox[0].body,
+            r"\bhttps://testserver/accounts/confirm-email/[^/\s]+/(?=\s|$)",
+        )
+
+        response = self.client.post(
+            reverse("account_reset_password"), {"email": secondary_email}, secure=False
+        )
+        self.assertRedirects(response, reverse("account_reset_password_done"))
+        self.assertEqual(len(mail.outbox), 2)
+        self.assertEqual(mail.outbox[1].to, [secondary_email])
+        self.assertRegex(
+            mail.outbox[1].body,
+            r"\bhttps://testserver/accounts/password/reset/key/[^/\s]+/(?=\s|$)",
+        )
+
     def test_secondary_email_controls_preserve_allauth_verification_and_actions(self):
         self.client.force_login(self.user)
         secondary = EmailAddress.objects.create(
