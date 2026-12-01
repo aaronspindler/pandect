@@ -1,7 +1,6 @@
 """Queue transport passes identifiers only; services reload authorized records."""
 
 from core.task_delivery import task
-
 from geo.vehicle_import_jobs import process_import
 
 

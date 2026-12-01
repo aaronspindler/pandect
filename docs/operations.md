@@ -246,6 +246,69 @@ defaults off, requiring HTTPS session and CSRF cookies. Run
 `python manage.py check --deploy` with actual configuration and resolve findings.
 Trust proxy headers only behind a controlled proxy.
 
+## Private Cloudflare R2 media storage
+
+Cloudflare R2 is an optional Django media backend. Keep the bucket private with
+its `r2.dev` URL disabled and no public bucket domain. Create a Cloudflare R2
+[account API token](https://developers.cloudflare.com/r2/api/tokens/) with
+**Object Read & Write** on the media bucket only. Set these values in both web
+and worker. In Dokploy, the Applications can reference shared values from the
+Project Environment using `${{project.VARIABLE_NAME}}`.
+
+| Variable | Value |
+| --- | --- |
+| `PANDECT_MEDIA_BACKEND` | `r2` on both applications after the storage cutover. Defaults to `filesystem`. |
+| `PANDECT_R2_ACCOUNT_ID` | Cloudflare account ID for the bucket's default S3 jurisdiction. |
+| `PANDECT_R2_BUCKET` | Private bucket name, such as `openpandect`. |
+| `PANDECT_R2_ACCESS_KEY_ID` | R2 S3 Access Key ID. |
+| `PANDECT_R2_SECRET_ACCESS_KEY` | R2 S3 Secret Access Key. |
+
+Pandect uses the account's HTTPS R2 S3 endpoint. It creates short-lived signed
+GET URLs for server-side reads and continues checking case access on every
+browser download, preview, and playback request. Keep signed URLs and storage
+credentials out of logs. Reserve private temporary disk space for seekable media
+reads, up to the per-file limit per concurrent read. The database, public static
+assets and Redis retain their own storage. Encrypted case transfer requires
+filesystem media storage.
+
+### Move an existing installation to R2
+
+1. Qualify a compatible application image in filesystem mode first. When
+   upgrading from the PostgreSQL task queue, complete the
+   [Celery cutover](#celery-queue-cutover) before switching storage. Confirm the
+   bucket and its `evidence/` prefix are dedicated to this installation.
+2. Schedule a write outage. Stop web writes, drain the worker, then stop it and
+   any other process that writes or deletes media. Capture and verify a matching
+   PostgreSQL and filesystem media backup. Keep the original volume during and
+   after the copy. Inventory the media root and confirm its `evidence/` tree
+   contains the retained files, including archived evidence and derivatives.
+3. From an operator host with read-only access to the media snapshot, configure
+   an [Rclone R2 remote](https://developers.cloudflare.com/r2/examples/rclone/)
+   named `pandect-r2` using bucket-scoped credentials. With the default media
+   path visible on that host, copy and verify the exact keys. Substitute the
+   actual source path and bucket name when they differ.
+
+   ```sh
+   rclone copy --immutable --s3-no-check-bucket \
+     /app/data/media/evidence pandect-r2:openpandect/evidence
+   rclone check --download /app/data/media/evidence pandect-r2:openpandect/evidence
+   ```
+
+   Both commands must succeed. The download check compares contents and flags
+   missing or unexpected objects. Keep its output private. If a key conflicts or
+   the inventories differ, reconcile the files before starting either app on R2.
+4. Set the same R2 configuration in web and worker before restarting either.
+   Verify a retained download and preview, an audio seek if applicable, and a
+   synthetic upload and its checksum. Confirm an unsigned request to the R2 S3
+   endpoint cannot retrieve the probe object and a signed GET can. Check that
+   the normal Pandect download route denies a user without current case access.
+   Reopen writes after those checks pass.
+
+Include private R2 objects in coordinated backups after cutover. Keep the
+filesystem snapshot paired with its original database snapshot. If R2 accepted
+later writes, coordinate rollback with an authoritative media copy and a matching
+database state before restarting on filesystem storage.
+
 ## Celery queue cutover
 
 Use a maintenance window for the first upgrade from the PostgreSQL task queue.
@@ -315,7 +378,8 @@ private **PostgreSQL** and **Redis** resources.
 4. Mount the same private persistent named volume at `/app/data` in web and
    worker. Keep them on the same server and storage-owning Swarm node;
    local named volumes are not shared between nodes. The application UID must
-   own the mount. No public route may serve that directory.
+   own the mount. No public route may serve that directory. To put media in an
+   external bucket, follow [private Cloudflare R2 media storage](#private-cloudflare-r2-media-storage).
 5. Configure `openpandect.com`, path `/`, container port `8000` on the web
    Application through Dokploy's native Domains settings. Follow the existing
    Cloudflare ingress setup: internal HTTP, HTTPS and HTTP-to-HTTPS redirection at the

@@ -603,9 +603,13 @@ preservation, not storage write protection.
 
 ## Private storage and deletion
 
-Django's default file storage uses `PANDECT_MEDIA_ROOT`. It defaults to the
-checkout's `data/media` on the host and `/app/data/media` in Compose, where
-`app_data` is mounted at `/app/data`. Generated keys follow
+Django stores files on the filesystem by default. `PANDECT_MEDIA_ROOT` defaults
+to `data/media` on the host and `/app/data/media` in Compose, where `app_data`
+is mounted at `/app/data`. Installations can instead select
+[private Cloudflare R2](operations.md#private-cloudflare-r2-media-storage).
+Pandect fetches R2 files through short-lived signed URLs on the server and
+continues to authorize downloads, previews, and playback on its own origin.
+Generated keys follow
 `evidence/cases/<case_id>/<model_name>/<uuid>` without filenames or extensions.
 Operators may configure private `STORAGES`. The application supports storage
 backends without a filesystem `.path`. See
