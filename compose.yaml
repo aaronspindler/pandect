@@ -16,6 +16,10 @@ x-app-environment: &app_environment
   PANDECT_ALLOW_SIGNUPS: ${PANDECT_ALLOW_SIGNUPS:-true}
   PANDECT_TRUSTED_PROXY_COUNT: ${PANDECT_TRUSTED_PROXY_COUNT:-0}
   PANDECT_MEDIA_ROOT: ${PANDECT_MEDIA_ROOT:-/app/data/media}
+  PANDECT_CASE_TRANSFER_ENABLED: ${PANDECT_CASE_TRANSFER_ENABLED:-false}
+  PANDECT_CASE_TRANSFER_IDENTITY_KEY: ${PANDECT_CASE_TRANSFER_IDENTITY_KEY:-}
+  PANDECT_CASE_TRANSFER_MAX_BYTES: ${PANDECT_CASE_TRANSFER_MAX_BYTES:-67108864}
+  PANDECT_CASE_TRANSFER_STORAGE_BYTES: ${PANDECT_CASE_TRANSFER_STORAGE_BYTES:-1073741824}
   PANDECT_AI_ACCOUNT_ID: ${PANDECT_AI_ACCOUNT_ID:-}
   PANDECT_AI_GATEWAY_ID: ${PANDECT_AI_GATEWAY_ID:-}
   PANDECT_AI_GATEWAY_TOKEN: ${PANDECT_AI_GATEWAY_TOKEN:-}
@@ -74,6 +78,19 @@ services:
       interval: 2s
       timeout: 3s
       retries: 30
+  redis:
+    image: redis:8.12.0-trixie@sha256:56a1737794e36c3ebe8a4544a8ab421af3ab1a6488fb2238aec228c404933fed
+    command: ["redis-server", "--appendonly", "yes", "--appendfsync", "always", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+    networks:
+      - broker
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
   web:
     build: .
     image: ${COMPOSE_PROJECT_NAME:-pandect}-app
@@ -101,18 +118,44 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
-  worker:
+  worker: &background_worker
     image: ${COMPOSE_PROJECT_NAME:-pandect}-app
-    environment: *app_environment
-    command: ["python", "manage.py", "db_worker", "--no-reload"]
+    environment:
+      <<: *app_environment
+      PANDECT_CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
+    command: ["celery", "-A", "config.celery:app", "worker", "--queues", "default", "--concurrency", "1"]
     restart: unless-stopped
-    stop_grace_period: 30s
+    stop_grace_period: 15m
+    networks:
+      - default
+      - broker
     volumes:
       - app_data:/app/data
     depends_on:
       web:
         condition: service_healthy
+      task-publisher:
+        condition: service_started
+  worker-analysis:
+    <<: *background_worker
+    command: ["celery", "-A", "config.celery:app", "worker", "--queues", "analysis", "--concurrency", "1"]
+  task-publisher:
+    <<: *background_worker
+    command: ["python", "manage.py", "publish_task_deliveries"]
+    init: true
+    stop_grace_period: 30s
+    volumes: []
+    depends_on:
+      web:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+
+networks:
+  broker:
+    internal: true
 
 volumes:
   postgres_data:
+  redis_data:
   app_data:

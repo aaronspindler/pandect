@@ -12,12 +12,12 @@ from django.core.exceptions import PermissionDenied
 from django.db import connections, transaction
 from django.db.models import Exists, F, OuterRef, Q
 from django.http import Http404
-from django.tasks import task
 from django.utils import timezone
 
 from cases.models import Case, CaseActivity
 from cases.permissions import get_case_for_verified_user
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.task_delivery import task
 
 from . import cloudflare, material
 from .cloudflare import HostedSearchError

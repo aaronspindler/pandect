@@ -10,6 +10,9 @@ from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+WORKER_STOP_GRACE_SECONDS = 15 * 60
+CELERY_BASELINE = "domain-apps-v1-celery"
+
 
 class DeploymentError(Exception):
     pass
@@ -399,7 +402,8 @@ def public_health_ready(path, sha):
 
 
 def wait_ready(application_id, image, sha, title, previous_ids, started_at, service):
-    deadline = time.monotonic() + 12 * 60
+    timeout = WORKER_STOP_GRACE_SECONDS + 5 * 60 if service == "worker" else 12 * 60
+    deadline = time.monotonic() + timeout
     stable_task = None
     stable_since = None
     waiting_for = "the matching Dokploy deployment to finish"
@@ -478,21 +482,20 @@ def deploy(application_id, image, sha, service):
     previous = records(dokploy("deployment.all", applicationId=application_id))
     if any(item["status"] in {"running", "queued"} for item in previous):
         raise DeploymentError("Another deployment is active; wait before retrying.")
-    dokploy(
-        "application.update",
-        {
-            "applicationId": application_id,
-            "replicas": 1,
-            "command": "sh" if service == "worker" else None,
-            "args": ["/app/scripts/docker-entrypoint-worker.sh"]
-            if service == "worker"
-            else None,
-            "updateConfigSwarm": {
-                "Parallelism": 1,
-                "Order": "stop-first" if service == "worker" else "start-first",
-            },
+    worker = service == "worker"
+    configuration = {
+        "applicationId": application_id,
+        "replicas": 1,
+        "command": "sh" if worker else None,
+        "args": ["/app/scripts/docker-entrypoint-worker.sh"] if worker else None,
+        "updateConfigSwarm": {
+            "Parallelism": 1,
+            "Order": "stop-first" if worker else "start-first",
         },
-    )
+    }
+    if worker:
+        configuration["stopGracePeriodSwarm"] = WORKER_STOP_GRACE_SECONDS * 10**9
+    dokploy("application.update", configuration)
     dokploy(
         "application.saveDockerProvider",
         {
@@ -530,12 +533,12 @@ def main():
     if not eligible_release(sha):
         return
     output_path = runner_file("GITHUB_OUTPUT")
-    if os.environ.get("PANDECT_PRODUCTION_DATABASE_BASELINE") != "domain-apps-v1":
+    if os.environ.get("PANDECT_PRODUCTION_DATABASE_BASELINE") != CELERY_BASELINE:
         raise DeploymentError(
-            "Production requires a fresh PostgreSQL database and empty queue for "
-            "the domain-app migration baseline. Configure the Dokploy applications "
-            "for it, then set the GitHub production environment variable "
-            "PANDECT_PRODUCTION_DATABASE_BASELINE=domain-apps-v1. "
+            "Before the first Celery release, verify the domain-app database "
+            "baseline, configure private Redis for the Dokploy worker, and "
+            "quiesce older writers and workers. Set the GitHub production environment "
+            f"variable PANDECT_PRODUCTION_DATABASE_BASELINE={CELERY_BASELINE}. "
             "See docs/operations.md."
         )
     dokploy_origin()

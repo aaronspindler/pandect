@@ -41,6 +41,8 @@ files. Direct test commands need `--settings=config.tests.settings`. Override
 Make's module with `TEST_SETTINGS=<module>` for another test configuration.
 Routine tests use synthetic fixtures and storage, source assets, and mocked
 provider transport. Test settings clear live provider destinations and credentials.
+Install `age` and `age-keygen` on the test host to exercise encrypted case
+transfer. Tests that require these tools skip when either one is unavailable.
 
 Keep tests, browser journeys, fixtures, and test helpers in the owning app's
 `tests/` package. Run browser journeys explicitly through `make browser-check`
@@ -49,8 +51,9 @@ or by their module labels.
 `make compose-smoke` needs Docker with Compose v2 and host `python3`. It uses a
 temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
-image, startup, private storage, processing and worker recovery. See the
-[smoke script](../scripts/compose-smoke.sh). Use
+image, both Redis queues, private storage and processing. It also checks dispatch
+recovery after a broker outage and retained messages after a Redis restart.
+See the [smoke script](../scripts/compose-smoke.sh). Use
 `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
 The database and optional proxy images can still be pulled.
 
@@ -183,7 +186,12 @@ checks. Full runs also exercise:
 
 - Fresh PostgreSQL migrations, application tests, database validation and Compose
   smoke on native Linux AMD64 and ARM64 runners.
-- Chromium and WebKit journeys in separate Linux jobs with isolated PostgreSQL.
+- Chromium and WebKit journeys in separate Linux jobs. Each runs two Makefile
+  test groups in parallel with distinct PostgreSQL test databases and capture
+  directories. Both groups must pass. `make browser-check` runs the same suites
+  together locally.
+- Encrypted case transfer in the PostgreSQL and browser jobs, using `age`
+  installed on the test runners.
 - Local installation, tests and bundling of the Cloudflare investigation Worker.
 - The locked Python dependency audit. A [separate workflow](../.github/workflows/security.yml)
   runs it weekly and on demand.

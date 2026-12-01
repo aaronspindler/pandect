@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.contrib.auth import get_user_model
 from django.forms.models import BaseInlineFormSet
 from django.urls import reverse
 
@@ -21,6 +22,13 @@ class CaseMembershipInline(admin.StackedInline):
     formset = CaseMembershipFormSet
     fields = ("user", "role")
     extra = 1
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "user":
+            kwargs["queryset"] = get_user_model().objects.filter(
+                is_historical_actor=False
+            )
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def has_view_permission(self, request, obj=None):
         return super().has_view_permission(request, obj) and (

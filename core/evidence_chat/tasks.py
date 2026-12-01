@@ -1,6 +1,6 @@
 """Queue deliveries carry case-chat work identities only."""
 
-from django.tasks import task
+from core.task_delivery import task
 
 from .jobs import process_turn
 

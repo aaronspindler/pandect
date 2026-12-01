@@ -4,7 +4,6 @@ import hashlib
 from unittest.mock import patch
 from uuid import uuid4
 
-from django.contrib.auth import get_user_model
 from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
@@ -14,13 +13,19 @@ class CatalogueMigrationTests(TransactionTestCase):
     def test_populated_pre_catalogue_database_migrates_without_source_access(self):
         executor = MigrationExecutor(connection)
         latest = executor.loader.graph.leaf_nodes()
-        before = [("core", "0002_caseanalysisbatch"), ("cases", "0003_case_ai_backend")]
+        before = [
+            ("core", "0002_caseanalysisbatch"),
+            ("cases", "0003_case_ai_backend"),
+            ("accounts", "0003_authentication_cache"),
+        ]
         try:
             executor.migrate(before)
             old = executor.loader.project_state(before).apps
             Run = old.get_model("core", "AnalysisRun")
             Result = old.get_model("core", "AnalysisResult")
-            user = get_user_model().objects.create_user(username="migration-fixture")
+            user = old.get_model("accounts", "User").objects.create(
+                username="migration-fixture"
+            )
             case = old.get_model("cases", "Case").objects.create(
                 owner_id=user.pk, name="Synthetic migration"
             )

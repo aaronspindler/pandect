@@ -10,7 +10,6 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import F, Q
 from django.http import Http404
-from django.tasks import task
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
@@ -20,6 +19,7 @@ from core.storage import (
     retain_uploaded_originals,
     staged_file_upload,
 )
+from core.task_delivery import task
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.call_history import (

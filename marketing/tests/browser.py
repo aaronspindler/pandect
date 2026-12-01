@@ -12,6 +12,7 @@ from playwright.sync_api import expect, sync_playwright
 from config.tests.browser_artifacts import artifact_directory
 from core.evidence.types import KINDS
 from marketing.catalogue import ANALYSES, IMPORTS, REPORTS
+from marketing.safety_notice import safety_notice_pdf
 from marketing.tests.test_views import (
     INVESTIGATION_GUIDES,
     PRACTICAL_PAGES,
@@ -305,7 +306,13 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         )
         with page.expect_download() as result:
             download.click()
-        self.assertEqual(result.value.suggested_filename, "Safety hold notice.pdf")
+        notice = result.value
+        # WebKit can replace spaces in the filesystem suggestion with underscores.
+        self.assertIn(
+            notice.suggested_filename,
+            ("Safety hold notice.pdf", "Safety_hold_notice.pdf"),
+        )
+        self.assertEqual(notice.path().read_bytes(), safety_notice_pdf())
 
         for path, figure_id, source_id in (
             ("/investigations/incidents/", "chronology-day", "chronology-source"),

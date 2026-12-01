@@ -39,7 +39,9 @@ its native ASGI worker, serving Django and the case event stream on the same
 origin. See [operations](operations.md#first-dokploy-deployment) for migration
 order, health checks, and build identification.
 
-PostgreSQL backs both application data and the [task queue](background-tasks.md).
+PostgreSQL stores application data and the transactional task outbox. A
+publisher hands committed deliveries to Redis, and Celery workers consume them.
+See [background workers](background-tasks.md) for queue routing and recovery.
 
 ## Modules and identity
 
@@ -96,10 +98,11 @@ The pre-release reorganization replaces Pandect's migration history with a fresh
 baseline. Shared processing models use `core`; concrete models use domain app
 labels. Old `evidence`, `analysis`, and `vehicles` labels, tables, permissions,
 imports, and queued task paths are unsupported. `accounts.User` remains in its
-initial migration; upstream Django, allauth, and queue migrations are unchanged.
+initial migration. Upstream Django and allauth migrations are unchanged.
 
-Use a new PostgreSQL database and empty queue. Do not apply this baseline over old
-migration history or bridge schemas with `--fake`; no data conversion is provided.
+Use a new PostgreSQL database and empty Redis broker. Do not apply this baseline
+over old migration history or bridge schemas with `--fake`; no data conversion
+is provided.
 Retain existing databases/media until an operator authorizes replacement or
 removal; startup never resets them. Validate in isolation first, then use the same
 revision and new database for web and worker.
@@ -126,6 +129,7 @@ stay with its entry point.
 | Workflow | Service owner |
 | --- | --- |
 | Case invitation issuance, delivery, and acceptance | `cases.invitations` |
+| Case transfer authorization, worker recovery, and portable records | `cases.transfer`, `cases.transfer_tasks`, `cases.transfer_graph` |
 | Case External AI approval and hosted index lifecycle | `cases.analysis_settings`, `core.case_search.lifecycle` |
 | Product evidence intake, duplicate review, and shared archive transitions | `core.evidence.retention` |
 | Important marks and dated notes | `core.important.services` |

@@ -92,7 +92,6 @@ dl.sourcerows { margin-top: 1.1rem; }
   border-radius: var(--radius); background: var(--surface); color: var(--text);
 }
 .figure-viewer[open] { display: flex; flex-direction: column; }
-.figure-viewer::backdrop { background: rgb(7 18 23 / .8); }
 .figure-viewer header { display: flex; align-items: center; justify-content: space-between; gap: .8rem; padding: .55rem .85rem; border-bottom: 1px solid var(--divider); }
 .figure-viewer h2 { font-size: clamp(1.05rem,2.2vw,1.45rem); }
 .figure-viewer p { padding: .35rem .85rem; color: var(--secondary); font-size: .92rem; }

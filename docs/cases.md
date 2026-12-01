@@ -28,6 +28,37 @@ Private pages are served without caching. Back and Forward recheck access
 before displaying a private page. When the workspace detects a session or role
 change, it clears the previous contents and offers **All cases**.
 
+### Transfer a case
+
+On an [installation with case transfer enabled](operations.md#case-transfer),
+the verified owner opens **Case settings → Export case**. Review the inventory
+and any unfinished work that will stay on the source, then choose **Prepare
+export**. Save the recovery code separately from the encrypted `.pandect`
+package. Pandect shows the code once. If you lose it, prepare another export.
+Download the package from the export status page when it is ready. The source
+case and unsubmitted work remain available.
+
+On the destination, sign in to a verified account and choose **All cases →
+Import case**. Check the receiving hostname and upload limit, upload the
+package, then enter its recovery code. Review the verified counts and
+omissions. You can change the destination case name before confirming.
+**Open case** leads to **Case Tools**, where the new owner can open the receipt.
+You can return to the transfer from the same status page during background work.
+
+The package preserves retained original files and their checksums, active and
+archived records, source links, and investigation history. Imported historical
+authors keep their displayed attribution. The verified importer owns the new
+case and can invite collaborators through normal case settings. External
+services start disabled. Accounts, collaborator access, invitation tokens,
+provider approvals, and unfinished work stay with the source installation.
+
+Case and record IDs are retained for original checksums and citations. The
+destination creates a new case at those IDs and stops if they are already in
+use. Retrying an already imported snapshot with the same account opens the
+existing case if it remains accessible. A case package is sensitive. Server
+expiry limits download and staging access. The package and recovery code you
+download remain usable until you dispose of them.
+
 ### Important items
 
 Owners and editors can **Mark important** beside Findings on active evidence,

@@ -6,7 +6,7 @@ from uuid import UUID
 from django import forms
 from django.core import signing
 from django.db import transaction
-from django.http import Http404, HttpResponse, QueryDict
+from django.http import Http404, QueryDict
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils.crypto import constant_time_compare
@@ -16,7 +16,7 @@ from django.views.decorators.http import require_http_methods
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.collection import collection_context
-from core.evidence.packet_output import PacketExhibit, packet_context, render_packet
+from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
 
@@ -320,14 +320,10 @@ def packet_review(request, case_id):
             )
             if action == "download":
                 if constant_time_compare(signature, data.get("review", "")):
-                    response = HttpResponse(render_packet(title, exhibits))
+                    response = packet_response(title, exhibits)
                     response["Content-Disposition"] = (
                         'attachment; filename="evidence-packet.html"'
                     )
-                    response["Content-Security-Policy"] = (
-                        "default-src 'none'; style-src 'unsafe-inline'; sandbox"
-                    )
-                    response["X-Content-Type-Options"] = "nosniff"
                     return response
                 context["error"] = (
                     "The packet changed. Review this version before downloading."

@@ -14,6 +14,7 @@
   <a href="#rename-case">Rename case</a>
   <a href="#conversation-reporting">Reporting</a>
   <a href="#ai-processing">AI processing</a>
+  {% if can_export_case %}<a href="#case-export">Export</a>{% endif %}
 </nav>
 <section class="content-section" id="case-collaborators" aria-labelledby="collaborators-heading">
 <div class="section-header">
@@ -121,6 +122,17 @@
 </div>
 </details>
 {% include 'cases/ai_settings.html' %}
+{% if can_export_case %}
+<section class="content-section" id="case-export" aria-labelledby="case-export-heading">
+  <div class="section-header">
+    <div>
+      <h2 id="case-export-heading">Export case</h2>
+      <p class="muted">Prepare an encrypted package for another Pandect installation.</p>
+    </div>
+    <a class="button" href="{% url 'cases:transfer_export' case.pk %}">Export case</a>
+  </div>
+</section>
+{% endif %}
 <details class="disclosure" id="case-retention">
 <summary>Delete this case</summary>
 <div class="disclosure-body">

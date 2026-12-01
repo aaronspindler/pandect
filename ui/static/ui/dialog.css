@@ -10,7 +10,6 @@
   overflow-wrap: anywhere;
   overscroll-behavior: contain;
 }
-.quick-dialog::backdrop { background: rgb(11 21 25 / 55%); }
 .quick-dialog .section-header { align-items: center; }
 .quick-dialog h2 { margin-bottom: 0; }
 .quick-dialog [data-dialog-feedback]:empty { display: none; }

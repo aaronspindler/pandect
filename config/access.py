@@ -13,13 +13,16 @@ from django.http import (
     HttpResponseNotAllowed,
     JsonResponse,
 )
-from django.shortcuts import redirect
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils.deprecation import MiddlewareMixin
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
 from core.evidence.uploads import (
     CASE_FILE_FORMS,
+    TRANSFER_MULTIPART_OVERHEAD,
+    TRANSFER_UPLOAD,
     admin_accepts_file,
     request_file_limit,
 )
@@ -107,6 +110,8 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
         allow_files = (
             multipart and match.app_name == "admin" and admin_accepts_file(request)
         )
+        if writes and match.view_name == TRANSFER_UPLOAD:
+            return self.transfer_upload(request, body, match)
         if body is None:
             return None
         if multipart and match.view_name in CASE_FILE_FORMS:
@@ -136,6 +141,28 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
                 limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE
         if allow_files:
             limit = settings.DATA_UPLOAD_MAX_MEMORY_SIZE + request_file_limit(match)
+        return self.load_body(
+            request, body, limit, allow_files=allow_files, private=private
+        )
+
+    def process_response(self, request, response):
+        if claim := getattr(request, "transfer_upload_claim", None):
+            from cases.transfer import release_upload
+
+            release_upload(*claim)
+        return response
+
+    def transfer_upload(self, request, body, match):
+        from cases.transfer import TransferError, claim_upload
+
+        if request.content_type != "multipart/form-data":
+            return self.transfer_rejection(
+                request,
+                "Choose a case package to upload.",
+                status=415,
+                code="package_required",
+            )
+        limit = request_file_limit(match) + TRANSFER_MULTIPART_OVERHEAD
         length = request.META.get("CONTENT_LENGTH", "")
         if length and (
             not length.isascii() or not length.isdecimal() or len(length) > 20
@@ -143,15 +170,43 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             return HttpResponseBadRequest()
         if length and int(length) > limit:
             return self.too_large(request)
-        if not writes:
+        if body is not None and not body.admit(private=True):
+            return self.busy()
+        job_id = match.kwargs["job_id"]
+        try:
+            token = claim_upload(
+                request.user,
+                job_id,
+                claimed_bytes=int(length) if length else limit,
+            )
+        except TransferError as error:
+            return self.transfer_rejection(
+                request, str(error), status=409, code=error.code
+            )
+        request.transfer_upload_claim = (job_id, token)
+        if body is not None:
+            return self.read_body(
+                request, body, limit, length, allow_files=True, private=True
+            )
+        return None
+
+    def load_body(self, request, body, limit, *, allow_files, private):
+        length = request.META.get("CONTENT_LENGTH", "")
+        if length and (
+            not length.isascii() or not length.isdecimal() or len(length) > 20
+        ):
+            return HttpResponseBadRequest()
+        if length and int(length) > limit:
+            return self.too_large(request)
+        if request.method != "POST":
             return None
         if not body.admit(private=private):
-            return HttpResponse(
-                "The server is busy receiving requests. Try again shortly.",
-                status=503,
-                content_type="text/plain",
-                headers={"Retry-After": "2"},
-            )
+            return self.busy()
+        return self.read_body(
+            request, body, limit, length, allow_files=allow_files, private=private
+        )
+
+    def read_body(self, request, body, limit, length, *, allow_files, private):
         try:
             received = async_to_sync(wait_for)(
                 body.load(limit, allow_files=allow_files),
@@ -171,10 +226,39 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
         return None
 
     @staticmethod
+    def busy():
+        return HttpResponse(
+            "The server is busy receiving requests. Try again shortly.",
+            status=503,
+            content_type="text/plain",
+            headers={"Retry-After": "2"},
+        )
+
+    @staticmethod
     def too_large(request):
         message = "The request exceeds the configured upload limit."
+        if request.resolver_match.view_name == TRANSFER_UPLOAD:
+            return ProductUploadAccessMiddleware.transfer_rejection(
+                request, message, status=413, code="file_too_large"
+            )
         if wants_json(request):
             return JsonResponse(
                 {"code": "file_too_large", "message": message}, status=413
             )
         return HttpResponse(message, status=413, content_type="text/plain")
+
+    @staticmethod
+    def transfer_rejection(request, message, *, status, code):
+        if wants_json(request):
+            return JsonResponse({"code": code, "message": message}, status=status)
+        return render(
+            request,
+            "cases/transfer_upload_error.html",
+            {
+                "upload_error": message,
+                "transfer_status_url": reverse(
+                    "cases:transfer_status", kwargs=request.resolver_match.kwargs
+                ),
+            },
+            status=status,
+        )

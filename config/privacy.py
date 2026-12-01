@@ -103,10 +103,9 @@ class RedactPrivateURLs(logging.Filter):
         record.msg = redact_url(record.getMessage())
         record.args = ()
         if 400 <= getattr(record, "status_code", 0) < 500 or record.name.startswith(
-            ("django.tasks", "django_tasks_db")
+            ("celery", "kombu")
         ):
-            # Task exceptions can contain untrusted evidence or secrets. Retain
-            # diagnostics in the private task store, not routine worker logs.
+            # Routine worker logs expose only operational metadata.
             # Expected permission/validation failures also need no traceback.
             record.exc_info = None
             record.exc_text = None

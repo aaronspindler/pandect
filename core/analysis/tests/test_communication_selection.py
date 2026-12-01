@@ -8,7 +8,6 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from core.analysis.forms import analysis_form
 from core.analysis.operations import OPERATIONS
@@ -18,6 +17,7 @@ from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.evidence.types import COMMUNICATION_KINDS
 from core.models import AnalysisRun
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import (
     CallEvidenceAttachment,
@@ -106,7 +106,7 @@ class MessageAnalysisSelectionTests(EvidenceViewTestMixin, TestCase):
                             ),
                         )
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
         for operation in ("sessions", "comm_patterns", "session_summaries"):
             run, created = start_run(
                 self.users["owner"],

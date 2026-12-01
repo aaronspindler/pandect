@@ -2,14 +2,47 @@ UV ?= uv
 RUN = $(UV) run --locked
 TEST_SETTINGS ?= config.tests.settings
 
-.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check repository-check install-hooks
+BROWSER_TEST = $(RUN) python manage.py test --noinput --settings=$(TEST_SETTINGS)
+BROWSER_GROUP_1 = \
+	config.tests.browser \
+	cases.tests.transfer_browser \
+	marketing.tests.browser \
+	core.case_search.tests.browser \
+	core.evidence.tests.bulk_admin_browser \
+	core.evidence.tests.packet_browser \
+	core.tests.important_browser \
+	geo.tests.map_browser \
+	geo.tests.journey_claim_browser \
+	ui.tests.live_browser \
+	ui.tests.workspace_browser \
+	ui.tests.dialog_browser
+BROWSER_GROUP_2 = \
+	core.analysis.tests.browser \
+	core.analysis.tests.context_browser \
+	core.analysis.tests.workflow_browser \
+	core.analysis.tests.sighting_browser \
+	core.analysis.tests.reprocessing_browser \
+	core.evidence_chat.tests.browser \
+	image.tests.browser \
+	document.tests.browser \
+	audio.tests.browser \
+	phone.tests.imessage_browser \
+	phone.tests.screenshot_browser \
+	phone.tests.screenshot_transcript_browser \
+	phone.tests.call_history_browser \
+	phone.tests.conversation_browser \
+	text.tests.claim_comparison_browser \
+	text.tests.writing_browser
+
+.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check browser-check-group-1 browser-check-group-2 repository-check install-hooks
 
 sync:
 	$(UV) sync --locked
 
 run:
 	docker compose build
-	docker compose stop --timeout -1 worker
+	docker compose stop --timeout -1 worker worker-analysis
+	docker compose stop task-publisher web
 	docker compose up --no-build --wait
 
 lint:
@@ -24,7 +57,17 @@ test:
 	$(RUN) python manage.py test --settings=$(TEST_SETTINGS)
 
 browser-check:
-	$(RUN) python manage.py test config.tests.browser marketing.tests.browser core.analysis.tests.browser core.analysis.tests.context_browser core.analysis.tests.workflow_browser core.analysis.tests.sighting_browser core.analysis.tests.reprocessing_browser core.case_search.tests.browser core.evidence_chat.tests.browser core.evidence.tests.bulk_admin_browser core.evidence.tests.packet_browser core.tests.important_browser image.tests.browser document.tests.browser audio.tests.browser phone.tests.imessage_browser phone.tests.screenshot_browser phone.tests.screenshot_transcript_browser phone.tests.call_history_browser phone.tests.conversation_browser text.tests.claim_comparison_browser text.tests.writing_browser geo.tests.map_browser geo.tests.journey_claim_browser ui.tests.live_browser ui.tests.workspace_browser ui.tests.dialog_browser --noinput --settings=$(TEST_SETTINGS)
+	$(BROWSER_TEST) $(BROWSER_GROUP_1) $(BROWSER_GROUP_2)
+
+browser-check-group-1:
+	POSTGRES_DB="$${POSTGRES_DB:-pandect}_1" \
+	PANDECT_BROWSER_ARTIFACTS="$${PANDECT_BROWSER_ARTIFACTS:-data/validation/browser}/group-1" \
+	$(BROWSER_TEST) $(BROWSER_GROUP_1)
+
+browser-check-group-2:
+	POSTGRES_DB="$${POSTGRES_DB:-pandect}_2" \
+	PANDECT_BROWSER_ARTIFACTS="$${PANDECT_BROWSER_ARTIFACTS:-data/validation/browser}/group-2" \
+	$(BROWSER_TEST) $(BROWSER_GROUP_2)
 
 configuration-check:
 	$(UV) lock --check

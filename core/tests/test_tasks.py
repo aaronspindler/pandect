@@ -1,4 +1,6 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
+from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 from uuid import UUID
@@ -8,93 +10,174 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import OperationalError, connection, transaction
-from django.tasks import TaskResultStatus, task
+from django.db import OperationalError, connection, connections, transaction
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import NoReverseMatch, reverse
-from django_tasks_db.management.commands.db_worker import Command as WorkerCommand
-from django_tasks_db.models import DBTaskResult
+from django.utils import timezone
+from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from accounts.tests.testing import verify_test_email
 from cases.models import Case
+from core.analysis.services import start_run
 from core.analysis.tasks import process_analysis
+from core.celery_tasks import execute_task, publish_due_tasks
 from core.models import AnalysisRun
+from core.task_delivery import (
+    TaskDelivery,
+    TaskExecutionError,
+    TaskStatus,
+    execute_delivery,
+    task,
+)
 from core.tasks import worker_probe
+from geo.models import LocationEvidence
+from text.models import TextEvidence
 
 COMMAND = "core.management.commands.check_task_worker"
-WORKER = "django_tasks_db.management.commands.db_worker"
 
 
-@task
 def failing_probe(nonce):
     raise ValueError("Synthetic task failure")
 
 
-def drain_queue(*args):
-    # Keep the real worker loop, without replacing the test runner's signals/logging.
-    with (
-        patch(f"{WORKER}.Worker.configure_signals"),
-        patch(f"{WORKER}.Command.configure_logging"),
-    ):
-        call_command(
-            "db_worker",
-            batch=True,
-            reload=False,
-            startup_delay=False,
-            interval=0,
-            stdout=StringIO(),
-        )
+def finish_probe(_):
+    execute_delivery(TaskDelivery.objects.get().pk)
+
+
+def publish_from_another_connection():
+    try:
+        return publish_due_tasks()
+    finally:
+        connections.close_all()
 
 
 class QueueTests(TransactionTestCase):
     @override_settings(DEBUG=True)
-    def test_debug_enqueues_durably_and_worker_executes(self):
-        result = worker_probe.enqueue("synthetic-nonce")
-        self.assertEqual(result.status, TaskResultStatus.READY)
-        stored = DBTaskResult.objects.get(pk=result.id)
-        self.assertEqual(stored.task_path, "core.tasks.worker_probe")
-        self.assertIsInstance(stored.pk, UUID)
-        self.assertEqual(stored.pk.version, 4)
-        self.assertIsNone(stored.started_at)
+    def test_worker_executes_a_durable_delivery_once(self):
+        delivery = worker_probe.enqueue("synthetic-nonce")
+        self.assertEqual(delivery.status, TaskStatus.READY)
+        self.assertEqual(delivery.task_path, "core.tasks.worker_probe")
+        self.assertIsInstance(delivery.pk, UUID)
+        self.assertEqual(delivery.pk.version, 4)
+        self.assertIsNone(delivery.started_at)
         self.assertEqual(
-            stored.args_kwargs, {"args": ["synthetic-nonce"], "kwargs": {}}
+            delivery.args_kwargs, {"args": ["synthetic-nonce"], "kwargs": {}}
         )
 
-        drain_queue()
+        execute_task.run(str(delivery.pk))
+        self.assertFalse(execute_delivery(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, TaskStatus.SUCCESSFUL)
+        self.assertEqual(delivery.return_value, "synthetic-nonce")
 
-        result.refresh()
-        self.assertEqual(result.status, TaskResultStatus.SUCCESSFUL)
-        self.assertEqual(result.return_value, "synthetic-nonce")
-        self.assertEqual(result.attempts, 1)
+    @override_settings(PANDECT_GEOCODER_LOCAL=True)
+    def test_publisher_routes_network_and_deterministic_analysis(self):
+        owner = get_user_model().objects.create_user(username="queue-routing")
+        verify_test_email(owner)
+        case = Case.objects.create(owner=owner)
+        location = LocationEvidence.objects.create(
+            case=case,
+            uploaded_by=owner,
+            title="Synthetic location",
+            address="1 Example Road",
+        )
+        note = TextEvidence.objects.create(
+            case=case, uploaded_by=owner, title="Synthetic note", body="Example text"
+        )
+        networked, _ = start_run(
+            owner,
+            case.pk,
+            "geocode_locations",
+            [{"kind": "location", "id": str(location.pk)}],
+        )
+        deterministic, _ = start_run(
+            owner, case.pk, "entities", [{"kind": "text", "id": str(note.pk)}]
+        )
+        with patch.object(execute_task, "apply_async") as send:
+            self.assertEqual(publish_due_tasks(), 2)
+
+        actual = {call.args[0][0]: call.kwargs for call in send.call_args_list}
+        for run, queue in ((networked, "analysis"), (deterministic, "default")):
+            delivery = TaskDelivery.objects.get(
+                args_kwargs={"args": [str(run.pk)], "kwargs": {}}
+            )
+            key = str(delivery.pk)
+            self.assertEqual(actual[key]["queue"], queue)
+            self.assertEqual(actual[key]["task_id"], key)
+            self.assertIsNotNone(delivery.published_at)
+        for call in send.call_args_list:
+            self.assertEqual(len(call.args[0]), 1)
+
+    def test_broker_failure_retains_due_delivery_until_published(self):
+        delivery = worker_probe.enqueue("synthetic-nonce")
+        with patch.object(
+            execute_task, "apply_async", side_effect=BrokerOperationalError
+        ) as send:
+            with self.assertRaises(BrokerOperationalError):
+                publish_due_tasks()
+            delivery.refresh_from_db()
+            self.assertEqual(delivery.status, TaskStatus.READY)
+            self.assertIsNone(delivery.published_at)
+            send.side_effect = None
+            self.assertEqual(publish_due_tasks(), 1)
+            self.assertEqual(publish_due_tasks(), 0)
+            self.assertEqual(send.call_count, 2)
+        delivery.refresh_from_db()
+        self.assertIsNotNone(delivery.published_at)
+
+    def test_publisher_keeps_future_work_until_due(self):
+        now = timezone.now()
+        delivery = worker_probe.using(run_after=now + timedelta(hours=1)).enqueue(
+            "scheduled"
+        )
+        with patch.object(execute_task, "apply_async") as send:
+            with patch(
+                "django.utils.timezone.now", return_value=now + timedelta(hours=2)
+            ):
+                self.assertEqual(publish_due_tasks(), 0)
+                self.assertFalse(execute_delivery(delivery.pk))
+            send.assert_not_called()
+            TaskDelivery.objects.filter(pk=delivery.pk).update(
+                run_after=now - timedelta(minutes=1)
+            )
+            self.assertEqual(publish_due_tasks(), 1)
+        delivery.refresh_from_db()
+        self.assertIsNotNone(delivery.published_at)
 
     def test_task_and_application_write_commit_together(self):
         owner = get_user_model().objects.create_user(username="queue-owner")
         other = connection.copy()
         try:
-            with transaction.atomic():
-                case = Case.objects.create(owner=owner, name="Synthetic queued work")
-                result = worker_probe.enqueue(str(case.pk))
-                with other.cursor() as cursor:
-                    cursor.execute(
-                        f"SELECT count(*) FROM {DBTaskResult._meta.db_table} "
-                        "WHERE id = %s",
-                        [result.id],
+            with (
+                ThreadPoolExecutor(max_workers=1) as pool,
+                patch.object(execute_task, "apply_async") as send,
+            ):
+                with transaction.atomic():
+                    case = Case.objects.create(
+                        owner=owner, name="Synthetic queued work"
                     )
-                    self.assertEqual(cursor.fetchone()[0], 0)
+                    result = worker_probe.enqueue(str(case.pk))
+                    self.assertEqual(
+                        pool.submit(publish_from_another_connection).result(timeout=5),
+                        0,
+                    )
+                    send.assert_not_called()
+                    with other.cursor() as cursor:
+                        cursor.execute(
+                            "SELECT count(*) FROM cases_case WHERE id = %s", [case.pk]
+                        )
+                        self.assertEqual(cursor.fetchone()[0], 0)
+                self.assertEqual(
+                    pool.submit(publish_from_another_connection).result(timeout=5), 1
+                )
+                send.assert_called_once()
+                with other.cursor() as cursor:
                     cursor.execute(
                         "SELECT count(*) FROM cases_case WHERE id = %s", [case.pk]
                     )
-                    self.assertEqual(cursor.fetchone()[0], 0)
-            with other.cursor() as cursor:
-                cursor.execute(
-                    f"SELECT count(*) FROM {DBTaskResult._meta.db_table} WHERE id = %s",
-                    [result.id],
-                )
-                self.assertEqual(cursor.fetchone()[0], 1)
-                cursor.execute(
-                    "SELECT count(*) FROM cases_case WHERE id = %s", [case.pk]
-                )
-                self.assertEqual(cursor.fetchone()[0], 1)
+                    self.assertEqual(cursor.fetchone()[0], 1)
+                result.refresh_from_db()
+                self.assertIsNotNone(result.published_at)
         finally:
             other.close()
 
@@ -105,22 +188,26 @@ class QueueTests(TransactionTestCase):
             result = worker_probe.enqueue(str(case.pk))
             raise ValueError("rollback")
         self.assertFalse(Case.objects.filter(pk=case.pk).exists())
-        self.assertFalse(DBTaskResult.objects.filter(pk=result.id).exists())
+        self.assertFalse(TaskDelivery.objects.filter(pk=result.id).exists())
 
-    def test_failure_is_recorded_without_automatic_retry(self):
-        result = failing_probe.enqueue("synthetic-nonce")
-        output = StringIO()
-        handler = logging.getLogger("django").handlers[0]
-        with patch.object(handler, "stream", output):
-            drain_queue()
-        self.assertIn("FAILED", output.getvalue())
-        self.assertNotIn("Synthetic task failure", output.getvalue())
-        self.assertNotIn("Traceback", output.getvalue())
-        drain_queue()
-        result.refresh()
-        self.assertEqual(result.status, TaskResultStatus.FAILED)
-        self.assertEqual(result.attempts, 1)
-        self.assertEqual(result.errors[0].exception_class, ValueError)
+    def test_failure_is_sanitized_and_never_reexecutes_the_same_delivery(self):
+        delivery = worker_probe.enqueue("synthetic-nonce")
+        with (
+            patch("core.tasks.worker_probe", task(failing_probe)),
+            self.assertLogs("core.task_delivery", "WARNING") as captured,
+            self.assertRaisesMessage(
+                TaskExecutionError, "Background task failed."
+            ) as caught,
+        ):
+            execute_delivery(delivery.pk)
+        self.assertNotIn("Synthetic task failure", str(caught.exception))
+        self.assertNotIn("Synthetic task failure", " ".join(captured.output))
+        self.assertNotIn("synthetic-nonce", " ".join(captured.output))
+        self.assertFalse(execute_delivery(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, TaskStatus.FAILED)
+        self.assertIsNotNone(delivery.finished_at)
+        self.assertIsNone(delivery.return_value)
 
 
 class DiagnosticTests(TransactionTestCase):
@@ -137,9 +224,7 @@ class DiagnosticTests(TransactionTestCase):
             parameters={"private": "synthetic evidence payload"},
         )
         delivery = process_analysis.enqueue(str(run.pk))
-        DBTaskResult.objects.filter(pk=delivery.id).update(
-            status=TaskResultStatus.SUCCESSFUL
-        )
+        TaskDelivery.objects.filter(pk=delivery.id).update(status=TaskStatus.SUCCESSFUL)
         unrelated = worker_probe.enqueue("synthetic unrelated payload")
         output = StringIO()
         call_command("check_task_worker", "--analysis-run", str(run.pk), stdout=output)
@@ -148,17 +233,77 @@ class DiagnosticTests(TransactionTestCase):
         self.assertNotIn(str(unrelated.id), output.getvalue())
         self.assertNotIn("synthetic evidence payload", output.getvalue())
         self.assertNotIn(case.name, output.getvalue())
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
     def test_probe_waits_for_worker_and_matches_result(self):
         output = StringIO()
-        with patch(f"{COMMAND}.sleep", side_effect=drain_queue):
+        with patch(f"{COMMAND}.sleep", side_effect=finish_probe):
             call_command("check_task_worker", timeout=1, stdout=output)
-        stored = DBTaskResult.objects.get()
-        self.assertEqual(stored.status, TaskResultStatus.SUCCESSFUL)
+        stored = TaskDelivery.objects.get()
+        self.assertEqual(stored.status, TaskStatus.SUCCESSFUL)
         self.assertIn(str(stored.pk), output.getvalue())
         self.assertIn("OK", output.getvalue())
         self.assertNotIn(stored.return_value, output.getvalue())
+
+    def test_probe_can_target_a_named_queue(self):
+        output = StringIO()
+        with patch(f"{COMMAND}.sleep", side_effect=finish_probe):
+            call_command(
+                "check_task_worker",
+                "--queue-name",
+                "analysis",
+                timeout=1,
+                stdout=output,
+            )
+        stored = TaskDelivery.objects.get()
+        self.assertEqual(stored.queue_name, "analysis")
+        self.assertEqual(stored.status, TaskStatus.SUCCESSFUL)
+        self.assertIn("OK (analysis)", output.getvalue())
+
+    def test_unknown_queue_does_not_enqueue(self):
+        with self.assertRaisesMessage(CommandError, "Choose a configured queue"):
+            call_command("check_task_worker", "--queue-name", "unknown")
+        self.assertFalse(TaskDelivery.objects.exists())
+
+    def test_queue_status_counts_due_and_delayed_work_without_exposing_payloads(self):
+        now = timezone.now()
+        immediate = worker_probe.enqueue("synthetic-private-payload")
+        analysis_probe = worker_probe.using(queue_name="analysis")
+        due = analysis_probe.using(run_after=now - timedelta(seconds=30)).enqueue("due")
+        analysis_probe.using(run_after=now + timedelta(hours=1)).enqueue("delayed")
+        running = analysis_probe.enqueue("running")
+        recent = analysis_probe.enqueue("recent failure")
+        older = analysis_probe.enqueue("older failure")
+        TaskDelivery.objects.filter(pk__in=[immediate.id, due.id]).update(
+            enqueued_at=now - timedelta(minutes=4)
+        )
+        TaskDelivery.objects.filter(pk=due.id).update(published_at=now)
+        TaskDelivery.objects.filter(pk=running.id).update(
+            status=TaskStatus.RUNNING, started_at=now - timedelta(minutes=2)
+        )
+        for result, hours in ((recent, 1), (older, 25)):
+            TaskDelivery.objects.filter(pk=result.id).update(
+                status=TaskStatus.FAILED, finished_at=now - timedelta(hours=hours)
+            )
+
+        output = StringIO()
+        with patch(f"{COMMAND}.timezone.now", return_value=now):
+            call_command("check_task_worker", "--status", stdout=output)
+        summary = output.getvalue()
+        self.assertIn(
+            "default: ready=1 unpublished=1 published=0 scheduled=0 "
+            "running=0 failed_24h=0 oldest_ready=240s",
+            summary,
+        )
+        self.assertIn(
+            "analysis: ready=1 unpublished=0 published=1 scheduled=1 "
+            "running=1 failed_24h=1 "
+            "oldest_ready=30s oldest_running=120s",
+            summary,
+        )
+        self.assertNotIn("synthetic-private-payload", summary)
+        self.assertNotIn(str(immediate.id), summary)
+        self.assertEqual(TaskDelivery.objects.count(), 6)
 
     def test_timeout_does_not_execute_probe_or_remove_it(self):
         with (
@@ -166,16 +311,19 @@ class DiagnosticTests(TransactionTestCase):
             self.assertRaisesMessage(CommandError, "timed out (READY)"),
         ):
             call_command("check_task_worker", timeout=1)
-        stored = DBTaskResult.objects.get()
-        self.assertEqual(stored.status, TaskResultStatus.READY)
+        stored = TaskDelivery.objects.get()
+        self.assertEqual(stored.status, TaskStatus.READY)
         self.assertIsNone(stored.started_at)
 
     def test_failed_probe_does_not_print_error_payload(self):
+        def finish_failed_probe(duration):
+            with self.assertRaises(TaskExecutionError):
+                finish_probe(duration)
+
         with (
-            patch(f"{COMMAND}.worker_probe", wraps=worker_probe) as probe,
-            patch(f"{COMMAND}.sleep", side_effect=drain_queue),
+            patch("core.tasks.worker_probe", task(failing_probe)),
+            patch(f"{COMMAND}.sleep", side_effect=finish_failed_probe),
         ):
-            probe.enqueue.side_effect = failing_probe.enqueue
             with self.assertRaisesMessage(CommandError, "failed") as caught:
                 call_command("check_task_worker", timeout=1)
         self.assertNotIn("Synthetic task failure", str(caught.exception))
@@ -183,7 +331,7 @@ class DiagnosticTests(TransactionTestCase):
     def test_mismatched_nonce_fails(self):
         with (
             patch(f"{COMMAND}.worker_probe", wraps=worker_probe) as probe,
-            patch(f"{COMMAND}.sleep", side_effect=drain_queue),
+            patch(f"{COMMAND}.sleep", side_effect=finish_probe),
         ):
             probe.enqueue.side_effect = lambda nonce: worker_probe.enqueue("wrong")
             with self.assertRaisesMessage(CommandError, "mismatch"):
@@ -205,30 +353,22 @@ class DiagnosticTests(TransactionTestCase):
                 self.assertRaisesMessage(CommandError, "positive integer"),
             ):
                 call_command("check_task_worker", timeout=timeout)
-        self.assertFalse(DBTaskResult.objects.exists())
-
-    @override_settings(
-        TASKS={
-            "default": {"BACKEND": "django.tasks.backends.immediate.ImmediateBackend"}
-        }
-    )
-    def test_diagnostic_rejects_inline_backend(self):
-        with self.assertRaisesMessage(CommandError, "database Tasks backend"):
-            call_command("check_task_worker")
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
 
 class TaskAdminTests(TestCase):
     def test_global_task_admin_is_not_registered_or_accessible(self):
         result = worker_probe.enqueue("synthetic-private-nonce")
-        self.assertFalse(admin.site.is_registered(DBTaskResult))
+        self.assertFalse(admin.site.is_registered(TaskDelivery))
         with self.assertRaises(NoReverseMatch):
-            reverse("admin:django_tasks_database_dbtaskresult_changelist")
+            reverse("admin:core_taskdelivery_changelist")
         staff = get_user_model().objects.create_user(
             username="queue-staff", is_staff=True
         )
         staff.user_permissions.add(
-            *Permission.objects.filter(content_type__app_label="django_tasks_database")
+            *Permission.objects.filter(
+                content_type__app_label="core", content_type__model="taskdelivery"
+            )
         )
         superuser = get_user_model().objects.create_superuser(
             username="queue-superuser",
@@ -240,9 +380,7 @@ class TaskAdminTests(TestCase):
             self.client.force_login(user)
             for suffix in ("", f"{result.id}/change/", f"{result.id}/history/"):
                 with self.subTest(user=user.username, suffix=suffix):
-                    response = self.client.get(
-                        "/admin/django_tasks_database/dbtaskresult/" + suffix
-                    )
+                    response = self.client.get("/admin/core/taskdelivery/" + suffix)
                     self.assertEqual(response.status_code, 404)
                     self.assertNotContains(
                         response, "synthetic-private-nonce", status_code=404
@@ -250,13 +388,10 @@ class TaskAdminTests(TestCase):
 
 
 class WorkerLoggingTests(SimpleTestCase):
-    def test_worker_uses_private_handler_without_adding_an_unfiltered_handler(self):
-        logger = logging.getLogger("django_tasks_db")
-        handlers = logger.handlers[:]
-        WorkerCommand().configure_logging(1)
-        self.assertEqual(logger.handlers, handlers)
+    def test_celery_logs_filter_private_urls(self):
+        logger = logging.getLogger("celery")
         output = StringIO()
-        with patch.object(handlers[0], "stream", output):
+        with patch.object(logger.handlers[0], "stream", output):
             logger.warning("Worker URL /invitations/private-token/?private=value")
         self.assertIn("/invitations/[redacted]", output.getvalue())
         self.assertNotIn("private-token", output.getvalue())

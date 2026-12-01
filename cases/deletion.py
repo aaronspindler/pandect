@@ -3,11 +3,14 @@
 from collections import defaultdict
 from itertools import batched
 
-from django.db import router
+from django.db import router, transaction
 from django.db.models import FileField, QuerySet
 from django.db.models.deletion import Collector
 
 from core.storage import case_storage_key
+
+from .models import Case
+from .transfer_attribution import delete_unused_actors
 
 CASCADE_CONFLICT = (
     "Related records have inconsistent case links. "
@@ -181,4 +184,21 @@ def delete_case_record(obj, case_id):
     collector.collect([obj])
     if cascade_conflicts(collector, case_id):
         raise CaseDeletionBlocked(CASCADE_CONFLICT)
-    collector.delete()
+    if not isinstance(obj, Case):
+        collector.delete()
+        return
+    with transaction.atomic(using=using):
+        from .transfer import invalidate_case_transfers
+
+        actor_ids = list(
+            obj.history_actors.using(using).values_list("user_id", flat=True)
+        )
+        transfer_ids = invalidate_case_transfers(case_id, using=using)
+        collector.delete()
+        if actor_ids:
+            delete_unused_actors(actor_ids, using=using)
+        if transfer_ids:
+            from .transfer_tasks import clean_case_transfer
+
+            for job_id in transfer_ids:
+                clean_case_transfer.enqueue(str(job_id))

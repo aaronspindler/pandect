@@ -4,6 +4,7 @@ from ..settings import *  # noqa: F403
 from ..settings import INSTALLED_APPS, MIDDLEWARE, PANDECT_AI_GATEWAY, STORAGES
 
 DEBUG = False
+CELERY_BROKER_URL = "memory://"
 INSTALLED_APPS = [app for app in INSTALLED_APPS if app != "debug_toolbar"]
 MIDDLEWARE = [
     path
@@ -49,3 +50,5 @@ PANDECT_MAP_TILE_URL = ""
 PANDECT_MAP_TILE_ORIGIN = ""
 
 PANDECT_REQUEST_ACTIVITY_ENABLED = False
+PANDECT_CASE_TRANSFER_ENABLED = False
+PANDECT_CASE_TRANSFER_IDENTITY_KEY = ""

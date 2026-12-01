@@ -1,0 +1,351 @@
+from datetime import timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest import skipUnless
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.http import Http404
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
+
+from accounts.tests.testing import verify_test_email
+from cases import transfer
+from cases.deletion import delete_case_record
+from cases.models import Case, CaseMembership, CaseTransfer, CaseTransferReceipt
+from cases.transfer_archive import TransferError, generate_identity, tools_available
+from cases.transfer_storage import exclusive_writer, original_path, workspace
+from cases.transfer_tasks import dispose_transfer, run_case_transfer
+from core.models import AnalysisRun
+from document.models import DocumentEvidence
+
+Status = CaseTransfer.Status
+ORIGINAL = b"Synthetic original for case transfer.\n" * 256
+
+
+@skipUnless(tools_available(), "Case transfer tests require age and age-keygen.")
+class CaseTransferLifecycleTests(TransactionTestCase):
+    def setUp(self):
+        storage = self.enterContext(TemporaryDirectory())
+        wrapping_identity, _ = generate_identity()
+        self.enterContext(
+            override_settings(
+                MEDIA_ROOT=Path(storage),
+                PANDECT_CASE_TRANSFER_ENABLED=True,
+                PANDECT_CASE_TRANSFER_IDENTITY_KEY=wrapping_identity,
+            )
+        )
+        users = get_user_model().objects
+        self.source_owner = users.create_user(username="local-owner")
+        self.source_editor = users.create_user(username="local-editor")
+        self.importer = users.create_user(username="server-owner")
+        self.unrelated = users.create_superuser(username="unrelated-owner")
+        for user in (
+            self.source_owner,
+            self.source_editor,
+            self.importer,
+            self.unrelated,
+        ):
+            verify_test_email(user)
+        self.source = Case.objects.create(
+            owner=self.source_owner, name="Transfer fixture"
+        )
+        self.case_id = self.source.pk
+        CaseMembership.objects.create(
+            case=self.source, user=self.source_editor, role="editor"
+        )
+        self.document = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Original document",
+            file=SimpleUploadedFile(
+                "original.txt", ORIGINAL, content_type="text/plain"
+            ),
+            is_archived=True,
+            archive_changed_by=self.source_owner,
+            archive_changed_at=timezone.now(),
+        )
+
+    def _run(self, job):
+        # The service enqueues the real database task. Run its worker function
+        # after the request transaction so the export can set snapshot isolation.
+        run_case_transfer.call(str(job.pk))
+        job.refresh_from_db()
+
+    def _export(self):
+        preview = transfer.export_preview(self.source)
+        job, code = transfer.start_export(
+            self.source_owner, self.source, preview["omissions"]
+        )
+        self.assertEqual(job.status, Status.QUEUED)
+        self._run(job)
+        self.assertEqual(job.status, Status.READY, job.error_message)
+        with transfer.download(self.source_owner, job.pk) as package:
+            ciphertext = package.read()
+        self.assertNotIn(ORIGINAL, ciphertext)
+        self.assertNotIn(code.encode(), ciphertext)
+        self.assertEqual(job.bytes, len(ciphertext))
+        return job, code, ciphertext
+
+    def _upload(self, ciphertext):
+        job = transfer.start_import(self.importer)
+        token = transfer.claim_upload(
+            self.importer, job.pk, claimed_bytes=len(ciphertext)
+        )
+        try:
+            transfer.accept_upload(
+                self.importer,
+                job.pk,
+                SimpleUploadedFile("case.pandect", ciphertext),
+                token,
+            )
+        finally:
+            transfer.release_upload(job.pk, token)
+        job.refresh_from_db()
+        self.assertEqual(job.status, Status.AWAITING_CODE)
+        return job
+
+    def _verify(self, job, code):
+        transfer.unlock(self.importer, job.pk, code)
+        self._run(job)
+        self.assertEqual(job.status, Status.READY, job.error_message)
+        self.assertEqual(bytes(job.wrapped_code), b"")
+
+    def _publish(self, job, name="Hosted copy"):
+        transfer.confirm_import(self.importer, job.pk, job.digest, name)
+        self._run(job)
+
+    def _assert_fresh_attempt_can_import(self, ciphertext, code):
+        fresh = self._upload(ciphertext)
+        self._verify(fresh, code)
+        self._publish(fresh)
+        self.assertEqual(fresh.status, Status.COMPLETE, fresh.error_message)
+        self.assertEqual(fresh.receipt.case_id, self.case_id)
+
+    def test_encrypted_round_trip_with_wrong_key_and_idempotent_retry(self):
+        _export, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+
+        job = self._upload(ciphertext)
+        with self.assertRaises(Http404):
+            transfer.get_job(self.unrelated, job.pk)
+        wrong_code, _ = generate_identity()
+        transfer.unlock(self.importer, job.pk, wrong_code)
+        self._run(job)
+        self.assertEqual(job.status, Status.AWAITING_CODE)
+        self.assertEqual(job.error, "key")
+        self.assertEqual(bytes(job.wrapped_code), b"")
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+
+        self._verify(job, code)
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+        self._publish(job)
+        self.assertEqual(job.status, Status.COMPLETE, job.error_message)
+        restored = Case.objects.get(pk=self.case_id)
+        self.assertEqual(restored.owner, self.importer)
+        self.assertEqual(restored.name, "Hosted copy")
+        self.assertFalse(restored.external_ai_enabled)
+        self.assertFalse(restored.memberships.exists())
+        self.assertFalse(workspace(job.pk).exists())
+
+        retained = DocumentEvidence.objects.get(pk=self.document.pk)
+        self.assertEqual(retained.sha256, self.document.sha256)
+        self.assertEqual(retained.created_at, self.document.created_at)
+        self.assertEqual(retained.archive_changed_at, self.document.archive_changed_at)
+        self.assertTrue(retained.is_archived)
+        self.assertFalse(retained.uploaded_by.is_active)
+        self.assertEqual(
+            retained.uploaded_by.historical_attribution.label,
+            self.source_editor.username,
+        )
+        self.assertNotEqual(retained.file.name, self.document.file.name)
+        with retained.file.open("rb") as file:
+            self.assertEqual(file.read(), ORIGINAL)
+
+        receipt = job.receipt
+        self.assertEqual(receipt.case, restored)
+        self.assertEqual(receipt.actor, self.importer)
+        self.assertEqual(receipt.digest, job.digest)
+        replay = self._upload(ciphertext)
+        self._verify(replay, code)
+        self._publish(replay, "Replay cannot rename")
+        self.assertEqual(replay.status, Status.COMPLETE, replay.error_message)
+        self.assertEqual(replay.receipt, receipt)
+        self.assertEqual(CaseTransferReceipt.objects.filter(case=restored).count(), 1)
+        restored.refresh_from_db()
+        self.assertEqual(restored.name, "Hosted copy")
+
+    def test_changed_omissions_require_review_without_discarding_local_work(self):
+        preview = transfer.export_preview(self.source)
+        job, _code = transfer.start_export(
+            self.source_owner, self.source, preview["omissions"]
+        )
+        running = AnalysisRun.objects.create(
+            case=self.source,
+            requested_by=self.source_owner,
+            operation="native_text",
+            method_version="1",
+            status=AnalysisRun.Status.RUNNING,
+        )
+        self._run(job)
+        self.assertEqual(job.status, Status.READY, job.error_message)
+        self.assertTrue(job.omissions_changed)
+        self.assertEqual(job.manifest["omissions"], {"core.analysisrun": 1})
+        with self.assertRaises(TransferError):
+            transfer.download(self.source_owner, job.pk)
+        with self.assertRaises(TransferError):
+            transfer.acknowledge_export(self.source_owner, job.pk, "stale")
+        transfer.acknowledge_export(self.source_owner, job.pk, job.digest)
+        with transfer.download(self.source_owner, job.pk) as package:
+            self.assertTrue(package.read(1))
+        running.refresh_from_db()
+        self.assertEqual(running.status, AnalysisRun.Status.RUNNING)
+
+    def test_existing_case_conflict_leaves_its_original_and_owner_untouched(self):
+        _export, code, ciphertext = self._export()
+        job = self._upload(ciphertext)
+        self._verify(job, code)
+        self._publish(job)
+        self.assertEqual(job.status, Status.FAILED)
+        self.assertEqual(job.error, "conflict")
+        self.assertFalse(
+            CaseTransferReceipt.objects.filter(case_id=self.case_id).exists()
+        )
+        self.assertEqual(Case.objects.get(pk=self.case_id).owner, self.source_owner)
+        with self.document.file.open("rb") as file:
+            self.assertEqual(file.read(), ORIGINAL)
+
+    def test_whole_case_deletion_cancels_confirmed_import(self):
+        _export, code, ciphertext = self._export()
+        old = self._upload(ciphertext)
+        self._verify(old, code)
+        transfer.confirm_import(self.importer, old.pk, old.digest, "Pending import")
+
+        delete_case_record(self.source, self.case_id)
+        self._run(old)
+        self.assertEqual(old.status, Status.CANCELLED)
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+        self.assertFalse(CaseTransferReceipt.objects.exists())
+        with self.assertRaises(TransferError) as error:
+            transfer.confirm_import(self.importer, old.pk, old.digest, "Old retry")
+        self.assertEqual(error.exception.code, "expired")
+        self.assertTrue(dispose_transfer(old.pk))
+        self.assertFalse(workspace(old.pk).exists())
+
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+
+    def test_whole_case_deletion_fences_unverified_package(self):
+        _export, code, ciphertext = self._export()
+        old = self._upload(ciphertext)
+        transfer.unlock(self.importer, old.pk, code)
+        old.refresh_from_db()
+        self.assertEqual(old.status, Status.QUEUED)
+        self.assertEqual(old.manifest, {})
+
+        delete_case_record(self.source, self.case_id)
+        self._run(old)
+        self.assertEqual(old.status, Status.FAILED)
+        self.assertEqual(old.error, "conflict")
+        self.assertEqual(bytes(old.wrapped_code), b"")
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+        self.assertFalse(CaseTransferReceipt.objects.exists())
+        self.assertFalse(workspace(old.pk).exists())
+
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+
+    def test_writer_lock_storage_failure_terminates_unclaimed_job(self):
+        _export, code, ciphertext = self._export()
+        job = self._upload(ciphertext)
+        transfer.unlock(self.importer, job.pk, code)
+        job.refresh_from_db()
+        self.assertEqual(job.status, Status.QUEUED)
+        self.assertTrue(job.wrapped_code)
+        with patch("cases.transfer_tasks.exclusive_writer", side_effect=OSError):
+            self._run(job)
+        self.assertEqual(job.status, Status.FAILED)
+        self.assertEqual(job.error, "storage")
+        self.assertIsNone(job.generation)
+        self.assertEqual(bytes(job.wrapped_code), b"")
+        self.assertTrue(dispose_transfer(job.pk))
+        self.assertFalse(workspace(job.pk).exists())
+
+    def test_interrupted_publication_recovers_without_orphaning_final_files(self):
+        _export, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        job = self._upload(ciphertext)
+        self._verify(job, code)
+        transfer.confirm_import(self.importer, job.pk, job.digest, "Recovered")
+        with (
+            patch(
+                "cases.transfer_tasks.transfer_graph.insert", side_effect=RuntimeError
+            ),
+            self.assertLogs("cases.transfer_tasks", "ERROR"),
+            self.assertRaises(TransferError),
+        ):
+            self._run(job)
+        job.refresh_from_db()
+        self.assertEqual(job.status, Status.PUBLISHING)
+        self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+        self.assertEqual(len(job.final_keys), 1)
+        orphan = original_path(job.final_keys[0], self.case_id)
+        self.assertTrue(orphan.is_file())
+        with exclusive_writer(job.pk), self.assertRaises(TransferError):
+            transfer.retry_transfer(self.importer, job.pk)
+        transfer.retry_transfer(self.importer, job.pk)
+        self._run(job)
+        self.assertEqual(job.status, Status.COMPLETE, job.error_message)
+        self.assertFalse(orphan.exists())
+        self.assertEqual(job.final_keys, [])
+        retained = DocumentEvidence.objects.get(pk=self.document.pk)
+        self.assertTrue(original_path(retained.file.name, self.case_id).is_file())
+
+        CaseTransfer.objects.filter(pk=job.pk).update(
+            expires_at=timezone.now() - timedelta(seconds=1)
+        )
+        self.assertTrue(dispose_transfer(job.pk))
+        self.assertFalse(CaseTransfer.objects.filter(pk=job.pk).exists())
+        self.assertTrue(
+            CaseTransferReceipt.objects.filter(case_id=self.case_id).exists()
+        )
+        self.assertTrue(original_path(retained.file.name, self.case_id).is_file())
+
+    def test_failure_after_receipt_commit_cannot_unpublish_original(self):
+        _export, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        job = self._upload(ciphertext)
+        self._verify(job, code)
+        transfer.confirm_import(self.importer, job.pk, job.digest, "Committed")
+        with (
+            patch("cases.transfer_tasks._dispose", side_effect=RuntimeError),
+            self.assertLogs("cases.transfer_tasks", "ERROR"),
+            self.assertRaises(TransferError),
+        ):
+            self._run(job)
+
+        job.refresh_from_db()
+        self.assertEqual(job.status, Status.COMPLETE)
+        self.assertEqual(job.result_case_id, self.case_id)
+        retained = DocumentEvidence.objects.get(pk=self.document.pk)
+        receipt = job.receipt
+        retry = transfer.confirm_import(self.importer, job.pk, job.digest, "Retry")
+        self.assertEqual(retry.receipt, receipt)
+        self.assertTrue(dispose_transfer(job.pk))
+        self.assertEqual(Case.objects.get(pk=self.case_id).name, "Committed")
+        with retained.file.open("rb") as file:
+            self.assertEqual(file.read(), ORIGINAL)
+
+    def test_truncated_and_appended_encrypted_packages_stay_unpublished(self):
+        _export, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        for bad_package in (ciphertext[:-1], ciphertext + b"unexpected"):
+            with self.subTest(length=len(bad_package)):
+                job = self._upload(bad_package)
+                transfer.unlock(self.importer, job.pk, code)
+                self._run(job)
+                self.assertEqual(job.status, Status.AWAITING_CODE)
+                self.assertEqual(job.error, "key")
+                self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
+                transfer.cancel(self.importer, job.pk)
+                self.assertTrue(dispose_transfer(job.pk))

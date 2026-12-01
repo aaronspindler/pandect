@@ -7,8 +7,9 @@ If you use mise, run `mise install` for the pinned tools.
 
 ## Pre-release database baseline
 
-Use a fresh database and empty queue when coming from the old pre-release
+Use a fresh database and empty Redis broker when coming from the old pre-release
 schema. See the [migration baseline](architecture.md#primary-keys-and-the-initial-schema).
+For an existing domain-app database, follow the [Celery cutover](operations.md#celery-queue-cutover).
 
 ## First run
 
@@ -33,14 +34,18 @@ make run
 ```
 
 Use `make run` for subsequent starts and rebuilds. It builds first, then waits for
-workers' active jobs to finish before restarting. PostgreSQL retains pending
-jobs. Run one rebuild at a time. If you interrupt the wait, let Docker finish
-stopping the workers before retrying. Check `/events/health/` for event listener
-readiness.
+workers' active jobs to finish before stopping the web and publisher. Committed
+jobs survive rebuilds in the outbox and Redis. Run one rebuild at a time. If you
+interrupt the wait, let Docker finish stopping the workers before retrying.
+Check `/events/health/` for event listener readiness.
 
-Verify queue execution with
-`docker compose exec web python manage.py check_task_worker --timeout 30`.
-`docker compose stop` retains database and evidence volumes.
+Run the [worker probes](background-tasks.md#startup-and-diagnostics) to verify
+execution on both queues.
+`docker compose stop` retains the database, evidence and Redis volumes.
+
+If you use a local Compose override, give `worker-analysis` the same private
+storage and service settings as `worker`. Apply analysis replica overrides to
+`worker-analysis`.
 
 Open <http://localhost:8000/> (or `PANDECT_WEB_PORT`), create an account, and verify
 its email before opening case material. The local Compose web command applies
@@ -78,7 +83,8 @@ With the intended database and storage configured, run:
 
 ```sh
 docker compose stop web
-docker compose stop --timeout -1 worker
+docker compose stop --timeout -1 worker worker-analysis
+docker compose stop task-publisher
 docker compose up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
 uv run --locked --env-file .env python manage.py runserver
@@ -89,12 +95,20 @@ port. Host-only `runserver` uses polling for activity updates. Use the Compose
 stack to exercise push delivery.
 
 Use `uv run --locked --env-file .env python manage.py <command>` for management
-commands; uv loads `.env`, Django does not. Compose loads it separately and uses
-database hostname `db`. In another terminal, run
-`uv run --locked --env-file .env python manage.py db_worker --no-reload` to process
-background jobs, including vehicle CSV preparation/publication and automatic
-checks. Invitation mail is synchronous. See [background tasks](background-tasks.md)
-for diagnostics, recovery, and pruning.
+commands. Compose loads `.env` separately and uses database hostname `db`.
+For host-only work, start a dedicated, persistent Redis instance reachable from
+the host (default `127.0.0.1:6379`) and set `PANDECT_CELERY_BROKER_URL` when it
+uses a different address. The Compose broker is private to its containers.
+Start the publisher and, in a separate terminal, a worker for both queues:
+
+```sh
+uv run --locked --env-file .env python manage.py publish_task_deliveries
+uv run --locked --env-file .env celery -A config.celery:app worker --queues default,analysis --concurrency 1
+```
+
+For independent capacity, start one worker process per queue with its own
+`--queues`. Invitation mail is synchronous. See
+[background tasks](background-tasks.md) for diagnostics, recovery, and pruning.
 
 ## Configuration
 
@@ -115,6 +129,7 @@ search, chat, or model processing.
 | `PANDECT_TRUSTED_PROXY_COUNT` | Proxy hops trusted by allauth for client IP detection. Defaults to `0`. Set only behind a [controlled proxy chain](operations.md#first-dokploy-deployment). |
 | `POSTGRES_DB`, `POSTGRES_USER` | Default to `pandect`. |
 | `POSTGRES_PASSWORD` | Required by Compose; use a generated local password. |
+| `PANDECT_CELERY_BROKER_URL` | Private Redis broker for the publisher and workers. Defaults to `redis://redis:6379/0` inside Compose and `redis://127.0.0.1:6379/0` on the host. Set explicitly for the Dokploy worker. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host commands default to `127.0.0.1:5432`; `POSTGRES_PORT` also selects Compose's loopback database port. Containers use `db:5432`. |
 | `PANDECT_WEB_PORT` | Compose's loopback web port for pages and case events, default `8000`. |
 | `PANDECT_MEDIA_ROOT` | Private file storage root. Host default is `data/media` in the checkout. Compose defaults to `/app/data/media` inside the shared `app_data` mount. An override outside that mount needs its own private persistent mount shared by web and every worker. |

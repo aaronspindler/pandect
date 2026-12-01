@@ -1,0 +1,14 @@
+{% extends 'ui/base.html' %}
+{% block title %}Case import receipt · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>
+  <header class="page-header"><div><h1>Case import receipt</h1><p>{{ case.name }}</p></div></header>
+  <dl class="metadata-grid">
+    <div><dt>Source snapshot</dt><dd><time datetime="{{ receipt.snapshot_at|date:'c' }}">{{ receipt.snapshot_at|date:'j M Y, H:i T' }}</time></dd></div>
+    <div><dt>Imported</dt><dd><time datetime="{{ receipt.created_at|date:'c' }}">{{ receipt.created_at|date:'j M Y, H:i T' }}</time></dd></div>
+    <div><dt>Verified snapshot SHA-256</dt><dd><code>{{ receipt.digest }}</code></dd></div>
+  </dl>
+  {% include 'cases/transfer_inventory.html' %}
+</div>
+{% endblock %}

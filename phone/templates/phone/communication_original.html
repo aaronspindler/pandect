@@ -1,4 +1,4 @@
-{% load audio_reader %}
+{% load audio_reader history_actors %}
 <section aria-labelledby="communication-heading">
   <h3 id="communication-heading">Reported communication</h3>
   <dl class="metadata-grid">
@@ -23,7 +23,7 @@
 {% if item.screenshot_provenance %}
 <section aria-labelledby="screenshot-source-heading">
   <h3 id="screenshot-source-heading">Screenshot sources</h3>
-  {% include 'phone/screenshot_source_details.html' with message=item only %}
+  {% include 'phone/screenshot_source_details.html' with message=item case=case only %}
 </section>
 {% endif %}
 {% if call_import_row %}
@@ -42,7 +42,7 @@
   <h4>Investigator links</h4>
   <ul>
     {% for link in call_person_links %}
-    <li>{{ link.get_role_display }} · {{ link.person }} · {{ link.linked_by }} · {{ link.created_at|date:"d M Y, H:i:s T" }}</li>
+    <li>{{ link.get_role_display }} · {{ link.person }} · {{ link.linked_by|history_name:case }} · {{ link.created_at|date:"d M Y, H:i:s T" }}</li>
     {% endfor %}
   </ul>
   {% endif %}

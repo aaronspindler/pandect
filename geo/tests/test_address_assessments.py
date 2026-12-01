@@ -11,12 +11,12 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import CaseMembership
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
+from core.task_delivery import TaskDelivery
 from geo.address_assessments import (
     RETRY_DEADLINE,
     _retry,
@@ -106,7 +106,7 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
     def test_new_lookup_enqueues_a_grouped_address_assessment(self):
         lookup = self.lookup([candidate()])
         self.assertTrue(
-            DBTaskResult.objects.filter(
+            TaskDelivery.objects.filter(
                 task_path=assess_trip_address_lookup.module_path
             ).exists()
         )
@@ -532,7 +532,7 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
 
     def test_existing_completed_trip_prepares_assessments_from_retained_lookups(self):
         lookup = self.lookup([candidate()])
-        DBTaskResult.objects.filter(
+        TaskDelivery.objects.filter(
             task_path=assess_trip_address_lookup.module_path
         ).delete()
         type(self.generation).objects.filter(pk=self.generation.pk).update(
@@ -544,7 +544,7 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
         self.assertEqual(updated.geocode_status, "queued")
         self.assertEqual(prepare_addresses(updated.pk, updated.token), "complete")
         self.assertTrue(
-            DBTaskResult.objects.filter(
+            TaskDelivery.objects.filter(
                 task_path=assess_trip_address_lookup.module_path
             ).exists()
         )
@@ -586,7 +586,7 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
         with patch.object(Geocoder, "lookup") as outbound:
             self.assertEqual(prepare_addresses(generation.pk, token), "complete")
             self.assertTrue(
-                DBTaskResult.objects.filter(
+                TaskDelivery.objects.filter(
                     task_path=assess_trip_address_lookup.module_path,
                     args_kwargs__args=[str(lookup.pk), str(self.owner.pk)],
                 ).exists()

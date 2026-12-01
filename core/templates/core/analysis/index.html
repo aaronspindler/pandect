@@ -6,6 +6,7 @@
   {% if can_edit %}
   <div class="actions">
     <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}">Add evidence</a>
+    {% if has_import_receipt %}<a class="button button-secondary" href="{% url 'cases:transfer_receipt' case.pk %}">View import receipt</a>{% endif %}
   </div>
   {% endif %}
 </header>

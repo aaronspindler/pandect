@@ -4,6 +4,7 @@ from django.http import QueryDict
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
+from cases import transfer
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.findings import case_highlights
@@ -28,6 +29,11 @@ def index(request, case_id):
         context
         | {
             "latest_records": latest_records,
+            "has_import_receipt": (
+                context["is_owner"]
+                and transfer.enabled()
+                and transfer.receipt_for_case(request.user, case) is not None
+            ),
             "operation_groups": operation_groups(
                 CASE_OPERATIONS,
                 {},

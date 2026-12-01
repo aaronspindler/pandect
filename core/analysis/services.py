@@ -27,6 +27,7 @@ from core.analysis.source_resolution import (
 from core.analysis.source_selection import selection_uuid, snapshot_source_references
 from core.analysis.transcripts import follow_up_transcription
 from core.models import AnalysisRun
+from core.tasks import ANALYSIS_QUEUE
 from text.analysis.attributed_sources import snapshot_messages, writing_scope
 
 INHERIT_BATCH = object()
@@ -220,6 +221,8 @@ def start_run(
         raise
     from core.analysis.tasks import process_analysis
 
+    if execution is not None:
+        process_analysis = process_analysis.using(queue_name=ANALYSIS_QUEUE)
     process_analysis.enqueue(str(run.pk))
     return run, True
 

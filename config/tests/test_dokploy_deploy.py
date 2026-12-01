@@ -31,7 +31,7 @@ ENVIRONMENT = {
     "GITHUB_RUN_ID": "456",
     "GITHUB_TOKEN": "synthetic-github-token",
     "CI_RUN_ID": "123",
-    "PANDECT_PRODUCTION_DATABASE_BASELINE": "domain-apps-v1",
+    "PANDECT_PRODUCTION_DATABASE_BASELINE": "domain-apps-v1-celery",
     "DOKPLOY_URL": "https://deploy.example.test",
     "DOKPLOY_API_KEY": "synthetic-dokploy-key",
     "DOKPLOY_REGISTRY_PASSWORD": "synthetic-registry-password",
@@ -195,15 +195,21 @@ class DeploymentCommandTests(TestCase):
             deploy.main()
         activate.assert_not_called()
 
-    def test_missing_database_baseline_blocks_all_dokploy_requests(self):
+    def test_missing_or_legacy_database_baseline_blocks_all_dokploy_requests(self):
         del os.environ["PANDECT_PRODUCTION_DATABASE_BASELINE"]
-        with (
-            patch.object(deploy, "api", return_value={"object": {"sha": SHA}}),
-            patch.object(deploy, "dokploy") as request,
-            self.assertRaisesRegex(deploy.DeploymentError, "fresh PostgreSQL database"),
+        for baseline in (
+            {},
+            {"PANDECT_PRODUCTION_DATABASE_BASELINE": "domain-apps-v1"},
         ):
-            deploy.main()
-        request.assert_not_called()
+            with (
+                self.subTest(baseline=baseline),
+                patch.dict(os.environ, baseline),
+                patch.object(deploy, "api", return_value={"object": {"sha": SHA}}),
+                patch.object(deploy, "dokploy") as request,
+                self.assertRaisesRegex(deploy.DeploymentError, "domain-apps-v1-celery"),
+            ):
+                deploy.main()
+            request.assert_not_called()
 
     def test_invalid_shared_image_is_rejected_before_worker_mutation(self):
         for image in (
@@ -278,12 +284,20 @@ class DeploymentCommandTests(TestCase):
         update = request.call_args_list[1].args[1]
         self.assertEqual(
             set(update),
-            {"applicationId", "replicas", "command", "args", "updateConfigSwarm"},
+            {
+                "applicationId",
+                "replicas",
+                "command",
+                "args",
+                "updateConfigSwarm",
+                "stopGracePeriodSwarm",
+            },
         )
         self.assertEqual(update["replicas"], 1)
         self.assertEqual(update["command"], "sh")
         self.assertEqual(update["args"], ["/app/scripts/docker-entrypoint-worker.sh"])
         self.assertEqual(update["updateConfigSwarm"]["Order"], "stop-first")
+        self.assertEqual(update["stopGracePeriodSwarm"], 900_000_000_000)
         provider = request.call_args_list[2].args[1]
         self.assertEqual(provider["dockerImage"], IMAGE)
         self.assertEqual(provider["registryUrl"], "ghcr.io")
@@ -315,6 +329,7 @@ class DeploymentCommandTests(TestCase):
         self.assertIsNone(update["args"])
         self.assertEqual(update["updateConfigSwarm"]["Order"], "start-first")
         self.assertNotIn("healthCheckSwarm", update)
+        self.assertNotIn("stopGracePeriodSwarm", update)
 
     def test_failed_provider_write_is_not_retried_or_activated(self):
         with (

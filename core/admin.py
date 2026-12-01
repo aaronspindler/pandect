@@ -4,7 +4,6 @@ from django.contrib.contenttypes.models import ContentType
 from django.db.models import F, Q
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.admin_access import CaseScopedReadOnlyAdmin
 from cases.deletion import CASCADE_CONFLICT, cascade_conflicts
@@ -30,10 +29,6 @@ from .models import (
     ImportantNote,
     SavedSelection,
 )
-
-# The queue has no case boundary. django_tasks_db registers it before this app.
-# Private deletion reviews and storage cleanup work use their existing workflows.
-admin.site.unregister(DBTaskResult)
 
 
 class CoreRecordAdmin(CaseScopedReadOnlyAdmin):

@@ -99,7 +99,11 @@ class AdminInspectionTests(TestCase):
 
     def test_project_models_have_an_admin_or_an_intentional_workflow(self):
         without_standalone_admin = {
+            "accounts.HistoricalActor",  # Attribution in case readers
             "cases.CaseMembership",  # Case inline
+            "cases.CaseTransfer",  # Private transfer status
+            "cases.CaseTransferDeletion",  # Temporary deletion fence
+            "cases.CaseTransferReceipt",  # Import receipt in Case Tools
             "core.HostedSearchIndex",  # Case settings and private index cleanup
             "core.HostedSearchSource",  # Private index delivery cursor
             "core.HostedSearchItem",  # Private indexing receipt
@@ -112,6 +116,7 @@ class AdminInspectionTests(TestCase):
             "core.ChatRoutingApproval",  # Owner approval in Case Settings
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
+            "core.TaskDelivery",  # Private worker diagnostics
             "geo.TripAddressAssessment",  # Case trip map and Processing review
             "geo.TripAddressAssessmentSource",  # Trip address source attribution
             "geo.VehicleLocationImportRow",  # Paginated import review

@@ -18,6 +18,7 @@ from geo.models import PointOfInterest
 from socialmedia.models import SocialAccount
 from ui.live import render_live
 
+from . import transfer
 from .deletion import CASCADE_CONFLICT, CaseDeletionBlocked, delete_case_record
 from .forms import (
     CaseForm,
@@ -105,6 +106,11 @@ def case_list(request):
             "query": query,
             "ownership": ownership,
             "create_case_url": reverse("cases:case_create", query=parameters),
+            "import_case_url": (
+                reverse("cases:transfer_import", query=parameters)
+                if transfer.enabled()
+                else ""
+            ),
             "account_directory_location": account_directory_location,
         },
         collection=True,

@@ -26,6 +26,7 @@ from .relationships import NarrativeRelationship
 from .search import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 from .search_budget import CloudflareSearchRateLimit
 from .selection import SavedSelection
+from .task_delivery import TaskDelivery
 
 __all__ = [
     "NarrativeRelationship",
@@ -58,4 +59,5 @@ __all__ = [
     "AnalysisArtifact",
     "AnalysisFinding",
     "AnalysisFindingSource",
+    "TaskDelivery",
 ]

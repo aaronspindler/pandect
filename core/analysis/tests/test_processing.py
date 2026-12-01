@@ -16,7 +16,6 @@ from django.db import IntegrityError, close_old_connections, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case, CaseMembership
 from core.analysis.address_estimates import require_current_geocode_reviews
@@ -36,7 +35,7 @@ from core.models import (
     ExtractedPassage,
     GatewayRequest,
 )
-from core.tests.test_tasks import drain_queue
+from core.task_delivery import TaskDelivery, TaskStatus, execute_delivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
@@ -80,7 +79,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(run.requested_by, self.users[role])
             self.assertEqual(run.status, "queued")
             self.assertEqual(run.inputs[0]["sha256"], self.original.sha256)
-            queued = DBTaskResult.objects.filter(
+            queued = TaskDelivery.objects.filter(
                 task_path="core.analysis.tasks.process_analysis"
             ).get(args_kwargs={"args": [str(run.pk)], "kwargs": {}})
             self.assertNotIn("source@example.test", str(queued.args_kwargs))
@@ -101,7 +100,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(repeated)
         self.assertEqual(first.pk, second.pk)
         self.assertEqual(AnalysisRun.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
         with self.assertRaises(ValidationError):
             self.start(submission_id=identifier, parameters={"different": True})
         editor_run, created = self.start("editor", submission_id=identifier)
@@ -109,7 +108,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertNotEqual(editor_run.pk, first.pk)
         self.assertEqual(editor_run.requested_by, self.users["editor"])
         self.assertEqual(AnalysisRun.objects.count(), 2)
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
     def test_retry_identity_includes_previous_run(self):
         previous, _ = self.start()
@@ -168,7 +167,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
                 with self.assertRaises(ValidationError):
                     self.start(parameters=parameters)
         self.assertEqual(AnalysisRun.objects.count(), 0)
-        self.assertEqual(DBTaskResult.objects.count(), 0)
+        self.assertEqual(TaskDelivery.objects.count(), 0)
 
     def test_bad_selection_duplicate_source_and_cross_case_relationships_are_rejected(
         self,
@@ -944,7 +943,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
             with self.assertRaises(RuntimeError):
                 self.start(submission_id=identifier)
         self.assertEqual(AnalysisRun.objects.count(), 0)
-        self.assertEqual(DBTaskResult.objects.count(), 0)
+        self.assertEqual(TaskDelivery.objects.count(), 0)
         run, created = self.start(submission_id=identifier)
         self.assertTrue(created)
         self.assertEqual(run.submission_id, identifier)
@@ -965,7 +964,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
         run.refresh_from_db()
         self.assertEqual(run.status, "failed")
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
     def test_run_creation_timestamp_is_retained_history(self):
         run, _ = self.start()
@@ -1082,7 +1081,7 @@ class QueuePublicationTests(TransactionTestCase):
         self.assertEqual(len({value[0] for value in results}), 1)
         self.assertEqual(sorted(value[1] for value in results), [False, True])
         self.assertEqual(AnalysisRun.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
     def test_concurrent_submission_id_reuse_in_different_cases_is_independent(self):
         actor = get_user_model().objects.create_user(username="two-case-owner")
@@ -1128,9 +1127,9 @@ class QueuePublicationTests(TransactionTestCase):
             AnalysisRun.objects.values_list("case_id", flat=True),
             [original.case_id for original in originals],
         )
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
-    def test_real_worker_dispatches_once_and_retains_only_uuid_operational_result(self):
+    def test_duplicate_delivery_runs_once_and_retains_result_uuid(self):
         user = get_user_model().objects.create_user(
             username="processing-queue-owner", email="queue@example.test"
         )
@@ -1144,11 +1143,12 @@ class QueuePublicationTests(TransactionTestCase):
         run, _ = start_run(
             user, case.pk, "entities", [{"kind": "text", "id": str(evidence.pk)}]
         )
-        queued = DBTaskResult.objects.get()
-        drain_queue()
+        queued = TaskDelivery.objects.get()
+        self.assertTrue(execute_delivery(queued.pk))
+        self.assertFalse(execute_delivery(queued.pk))
         queued.refresh_from_db()
         run.refresh_from_db()
-        self.assertEqual(queued.status, "SUCCESSFUL")
+        self.assertEqual(queued.status, TaskStatus.SUCCESSFUL)
         self.assertEqual(run.status, "complete")
         self.assertEqual(queued.return_value, str(run.result.pk))
         self.assertEqual(AnalysisResult.objects.filter(run=run).count(), 1)

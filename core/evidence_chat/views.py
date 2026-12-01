@@ -219,7 +219,7 @@ def chat(request, case_id, chat_id=None):
     turns = (
         thread.turns.filter(case=case)
         .select_related(
-            "asked_by",
+            "asked_by__historical_attribution",
             "case",
             "deeper_review",
             "review_of",
@@ -252,7 +252,7 @@ def chat(request, case_id, chat_id=None):
 
 def _get_turn(case, chat_id, turn_id):
     return get_object_or_404(
-        ChatTurn.objects.select_related("chat", "asked_by"),
+        ChatTurn.objects.select_related("chat", "asked_by__historical_attribution"),
         pk=turn_id,
         case=case,
         chat_id=chat_id,

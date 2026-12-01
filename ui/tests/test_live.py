@@ -1,8 +1,11 @@
 """Live fragments retain the page's authorization and full-page fallback."""
 
+from uuid import UUID
+
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils.html import strip_tags
 
 from cases.models import CaseMembership
 from core.analysis.services import start_run
@@ -18,6 +21,8 @@ class LiveFragmentTests(EvidenceViewTestMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.source = TextEvidence.objects.create(
+            # The encoded return URL can put a percent escape after this UUID.
+            id=UUID("7aa008ea-2ef1-434f-be51-22bfb0fa6210"),
             case=self.case,
             uploaded_by=self.users["owner"],
             title="Synthetic source",
@@ -138,7 +143,7 @@ class LiveFragmentTests(EvidenceViewTestMixin, TestCase):
                 response = self.client.get(url, HTTP_X_PANDECT_LIVE="1")
                 self.assertContains(response, "Running analysis")
                 self.assertContains(response, "Started <time")
-                self.assertNotContains(response, "10%")
+                self.assertNotIn("10%", strip_tags(response.text))
                 if url in (self.urls[1], self.urls[4]):
                     self.assertContains(
                         response,

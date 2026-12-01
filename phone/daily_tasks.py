@@ -7,9 +7,7 @@ from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.db.models import F, Q
 from django.http import Http404
-from django.tasks import TaskResultStatus, task
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
 from cases.permissions import get_case_for_verified_user
@@ -18,6 +16,8 @@ from core.analysis.execution import validate_case_execution_grant
 from core.analysis.gateway import GatewayClient
 from core.analysis.sources import Source
 from core.evidence.source_clocks import message_recorded_days
+from core.task_delivery import TaskDelivery, TaskStatus, task
+from core.tasks import ANALYSIS_QUEUE
 from phone.analysis.daily import analyze_day, daily_message_limit
 from phone.daily_conversations import (
     DAILY_OPERATION,
@@ -48,9 +48,9 @@ def wake_case_daily_analysis(case_id):
 
 def _enqueue_case(case, *, run_after=None):
     args = [str(case.pk)]
-    deliveries = DBTaskResult.objects.filter(
+    deliveries = TaskDelivery.objects.filter(
         task_path=prepare_daily_reports.module_path,
-        status=TaskResultStatus.READY,
+        status=TaskStatus.READY,
         args_kwargs={"args": args, "kwargs": {}},
     )
     if run_after is None:
@@ -258,7 +258,7 @@ def _claim(report_id, attempt):
     return case, report
 
 
-@task
+@task(queue_name=ANALYSIS_QUEUE)
 def generate_daily_report(report_id, attempt, grant):
     claimed = _claim(report_id, attempt)
     if not claimed:

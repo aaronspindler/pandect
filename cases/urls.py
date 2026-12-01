@@ -2,7 +2,7 @@ from django.urls import path
 
 from core.case_search.views import all_cases as search_all_cases
 
-from . import activity, collaboration_views, settings_views, views
+from . import activity, collaboration_views, settings_views, transfer_views, views
 
 app_name = "cases"
 
@@ -10,7 +10,50 @@ urlpatterns = [
     path("", views.case_list, name="case_list"),
     path("search-evidence/", search_all_cases, name="search_evidence"),
     path("new/", views.case_create, name="case_create"),
+    path("import/", transfer_views.start_import, name="transfer_import"),
+    path("transfers/<uuid:job_id>/", transfer_views.status, name="transfer_status"),
+    path(
+        "transfers/<uuid:job_id>/upload/",
+        transfer_views.upload,
+        name="transfer_upload",
+    ),
+    path(
+        "transfers/<uuid:job_id>/unlock/",
+        transfer_views.unlock,
+        name="transfer_unlock",
+    ),
+    path(
+        "transfers/<uuid:job_id>/confirm/",
+        transfer_views.confirm,
+        name="transfer_confirm",
+    ),
+    path(
+        "transfers/<uuid:job_id>/acknowledge/",
+        transfer_views.acknowledge,
+        name="transfer_acknowledge",
+    ),
+    path(
+        "transfers/<uuid:job_id>/cancel/",
+        transfer_views.cancel,
+        name="transfer_cancel",
+    ),
+    path(
+        "transfers/<uuid:job_id>/retry/",
+        transfer_views.retry,
+        name="transfer_retry",
+    ),
+    path(
+        "transfers/<uuid:job_id>/download/",
+        transfer_views.download,
+        name="transfer_download",
+    ),
     path("<uuid:case_id>/", views.case_detail, name="case_detail"),
+    path("<uuid:case_id>/export/", transfer_views.start_export, name="transfer_export"),
+    path(
+        "<uuid:case_id>/import-receipt/",
+        transfer_views.receipt,
+        name="transfer_receipt",
+    ),
     path("<uuid:case_id>/activity/", activity.status, name="activity"),
     path(
         "<uuid:case_id>/settings/", settings_views.case_settings, name="case_settings"

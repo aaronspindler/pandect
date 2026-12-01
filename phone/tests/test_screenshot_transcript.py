@@ -9,6 +9,7 @@ from django.utils import timezone
 from PIL import Image
 
 from cases.models import CaseMembership
+from cases.transfer_attribution import import_actors
 from core.evidence.source_clocks import messages_on_recorded_day, timestamp_records
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
@@ -40,6 +41,7 @@ class ScreenshotTranscriptTests(EvidenceViewTestMixin, TestCase):
         )
 
     def provenance(self, message, *, position=0, **fields):
+        fields.setdefault("time_set_by_id", self.users["editor"].pk)
         return ScreenshotMessageContext.objects.create(
             case=self.case,
             message=message,
@@ -47,7 +49,6 @@ class ScreenshotTranscriptTests(EvidenceViewTestMixin, TestCase):
             import_id=self.import_id,
             position=position,
             method_version="1",
-            time_set_by=self.users["editor"],
             time_set_at=timezone.now(),
             **fields,
         )
@@ -79,6 +80,26 @@ class ScreenshotTranscriptTests(EvidenceViewTestMixin, TestCase):
             f"phone:{view}",
             args=(self.case.pk, *sorted((self.person.pk, self.correspondent.pk))),
         )
+
+    def test_restored_clock_uses_the_historical_label_in_both_readers(self):
+        key = str(uuid4())
+        actor_id = import_actors(self.case, [{"key": key, "label": "Time reviewer"}])[
+            key
+        ]
+        message = self.message("Reviewed screenshot message")
+        self.provenance(
+            message,
+            time_set_by_id=actor_id,
+            estimated_date=date(2026, 1, 5),
+        )
+        self.login("viewer")
+
+        for response in (
+            self.client.get(self.reader_url(), {"message": message.pk}),
+            self.client.get(self.url("detail", message, kind="text-message")),
+        ):
+            self.assertContains(response, "Time reviewer (imported)")
+            self.assertNotContains(response, "case-history:")
 
     def test_estimated_times_share_display_order_across_pages_search_and_links(self):
         day = date(2026, 1, 5)

@@ -1,0 +1,16 @@
+{% if recent_jobs %}
+<section class="content-section" aria-labelledby="transfer-recent">
+  <h2 id="transfer-recent">Recent attempts</h2>
+  <div class="record-list">
+    {% for item in recent_jobs %}
+    <a class="collection-row" href="{% url 'cases:transfer_status' item.pk %}{% if transfer_query %}?{{ transfer_query }}{% endif %}">
+      <span class="collection-row-content">
+        <strong class="collection-row-title">{{ item.manifest.name|default:item.get_direction_display }}</strong>
+        <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time>
+      </span>
+      <span class="status">{{ item.get_status_display }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</section>
+{% endif %}

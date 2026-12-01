@@ -32,14 +32,20 @@ cleanup() {
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
-# Exercise the production worker command from the same image as the web service.
+# Exercise the production worker entrypoint while keeping the Compose queues isolated.
 cat > "$smoke_override" <<'YAML'
 services:
   worker:
-    command: ["sh", "/app/scripts/docker-entrypoint-worker.sh"]
+    command: ["sh", "/app/scripts/docker-entrypoint-worker.sh", "default"]
 YAML
 if [ -n "$prebuilt_image" ]; then
     cat >> "$smoke_override" <<YAML
+    image: $prebuilt_image
+    pull_policy: never
+  worker-analysis:
+    image: $prebuilt_image
+    pull_policy: never
+  task-publisher:
     image: $prebuilt_image
     pull_policy: never
   web:
@@ -55,6 +61,7 @@ POSTGRES_USER=pandect_smoke
 POSTGRES_PASSWORD=synthetic-smoke-password
 POSTGRES_PORT=0
 PANDECT_WEB_PORT=0
+PANDECT_CELERY_BROKER_URL=redis://redis:6379/0
 ENV
 # Prevent inherited development/CI environment values from overriding isolation.
 for variable in $(python3 -c 'import os; print(" ".join(key for key in os.environ if key.startswith(("DJANGO_", "POSTGRES_"))))'); do
@@ -72,7 +79,7 @@ import json, sys
 config = json.load(sys.stdin)
 project = config["name"]
 assert project.startswith("pandect-smoke-")
-assert set(config["volumes"]) == {"postgres_data", "app_data"}
+assert set(config["volumes"]) == {"postgres_data", "redis_data", "app_data"}
 for key, volume in config["volumes"].items():
     assert not volume.get("external", False)
     assert volume["name"] == f"{project}_{key}"
@@ -84,8 +91,10 @@ else
     compose up --build --wait --wait-timeout 180
 fi
 web_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q web)")
-worker_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q worker)")
-test "$web_image" = "$worker_image"
+for service in worker worker-analysis task-publisher; do
+    worker_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q "$service")")
+    test "$web_image" = "$worker_image"
+done
 if [ -n "$prebuilt_image" ]; then
     test "$web_image" = "$prebuilt_image"
 fi
@@ -100,6 +109,7 @@ for path in ("/health/", "/events/health/"):
 '
 compose exec -T web python manage.py migrate --check
 compose exec -T web python manage.py check_task_worker --timeout 30
+compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
 # Feed fixture generators from the checkout so the runtime image can exclude tests.
 cat "$smoke_root/audio/tests/testing.py" - <<'PY' | compose exec -T web python manage.py shell
 import base64
@@ -127,15 +137,37 @@ chunk = run_parser("audio_chunk", recording, options={"start_frame": 0, "frame_c
 assert base64.b64decode(chunk["audio"])[:4] == b"RIFF"
 print("Bounded AAC M4A decoding and WAV chunks in the production container: OK")
 PY
-compose stop worker
+compose stop worker worker-analysis
+compose stop redis
+compose up --no-build --force-recreate --wait --wait-timeout 180 web
+test -z "$(compose ps --status running -q redis)"
 compose exec -T web python manage.py shell <<'PY'
+from core.task_delivery import TaskStatus
 from core.tasks import worker_probe
-from django.tasks import TaskResultStatus
 
-result = worker_probe.enqueue("compose-worker-restart")
-result.refresh()
-assert result.status == TaskResultStatus.READY
-assert result.started_at is None
+for queue in ("default", "analysis"):
+    result = worker_probe.using(queue_name=queue).enqueue(f"compose-worker-restart-{queue}")
+    result.refresh_from_db()
+    assert result.status == TaskStatus.READY
+    assert result.published_at is None
+    assert result.started_at is None
+PY
+compose up --no-build --wait --wait-timeout 180 redis
+compose exec -T web python manage.py shell <<'PY'
+import time
+
+from core.task_delivery import TaskDelivery
+
+deadline = time.monotonic() + 30
+for queue in ("default", "analysis"):
+    result = TaskDelivery.objects.get(
+        queue_name=queue,
+        args_kwargs={"args": [f"compose-worker-restart-{queue}"], "kwargs": {}},
+    )
+    while result.published_at is None and time.monotonic() < deadline:
+        time.sleep(0.1)
+        result.refresh_from_db()
+    assert result.published_at is not None, f"Publisher did not recover {queue} after Redis restarted."
 PY
 cat "$smoke_root/image/tests/testing.py" - <<'PY' | compose exec -T web python manage.py shell
 from uuid import uuid4
@@ -289,7 +321,7 @@ assert batch.status == "queued"
 assert not VehicleLocationEvidence.objects.exists()
 PY
 compose stop
-compose up --no-build --wait --wait-timeout 180 db web
+compose up --no-build --wait --wait-timeout 180 db redis web
 compose exec -T web python manage.py shell <<'PY'
 from django.contrib.auth import get_user_model
 import hashlib
@@ -368,30 +400,48 @@ assert not batch.rows.exists()
 assert not VehicleLocationEvidence.objects.filter(case=case).exists()
 assert batch.document.sha256 == hashlib.sha256(batch.document.file.read()).hexdigest()
 PY
-compose exec -T web python manage.py shell <<'PY'
-from django.tasks import TaskResultStatus
-from django_tasks_db.models import DBTaskResult
-
-result = DBTaskResult.objects.get(
-    args_kwargs={"args": ["compose-worker-restart"], "kwargs": {}},
-)
-assert result.status == TaskResultStatus.READY
-assert result.started_at is None
-PY
-compose up --no-build -d --wait --wait-timeout 180 worker
-compose exec -T web python manage.py check_task_worker --timeout 30
+compose up --no-build --no-deps -d --wait --wait-timeout 180 worker
 compose exec -T web python manage.py shell <<'PY'
 import time
 
-from django.tasks import TaskResultStatus
-from django_tasks_db.models import DBTaskResult
+from core.task_delivery import TaskDelivery, TaskStatus
 
-result = DBTaskResult.objects.get(
-    args_kwargs={"args": ["compose-worker-restart"], "kwargs": {}},
+# The publisher is still stopped. This delivery must come from Redis persistence.
+result = TaskDelivery.objects.get(
+    queue_name="default",
+    args_kwargs={"args": ["compose-worker-restart-default"], "kwargs": {}},
 )
-assert result.status == TaskResultStatus.SUCCESSFUL
-assert result.return_value == "compose-worker-restart"
-assert len(result.worker_ids) == 1
+deadline = time.monotonic() + 30
+while result.status in {TaskStatus.READY, TaskStatus.RUNNING} and time.monotonic() < deadline:
+    time.sleep(0.1)
+    result.refresh_from_db()
+assert result.status == TaskStatus.SUCCESSFUL, "Redis did not retain the pending delivery."
+
+result = TaskDelivery.objects.get(
+    queue_name="analysis",
+    args_kwargs={"args": ["compose-worker-restart-analysis"], "kwargs": {}},
+)
+assert result.status == TaskStatus.READY
+assert result.published_at is not None
+assert result.started_at is None
+PY
+compose up --no-build -d --wait --wait-timeout 180 task-publisher
+compose exec -T web python manage.py check_task_worker --timeout 30
+compose up --no-build -d --wait --wait-timeout 180 worker-analysis
+compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
+compose exec -T web python manage.py shell <<'PY'
+import time
+
+from core.task_delivery import TaskDelivery, TaskStatus
+
+for queue in ("default", "analysis"):
+    nonce = f"compose-worker-restart-{queue}"
+    result = TaskDelivery.objects.get(
+        queue_name=queue,
+        args_kwargs={"args": [nonce], "kwargs": {}},
+    )
+    assert result.status == TaskStatus.SUCCESSFUL
+    assert result.return_value == nonce
 
 from core.models import AnalysisRun, ExtractedPassage
 from core.models import GatewayRequest, HostedSearchIndex

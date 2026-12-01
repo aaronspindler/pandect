@@ -1,4 +1,13 @@
 FROM ghcr.io/astral-sh/uv:0.13.10 AS uv
+FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie AS age-amd64
+ADD --checksum=sha256:cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz /tmp/age.tar.gz
+RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
+
+FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie AS age-arm64
+ADD --checksum=sha256:6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-arm64.tar.gz /tmp/age.tar.gz
+RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
+
+FROM age-${TARGETARCH} AS age
 FROM python:3.14.9-slim-trixie AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -9,6 +18,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PATH="/opt/pandect-venv/bin:$PATH"
 
 COPY --from=uv /uv /uvx /usr/local/bin/
+COPY --from=age /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
+COPY --from=age /tmp/age/LICENSE /usr/local/share/doc/age/LICENSE
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -33,6 +44,7 @@ COPY marketing/ marketing/
 COPY request_activity/ request_activity/
 COPY ui/ ui/
 COPY scripts/docker-entrypoint-worker.sh scripts/docker-entrypoint-worker.sh
+COPY scripts/run-hosted-task-worker.py scripts/run-hosted-task-worker.py
 # Normalize copied source permissions before running the image as pandect.
 RUN chmod -R u=rwX,go=rX /app \
     && groupadd --system pandect && useradd --system --create-home --gid pandect pandect \

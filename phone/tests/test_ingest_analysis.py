@@ -9,7 +9,6 @@ from django.core.files.base import ContentFile
 from django.db import OperationalError
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import CaseMembership
 from core.analysis.approval import revoke_case_execution
@@ -21,6 +20,7 @@ from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.models import AnalysisRun, CaseAnalysisBatch
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
@@ -225,9 +225,9 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
                     .count(),
                     1,
                 )
-        tasks = DBTaskResult.objects.count()
+        tasks = TaskDelivery.objects.count()
         process_run(final.pk)
-        self.assertEqual(DBTaskResult.objects.count(), tasks)
+        self.assertEqual(TaskDelivery.objects.count(), tasks)
         repeated, _ = start_run(
             self.users["editor"],
             self.case.pk,

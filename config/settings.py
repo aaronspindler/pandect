@@ -66,7 +66,6 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
-    "django_tasks_db",
     "cases",
     "core.apps.CoreConfig",
     "people",
@@ -117,11 +116,8 @@ if DEBUG:
         "SHOW_COLLAPSED": True,
         "SHOW_TEMPLATE_CONTEXT": False,
         "TOOLBAR_STORE_CLASS": "config.debug_toolbar.CurrentRequestStore",
+        "SHOW_TOOLBAR_CALLBACK": "config.debug_toolbar.show_toolbar",
     }
-    if os.environ.get("DJANGO_DEBUG_TOOLBAR_DOCKER") == "true":
-        DEBUG_TOOLBAR_CONFIG["SHOW_TOOLBAR_CALLBACK"] = (
-            "debug_toolbar.middleware.show_toolbar_with_docker"
-        )
 
 ROOT_URLCONF = "config.urls"
 TEMPLATES = [
@@ -183,13 +179,33 @@ CACHES = {
         "OPTIONS": {"MAX_ENTRIES": 100000},
     }
 }
-# Use the durable queue in development too; DEBUG must not run work inline.
-TASKS = {
-    "default": {
-        "BACKEND": "django_tasks_db.DatabaseBackend",
-        "QUEUES": ["default"],
-    }
+CELERY_BROKER_URL = (
+    os.environ.get("PANDECT_CELERY_BROKER_URL") or "redis://127.0.0.1:6379/0"
+)
+try:
+    broker_url = urlsplit(CELERY_BROKER_URL)
+    valid_broker = broker_url.scheme in {"redis", "rediss"} and bool(
+        broker_url.hostname
+    )
+except ValueError:
+    valid_broker = False
+if not valid_broker:
+    raise ImproperlyConfigured("Set PANDECT_CELERY_BROKER_URL to a Redis URL.")
+CELERY_BROKER_CONNECTION_TIMEOUT = 5
+CELERY_BROKER_TRANSPORT_OPTIONS = {
+    "socket_connect_timeout": 5,
+    "socket_timeout": 5,
+    "visibility_timeout": 3600,
 }
+CELERY_TASK_DEFAULT_QUEUE = "default"
+CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_SERIALIZER = "json"
+CELERY_ACCEPT_CONTENT = ["json"]
+CELERY_TASK_ACKS_LATE = True
+CELERY_TASK_REJECT_ON_WORKER_LOST = True
+CELERY_TASK_TIME_LIMIT = 1800
+CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 AUTH_USER_MODEL = "accounts.User"
 AUTHENTICATION_BACKENDS = [
     "django.contrib.auth.backends.ModelBackend",
@@ -293,6 +309,23 @@ PANDECT_MAX_BATCH_FILES = 100
 PANDECT_MAX_SCREENSHOT_FILES = 8
 PANDECT_MAX_SCREENSHOT_FILE_BYTES = 8 * 1024 * 1024
 PANDECT_MAX_SCREENSHOT_BATCH_BYTES = 32 * 1024 * 1024
+PANDECT_CASE_TRANSFER_ENABLED = (
+    os.environ.get("PANDECT_CASE_TRANSFER_ENABLED", "").lower() == "true"
+)
+PANDECT_CASE_TRANSFER_IDENTITY_KEY = os.environ.get(
+    "PANDECT_CASE_TRANSFER_IDENTITY_KEY", ""
+)
+PANDECT_CASE_TRANSFER_MAX_BYTES = int(
+    os.environ.get("PANDECT_CASE_TRANSFER_MAX_BYTES", str(64 * 1024 * 1024))
+)
+PANDECT_CASE_TRANSFER_STORAGE_BYTES = int(
+    os.environ.get("PANDECT_CASE_TRANSFER_STORAGE_BYTES", str(1024 * 1024 * 1024))
+)
+if not (
+    0 < PANDECT_CASE_TRANSFER_MAX_BYTES <= PANDECT_MAX_FILE_BYTES
+    and PANDECT_CASE_TRANSFER_STORAGE_BYTES >= PANDECT_CASE_TRANSFER_MAX_BYTES * 4
+):
+    raise ImproperlyConfigured("Set consistent case transfer byte limits.")
 PANDECT_INVITATION_DAYS = 7
 FILE_UPLOAD_HANDLERS = [
     "core.evidence.uploads.LimitedUploadHandler",
@@ -329,7 +362,12 @@ LOGGING = {
             "level": "WARNING",
             "propagate": False,
         },
-        "django_tasks_db": {
+        "celery": {
+            "handlers": ["private_console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        "kombu": {
             "handlers": ["private_console"],
             "level": "INFO",
             "propagate": False,

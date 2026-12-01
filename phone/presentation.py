@@ -97,7 +97,7 @@ def reader_context(
             )
             context["call_person_links"] = (
                 item.import_row.person_links.filter(person__case=case)
-                .select_related("linked_by", "person")
+                .select_related("linked_by__historical_attribution", "person")
                 .order_by("role")
             )
     if kind == "text-message":

@@ -20,30 +20,35 @@ See [screen specifications](docs/interface-design.md) and
 
 ## Visual foundations
 
-Use the same semantic CSS custom properties, graphite and teal palette, and
-system fonts across public pages, authentication, and investigator screens.
-Shared foundations live in `ui/static/ui/primitives.css`; surface-specific
-styles adapt layout and density without redefining the brand palette or fonts.
+Use warm paper and oxblood in light mode, and charcoal, ivory, and muted rose in
+dark mode across public pages, authentication, and investigator screens. Shared
+semantic colors and system fonts live in `ui/static/ui/primitives.css`.
+Surface-specific styles adapt layout and density using those foundations.
 Avoid one-off page palettes, remote fonts, arbitrary spacing, and dependencies
 added only for styling.
 
 | Role | Light | Dark |
 | --- | --- | --- |
-| Page background | `#F4F7F7` | `#0B1519` |
-| Content surface | `#FFFFFF` | `#111F24` |
-| Primary text | `#14282E` | `#EDF4F5` |
-| Secondary text | `#4B6169` | `#B0C1C5` |
-| Decorative divider | `#D2DFE0` | `#30464C` |
-| Control boundary | `#71878B` | `#789196` |
-| Action and focus | `#12645E` | `#8BD5C4` |
-| Action text | `#FFFFFF` | `#0B1519` |
-| Selected surface | `#E3EFED` | `#173A36` |
-| Destructive text | `#B42318` | `#FF8A80` |
+| Page background | `#F7F4EE` | `#171419` |
+| Content surface | `#FFFCF7` | `#211D24` |
+| Primary text | `#271F25` | `#F1E9DA` |
+| Secondary text | `#60515A` | `#C6B8BE` |
+| Decorative divider | `#DDD2CD` | `#423841` |
+| Control boundary | `#85736C` | `#9A8791` |
+| Action and focus | `#692D39` | `#E6ABBA` |
+| Text on filled action | `#FFFFFF` | `#251820` |
+| Selected surface | `#F0E1E4` | `#392730` |
+| Destructive text and fill | `#B42318` | `#FF8A80` |
+| Text on filled destructive action | `#FFFFFF` | `#2C1514` |
 | Success text | `#16743A` | `#80D99B` |
 
-Use white text on the light action color and `#0B1519` text on the dark action
-color. Verify actual foreground/background combinations for hover, selected,
-error, and disabled states. Decorative dividers cannot identify input boundaries.
+Use each filled action's matching text color. Verify actual foreground/background
+combinations for hover, selected, error, and disabled states. Use the control
+boundary color for input boundaries. Preserve labels and visual cues such as
+underlines, markers, and dash patterns alongside color. Trip legend swatches use
+the map's light backdrop so the path colors and patterns stay readable in both
+themes. Self-contained HTML evidence packets mirror the screen colors and use
+grayscale for print.
 
 - Follow `prefers-color-scheme` without requiring an account preference.
 - Fonts: `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`.
@@ -77,7 +82,7 @@ illustrations. Keep the
 arch identity prominent; avoid surveillance imagery, fake terminal output,
 decorative network graphs, and generic claims about discovering truth.
 
-- Use the shared graphite and teal foundations above. The approved logo remains
+- Use the shared light and dark foundations above. The approved logo remains
   oxblood in light mode and ivory in dark mode; do not recolor its artwork.
 - Introductory headings may scale fluidly from `2.5rem` to `5rem`, with a compact
   line height and generous surrounding space. Keep supporting text readable and

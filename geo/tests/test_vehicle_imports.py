@@ -17,12 +17,12 @@ from django.db import IntegrityError, close_old_connections, connection, transac
 from django.db.models.deletion import RestrictedError
 from django.test import Client, SimpleTestCase, TestCase, TransactionTestCase
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.evidence.form_registry import evidence_form
 from core.models import CaseAnalysisBatch
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
@@ -865,7 +865,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
 
     def test_queue_payloads_contain_only_uuids_and_rollback_with_the_batch(self):
         batch = self.new_batch()
-        queued = DBTaskResult.objects.get(task_path="geo.tasks.process_vehicle_import")
+        queued = TaskDelivery.objects.get(task_path="geo.tasks.process_vehicle_import")
         self.assertEqual(
             queued.args_kwargs,
             {"args": [str(batch.pk), str(batch.job_token)], "kwargs": {}},
@@ -879,14 +879,14 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
                 {"0": str(self.vehicle.pk)},
             )
             self.assertEqual(pending.status, "queued")
-            self.assertEqual(DBTaskResult.objects.count(), 2)
+            self.assertEqual(TaskDelivery.objects.count(), 2)
             raise ValueError("rollback")
         batch.refresh_from_db()
         self.assertEqual(batch.status, "review")
         self.assertEqual(batch.phase, "prepare")
         self.assertEqual(batch.job_token, original_token)
         self.assertEqual(batch.vehicle_mapping, {})
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
         self.assertFalse(batch.observations.exists())
 
     def test_current_permissions_csrf_and_case_boundaries_on_both_steps(self):

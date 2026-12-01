@@ -1,0 +1,467 @@
+from copy import deepcopy
+from datetime import UTC, date, datetime, timedelta
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from uuid import uuid4
+
+from allauth.account.models import EmailAddress
+from django.apps import apps
+from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
+from django.db import IntegrityError, connection, models, transaction
+from django.test import SimpleTestCase, TestCase, override_settings
+from django.utils import timezone
+
+from cases.models import Case, CaseMembership
+from cases.transfer_graph import GraphError, capture, insert, inventory, validate
+from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
+from core.evidence_chat import corpus, services
+from core.evidence_chat.checkpoints import source_row
+from core.evidence_chat.trips import trip_materials
+from core.models import (
+    AnalysisResult,
+    AnalysisRun,
+    ChatSource,
+    ChatTurn,
+    EvidenceChat,
+    ImportantItem,
+    ImportantNote,
+)
+from document.models import DocumentEvidence
+from geo.models import VehicleLocationEvidence
+from geo.trip_jobs import process_trips
+from geo.trip_processing import prepare_case_trips
+from people.models import Person
+from phone.grouping_models import ConversationPairRevision, DailyConversationReport
+from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
+from text.models import TextEvidence
+from vehicle.models import Vehicle
+
+
+class TransferSchemaTests(SimpleTestCase):
+    def test_every_case_owned_model_and_field_has_an_explicit_transfer_policy(self):
+        labels = {
+            "cases.case",
+            "cases.casetransferdeletion",
+            "core.pendingfiledeletion",
+            "core.hostedsearchindex",
+        }
+        while (
+            related := {
+                model._meta.label_lower
+                for model in apps.get_models(include_auto_created=True)
+                if any(
+                    isinstance(field, models.ForeignKey)
+                    and field.related_model._meta.label_lower in labels
+                    for field in model._meta.concrete_fields
+                )
+            }
+            - labels
+        ):
+            labels.update(related)
+
+        self.assertEqual(labels, set(FIELDS) | OMIT)
+        self.assertFalse(FIELDS.keys() & OMIT)
+        self.assertLessEqual(RESET_FIELDS.keys(), FIELDS.keys())
+        for label, names in FIELDS.items():
+            with self.subTest(label=label):
+                restored = set(names.split())
+                reset = set(RESET_FIELDS.get(label, "").split())
+                self.assertFalse(restored & reset)
+                self.assertEqual(
+                    restored | reset,
+                    {
+                        field.attname
+                        for field in apps.get_model(label)._meta.concrete_fields
+                    },
+                )
+
+
+class TransferGraphTests(TestCase):
+    @classmethod
+    def setUpTestData(cls):
+        users = get_user_model().objects
+        cls.owner = users.create_user(username="Source owner")
+        cls.editor = users.create_user(username="Source editor")
+        cls.importer = users.create_user(username="Destination owner")
+        cls.case = Case.objects.create(owner=cls.owner, name="Synthetic transfer")
+        CaseMembership.objects.create(case=cls.case, user=cls.editor, role="editor")
+        cls.text = TextEvidence.objects.create(
+            case=cls.case,
+            uploaded_by=cls.editor,
+            title="Recorded observation",
+            source_url="https://example.test/source",
+            body="Original observation with an exact chat citation.",
+        )
+
+    def test_roundtrip_preserves_note_author_and_saved_citation(self):
+        thread = EvidenceChat.objects.create(
+            case=self.case, title="Question thread", created_by=self.owner
+        )
+        turn = ChatTurn.objects.create(
+            case=self.case,
+            chat=thread,
+            asked_by=self.editor,
+            ordinal=1,
+            question="What is recorded?",
+            status=ChatTurn.Status.COMPLETE,
+            mode="full",
+            plan={
+                "review_version": 3,
+                "explicit_population_review": True,
+                "agent_callback": {"token": "old synthetic delivery"},
+            },
+            submission_id=uuid4(),
+        )
+        locator = next(corpus.discover(self.case, False))
+        source = ChatSource.objects.create(
+            case=self.case,
+            turn=turn,
+            key=locator["key"],
+            locator=locator,
+            record_key=locator["record_key"],
+            evidence_kind="text",
+            evidence_id=self.text.pk,
+        )
+        turn.answer = {
+            "claims": [
+                {
+                    "text": "The observation opens with Original.",
+                    "citations": [
+                        {"key": source.key, "start": 0, "end": 8, "quote": "Original"}
+                    ],
+                }
+            ]
+        }
+        turn.save(update_fields=["answer"])
+        item = ImportantItem.objects.create(
+            case=self.case, evidence_kind="text", evidence_id=self.text.pk
+        )
+        note = ImportantNote.objects.create(
+            item=item, author=self.editor, body="Historical, unmarked note."
+        )
+        self.assertTrue(services.reply_available(turn))
+        source_at = self.text.created_at
+        old_case = self.case.pk
+        graph, files = capture(self.case)
+        self.assertEqual(files, [])
+        self.assertEqual(graph["available_replies"], [str(turn.pk)])
+        self.assertNotIn("agent_callback", graph["records"]["core.chatturn"][0]["plan"])
+        self.case.delete()
+        with transaction.atomic():
+            restored = insert(graph, self.importer, "Destination case", {})
+
+        self.assertEqual(restored.pk, old_case)
+        self.assertEqual(restored.owner, self.importer)
+        self.assertEqual(restored.name, "Destination case")
+        self.assertFalse(restored.external_ai_enabled)
+        self.assertFalse(restored.memberships.exists())
+        text = TextEvidence.objects.get(pk=self.text.pk)
+        self.assertEqual(text.sha256, self.text.sha256)
+        self.assertEqual(text.created_at, source_at)
+        self.assertEqual(
+            text.uploaded_by.historical_attribution.label, self.editor.username
+        )
+        restored_note = ImportantNote.objects.get(pk=note.pk)
+        self.assertEqual(restored_note.created_at, note.created_at)
+        self.assertEqual(restored_note.author, text.uploaded_by)
+        restored_turn = ChatTurn.objects.get(pk=turn.pk)
+        self.assertEqual(
+            services.inspect_turn(restored_turn)["claims"][0]["citations"][0]["quote"],
+            "Original",
+        )
+        reexported, _ = capture(restored)
+        self.assertEqual(
+            reexported["records"]["core.importantnote"][0]["author_id"],
+            graph["records"]["core.importantnote"][0]["author_id"],
+        )
+
+    @override_settings(PANDECT_GEOCODER_LOCAL=False)
+    def test_roundtrip_preserves_saved_possible_trip_citation(self):
+        EmailAddress.objects.create(
+            user=self.owner, email="owner@example.test", verified=True
+        )
+        vehicle = Vehicle.objects.create(case=self.case, make="Test vehicle")
+        start = datetime(2026, 11, 30, tzinfo=UTC)
+        for index, address in enumerate(("Hill Street", "East Avenue", "Pier Road")):
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title=address,
+                address=address,
+                observed_at=start + timedelta(minutes=index * 5),
+            )
+        (generation,) = prepare_case_trips(self.owner, self.case.pk)
+        self.assertEqual(
+            process_trips(str(generation.pk), str(generation.token)), "queued"
+        )
+        generation.refresh_from_db()
+        self.assertEqual(
+            process_trips(str(generation.pk), str(generation.token)), "complete"
+        )
+        (material,) = trip_materials(
+            self.case, "recent", through=timezone.now(), source=None, filters={}
+        )
+        thread = EvidenceChat.objects.create(
+            case=self.case, title="Trip question", created_by=self.owner
+        )
+        turn = ChatTurn.objects.create(
+            case=self.case,
+            chat=thread,
+            asked_by=self.owner,
+            ordinal=1,
+            question="Where was the vehicle recorded?",
+            status=ChatTurn.Status.COMPLETE,
+            submission_id=uuid4(),
+        )
+        source = source_row(turn, material.locator, "context")
+        source.save()
+        quote = "Hill Street"
+        offset = material.text.index(quote)
+        turn.answer = {
+            "claims": [
+                {
+                    "text": "The first observation was on Hill Street.",
+                    "citations": [
+                        {
+                            "key": source.key,
+                            "start": offset,
+                            "end": offset + len(quote),
+                            "quote": quote,
+                        }
+                    ],
+                }
+            ]
+        }
+        turn.save(update_fields=["answer"])
+        graph, _ = capture(self.case)
+        self.assertEqual(graph["available_replies"], [str(turn.pk)])
+        modified = deepcopy(graph)
+        modified["records"]["core.chatsource"][0]["evidence_id"] = str(uuid4())
+        with self.assertRaisesMessage(GraphError, "does not match its trip locator"):
+            validate(modified)
+
+        self.case.delete()
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            insert(graph, self.importer, "Destination case", {})
+        restored_turn = ChatTurn.objects.get(pk=turn.pk)
+        self.assertEqual(
+            services.inspect_turn(restored_turn)["claims"][0]["citations"][0]["quote"],
+            quote,
+        )
+
+    def test_roundtrip_keeps_analysis_provenance_without_provider_approval(self):
+        historical_execution = {
+            "backend": "gateway",
+            "location": "external",
+            "model": "gpt-4.1-mini",
+            "provider": "openai",
+            "purpose": "text",
+        }
+        execution = historical_execution | {
+            "account": "synthetic-account",
+            "gateway": "synthetic-gateway",
+            "key_alias": "synthetic-alias",
+        }
+        approval = {
+            "revision": str(uuid4()),
+            "approved_by": str(self.owner.pk),
+            "approved_at": "2026-11-30T12:00:00+00:00",
+        }
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="content_events",
+            method_version="1",
+            parameters={"_execution": execution, "_external_approval": approval},
+            inputs=[
+                {"id": str(self.text.pk), "kind": "text", "sha256": self.text.sha256}
+            ],
+            external_processing=True,
+            status=AnalysisRun.Status.COMPLETE,
+        )
+        provenance = {
+            "method_version": run.method_version,
+            "operation": run.operation,
+            "external_processing": True,
+            "source_inputs": run.inputs,
+            "execution": historical_execution,
+        }
+        original_provenance = provenance | {
+            "execution": execution,
+            "external_approval": approval,
+        }
+        result = AnalysisResult.objects.create(
+            case=self.case,
+            run=run,
+            data={"summary": "Saved external result"},
+            provenance=original_provenance,
+        )
+        graph, _ = capture(self.case)
+        self.assertEqual(
+            graph["records"]["core.analysisresult"][0]["provenance"], provenance
+        )
+        result.refresh_from_db()
+        self.assertEqual(result.provenance, original_provenance)
+        for field, value in (("external_approval", approval), ("execution", execution)):
+            with self.subTest(field=field):
+                modified = deepcopy(graph)
+                modified["records"]["core.analysisresult"][0]["provenance"][field] = (
+                    value
+                )
+                with self.assertRaisesMessage(
+                    GraphError, "Invalid saved analysis provenance"
+                ):
+                    validate(modified)
+
+        self.case.delete()
+        with transaction.atomic():
+            insert(graph, self.importer, "Destination case", {})
+        self.assertEqual(
+            AnalysisResult.objects.get(pk=result.pk).provenance, provenance
+        )
+
+    def test_retains_report_when_all_direct_messages_are_archived(self):
+        first = Person.objects.create(case=self.case, first_name="First")
+        second = Person.objects.create(case=self.case, first_name="Second")
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            sender=first,
+            recipient=second,
+            occurred_at=datetime(2026, 11, 30, 12, 0, tzinfo=UTC),
+            title="Direct message",
+            body="Synthetic archive fixture",
+        )
+        pair = ConversationPairRevision.objects.get(case=self.case)
+        report = DailyConversationReport.objects.create(
+            case=self.case,
+            pair=pair,
+            day=date(2026, 11, 30),
+            configuration="UTC",
+            digest="a" * 64,
+            source_ids=[str(message.pk)],
+            source_count=1,
+            status=DailyConversationReport.Status.COMPLETE,
+            result={"summary": "Saved summary."},
+        )
+        TextMessageEvidence.objects.filter(pk=message.pk).update(
+            is_archived=True,
+            archive_changed_by=self.editor,
+            archive_changed_at=datetime(2026, 11, 30, 13, 0, tzinfo=UTC),
+        )
+        graph, _ = capture(self.case)
+        self.case.delete()
+        with transaction.atomic():
+            restored = insert(graph, self.importer, "Destination case", {})
+        restored_message = TextMessageEvidence.objects.get(pk=message.pk)
+        self.assertTrue(restored_message.is_archived)
+        self.assertEqual(restored_message.sha256, message.sha256)
+        restored_report = DailyConversationReport.objects.get(pk=report.pk)
+        self.assertEqual(restored_report.pair.case, restored)
+        self.assertNotEqual(restored_report.pair_id, pair.pk)
+        self.assertEqual(restored_report.source_ids, [str(message.pk)])
+
+    def test_rejects_hostile_fields_and_duplicate_or_cross_case_records(self):
+        graph, _ = capture(self.case)
+        for field, value in (
+            ("source_url", "javascript:alert(1)"),
+            ("body", "Changed original"),
+            ("case_id", str(uuid4())),
+        ):
+            with self.subTest(field=field):
+                modified = deepcopy(graph)
+                modified["records"]["text.textevidence"][0][field] = value
+                with self.assertRaises(GraphError):
+                    validate(modified)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            insert(graph, self.importer, "Collision", {})
+        self.assertEqual(Case.objects.get(pk=self.case.pk).owner, self.owner)
+
+    def test_reports_running_work_as_omitted(self):
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="native_text",
+            method_version="1",
+            parameters={"phase": "preview"},
+            status=AnalysisRun.Status.RUNNING,
+        )
+        summary, omissions = inventory(self.case)
+        graph, _ = capture(self.case)
+        self.assertEqual(summary["active_evidence"], 1)
+        self.assertEqual(omissions, graph["omissions"])
+        self.assertEqual(omissions, {"core.analysisrun": 1})
+        self.assertNotIn("core.analysisrun", graph["records"])
+        self.assertTrue(AnalysisRun.objects.filter(pk=run.pk).exists())
+        self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
+
+    def test_unpublished_message_preview_is_omitted_without_consuming_draft(self):
+        draft = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="imessage_import",
+            method_version="2",
+            parameters={"phase": "preview", "timezone": "UTC"},
+            status=AnalysisRun.Status.COMPLETE,
+        )
+        draft_result = AnalysisResult.objects.create(
+            case=self.case,
+            run=draft,
+            data={"summary": "Draft conversation preview."},
+        )
+        graph, _ = capture(self.case)
+        self.assertEqual(graph["omissions"], {"core.analysisrun": 1})
+        self.assertNotIn("core.analysisresult", graph["records"])
+        self.assertTrue(AnalysisResult.objects.filter(pk=draft_result.pk).exists())
+
+    def test_restores_file_original_and_composite_call_addition(self):
+        with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):
+            first = Person.objects.create(case=self.case, first_name="First")
+            second = Person.objects.create(case=self.case, first_name="Second")
+            call = PhoneCallEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=first,
+                recipient=second,
+                title="Call",
+            )
+            audio = CallEvidenceAttachment.objects.create(
+                case=self.case,
+                phone_call=call,
+                uploaded_by=self.editor,
+                transcript="Retained transcript",
+                file=ContentFile(b"recorded bytes", name="recording.wav"),
+            )
+            doc = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.editor,
+                title="Document",
+                file=ContentFile(b"original bytes", name="original.txt"),
+            )
+            graph, descriptors = capture(self.case)
+            self.assertEqual(
+                {row["model"]: row["sha256"] for row in descriptors},
+                {
+                    "callevidenceattachment": audio.audio_sha256,
+                    "documentevidence": doc.sha256,
+                },
+            )
+            destination = {}
+            for row in descriptors:
+                key = f"evidence/cases/{self.case.pk}/{row['model']}/{uuid4().hex}"
+                path = Path(directory) / key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((Path(directory) / row["key"]).read_bytes())
+                destination[row["id"]] = key
+            self.case.delete()
+            with transaction.atomic():
+                insert(graph, self.importer, "Hosted", destination)
+            restored_audio = CallEvidenceAttachment.objects.get(pk=audio.pk)
+            self.assertEqual(restored_audio.sha256, audio.sha256)
+            self.assertEqual(restored_audio.original_bytes(), audio.original_bytes())
+            with DocumentEvidence.objects.get(pk=doc.pk).file.open("rb") as original:
+                self.assertEqual(original.read(), b"original bytes")

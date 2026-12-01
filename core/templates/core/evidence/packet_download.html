@@ -6,30 +6,33 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
   <title>{{ title|force_escape }}</title>
   <style>
-    :root { font: 1em/1.5 system-ui, sans-serif; color: #14282e; background: #fff; }
+    :root { font: 1em/1.5 system-ui, sans-serif; color: #271f25; background: #fffcf7; }
     body { max-width: 68ch; margin: 0 auto; padding: 1.5rem 1rem; overflow-wrap: anywhere; }
     h1, h2, h3 { line-height: 1.25; }
     h1 { font-size: 2rem; }
     h2 { font-size: 1.5rem; }
     h3 { font-size: 1.25rem; }
-    a { color: #12645e; text-underline-offset: .2em; }
+    a { color: #692d39; text-underline-offset: .2em; }
     a:focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
     nav, section { margin-block: 2rem; }
     ol, ul { padding-inline-start: 1.5rem; }
     li { margin-block: .25rem; }
     nav a, li a { display: inline-block; box-sizing: border-box; min-height: 44px; padding-block: .625rem; }
-    article { border-top: 1px solid #71878b; padding-top: .5rem; margin-bottom: 1.5rem; }
+    article { border-top: 1px solid #85736c; padding-top: .5rem; margin-bottom: 1.5rem; }
     .packet-excerpt, .packet-citation { white-space: pre-wrap; }
-    .meta { color: #4b6169; }
+    .meta { color: #60515a; }
     .digest { font-family: ui-monospace, monospace; }
     @media screen and (prefers-color-scheme: dark) {
-      :root { color: #edf4f5; background: #0b1519; }
-      a { color: #8bd5c4; }
-      .meta { color: #b0c1c5; }
+      :root { color: #f1e9da; background: #211d24; }
+      a { color: #e6abba; }
+      article { border-top-color: #9a8791; }
+      .meta { color: #c6b8be; }
     }
     @page { margin: 16mm; }
     @media print {
-      body { max-width: none; padding: 0; color: #000; background: #fff; }
+      :root { color: #000; background: #fff; }
+      body { max-width: none; padding: 0; }
+      article { border-top-color: #777; }
       .screen-only { display: none; }
       h1, h2, h3 { break-after: avoid; }
       .entry-meta { break-after: avoid; }

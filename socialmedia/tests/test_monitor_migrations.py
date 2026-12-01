@@ -8,7 +8,6 @@ from django.db import connection
 from django.db.migrations.executor import MigrationExecutor
 from django.test import TransactionTestCase
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
 from people.models import Person
@@ -121,6 +120,7 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
         after = [("socialmedia", "0006_remove_instagram_pilot")]
         executor = MigrationExecutor(connection)
         latest = executor.loader.graph.leaf_nodes()
+        legacy_table_created = False
         try:
             executor.migrate(before)
             old = executor.loader.project_state(before).apps
@@ -138,21 +138,25 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
             account = SocialAccount.objects.create(
                 person=person, platform="Instagram", username="reported.fixture"
             )
-            delivery_fields = {
-                "args_kwargs": {"args": [], "kwargs": {}},
-                "backend_name": "default",
-                "run_after": timezone.now(),
-            }
-            delivery = DBTaskResult.objects.create(
-                queue_name="instagram",
-                task_path="socialmedia.tasks.check_instagram_monitor",
-                **delivery_fields,
-            )
-            normal_delivery = DBTaskResult.objects.create(
-                queue_name="default",
-                task_path="core.tasks.worker_probe",
-                **delivery_fields,
-            )
+            delivery, normal_delivery = uuid4(), uuid4()
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "CREATE TABLE django_tasks_database_dbtaskresult "
+                    "(id uuid PRIMARY KEY, queue_name text, task_path text)"
+                )
+                legacy_table_created = True
+                cursor.executemany(
+                    "INSERT INTO django_tasks_database_dbtaskresult "
+                    "VALUES (%s, %s, %s)",
+                    [
+                        (
+                            delivery,
+                            "instagram",
+                            "socialmedia.tasks.check_instagram_monitor",
+                        ),
+                        (normal_delivery, "default", "core.tasks.worker_probe"),
+                    ],
+                )
             capture_type, _ = ContentType.objects.get_or_create(
                 app_label="socialmedia", model="instagramcapture"
             )
@@ -167,12 +171,16 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
 
             MigrationExecutor(connection).migrate(after)
             self.assertFalse(pilot_tables & set(connection.introspection.table_names()))
-            self.assertFalse(DBTaskResult.objects.filter(pk=delivery.pk).exists())
-            self.assertTrue(DBTaskResult.objects.filter(pk=normal_delivery.pk).exists())
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT id FROM django_tasks_database_dbtaskresult")
+                self.assertEqual(cursor.fetchall(), [(normal_delivery,)])
             self.assertTrue(SocialAccount.objects.filter(pk=account.pk).exists())
             self.assertFalse(Permission.objects.filter(pk=permission.pk).exists())
             self.assertTrue(
                 Permission.objects.filter(pk=account_permission.pk).exists()
             )
         finally:
+            if legacy_table_created:
+                with connection.cursor() as cursor:
+                    cursor.execute("DROP TABLE django_tasks_database_dbtaskresult")
             MigrationExecutor(connection).migrate(latest)

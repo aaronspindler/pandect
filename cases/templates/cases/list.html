@@ -9,6 +9,7 @@
   {% if page_obj.object_list or query or ownership != 'all' %}
     <div class="actions">
       <a class="button button-primary" data-collection-context href="{{ create_case_url }}">Create case</a>
+      {% if import_case_url %}<a class="button button-secondary" data-collection-context href="{{ import_case_url }}">Import case</a>{% endif %}
       <a class="back-link" href="{% url 'cases:search_evidence' %}">Search evidence across cases</a>
     </div>
   {% endif %}
@@ -63,7 +64,10 @@
 {% if query or ownership != 'all' %}Try a different name or clear your filters.{% else %}Create a case to start collecting evidence.{% endif %}
 </p>
 {% if not query and ownership == 'all' %}
+<div class="actions">
 <a class="button button-primary" href="{% url 'cases:case_create' %}">Create case</a>
+{% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">Import case</a>{% endif %}
+</div>
 {% endif %}
 </div>
 {% endif %}

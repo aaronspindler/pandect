@@ -230,9 +230,9 @@ def notes(request, case_id, item_id):
             note_count=note_count,
         )
 
-    page = Paginator(item.notes.select_related("author"), PER_PAGE).get_page(
-        page_number(request.GET.get("page", ""))
-    )
+    page = Paginator(
+        item.notes.select_related("author__historical_attribution"), PER_PAGE
+    ).get_page(page_number(request.GET.get("page", "")))
     notes_params = "&" + urlencode(params) if params else ""
     return render_quick_form(
         request,

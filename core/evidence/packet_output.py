@@ -2,6 +2,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from django.http import HttpResponse
 from django.template.loader import render_to_string
 
 
@@ -32,4 +33,16 @@ def packet_context(title: str, exhibits: Sequence[PacketExhibit]) -> dict:
 def render_packet(title: str, exhibits: Sequence[PacketExhibit]) -> str:
     return render_to_string(
         "core/evidence/packet_download.html", packet_context(title, exhibits)
+    )
+
+
+def packet_response(title: str, exhibits: Sequence[PacketExhibit]) -> HttpResponse:
+    return HttpResponse(
+        render_packet(title, exhibits),
+        headers={
+            "Content-Security-Policy": (
+                "default-src 'none'; style-src 'unsafe-inline'; sandbox"
+            ),
+            "X-Content-Type-Options": "nosniff",
+        },
     )

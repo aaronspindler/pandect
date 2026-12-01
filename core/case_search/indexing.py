@@ -5,12 +5,11 @@ from itertools import batched
 
 from django.db import transaction
 from django.db.models import Count, Max, Q
-from django.tasks import TaskResultStatus
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.permissions import get_case, require_verified_email
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.task_delivery import TaskDelivery, TaskStatus
 
 from .hosted import NOTICES, authorize
 from .lifecycle import changed, enqueue, reconcile, sync_index
@@ -131,10 +130,10 @@ def nudge_case_search(case, actor, token):
     if not index:
         return False
     authorize(case, index)
-    if DBTaskResult.objects.filter(
-        Q(status=TaskResultStatus.READY)
+    if TaskDelivery.objects.filter(
+        Q(status=TaskStatus.READY)
         | Q(
-            status=TaskResultStatus.RUNNING,
+            status=TaskStatus.RUNNING,
             started_at__gte=timezone.now() - CLAIM_GRACE,
         ),
         task_path=sync_index.module_path,

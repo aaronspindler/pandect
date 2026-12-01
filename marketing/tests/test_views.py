@@ -291,6 +291,10 @@ class MarketingSearchTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"].split(";")[0], "text/html")
         self.assertNotIn("attachment", response.get("Content-Disposition", ""))
+        self.assertEqual(
+            response["Content-Security-Policy"],
+            "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        )
         html = response.content.decode()
         self.assertIn("fictional", html.casefold())
         self.assertIn("Only after Safety signs the release.", html)

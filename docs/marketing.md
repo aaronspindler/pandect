@@ -61,8 +61,9 @@ directly, with an in-page dialog when supported. Reviewed public artwork belongs
 in `marketing/static/marketing/examples/`. Keep case material and validation captures
 outside public assets. The safety hold notice is typeset from its public source in
 `marketing/safety_notice.py`.
-The public Bay 4 packet passes fixed exhibits from the sharing guide to the
-product's packet renderer. It reads no case records.
+The public Bay 4 packet uses fixed exhibits from the sharing guide and the
+same self-contained HTML and sandbox policy as downloaded packets. The policy
+allows the embedded stylesheet for light mode, dark mode, and print.
 
 ## Search discovery and sharing
 

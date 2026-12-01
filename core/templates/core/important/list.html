@@ -1,4 +1,5 @@
 {% extends 'core/analysis/base.html' %}
+{% load history_actors %}
 {% block title %}Important · {{ case.name }}{% endblock %}
 {% block extra_js %}{% include 'ui/components/collection_script.html' %}{% endblock %}
 {% block content %}
@@ -17,7 +18,7 @@
           <div>
             <a class="record-link" href="{{ row.source_url }}"><strong>{{ row.target.title }}</strong></a>
             <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small>
-            <small>Marked by {{ row.item.marked_by.get_username }} · <time datetime="{{ row.item.marked_at|date:'c' }}">{{ row.item.marked_at|date:'j M Y, H:i T' }}</time></small>
+            <small>Marked by {{ row.item.marked_by|history_name:case }} · <time datetime="{{ row.item.marked_at|date:'c' }}">{{ row.item.marked_at|date:'j M Y, H:i T' }}</time></small>
           </div>
           <div class="actions"><a data-notes-for="{{ row.target.title }}" class="button button-secondary" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.title }} ({{ row.note_count }})">Notes · {{ row.note_count }}</a>
             {% if can_edit %}<a data-quick-form data-saved-link="View notes" class="button button-secondary" href="{{ row.notes_url }}#write-note">Add note</a>{% endif %}

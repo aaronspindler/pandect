@@ -15,7 +15,7 @@ from phone.tests.test_call_import_views import NUMBER, call_history_csv
 
 def _run_import(batch_id):
     batch = CallHistoryImport.objects.get(pk=batch_id)
-    return process_call_history.func(str(batch.pk), str(batch.attempt_id))
+    return process_call_history.call(str(batch.pk), str(batch.attempt_id))
 
 
 class CallHistoryBrowserTests(BrowserTestCase):

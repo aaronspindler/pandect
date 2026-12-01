@@ -89,7 +89,7 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
             response, self.review_url(batch), fetch_redirect_response=False
         )
         self.assertEqual(
-            process_call_history.func(str(batch.pk), str(batch.attempt_id)), "review"
+            process_call_history.call(str(batch.pk), str(batch.attempt_id)), "review"
         )
         batch.refresh_from_db()
         return batch
@@ -109,7 +109,7 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
     def publish(self, batch, query="", **choices):
         self.choose(batch, query, action="publish", **choices)
         self.assertEqual(
-            process_call_history.func(str(batch.pk), str(batch.attempt_id)), "completed"
+            process_call_history.call(str(batch.pk), str(batch.attempt_id)), "completed"
         )
         batch.refresh_from_db()
 
