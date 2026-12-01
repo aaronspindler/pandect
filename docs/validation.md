@@ -190,7 +190,9 @@ checks. Full runs also exercise:
 - Chromium and WebKit journeys in separate Linux jobs. Each runs two Makefile
   test groups in parallel with distinct PostgreSQL test databases and capture
   directories. Both groups must pass. `make browser-check` runs the same suites
-  together locally.
+  together locally. The hosted browser jobs install Ubuntu dependencies separately
+  from the Playwright browser binaries and direct the affected EC2 mirror to the
+  primary Ubuntu archive.
 - Encrypted case transfer in the PostgreSQL and browser jobs, using `age`
   installed on the test runners.
 - Local installation, tests and bundling of the Cloudflare investigation Worker.
