@@ -590,6 +590,14 @@ Configure [SMTP settings](development.md#configuration) before sending mail.
 Local debug console mail prints private verification and invitation links.
 Keep those logs private.
 
+For Cloudflare Email Sending, onboard the domain used by the sender address.
+Set `DJANGO_EMAIL_HOST` to `smtp.mx.cloudflare.net` and `DJANGO_EMAIL_SECURITY`
+to `implicit-tls`. Leave `DJANGO_EMAIL_PORT` unset or set it to `465`. Set
+`DJANGO_EMAIL_HOST_USER` to `api_token` and store an account token with Email
+Sending Edit permission as the runtime secret `DJANGO_EMAIL_HOST_PASSWORD`.
+Keep Email preview off in Cloudflare because account emails contain one-time links.
+[Cloudflare SMTP documentation](https://developers.cloudflare.com/email-service/api/send-emails/smtp/)
+
 Case, account, and invitation responses disable caching and default to
 `Referrer-Policy: same-origin`. This preserves native same-origin form CSRF
 validation while suppressing referrers to other origins. Explicit external source

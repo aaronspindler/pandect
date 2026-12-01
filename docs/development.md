@@ -136,8 +136,9 @@ search, chat, or model processing.
 | `PANDECT_MEDIA_BACKEND` | `filesystem` by default. Set `r2` with the credentials and bucket in [private Cloudflare R2 media storage](operations.md#private-cloudflare-r2-media-storage). Match the selection across web and workers. |
 | `PANDECT_MEDIA_ROOT` | Private filesystem media root. Host default is `data/media` in the checkout. Compose defaults to `/app/data/media` inside the shared `app_data` mount. An override outside that mount needs its own private persistent mount shared by web and every worker. |
 | `DJANGO_DEFAULT_FROM_EMAIL` | Optional sender override; defaults to `pandect@` followed by the public-origin hostname, or `pandect@localhost` for IP and `.localhost` origins. |
-| `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT` | SMTP host and port when debug is disabled; defaults `localhost:587`. |
-| `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD` | Operator SMTP credentials when debug is disabled. SMTP uses STARTTLS and a ten-second timeout. |
+| `DJANGO_EMAIL_HOST`, `DJANGO_EMAIL_PORT` | SMTP host and port when debug is disabled. The host defaults to `localhost`. An unset or empty port uses `587` for STARTTLS or `465` for implicit TLS. |
+| `DJANGO_EMAIL_SECURITY` | SMTP security when debug is disabled. Use `starttls` (default) or `implicit-tls`. Both use a ten-second timeout. |
+| `DJANGO_EMAIL_HOST_USER`, `DJANGO_EMAIL_HOST_PASSWORD` | Operator SMTP credentials when debug is disabled. |
 
 Empty host, CSRF-origin and sender overrides use their derived defaults.
 Deployment-specific proxy trust, HTTPS redirect and HSTS settings are described

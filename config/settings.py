@@ -418,15 +418,22 @@ DEFAULT_FROM_EMAIL = (
 if DEBUG:
     MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
 else:
+    smtp_security = os.environ.get("DJANGO_EMAIL_SECURITY", "starttls")
+    if smtp_security not in {"starttls", "implicit-tls"}:
+        raise ImproperlyConfigured(
+            "DJANGO_EMAIL_SECURITY must be starttls or implicit-tls."
+        )
+    smtp_port = os.environ.get("DJANGO_EMAIL_PORT")
     MAILERS = {
         "default": {
             "BACKEND": "django.core.mail.backends.smtp.EmailBackend",
             "OPTIONS": {
                 "host": os.environ.get("DJANGO_EMAIL_HOST", "localhost"),
-                "port": int(os.environ.get("DJANGO_EMAIL_PORT", "587")),
+                "port": int(smtp_port) if smtp_port else None,
                 "username": os.environ.get("DJANGO_EMAIL_HOST_USER", ""),
                 "password": os.environ.get("DJANGO_EMAIL_HOST_PASSWORD", ""),
-                "use_tls": True,
+                "use_tls": smtp_security == "starttls",
+                "use_ssl": smtp_security == "implicit-tls",
                 "timeout": 10,
             },
         }
