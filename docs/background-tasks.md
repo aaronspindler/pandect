@@ -1,8 +1,25 @@
-# Background-worker foundation
+# Background workers
 
-Django's Tasks API and `django-tasks-db` use PostgreSQL for background work,
-including with `DEBUG=true`. Workers consume the `default` queue. Pandect's
-domain records own progress, authorization and recovery.
+Celery workers consume jobs from Redis. Pandect records the delivery with the
+domain write in PostgreSQL, then a separate publisher hands the committed job to
+Redis. Redis messages carry only delivery UUIDs. Case permissions, progress and
+recovery remain in Pandect's domain workflows. Development uses the same setup.
+
+| Queue | Work | Compose service |
+| --- | --- | --- |
+| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search | `worker` |
+| `analysis` | New analysis runs that use a configured inference or geographic service, and generation of daily conversation reports | `worker-analysis` |
+
+The dedicated analysis worker keeps long service calls from occupying the
+worker that prepares and schedules other jobs. Existing pending deliveries retain
+their route and schedule during the [queue cutover](operations.md#celery-queue-cutover).
+
+Case transfer uses private attempt rows for export, package verification, and
+final publication. The queue receives only the attempt ID. The worker checks
+current access and uses the shared private filesystem to exclude other writers
+and cleanup. A stopped delivery can be retried from its status page. Retries
+use a new write generation and check the committed receipt before redoing
+publication. See [case transfer setup and cleanup](operations.md#case-transfer).
 
 Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.
@@ -122,69 +139,70 @@ After [local setup](development.md#first-run), verify execution and inspect logs
 
 ```sh
 docker compose exec web python manage.py check_task_worker --timeout 30
-docker compose logs --tail 100 worker
+docker compose exec web python manage.py check_task_worker --queue-name analysis --timeout 30
+docker compose logs --tail 100 redis task-publisher worker worker-analysis
 ```
 
-Workers share web's image, configuration and private volume. In development
-Compose, workers start after the migrated web service is healthy. Rebuild using
-[`make run`](development.md#first-run) so workers can finish their current tasks.
-A regular `docker compose stop` gives workers 30 seconds to stop.
-In Dokploy, the singleton worker entrypoint applies pending migrations before it
-consumes queue work. Verify its preparation marker before activating the new web
-release. See [Dokploy deployment](operations.md#first-dokploy-deployment).
+Compose workers share web's image, configuration and private volume. The
+publisher starts after Redis and the migrated web service are healthy.
+Web can start and accept new work while Redis is unavailable. The publisher
+sends that work when the broker is reachable.
+[`make run`](development.md#first-run) drains both pools before restarting.
+A regular `docker compose stop` gives each worker 15 minutes to finish its
+current task. The hosted worker Application starts a publisher and one Celery
+worker for both queues after migrations. See
+[Dokploy deployment](operations.md#first-dokploy-deployment).
 
-`check_task_worker` enqueues `core.tasks.worker_probe` with a fresh nonce, waits
-for its matching result and prints the task UUID and `OK`. Failure, mismatch,
-database error or timeout exits nonzero. Timeout defaults to 30 positive integer
-seconds. The command refuses inline backends and never executes the task itself;
-a timeout leaves it queued/running, and probe rows remain until pruned.
+`check_task_worker` enqueues a probe in `default` unless `--queue-name` selects
+another configured queue. It waits for the matching result and prints the task
+UUID and `OK`. A failure, mismatch, database error or timeout exits nonzero.
+The timeout defaults to 30 seconds. A timed-out probe stays in the task store
+and can finish later.
 
-`docker compose up --wait` verifies HTTP/database readiness and a running worker
-container; `/health/` checks web/database only. The diagnostic verifies queue
-execution. Run it after startup/deployment, not as a recurring container health check.
-
-For [host development](development.md#run-python-on-the-host), start web/workers,
-then run:
+`docker compose up --wait` checks HTTP/database readiness and whether the worker
+containers are running. Use the probes after startup or deployment to verify
+queue execution. Each probe adds a delivery, so use the read-only status command
+for inspecting queue pressure:
 
 ```sh
-uv run --locked --env-file .env python manage.py check_task_worker --timeout 30
+docker compose exec web python manage.py check_task_worker --status
 ```
+
+Status distinguishes eligible jobs awaiting their first publish from those sent
+to Redis. It also reports scheduled jobs, running jobs, recent failures and job
+ages. Use queue age alongside domain outcomes when deciding whether a queue
+needs more workers. For host development, run these commands through the
+[host Django environment](development.md#run-python-on-the-host).
 
 ### Parallel local workers
 
-Each `db_worker` process executes one task at a time. For independent external AI
-jobs, add workers to the existing local Compose project:
+Each Compose Celery worker executes one task at a time. To add analysis workers in
+the existing local Compose project, set the total number of replicas for that
+service:
 
 ```sh
 docker compose up -d --no-deps --no-build --pull never --no-recreate \
-  --scale worker=4 worker
-docker compose ps worker
+  --scale worker-analysis=4 worker-analysis
+docker compose ps worker worker-analysis
 ```
 
-This starts a bounded pool of four workers using the existing application image,
-without replacing the worker already processing a task. Verify the image tag still
-matches the running web/worker image before scaling. PostgreSQL locks give each
-worker a different queue task; analysis claims and publication retain their own
-authorization, run locks and atomic transactions. No queue or execution-route
-changes are needed, and previously approved external jobs retain their destinations.
+Verify that the local image tag matches the image used by running web and worker
+containers before scaling. Celery distributes jobs within each queue. Scale
+`worker` separately when work accumulates on `default`. Each added
+replica can increase concurrent calls to the model, search or geographic
+services used by that queue. Check their limits and monitor completed domain
+runs and request failures after scaling. Keep the intended replica count
+explicit in later scaling commands.
 
-Workers share one queue for deterministic checks, search indexing, imports and
-Cloudflare processing. Scaling increases concurrent requests against the account’s
-search and model limits. Check those limits before scaling and monitor completed
-domain runs and request failures after scaling. Keep the requested replica
-count explicit in later scaling commands.
-
-Message-import preparation queues each bounded page's runs before its continuation.
-Parallel workers shorten that wait, but the preparation count can still pause while
-those runs execute.
-Before reducing replicas or restarting workers, let active operations finish;
-forced shutdown can leave abandoned running work requiring the recovery below.
+Let active tasks finish before reducing replicas or restarting workers. Forced
+shutdown can leave running work that requires the recovery steps below.
 
 ## Failure inspection and recovery
 
-Task states are `READY`, `RUNNING`, `SUCCESSFUL` and `FAILED`. Operational rows/UUIDs
-grant no case access. `core.admin` disables upstream global queue administration,
-including for superusers; Processing exposes case-scoped domain history.
+Task states are `READY`, `RUNNING`, `SUCCESSFUL` and `FAILED`. An unstarted
+`READY` delivery has a `published_at` timestamp after the relay sends it.
+Operational UUIDs grant no case access. Processing exposes case-scoped domain
+history. Delivery records are available to trusted operators through the CLI.
 
 Inspect metadata in a trusted operator shell:
 
@@ -193,14 +211,16 @@ docker compose exec web python manage.py shell
 ```
 
 ```python
-from django_tasks_db.models import DBTaskResult
+from core.task_delivery import TaskDelivery
 
 list(
-    DBTaskResult.objects.order_by("-enqueued_at").values(
+    TaskDelivery.objects.order_by("-enqueued_at").values(
         "id",
         "task_path",
+        "queue_name",
         "status",
         "enqueued_at",
+        "published_at",
         "started_at",
         "finished_at",
     )[:20]
@@ -213,10 +233,8 @@ and at most eight application code locations (module, function and line number).
 Model validation adds a fixed category for input size, result structure,
 suggestion citations, citation structure, citation source, required quotation
 offset, or quotation mismatch. Logs exclude exception messages, source lines,
-local variables, evidence text and model responses. PostgreSQL retains task
-arguments, results and uncaught task exceptions/tracebacks. Protect the database
-and its backups. Inspect tracebacks only in trusted sessions and sanitize before
-sharing.
+local variables, evidence text and model responses. PostgreSQL retains private
+arguments and small operational results. Protect the database and its backups.
 
 Compare a saved analysis outcome with its ten most recent deliveries:
 
@@ -230,23 +248,31 @@ byte counts and token usage. For a generic `processing_failed` after a
 completed request, inspect the safe analysis log for validation or publication
 errors. External retries require current case-owner approval.
 
-The queue framework leaves retries and stale-task recovery to each operation.
-See [hosted search indexing](#hosted-search-indexing) for its retry schedule.
-`READY` tasks wait for workers. Crashes can leave `RUNNING` tasks with some effects completed. Elapsed
-time alone does not establish that a worker stopped. Confirm the original worker stopped, review effects
-and follow operation-specific idempotent recovery before replacement. Never
-blindly reset rows or add generic retry loops. Correct problems and rerun harmless
-probes. Failed/abandoned rows remain inspectable.
+The publisher retries broker outages. Celery acknowledges jobs after execution
+and can redeliver when the worker disappears. A claim on the delivery UUID allows
+only one attempt to start. Crashes can leave `RUNNING` jobs with effects already
+completed. Confirm the original worker stopped, review effects and follow the
+operation-specific recovery before retrying. Failed and interrupted delivery
+records remain inspectable. See [hosted search indexing](#hosted-search-indexing)
+for its retry schedule.
+
+If a broker was lost or Celery exhausted its database-connectivity retries, an
+operator can request publication for an individual delivery still marked `READY`:
+
+```sh
+docker compose exec web python manage.py publish_task_deliveries --republish DELIVERY_UUID
+```
+
+The publisher sends the same UUID. If both copies arrive, the claim prevents a
+second attempt from starting.
 
 Review pruning with a dry run. These commands remove successful deliveries at
 least 14 days old and failed deliveries at least 30 days old. Without
-`--queue-name`, the command covers only the `default` queue.
+`--queue-name`, the command covers both queues.
 
 ```sh
-docker compose exec web python manage.py prune_db_task_results \
-  --min-age-days 14 --failed-min-age-days 30 --dry-run
-docker compose exec web python manage.py prune_db_task_results \
-  --min-age-days 14 --failed-min-age-days 30
+docker compose exec web python manage.py prune_task_deliveries --dry-run
+docker compose exec web python manage.py prune_task_deliveries
 ```
 
 Housekeeping is unscheduled and removes only finished results. Review queued/running
@@ -254,20 +280,18 @@ rows deliberately. Case-scoped evidence provenance/history outlive operational r
 
 ## Adding a future task
 
-Define module-level `@task` functions in the owning app's `tasks.py`, calling domain
-functions. Pass JSON-compatible IDs and reload records; enqueue no models, files,
-evidence bodies, credentials or invitation tokens. Return small operational
-results. Drain or deliberately migrate queued work before changing task paths or
-argument shapes.
+Define module-level tasks with `core.task_delivery.task` in the owning app's
+task module and add new modules to the dispatch allowlist. Pass JSON-compatible
+IDs and reload records. Return small operational results. Drain or migrate
+queued work before changing task paths or argument shapes.
 
-Enqueue within the domain transaction when the write and task must commit
-together. Both use the default PostgreSQL connection. An `on_commit` callback
-would leave a gap for a failed queue insert.
+Enqueue within the domain transaction when the write and its dispatch must
+commit together. The publisher sends committed deliveries when eligible. A
+future `run_after` stays in the outbox until due.
 
 Workers recheck case/role access, same-case references and revocation.
 Bound resources, preserve originals and provenance, sanitize errors, make
 effects idempotent, and publish atomically. Domain workflows own progress and
 recovery. See [validation](validation.md) for separate-process checks.
 
-References: [Django Tasks](https://docs.djangoproject.com/en/6.1/topics/tasks/),
-[django-tasks-db](https://github.com/RealOrangeOne/django-tasks-db).
+[Celery's Redis broker documentation](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html)

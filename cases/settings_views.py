@@ -9,6 +9,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 from config.access import product_login_required
 from core.analysis.approval import case_approval_context, scope_description
 
+from . import transfer
 from .analysis_settings import change_ai_settings, change_external_approval
 from .forms import CaseAISettingsForm, CaseForm, CaseReportingTimezoneForm
 from .permissions import get_case
@@ -77,6 +78,7 @@ def _render_case_settings(
         if reporting_timezone_form is not None
         else CaseReportingTimezoneForm(case=case),
         latest_details=latest_details,
+        can_export_case=transfer.enabled(),
         memberships=case.memberships.select_related("user").order_by("user__username"),
         pending_invitations=[item for item in invitations if item.is_pending],
         invitation_history=[item for item in invitations if not item.is_pending],

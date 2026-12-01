@@ -1,0 +1,22 @@
+{% extends 'ui/base.html' %}
+{% block title %}Export case · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'cases:case_settings' case.pk %}#case-export">Back to case settings</a>
+  <header class="page-header">
+    <div><h1>Export case</h1><p>Download an encrypted snapshot you can import into another Pandect installation. Your local case remains available.</p></div>
+  </header>
+  <p>The package contains retained evidence and investigation history. You will get a recovery code to keep separately from the package.</p>
+  {% include 'cases/transfer_inventory.html' %}
+  {% if has_omissions %}<p>You can <a href="{% url 'core:analysis:processing' case.pk %}">return to work in Processing</a> or export your retained case and leave the listed drafts and files here.</p>{% endif %}
+  <form method="post" class="form-layout">
+    {% csrf_token %}
+    {% include 'ui/components/form_fields.html' with form=form %}
+    <div class="actions">
+      <button class="button button-primary" type="submit">Prepare export</button>
+      <a class="button button-secondary" href="{% url 'cases:case_settings' case.pk %}#case-export">Cancel</a>
+    </div>
+  </form>
+  {% include 'cases/transfer_recent.html' %}
+</div>
+{% endblock %}

@@ -39,7 +39,7 @@ if args[:2] == ["image", "inspect"]:
         sys.exit(1)
     print(os.environ.get("SMOKE_RESOLVED_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
 elif args[0] == "inspect":
-    if args[-1] == "worker" and os.environ.get("SMOKE_WRONG_WORKER_IMAGE"):
+    if args[-1] == os.environ.get("SMOKE_WRONG_WORKER_IMAGE"):
         print("sha256:" + "b" * 64)
     else:
         print(os.environ.get("SMOKE_RUNNING_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
@@ -51,10 +51,10 @@ elif args[0] == "compose":
             "name": project,
             "volumes": {
                 key: {"name": project + "_" + key}
-                for key in ("postgres_data", "app_data")
+                for key in ("postgres_data", "redis_data", "app_data")
             },
         }))
-    elif command[:1] == ["ps"]:
+    elif command[:1] == ["ps"] and "--status" not in command:
         print(command[-1])
 """
 
@@ -77,6 +77,7 @@ class ComposeSmokeCommandTests(TestCase):
             "SMOKE_IMAGE_ID": IMAGE_ID,
             "DJANGO_SECRET_KEY": "synthetic-inherited-secret",
             "POSTGRES_DB": "synthetic-inherited-database",
+            "PANDECT_CELERY_BROKER_URL": "redis://synthetic-inherited-host/0",
             "PANDECT_AI_GATEWAY_TOKEN": "synthetic-inherited-token",
             "OPENAI_API_KEY": "synthetic-openai-key",
             "ANTHROPIC_API_KEY": "synthetic-anthropic-key",
@@ -114,6 +115,10 @@ class ComposeSmokeCommandTests(TestCase):
             self.assertIn("POSTGRES_DB=pandect_smoke", entry["environment_content"])
             self.assertIn("POSTGRES_PORT=0", entry["environment_content"])
             self.assertIn("PANDECT_WEB_PORT=0", entry["environment_content"])
+            self.assertIn(
+                "PANDECT_CELERY_BROKER_URL=redis://redis:6379/0",
+                entry["environment_content"],
+            )
             self.assertFalse(Path(entry["override"]).exists())
             self.assertFalse(Path(entry["environment"]).exists())
         self.assertEqual(
@@ -124,12 +129,39 @@ class ComposeSmokeCommandTests(TestCase):
     def test_default_builds_once_and_preserves_isolation_on_restarts(self):
         result, entries = self.run_smoke()
         self.assertEqual(result.returncode, 0, result.stderr)
-        starts = [
-            command for command in self.compose_commands(entries) if command[0] == "up"
-        ]
+        commands = self.compose_commands(entries)
+        starts = [command for command in commands if command[0] == "up"]
         self.assertIn("--build", starts[0])
         for command in starts[1:]:
             self.assertIn("--no-build", command)
+        stop = commands.index(["stop", "worker", "worker-analysis"])
+        broker_stop = commands.index(["stop", "redis"], stop)
+        restarts = [
+            command[-1] for command in commands[broker_stop:] if command[0] == "up"
+        ]
+        self.assertEqual(
+            restarts,
+            ["web", "redis", "web", "worker", "task-publisher", "worker-analysis"],
+        )
+        web_recreate, broker_restart = starts[1:3]
+        self.assertIn("--force-recreate", web_recreate)
+        self.assertNotIn("--no-deps", web_recreate)
+        self.assertIn("--wait", web_recreate)
+        self.assertEqual(starts[3][-3:], ["db", "redis", "web"])
+        offline = ["ps", "--status", "running", "-q", "redis"]
+        offline_check = commands.index(
+            offline, commands.index(web_recreate, broker_stop)
+        )
+        enqueue = ["exec", "-T", "web", "python", "manage.py", "shell"]
+        self.assertIn(
+            enqueue,
+            commands[offline_check + 1 : commands.index(broker_restart, broker_stop)],
+        )
+        analysis_restart = commands.index(starts[-1], broker_stop)
+        self.assertIn(
+            ["check_task_worker", "--queue-name", "analysis", "--timeout", "30"],
+            [command[-5:] for command in commands[analysis_restart:]],
+        )
         self.assert_isolated_and_cleaned(entries)
 
     def test_all_application_services_use_the_resolved_local_image(self):
@@ -148,8 +180,8 @@ class ComposeSmokeCommandTests(TestCase):
         )
         compose = [entry for entry in entries if entry["args"][0] == "compose"]
         override = compose[0]["override_content"]
-        self.assertEqual(override.count("image: " + IMAGE_ID), 2)
-        self.assertEqual(override.count("pull_policy: never"), 2)
+        self.assertEqual(override.count("image: " + IMAGE_ID), 4)
+        self.assertEqual(override.count("pull_policy: never"), 4)
         for command in self.compose_commands(entries):
             self.assertNotIn("--build", command)
             if command[0] == "up":
@@ -171,7 +203,9 @@ class ComposeSmokeCommandTests(TestCase):
     def test_prebuilt_identity_mismatch_fails_and_cleans_up(self):
         for overrides in (
             {"SMOKE_RUNNING_IMAGE": "sha256:" + "c" * 64},
-            {"SMOKE_WRONG_WORKER_IMAGE": "1"},
+            {"SMOKE_WRONG_WORKER_IMAGE": "worker"},
+            {"SMOKE_WRONG_WORKER_IMAGE": "worker-analysis"},
+            {"SMOKE_WRONG_WORKER_IMAGE": "task-publisher"},
         ):
             with self.subTest(overrides=overrides):
                 self.log.unlink(missing_ok=True)

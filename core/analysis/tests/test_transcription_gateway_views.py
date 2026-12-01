@@ -5,7 +5,6 @@ from unittest.mock import patch
 from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from audio.models import AudioEvidence
 from core.analysis.tests.test_gateway import CONFIG, response
@@ -13,6 +12,7 @@ from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs, wav_bytes
 from core.analysis.worker import process_run
 from core.models import AnalysisRun, GatewayRequest
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 
 OPENAI_ONLY = OPENAI | {"max_request_bytes": 65536}
@@ -61,7 +61,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(page, "A service for this analysis is not configured.")
         self.assertEqual(rejected.context["form"]["sources"].value(), [self.source])
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
     def test_retry_is_blocked_until_workers_configuration_is_restored(self):
         with self.settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_GATEWAY):
@@ -76,7 +76,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
         self.assertRedirects(queued, detail_url, fetch_redirect_response=False)
         repeated = self.client.post(self.create_url, payload)
         self.assertRedirects(repeated, detail_url, fetch_redirect_response=False)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
         with patch("core.analysis.gateway.build_opener") as build:
             process_run(original.pk)
@@ -87,7 +87,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
 
         with self.settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_GATEWAY):
             reviewed = self.reviewed_retry(detail_url)
-        tasks_before = DBTaskResult.objects.count()
+        tasks_before = TaskDelivery.objects.count()
         blocked = self.client.get(detail_url)
         self.assertContains(blocked, UNAVAILABLE)
         self.assertNotContains(blocked, "Start another run with these inputs")
@@ -95,7 +95,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
         self.assertRedirects(rejected, detail_url)
         self.assertContains(rejected, UNAVAILABLE)
         self.assertEqual(AnalysisRun.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), tasks_before)
+        self.assertEqual(TaskDelivery.objects.count(), tasks_before)
         self.assertFalse(GatewayRequest.objects.exists())
 
         with self.settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_GATEWAY):
@@ -109,7 +109,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
             )
             self.assertEqual(rerun.inputs, original.inputs)
             self.assertTrue(rerun.external_processing)
-            self.assertEqual(DBTaskResult.objects.count(), tasks_before + 1)
+            self.assertEqual(TaskDelivery.objects.count(), tasks_before + 1)
             with patch("core.analysis.gateway.build_opener") as build:
                 words = "Synthetic spoken words"
                 build.return_value.open.return_value = response(

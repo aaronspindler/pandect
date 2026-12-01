@@ -1,0 +1,9 @@
+{% extends 'ui/base.html' %}
+{% block title %}Case upload stopped{% endblock %}
+{% block content %}
+<div class="page-content">
+  <h1>Case upload stopped</h1>
+  <p role="alert">{{ upload_error }}</p>
+  <a class="button button-primary" href="{{ transfer_status_url }}">Return to case import</a>
+</div>
+{% endblock %}

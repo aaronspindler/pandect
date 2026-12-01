@@ -1,0 +1,13 @@
+{% extends 'ui/base.html' %}
+{% block title %}Save recovery code · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <header class="page-header"><div><h1>Save your recovery code</h1></div></header>
+  <p>You will enter this code on the receiving installation. Copy it now and keep it separately from the package. If you lose it, prepare a new export.</p>
+  <div class="field">
+    <label for="case-transfer-recovery">Recovery code</label>
+    <input id="case-transfer-recovery" type="text" readonly value="{{ recovery_code }}" autocomplete="off" spellcheck="false">
+  </div>
+  <p><a class="button button-primary" href="{{ status_url }}">Continue to export status</a></p>
+</div>
+{% endblock %}

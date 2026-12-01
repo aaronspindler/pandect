@@ -29,6 +29,9 @@ class SuperuserIdentityChanges:
 
 @admin.register(User)
 class PandectUserAdmin(SuperuserIdentityChanges, AdminCascadeMixin, UserAdmin):
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(is_historical_actor=False)
+
     def lookup_allowed(self, lookup, value, request):
         if lookup.split("__", 1)[0] == "password":
             return False
@@ -87,6 +90,11 @@ class PandectGroupAdmin(SuperuserIdentityChanges, GroupAdmin):
 
 
 class PandectEmailAddressAdmin(SuperuserIdentityChanges, EmailAddressAdmin):
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == "user":
+            kwargs["queryset"] = User.objects.filter(is_historical_actor=False)
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
+
     @admin.action(
         permissions=["change"],
         description=EmailAddressAdmin.make_verified.short_description,

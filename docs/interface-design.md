@@ -14,6 +14,11 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   **All cases** switches cases and filters accessible names and descriptions by
   ownership. Public and account workflows are covered in
   [marketing](marketing.md) and [cases](cases.md#account-settings).
+- When case transfer is enabled, **All cases** places **Import case** beside
+  **Create case**. Case owners start an export from **Case settings**.
+  Upload, unlock, inventory review, and progress use dedicated pages, with
+  a native file picker, manual status refresh, and a receipt on **Case Tools**.
+  See [transfer a case](cases.md#transfer-a-case).
 - The case header identifies the active case, current role and owner settings.
   **Search this case** sits beside the case name and wraps below it at narrow
   widths. Ctrl/Cmd+K focuses it. Queries of two or more characters offer up to

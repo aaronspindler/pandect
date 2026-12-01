@@ -8,7 +8,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
-from core.evidence.packet_output import PacketExhibit, render_packet
+from core.evidence.packet_output import PacketExhibit, packet_response
 
 from .catalogue import catalogue_context
 from .safety_notice import FILENAME as SAFETY_NOTICE_FILENAME
@@ -100,7 +100,7 @@ def sample_packet(request):
         )
         for item in packet["exhibits"]
     ]
-    return HttpResponse(render_packet(packet["title"], exhibits))
+    return packet_response(packet["title"], exhibits)
 
 
 @require_safe

@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 from django.core.exceptions import PermissionDenied
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
@@ -21,6 +20,7 @@ from core.analysis.tests.test_gateway import CONFIG, error, response
 from core.analysis.tests.testing import approve_case_execution, external_grant_kwargs
 from core.analysis.worker import authorize_run, process_run
 from core.models import AnalysisRun, GatewayRequest
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import TextMessageEvidence
 
@@ -665,7 +665,7 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(denied, "No configured or approved service")
         self.assertEqual(denied.context["form"]["sources"].value(), payload["sources"])
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
         external_grant_kwargs(self.case, "content_events")
         saved = self.client.post(self.analysis_url, payload)

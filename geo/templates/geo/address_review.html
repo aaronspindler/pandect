@@ -1,4 +1,5 @@
 {% extends 'ui/base.html' %}
+{% load history_actors %}
 {% block title %}Trip address check · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="detail-layout">
@@ -15,7 +16,7 @@
 
   {% if not current %}<p class="notice">This is a previous address check.</p>{% endif %}
   {% if assessment.reviewed_at %}
-  <p>Marked reviewed{% if assessment.reviewed_by %} by {{ assessment.reviewed_by }}{% endif %} on <time datetime="{{ assessment.reviewed_at|date:'c' }}">{{ assessment.reviewed_at|date:'j M Y, H:i T' }}</time>.</p>
+  <p>Marked reviewed{% if assessment.reviewed_by %} by {{ assessment.reviewed_by|history_name:case }}{% endif %} on <time datetime="{{ assessment.reviewed_at|date:'c' }}">{{ assessment.reviewed_at|date:'j M Y, H:i T' }}</time>.</p>
   {% endif %}
   {% if can_mark_reviewed %}<p class="muted">Marking the item reviewed keeps the map estimate or gap as shown.</p>{% endif %}
 

@@ -8,6 +8,8 @@ from accounts.verification import has_verified_email
 from cases.permissions import get_case
 
 SCREENSHOT_UPLOAD = "phone:screenshot_upload"
+TRANSFER_UPLOAD = "cases:transfer_upload"
+TRANSFER_MULTIPART_OVERHEAD = 65_536
 
 CASE_FILE_FORMS = {
     "core:evidence:create",
@@ -35,6 +37,10 @@ def screenshot_batch_limit():
 
 
 def file_limit(match):
+    if match.view_name == TRANSFER_UPLOAD:
+        from cases.transfer import upload_limit
+
+        return upload_limit()
     if match.view_name == SCREENSHOT_UPLOAD:
         return screenshot_file_limit()
     if match.view_name == "geo:vehicle_import_upload":
@@ -95,6 +101,17 @@ class LimitedUploadHandler(FileUploadHandler):
                 # Forged read-only originals must not replace retained files.
                 # The other fields of a legitimate metadata edit still apply.
                 raise SkipFile
+        elif match and match.view_name == TRANSFER_UPLOAD:
+            from cases.transfer import TransferError, check_upload
+
+            claim = getattr(self.request, "transfer_upload_claim", None)
+            job_id = match.kwargs["job_id"]
+            if not claim or claim[0] != job_id:
+                raise PermissionDenied
+            try:
+                check_upload(user, job_id, claim[1])
+            except TransferError:
+                raise PermissionDenied from None
         else:
             if (
                 not match

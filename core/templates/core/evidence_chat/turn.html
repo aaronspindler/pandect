@@ -1,7 +1,8 @@
+{% load history_actors %}
 {% load evidence_links %}
 <article class="chat-turn" id="turn-{{ row.turn.pk }}" aria-labelledby="question-{{ row.turn.pk }}">
   <div class="chat-question"{% if not single and forloop.last and not page_obj.has_next %} id="latest-turn"{% endif %}>
-    <p class="chat-meta"><strong>{{ row.turn.asked_by.get_username }}</strong> · <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time></p>
+    <p class="chat-meta"><strong>{{ row.turn.asked_by|history_name:case }}</strong> · <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time></p>
     <h2 class="chat-bubble" id="question-{{ row.turn.pk }}">{{ row.turn.question }}</h2>
     <p class="chat-meta">{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}</p>
   </div>

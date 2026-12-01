@@ -18,7 +18,6 @@ from django.db import close_old_connections, connection, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case, CaseMembership
 from core.analysis.errors import AnalysisError
@@ -27,6 +26,7 @@ from core.analysis.sources import Source
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisRun
 from core.storage import retain_uploaded_originals
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
@@ -1454,7 +1454,7 @@ class ConcurrentIMessageConfirmationTests(TransactionTestCase):
             self.assertEqual(
                 AnalysisRun.objects.filter(parameters__phase="import").count(), 1
             )
-            self.assertEqual(DBTaskResult.objects.count(), 1)
+            self.assertEqual(TaskDelivery.objects.count(), 1)
             self.assertFalse(Person.objects.exists())
             self.assertFalse(TextMessageEvidence.objects.exists())
             self.assertFalse(CommunicationContext.objects.exists())

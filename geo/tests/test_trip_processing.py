@@ -7,10 +7,10 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from geo.daily_chronology import attach_daily_location_details, daily_location_rows
 from geo.models import LocationEvidence, PersonLocationEvidence, VehicleLocationEvidence
@@ -349,7 +349,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(replacement.revision, interrupted.revision)
         self.drain(replacement)
         self.assertTrue(
-            DBTaskResult.objects.filter(
+            TaskDelivery.objects.filter(
                 task_path="geo.tasks.retire_trip_snapshots",
                 args_kwargs={"args": [str(replacement.pk)], "kwargs": {}},
             ).exists()

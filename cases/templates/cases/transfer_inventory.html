@@ -1,0 +1,20 @@
+{% if inventory.summary %}
+<section class="content-section" aria-labelledby="transfer-inventory-heading">
+  <h2 id="transfer-inventory-heading">Included in the package</h2>
+  <dl class="metadata-grid">
+    {% for label, count in inventory.summary %}
+    <div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+{% if inventory.omissions %}
+<section class="content-section" aria-labelledby="transfer-omissions-heading">
+  <h2 id="transfer-omissions-heading">Stays on the source installation</h2>
+  <dl class="metadata-grid">
+    {% for label, count in inventory.omissions %}
+    <div><dt>{{ label }}</dt><dd>{{ count }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}

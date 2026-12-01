@@ -914,6 +914,8 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
         self.enterContext(indexed(self.case, [("original", "text", self.source.pk)]))
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                # Use activity polling with the WSGI live-server fixture.
+                page.add_init_script("window.EventSource = undefined;")
                 self.sign_in(page)
                 self.assertTrue(page.url.endswith(reverse("cases:case_list")))
                 cases = page.locator("[data-collection-kind=cases]")

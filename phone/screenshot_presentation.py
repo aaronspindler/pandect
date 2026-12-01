@@ -28,7 +28,7 @@ def attach_screenshot_provenance(case, messages):
             case=case,
             message__case=case,
             message_id__in=[message.pk for message in messages],
-        ).select_related("time_set_by")
+        ).select_related("time_set_by__historical_attribution")
     }
     if not contexts:
         return

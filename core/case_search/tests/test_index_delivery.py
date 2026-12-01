@@ -10,10 +10,8 @@ from uuid import uuid4
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.db import connections, transaction
-from django.tasks import TaskResultStatus
 from django.test import TransactionTestCase
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case
 from core.case_search import cloudflare, lifecycle, material
@@ -21,6 +19,7 @@ from core.case_search.indexing import nudge_case_search
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.task_delivery import TaskDelivery, TaskStatus
 from text.models import TextEvidence
 
 
@@ -91,7 +90,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertNotEqual(self.index.token, token)
         self.assertEqual((self.index.phase, self.index.cursor), (2, cursor))
         self.assertTrue(self.index.provisioned)
-        self.assertEqual(DBTaskResult.objects.ready().count(), 1)
+        self.assertEqual(TaskDelivery.objects.ready().count(), 1)
         self.assertEqual(
             lifecycle.sync_index.call(str(self.index.pk), str(token)), "superseded"
         )
@@ -110,11 +109,11 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         pending.refresh_from_db()
         self.assertEqual((pending.status, pending.remote_id), ("completed", remote_id))
 
-    def test_nudge_keeps_delayed_and_recently_claimed_deliveries(self):
+    def test_nudge_keeps_scheduled_published_and_recently_claimed_deliveries(self):
         delay_until = timezone.now() + timedelta(minutes=10)
         lifecycle.enqueue(self.index, run_after=delay_until)
         token = self.index.token
-        delivery = DBTaskResult.objects.get(
+        delivery = TaskDelivery.objects.get(
             task_path=lifecycle.sync_index.module_path,
             args_kwargs__args=[str(self.index.pk), str(token)],
         )
@@ -122,21 +121,26 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertFalse(nudge_case_search(self.case, self.owner, token))
         delivery.refresh_from_db()
         self.assertEqual(delivery.run_after, delay_until)
-        DBTaskResult.objects.filter(pk=delivery.pk).update(
-            status=TaskResultStatus.RUNNING, started_at=timezone.now()
+        now = timezone.now()
+        TaskDelivery.objects.filter(pk=delivery.pk).update(
+            run_after=now, published_at=now
+        )
+        self.assertFalse(nudge_case_search(self.case, self.owner, token))
+        TaskDelivery.objects.filter(pk=delivery.pk).update(
+            status=TaskStatus.RUNNING, started_at=timezone.now()
         )
         self.assertFalse(nudge_case_search(self.case, self.owner, token))
         self.index.refresh_from_db()
         self.assertEqual(self.index.token, token)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
-        DBTaskResult.objects.filter(pk=delivery.pk).update(
+        TaskDelivery.objects.filter(pk=delivery.pk).update(
             started_at=timezone.now() - timedelta(minutes=10)
         )
         self.assertTrue(nudge_case_search(self.case, self.owner, token))
         self.index.refresh_from_db()
         self.assertNotEqual(self.index.token, token)
-        self.assertEqual(DBTaskResult.objects.ready().count(), 1)
+        self.assertEqual(TaskDelivery.objects.ready().count(), 1)
 
     def test_nudge_does_not_wait_for_a_running_step_to_release_the_index(self):
         token = self.index.token
@@ -434,7 +438,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(accepted.status, "completed")
         self.assertIn(deferred.status, ("queued", "recover"))
         self.assertEqual(self.index.failures, 0)
-        delivery = DBTaskResult.objects.get(
+        delivery = TaskDelivery.objects.get(
             task_path="core.case_search.lifecycle.sync_index",
             args_kwargs__args=[str(self.index.pk), str(self.index.token)],
         )
@@ -451,11 +455,11 @@ class HostedIndexDeliveryTests(TransactionTestCase):
 
         self.assertEqual(self.index.failures, 0)
         self.assertEqual(self.items.get().status, "queued")
-        delivery = DBTaskResult.objects.get(
+        delivery = TaskDelivery.objects.get(
             task_path="core.case_search.lifecycle.sync_index",
             args_kwargs__args=[str(self.index.pk), str(self.index.token)],
         )
-        self.assertIsNone(delivery.task.run_after)
+        self.assertTrue(TaskDelivery.objects.ready().filter(pk=delivery.pk).exists())
 
     @patch("core.case_search.cloudflare.request")
     def test_repeated_provider_throttling_is_bounded(self, request):
@@ -468,7 +472,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         for attempt in range(1, 4):
             self.deliver()
             self.assertEqual(self.index.failures, attempt)
-            delivery = DBTaskResult.objects.get(
+            delivery = TaskDelivery.objects.get(
                 task_path="core.case_search.lifecycle.sync_index",
                 args_kwargs__args=[str(self.index.pk), str(self.index.token)],
             )

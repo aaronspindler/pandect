@@ -2,12 +2,12 @@
 
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import CaseMembership
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.models import AnalysisRun, CaseAnalysisBatch
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import LocationEvidence
 
@@ -41,7 +41,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         before = (
             CaseAnalysisBatch.objects.count(),
             AnalysisRun.objects.count(),
-            DBTaskResult.objects.count(),
+            TaskDelivery.objects.count(),
         )
         processing = self.client.get(
             reverse("core:analysis:processing", args=[self.case.pk])
@@ -56,7 +56,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
             (
                 CaseAnalysisBatch.objects.count(),
                 AnalysisRun.objects.count(),
-                DBTaskResult.objects.count(),
+                TaskDelivery.objects.count(),
             ),
             before,
         )
@@ -104,10 +104,10 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
                     + f"?batch={batch.pk}#processing-history"
                 )
                 self.assertRedirects(response, target, fetch_redirect_response=False)
-                tasks = DBTaskResult.objects.count()
+                tasks = TaskDelivery.objects.count()
                 repeated = self.client.post(self.reprocess_url(), payload)
                 self.assertRedirects(repeated, target, fetch_redirect_response=False)
-                self.assertEqual(DBTaskResult.objects.count(), tasks)
+                self.assertEqual(TaskDelivery.objects.count(), tasks)
                 batch.status = CaseAnalysisBatch.Status.COMPLETE
                 batch.save(update_fields=["status"])
         self.assertFalse(AnalysisRun.objects.exists())
@@ -161,7 +161,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertTrue(form.errors)
                 self.assertEqual(form["evidence_types"].value(), evidence_types)
         self.assertFalse(CaseAnalysisBatch.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
     def test_evidence_type_checkboxes_describe_validation_errors(self):
         response = self.client.post(

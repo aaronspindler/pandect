@@ -6,13 +6,14 @@ email, and debug configuration are for local use.
 
 ```sh
 docker compose ps
-docker compose logs --tail 100 web worker db
+docker compose logs --tail 100 web worker worker-analysis task-publisher db redis
 docker compose stop
 docker compose down
 ```
 
-`stop` and `down` retain `postgres_data` (PostgreSQL) and `app_data` (private
-evidence). Never use `down --volumes` on retained data.
+`stop` and `down` retain `postgres_data` (PostgreSQL), `app_data` (private
+evidence), and `redis_data` (the Celery broker). Never use `down --volumes`
+on retained data.
 
 The local Compose web command runs pending schema migrations after database
 readiness and before starting the ASGI web server. `/health/` checks
@@ -25,15 +26,56 @@ of dynamic shared memory. If PostgreSQL reports `could not resize shared memory
 segment`, inspect `docker compose exec -T db df -h /dev/shm`. Capacity there is
 separate from free space on the database volume.
 
+## Case transfer
+
+Case transfer is off by default. Use a compatible Pandect release on each
+installation and confirm the source is on the supported
+[migration baseline](architecture.md#primary-keys-and-the-initial-schema). The web and
+worker need the same private filesystem, transfer settings, and app revision.
+Apply the additive migrations through the regular release procedure before
+enabling either process. The application image includes `age` and
+`age-keygen`. For a host install, add these commands to the web and worker
+service PATH using a maintained version with native X25519 support.
+
+Generate a distinct native identity with `age-keygen` on each installation.
+Store the `AGE-SECRET-KEY-` line as a private runtime secret in
+`PANDECT_CASE_TRANSFER_IDENTITY_KEY` on web and worker, and set
+`PANDECT_CASE_TRANSFER_ENABLED=true`. Use the operator's normal secret
+storage. This identity wraps temporary recovery codes on that installation.
+Drain or expire pending attempts before rotating it. Keep protected backups
+of the database and private storage. Backups can retain staging files and
+wrapped codes until their own retention period ends.
+
+The default encrypted upload limit is 64 MiB
+(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`), with up to 64 KiB of multipart
+overhead. `PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must
+cover at least four times the upload limit. Qualify the exact configured cap
+through the receiving proxy with a synthetic package, including slow and
+interrupted uploads. Allow for request spooling, private staging, and final
+copies. The feature supports a single bounded upload per attempt. A larger
+package requires an independently qualified receiving setup.
+
+Server staging expires after 24 hours. Use regular bounded cleanup to recover
+space from expired, interrupted, and abandoned transfers. Preview it with
+`python manage.py cleanup_case_transfers --dry-run` and run
+`python manage.py cleanup_case_transfers --limit 100` to clean eligible
+attempts and expired deletion fences. The command avoids live writers and
+preserves committed originals. A deletion fence keeps only the case UUID and
+deletion time, long enough to stop earlier attempts from recreating the case.
+Keep the worker draining the normal queue for transfer jobs and immediate
+cleanup on completion or cancellation. A package already downloaded remains
+decryptable with its recovery code after server cleanup.
+
 ## Database backup and restoration
 
 ### Backup contents
 
-Keep coordinated database and private-file backups encrypted off-host. Record
-the application revision, PostgreSQL major version, and private storage roots
-with the snapshot. The database holds accounts, case/evidence metadata,
-captured text, and private task arguments and results. With default Compose
-storage, `app_data` holds originals and derived files.
+Keep coordinated database, private-file, and Redis broker backups encrypted
+off-host. Record the application revision, PostgreSQL and Redis versions, and
+private storage roots with the snapshot. PostgreSQL holds accounts, case and
+evidence metadata, captured text, and private task arguments and results.
+With default Compose storage, `app_data` holds originals and derived files,
+and `redis_data` holds Celery messages already published to the broker.
 
 ### Capture a matching backup
 
@@ -41,12 +83,13 @@ Use these commands when all private evidence for the database is under the
 Compose `app_data` volume. If the database also uses host media, other mounts,
 or external storage, coordinate an archive of every such root during the same
 write outage and verify it before marking the snapshot complete. Stop any
-additional writers, including host web/worker processes and parallel workers,
-before capturing the database and files.
+additional writers, including host web, worker, and publisher processes,
+before capturing the snapshot.
 
-Run from the active local Compose checkout. The stop commands prevent new web
-writes and let workers finish their active tasks before exiting.
-Each attempt uses a new owner-only directory.
+Run from the active local Compose checkout. Stop web writes, let workers
+finish their active tasks, then stop the publisher and Redis in that order.
+Each attempt uses a new owner-only directory. For a release that still uses
+the PostgreSQL queue, follow that release's backup procedure instead.
 
 ```sh
 (
@@ -56,19 +99,24 @@ Each attempt uses a new owner-only directory.
   printf 'Snapshot directory: %s\n' "$snapshot"
 
   docker compose stop web
-  docker compose stop --timeout -1 worker
+  docker compose stop --timeout -1 worker worker-analysis
+  docker compose stop task-publisher
+  docker compose stop redis
   docker compose exec -T db sh -c \
     'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > "$snapshot/database.dump"
   docker compose run --rm --no-deps -T web tar -C /app/data -cf - . \
     > "$snapshot/app-data.tar"
+  docker compose run --rm --no-deps -T redis tar -C /data -cf - . \
+    > "$snapshot/redis-data.tar"
 
   docker compose exec -T db pg_restore --list < "$snapshot/database.dump" > /dev/null
   tar -tf "$snapshot/app-data.tar" > /dev/null
+  tar -tf "$snapshot/redis-data.tar" > /dev/null
   touch "$snapshot/COMPLETE"
 )
 ```
 
-Use the snapshot after both archive checks pass and `COMPLETE` exists. A capture
+Use the snapshot after all three archive checks pass and `COMPLETE` exists. A capture
 or check failure leaves the snapshot incomplete. Inspect the failure and retry
 in a fresh directory. For a backup during normal operation, restart with
 `docker compose up --wait` after inspection. During an upgrade, keep writers
@@ -77,13 +125,13 @@ off-host and test restoration to qualify recovery.
 
 ### Restore in a separate Compose project
 
-Use a trusted completed snapshot and matching application revision/PostgreSQL
-major version. The example restores the default Compose volume layout. Restore
-every other recorded private storage root and preserve its storage keys before
-starting web. Follow [local setup](development.md) for a separate owner-only
-recovery environment with fresh secrets, closed signups, and external services
-unset. Clear production Django/PostgreSQL/Pandect/Compose shell overrides and use
-a new project name for fresh database/file volumes.
+Use a trusted completed snapshot and matching application, PostgreSQL, and Redis
+versions. The example restores the default Compose volume layout. Restore every
+other recorded private storage root and preserve its storage keys before starting
+web. Follow [local setup](development.md) for a separate owner-only recovery
+environment with fresh secrets, closed signups, and external services unset.
+Clear production Django, PostgreSQL, Pandect, and Compose shell overrides. Use
+a new project name with fresh volumes and its own isolated Redis service.
 
 ```sh
 (
@@ -108,6 +156,8 @@ a new project name for fresh database/file volumes.
     < "$snapshot/database.dump"
   recovery run --build --rm --no-deps -T web tar -C /app/data -xf - \
     < "$snapshot/app-data.tar"
+  recovery run --rm --no-deps -T redis tar -C /data -xf - \
+    < "$snapshot/redis-data.tar"
   recovery run --rm --no-deps -T web python manage.py migrate --check
 
   recovery up -d --wait web
@@ -115,10 +165,11 @@ a new project name for fresh database/file volumes.
 )
 ```
 
-Web starts only after both restores succeed, on random loopback ports. Verify
-records and original checksums. On failure, inspect the isolated project and retry
-in a fresh one. Retain the original project/volumes until recovery is qualified.
-To stop recovery, repeat its Compose flags with `stop`.
+Web starts on a random loopback port after all restores succeed. Redis, the
+publisher, and workers remain stopped during verification. Verify records and original
+checksums. On failure, inspect the isolated project and retry in a fresh one.
+Retain the original project and volumes until recovery is qualified. To stop
+recovery, repeat its Compose flags with `stop`.
 
 Before enabling workers or resuming use, inspect queued/running tasks for replay
 of external effects. Follow [background recovery](background-tasks.md) and run the
@@ -142,6 +193,9 @@ full migration plan would remove retained data or cannot be done safely,
 qualify restoration from the matching backup in a separate environment.
 For rollback to a worker that predates case approval, cancel queued external
 work or disable outbound analysis before starting that worker.
+
+Use the [Celery queue cutover](#celery-queue-cutover) when upgrading a release
+that uses the PostgreSQL task queue.
 
 If the retired Instagram pilot was enabled, run these commands from the old
 checkout before capturing the backup:
@@ -184,18 +238,48 @@ Rebuild after template/static changes and deploy matching templates/hashed-asset
 manifests. Host production installs need `python manage.py collectstatic --noinput`
 before serving. Never publish private evidence through a proxy or public bucket.
 
-`compose.yaml` is for local development; use the [Dokploy recipe](#first-dokploy-deployment)
+`compose.yaml` is for local development. Use the [Dokploy recipe](#first-dokploy-deployment)
 for hosting. Other hosts need HTTPS, allowed hosts, secure secrets, SMTP, matching
-`PANDECT_PUBLIC_ORIGIN`, private persistent storage, database backups, and migration
-before web/worker startup. Debug defaults off, requiring HTTPS session/CSRF cookies.
-Run `python manage.py check --deploy` with actual configuration and resolve findings.
+`PANDECT_PUBLIC_ORIGIN`, private persistent storage and Redis, and coordinated
+backups. Apply migrations before starting web, the publisher, and workers. Debug
+defaults off, requiring HTTPS session and CSRF cookies. Run
+`python manage.py check --deploy` with actual configuration and resolve findings.
 Trust proxy headers only behind a controlled proxy.
+
+## Celery queue cutover
+
+Use a maintenance window for the first upgrade from the PostgreSQL task queue.
+Provision the private, persistent Redis broker and configure its URL for the new
+release. Quiesce the previous web release and any other processes that submit
+work. Let the old workers finish active jobs and then stop them. Keep the old
+checkout and take a matching PostgreSQL and evidence backup using its own
+backup instructions. Restore that backup in isolation with the previous images
+to qualify rollback before applying the migration.
+
+The migration copies supported `READY` deliveries, including scheduled ones,
+into the new delivery outbox with their original IDs, queue names, priorities and
+due times. It renames the original table to `pandect_legacy_task_delivery` in the
+same transaction, fencing old queue writes. Old `RUNNING` deliveries and
+completed history remain in the private archive. Review any interrupted attempts
+using [operation-specific recovery](background-tasks.md#failure-inspection-and-recovery).
+The migration stops if another process holds a conflicting table lock or a
+pending delivery is unsupported. Keep the old release quiesced and inspect the
+blocking process or identified delivery before retrying.
+
+For Compose, apply the [upgrade procedure](#upgrades-and-hosted-deployment) with
+the previous services stopped. For the existing hosted deployment, set
+`PANDECT_PRODUCTION_DATABASE_BASELINE=domain-apps-v1-celery` in GitHub's
+`production` environment after completing the maintenance preparation. The
+worker-first CD rollout migrates the queue while the previous web release is
+offline. Verify both queues and the retained evidence before reopening traffic.
+Keep the archive for recovery. To roll back to the older release, restore the
+matching pre-cutover database and evidence backup with the previous images.
 
 ## First Dokploy deployment
 
 After CI checks pass, CD publishes one multi-platform GHCR image and resolves its
 immutable digest. Dokploy runs native **worker** and **web** Applications plus
-managed **PostgreSQL**, without Compose.
+private **PostgreSQL** and **Redis** resources.
 
 1. In the production project, create a managed PostgreSQL resource using the
    digest-pinned PostgreSQL image from the `db` service in [Compose](../compose.yaml),
@@ -206,6 +290,10 @@ managed **PostgreSQL**, without Compose.
    it. Check the mount explicitly when using a custom image. For an existing
    resource whose volume is mounted directly at `/var/lib/postgresql/18/docker`,
    preserve that exact volume and mount during the upgrade.
+   Provision a dedicated private Redis broker with a persistent volume at
+   `/data`, append-only persistence (`appendonly yes`, `appendfsync always`),
+   and `maxmemory-policy noeviction`. Keep Redis off the public network and
+   size memory and storage for the backlog.
 2. Create native Docker Applications named `web` and `worker` on the
    intended deployment server. Configure one replica each. Use the same
    `ghcr.io/<owner>/<repository>@sha256:<digest>` image for both.
@@ -213,13 +301,17 @@ managed **PostgreSQL**, without Compose.
    default Gunicorn command. Set worker's Command to `sh` and Arguments to the
    single entry `/app/scripts/docker-entrypoint-worker.sh`. Configure the web
    Application's native HTTP health check against
-   `http://127.0.0.1:8000/health/`; keep worker rollout stop-first and web start-first.
+   `http://127.0.0.1:8000/health/`. Keep worker rollout stop-first, with a
+   15-minute Swarm stop grace period, and web start-first.
 3. Copy [`.env.dokploy.example`](../.env.dokploy.example) into the web and worker
    environments, replacing blank secrets and the database hostname. Debug defaults
    off; this example closes signups and uses
    `PANDECT_PUBLIC_ORIGIN=https://openpandect.com`. The public origin supplies the
    default allowed host, CSRF origin and email sender; optional explicit overrides
-   support other deployment requirements.
+   support other deployment requirements. Set `PANDECT_CELERY_BROKER_URL` in
+   the worker environment to its private Redis endpoint and logical database.
+   Store broker credentials as runtime secrets. Use authenticated Redis and
+   configure certificate verification when connecting with TLS.
 4. Mount the same private persistent named volume at `/app/data` in web and
    worker. Keep them on the same server and storage-owning Swarm node;
    local named volumes are not shared between nodes. The application UID must
@@ -229,13 +321,14 @@ managed **PostgreSQL**, without Compose.
    Cloudflare ingress setup: internal HTTP, HTTPS and HTTP-to-HTTPS redirection at the
    public edge. Use Dokploy's settings for Traefik. Serve `/events/` through the
    same web route and stream `text/event-stream` without caching or buffering.
-   Keep the worker and database private.
-6. Deploy the singleton worker first. Its startup applies migrations, emits
-   `PANDECT_WORKER_PREPARED <APP_COMMIT_SHA>`, and starts `db_worker`. Migration
-   failure stops startup before the marker or worker. Confirm the new worker's
-   running task, image digest, and release marker. Deploy web and check the
-   expected commit on both `/health/` and `/events/health/`. The latter becomes
-   ready once the web process subscribes to PostgreSQL notifications.
+   Keep the worker, database, and broker private.
+6. Deploy the singleton worker first. Its startup verifies the broker, applies
+   migrations, emits `PANDECT_WORKER_PREPARED <APP_COMMIT_SHA>`, and starts the
+   publisher and one Celery worker serving both `default` and `analysis`.
+   Confirm the new worker's running task, image digest, and release marker.
+   Deploy web and check the expected commit on both `/health/` and
+   `/events/health/`. The latter becomes ready once the web process subscribes
+   to PostgreSQL notifications.
 
 Each ASGI web worker maintains one PostgreSQL LISTEN connection and admits up to
 64 simultaneous case streams. Excess connections and interrupted streams fall
@@ -244,9 +337,10 @@ back to the activity endpoint. If investigators see delayed updates, check
 the session cookie on the same origin. Event delivery uses normal case access.
 
 Disable native push autodeployment; GitHub CD owns activation after CI. Application
-releases never recreate the independently provisioned database. The singleton,
-stop-first worker owns migrations; never migrate concurrently elsewhere. Migrations
-must support the running web release; plan destructive changes separately.
+releases preserve the independently provisioned database and broker. The
+singleton, stop-first worker owns migrations. Run the first
+[Celery cutover](#celery-queue-cutover) in maintenance. Subsequent migrations
+must support the running web release.
 
 Closed registration blocks new invitees from registering. Configure SMTP
 before account verification, password resets or invitations. When enabling
@@ -273,19 +367,20 @@ cd /app
 python manage.py check --deploy
 python manage.py migrate --check
 python manage.py check_task_worker --timeout 30
+python manage.py check_task_worker --queue-name analysis --timeout 30
 ```
 
-`/health/` checks PostgreSQL and reports the build commit; the worker diagnostic
-checks queue execution with one harmless probe. Never use that probe as a recurring
-health check. Verify running-task digests/commit, marketing pages (`/`, `/evidence/`,
+`/health/` checks PostgreSQL and reports the build commit. Use worker probes for
+release verification and `check_task_worker --status` for read-only inspection.
+Verify running-task digests/commit, marketing pages (`/`, `/evidence/`,
 `/trust/`, `/roadmap/`), the `/product/` redirect, static assets, and
 closed signup on the live deployment.
 
-Back up the managed database and evidence volume together with writers stopped;
-retain private off-host copies. A database dump alone is incomplete. Preserve
-resource identities, volume names, server, and placement across redeploys. Local
-Compose backup commands do not apply. Review rollback/restoration separately:
-older images may not support newer schemas.
+Stop web writes, drain the worker and stop its publisher, then stop the broker
+and capture the managed PostgreSQL, evidence, and Redis data as one snapshot.
+Retain private off-host copies. Preserve resource identities, volume names,
+server, and placement across redeploys. Use the managed resources' own backup
+and restore commands. Restore with the matching application revision.
 
 ### Continuous deployment
 
@@ -324,10 +419,11 @@ database, and secret-store settings; it never redeploys PostgreSQL.
 
 CD queues releases without cancelling active ones. Commit ancestry guards
 prevent an older source from replacing a newer attempted rollout. Confirm the
-[fresh database baseline](architecture.md#primary-keys-and-the-initial-schema)
-before setting the `production` environment variable
-`PANDECT_PRODUCTION_DATABASE_BASELINE=domain-apps-v1`. The deployment helper
-requires this value before mutating Dokploy.
+[database baseline](architecture.md#primary-keys-and-the-initial-schema) and
+provision private Redis before setting the `production` environment variable
+`PANDECT_PRODUCTION_DATABASE_BASELINE=domain-apps-v1-celery`. Existing releases
+using the PostgreSQL queue also require the [cutover preparation](#celery-queue-cutover).
+The deployment helper checks this value before updating Dokploy.
 
 The helper records each rollout as an explicit GitHub deployment, tied to the
 tested commit, image digest, CI run and candidate version. The newest record
@@ -337,7 +433,7 @@ verification and the helper records success.
 The singleton worker updates stop-first, migrates and emits its release marker.
 Its Swarm task must stay on the expected image for 60 seconds before web
 updates start-first. CD checks web task stability and the expected commit on
-both public health endpoints. Run the worker probe separately to verify queue
+both public health endpoints. Run a worker probe per queue to verify queue
 execution.
 
 Successful GitHub releases use consecutive `v1.N` versions beginning at `v1.0`.

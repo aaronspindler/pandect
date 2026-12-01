@@ -6,6 +6,10 @@ from django.db import models
 from django.db.models.functions import Lower
 from django.utils import timezone
 
+from .transfer_models import CaseTransfer as CaseTransfer
+from .transfer_models import CaseTransferDeletion as CaseTransferDeletion
+from .transfer_models import CaseTransferReceipt as CaseTransferReceipt
+
 
 class Case(models.Model):
     """The root investigation record and boundary for future case material."""

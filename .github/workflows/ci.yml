@@ -121,6 +121,11 @@ jobs:
           save-cache: ${{ matrix.architecture == 'arm64' }}
       - name: Install locked dependencies
         run: uv sync --locked
+      - name: Install age for case transfer tests
+        timeout-minutes: 5
+        run: |
+          sudo apt-get update -o Acquire::Retries=3
+          sudo apt-get install -y --no-install-recommends age
       - name: Apply initial migrations to PostgreSQL
         run: uv run --locked python manage.py migrate --noinput
       - name: Test against PostgreSQL and validate database configuration
@@ -190,14 +195,16 @@ jobs:
             pyproject.toml
             uv.lock
           save-cache: false
-      - name: Prefer Ubuntu's primary package mirrors
-        run: sudo sed -i -E '/(azure|us-east-2\.ec2)\.archive\.ubuntu\.com/d' /etc/apt/apt-mirrors.txt
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Install the selected browser and Linux dependencies
-        run: uv run --locked playwright install --with-deps "${{ matrix.engine }}"
+        timeout-minutes: 5
+        run: uv run --locked playwright install --with-deps "$PANDECT_BROWSER_ENGINES"
+      - name: Install age for case transfer journeys
+        timeout-minutes: 5
+        run: sudo apt-get install -y --no-install-recommends age
       - name: Exercise core user journeys and responsive layouts
-        run: make browser-check
+        run: make --keep-going --jobs=2 --output-sync=target browser-check-group-1 browser-check-group-2
 
   security:
     name: Locked Python dependency audit

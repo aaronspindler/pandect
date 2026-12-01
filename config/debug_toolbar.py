@@ -1,7 +1,30 @@
 """Keep toolbar diagnostics within the request that produced them."""
 
+import os
+
+from debug_toolbar.middleware import show_toolbar as internal_toolbar
+from debug_toolbar.middleware import show_toolbar_with_docker
 from debug_toolbar.panels.sql import SQLPanel
 from debug_toolbar.store import BaseStore
+from django.urls import Resolver404, resolve
+
+
+def show_toolbar(request):
+    # The recovery code appears once in the export response and the unlock form
+    # submits it separately. Do not instrument either action.
+    if request.method == "POST" and request.path_info.endswith(
+        ("/export/", "/unlock/")
+    ):
+        try:
+            route = resolve(request.path_info)
+        except Resolver404:
+            pass
+        else:
+            if route.view_name in {"cases:transfer_export", "cases:transfer_unlock"}:
+                return False
+    if os.environ.get("DJANGO_DEBUG_TOOLBAR_DOCKER") == "true":
+        return show_toolbar_with_docker(request)
+    return internal_toolbar(request)
 
 
 class CurrentRequestStore(BaseStore):

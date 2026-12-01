@@ -9,7 +9,6 @@ from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from core.analysis.approval import approve_scopes, revoke_case_execution
 from core.analysis.automatic import start_added_evidence_analysis
@@ -19,6 +18,7 @@ from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletio
 from core.evidence.retention import set_evidence_archive
 from core.evidence.source_clocks import message_recorded_days
 from core.models import GatewayRequest
+from core.task_delivery import TaskDelivery, TaskStatus, execute_delivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
@@ -117,16 +117,13 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         return original
 
     def ready(self):
-        return DBTaskResult.objects.ready().filter(task_path__in=TASKS)
+        return TaskDelivery.objects.ready().filter(task_path__in=TASKS)
 
     def drain(self):
         for _ in range(40):
             if not (job := self.ready().first()):
                 return
-            job.claim("synthetic-daily-test")
-            job.set_successful(
-                job.task.call(*job.args_kwargs["args"], **job.args_kwargs["kwargs"])
-            )
+            execute_delivery(job.pk)
         self.fail("Daily report tasks did not settle.")
 
     def provider(self, request, **kwargs):
@@ -625,10 +622,13 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         self.message()
         self.approve()
         preparation = self.ready().get()
-        preparation.claim("synthetic-daily-test")
-        preparation.set_successful(preparation.task.call(str(self.case.pk)))
+        self.assertEqual(preparation.queue_name, "default")
+        execute_delivery(preparation.pk)
         abandoned = self.ready().get(task_path=generate_daily_report.module_path)
-        abandoned.claim("synthetic-interrupted-worker")
+        self.assertEqual(abandoned.queue_name, "analysis")
+        TaskDelivery.objects.filter(pk=abandoned.pk).update(
+            status=TaskStatus.RUNNING, started_at=timezone.now()
+        )
         report = DailyConversationReport.objects.get()
         self.assertEqual(report.status, "queued")
 
@@ -636,7 +636,7 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         DailyConversationReport.objects.filter(pk=report.pk).update(
             updated_at=now - DELIVERY_LEASE - timedelta(seconds=1)
         )
-        DBTaskResult.objects.filter(
+        TaskDelivery.objects.filter(
             task_path=prepare_daily_reports.module_path, run_after__gt=now
         ).update(run_after=now)
         self.drain()

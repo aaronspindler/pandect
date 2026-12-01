@@ -1,0 +1,90 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}{% if job.direction == 'export' %}Case export{% else %}Case import{% endif %}{% endblock %}
+{% block extra_js %}<script src="{% static 'cases/transfer-status.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ back_url }}">{% if job.direction == 'export' %}Back to case export{% else %}Back to Import case{% endif %}</a>
+  <span class="visually-hidden" id="transfer-announcement" role="status"></span>
+  {% partialdef live inline %}
+  <section id="transfer-stage" data-transfer-progress="{{ pending|yesno:'true,false' }}" aria-labelledby="transfer-title">
+    <header class="page-header">
+      <div><h1 id="transfer-title">{{ stage_title }}</h1>
+      <p role="status" data-transfer-status-label>{% if expired %}Expired{% else %}{{ job.get_status_display }}{% endif %}</p></div>
+      {% if pending %}<a class="button button-secondary" href="{{ status_url }}">Refresh status</a>{% endif %}
+    </header>
+    {% if transfer_error or job.error_message %}<p class="message error" role="alert">{{ transfer_error|default:job.error_message }}</p>{% endif %}
+    {% if expired %}
+      <p><a class="button button-secondary" href="{{ back_url }}">Start another {% if job.direction == 'export' %}export{% else %}import{% endif %}</a></p>
+    {% elif pending %}
+      <progress class="work-progress" aria-label="{{ job.get_status_display }}"></progress>
+      <p>Processing continues if you leave this page.</p>
+    {% elif job.status == 'awaiting_upload' %}
+      <dl class="metadata-grid">
+        <div><dt>Receiving installation</dt><dd>{{ receiving_host }}</dd></div>
+        <div><dt>Maximum package size</dt><dd>{{ max_package_bytes|filesizeformat }} ({{ max_package_bytes }} bytes)</dd></div>
+      </dl>
+      <form class="form-layout" method="post" action="{{ upload_url }}" enctype="multipart/form-data">
+        {% csrf_token %}
+        {% include 'ui/components/form_fields.html' with form=form %}
+        <button class="button button-primary" type="submit">Upload package</button>
+      </form>
+    {% elif job.status == 'awaiting_code' %}
+      <p>Enter the recovery code that was displayed when the package was exported.</p>
+      <form class="form-layout" method="post" action="{{ unlock_url }}">
+        {% csrf_token %}
+        {% include 'ui/components/form_fields.html' with form=form %}
+        <button class="button button-primary" type="submit">Verify package</button>
+      </form>
+    {% elif job.status == 'ready' %}
+      <dl class="metadata-grid">
+        <div><dt>Case</dt><dd>{{ manifest.name }}</dd></div>
+        <div><dt>Source snapshot</dt><dd>{{ snapshot_date|date:'j M Y, H:i T'|default:manifest.snapshot_at }}</dd></div>
+        {% if job.bytes %}<div><dt>Package size</dt><dd>{{ job.bytes }} bytes</dd></div>{% endif %}
+      </dl>
+      {% include 'cases/transfer_inventory.html' %}
+      {% if job.direction == 'export' %}
+        {% if job.omissions_changed %}
+          <p>The list of work that stays on the source changed while this snapshot was prepared.</p>
+          <form class="form-layout" method="post" action="{{ acknowledge_url }}">
+            {% csrf_token %}
+            {% include 'ui/components/form_fields.html' with form=form %}
+            <button class="button button-primary" type="submit">Acknowledge changes</button>
+          </form>
+        {% else %}
+          <p><a class="button button-primary" href="{% url 'cases:transfer_download' job.pk %}">Download case package</a></p>
+        {% endif %}
+      {% else %}
+        <p>You will own this case. It stays private until you invite collaborators. External AI starts off.</p>
+        <form class="form-layout" method="post" action="{{ confirm_url }}">
+          {% csrf_token %}
+          {% include 'ui/components/form_fields.html' with form=form %}
+          <button class="button button-primary" type="submit">Import case</button>
+        </form>
+      {% endif %}
+    {% elif job.status == 'complete' and job.result_case_id %}
+      <p>Your private case is ready.</p>
+      <div class="actions">
+        <a class="button button-primary" href="{% url 'core:analysis:index' job.result_case_id %}">Open case</a>
+        <a class="button button-secondary" href="{% url 'cases:transfer_receipt' job.result_case_id %}">View import receipt</a>
+      </div>
+    {% elif job.status == 'failed' or job.status == 'cancelled' %}
+      <p><a class="button button-secondary" href="{{ back_url }}">Start another {% if job.direction == 'export' %}export{% else %}import{% endif %}</a></p>
+    {% endif %}
+    {% if not expired and job.status != 'complete' and job.status != 'cancelled' %}
+      <p class="muted">Expires <time datetime="{{ job.expires_at|date:'c' }}">{{ job.expires_at|date:'j M Y, H:i T' }}</time>.</p>
+      <div class="actions">
+      <form method="post" action="{{ cancel_url }}">
+        {% csrf_token %}
+        <button class="button button-secondary" type="submit">Cancel {% if job.direction == 'export' %}export{% else %}import{% endif %}</button>
+      </form>
+      {% if can_retry %}<form method="post" action="{{ retry_url }}">
+        {% csrf_token %}
+        <button class="button button-secondary" type="submit">Retry interrupted work</button>
+      </form>{% endif %}
+      </div>
+    {% endif %}
+  </section>
+  {% endpartialdef %}
+</div>
+{% endblock %}

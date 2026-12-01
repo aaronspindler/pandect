@@ -1,15 +1,16 @@
 :root {
   color-scheme:light dark;
-  --background:#f4f7f7;
-  --surface:#fff;
-  --text:#14282e;
-  --secondary:#4b6169;
-  --divider:#d2dfe0;
-  --boundary:#71878b;
-  --accent:#12645e;
+  --background:#f7f4ee;
+  --surface:#fffcf7;
+  --text:#271f25;
+  --secondary:#60515a;
+  --divider:#ddd2cd;
+  --boundary:#85736c;
+  --accent:#692d39;
   --accent-ink:#fff;
-  --selected:#e3efed;
+  --selected:#f0e1e4;
   --danger:#b42318;
+  --danger-ink:#fff;
   --success:#16743a;
   --radius:.375rem;
   --mono:ui-monospace,SFMono-Regular,Menlo,monospace;
@@ -59,6 +60,10 @@ button {
 button:disabled {
   cursor:not-allowed;
   opacity:.65
+}
+
+dialog::backdrop {
+  background:rgb(24 18 22 / 65%)
 }
 
 h1,h2,h3,p,dl {
@@ -179,16 +184,17 @@ strong {
 
 @media(prefers-color-scheme:dark) {
   :root {
-    --background:#0b1519;
-    --surface:#111f24;
-    --text:#edf4f5;
-    --secondary:#b0c1c5;
-    --divider:#30464c;
-    --boundary:#789196;
-    --accent:#8bd5c4;
-    --accent-ink:#0b1519;
-    --selected:#173a36;
+    --background:#171419;
+    --surface:#211d24;
+    --text:#f1e9da;
+    --secondary:#c6b8be;
+    --divider:#423841;
+    --boundary:#9a8791;
+    --accent:#e6abba;
+    --accent-ink:#251820;
+    --selected:#392730;
     --danger:#ff8a80;
+    --danger-ink:#2c1514;
     --success:#80d99b
   }
   .icon {

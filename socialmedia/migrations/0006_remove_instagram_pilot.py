@@ -15,14 +15,18 @@ PILOT_MODELS = (
 
 
 def remove_pilot_records(apps, schema_editor):
-    alias = schema_editor.connection.alias
-    tasks = apps.get_model("django_tasks_database", "DBTaskResult")
-    tasks.objects.using(alias).filter(
-        queue_name="instagram",
-        task_path="socialmedia.tasks.check_instagram_monitor",
-    ).delete()
+    connection = schema_editor.connection
+    with connection.cursor() as cursor:
+        if "django_tasks_database_dbtaskresult" in connection.introspection.table_names(
+            cursor
+        ):
+            cursor.execute(
+                "DELETE FROM django_tasks_database_dbtaskresult "
+                "WHERE queue_name = %s AND task_path = %s",
+                ["instagram", "socialmedia.tasks.check_instagram_monitor"],
+            )
     permissions = apps.get_model("auth", "Permission")
-    permissions.objects.using(alias).filter(
+    permissions.objects.using(connection.alias).filter(
         content_type__app_label="socialmedia",
         content_type__model__in=[name.lower() for name in PILOT_MODELS],
     ).delete()
@@ -51,7 +55,6 @@ def remove_activity_hooks():
 class Migration(migrations.Migration):
     dependencies = [
         ("cases", "0004_case_activity"),
-        ("django_tasks_database", "0021_conditional_partial_index_ordering"),
         ("socialmedia", "0005_instagram_target_approval"),
     ]
 

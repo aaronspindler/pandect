@@ -13,7 +13,6 @@ from django.db import OperationalError, close_old_connections
 from django.test import Client, TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from django_tasks_db.models import DBTaskResult
 
 from cases.models import Case, CaseMembership
 from core.analysis.bulk import prepare_case_analysis_batch, start_case_analysis
@@ -22,6 +21,7 @@ from core.analysis.tasks import prepare_case_analysis
 from core.analysis.worker import process_run
 from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, FILE_KINDS, KINDS
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 from phone.models import CallEvidenceAttachment
@@ -89,7 +89,7 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
             )
         batch = self.legacy_batch(role="editor")
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
         self.drain(batch)
         runs = AnalysisRun.objects.filter(case=self.case)
         self.assertEqual(batch.processed_sources, len(KINDS))
@@ -137,7 +137,7 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
         batch.refresh_from_db()
         self.assertEqual(batch.requested_by, self.users["editor"])
         self.assertEqual(CaseAnalysisBatch.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
         self.drain(batch)
         runs = AnalysisRun.objects.filter(batch=batch)
@@ -219,12 +219,12 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.source("text")
         batch, _ = self.start()
         self.drain(batch)
-        queued = DBTaskResult.objects.count()
+        queued = TaskDelivery.objects.count()
         again, created = self.start(submission_id=batch.submission_id)
         self.assertFalse(created)
         self.assertEqual(again.pk, batch.pk)
         self.assertEqual(prepare_case_analysis_batch(str(batch.pk)), "complete")
-        self.assertEqual(DBTaskResult.objects.count(), queued)
+        self.assertEqual(TaskDelivery.objects.count(), queued)
         batch.runs.update(status="cancelled")
         editor_batch, created = self.start(
             role="editor", submission_id=batch.submission_id
@@ -259,7 +259,7 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
         ):
             self.start()
         self.assertFalse(CaseAnalysisBatch.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
     def test_failed_continuation_rolls_back_page_and_allows_fresh_rerun(self):
         self.source("text")
@@ -274,7 +274,7 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(batch.status, "failed")
         self.assertEqual(batch.processed_sources, 0)
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
         fresh = self.legacy_batch()
         self.drain(fresh)
         self.assertEqual(fresh.queued_runs, 2)
@@ -335,7 +335,7 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
                 batch.status = CaseAnalysisBatch.Status.COMPLETE
                 batch.save(update_fields=["status"])
         self.assertEqual(CaseAnalysisBatch.objects.count(), 2)
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
         self.login("owner")
         self.assertEqual(self.client.get(self.url()).status_code, 405)
         self.client.post(self.url(), {"submission_id": "invalid"})
@@ -408,4 +408,4 @@ class ConcurrentCaseAnalysisTests(TransactionTestCase):
             results = list(executor.map(submit, (owner, editor)))
         self.assertEqual(sorted(row[0] for row in results), ["busy", "created"])
         self.assertEqual(CaseAnalysisBatch.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)

@@ -1,4 +1,5 @@
 {% extends 'core/analysis/base.html' %}
+{% load history_actors %}
 {% block title %}Notes · {{ case.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
@@ -27,7 +28,7 @@
   <h2 id="saved-notes-heading">Saved notes</h2>
   {% for note in page_obj %}
     <article class="analysis-section">
-      <p><strong>{{ note.author.get_username }}</strong> · <time datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'j M Y, H:i T' }}</time></p>
+      <p><strong>{{ note.author|history_name:case }}</strong> · <time datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'j M Y, H:i T' }}</time></p>
       <div class="prose">{{ note.body|linebreaksbr }}</div>
     </article>
   {% empty %}

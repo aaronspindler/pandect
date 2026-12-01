@@ -11,7 +11,6 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError
 from django.http import Http404
 from django.test import TestCase, override_settings
-from django_tasks_db.models import DBTaskResult
 
 from audio.models import AudioEvidence
 from cases.models import CaseMembership
@@ -27,6 +26,7 @@ from core.analysis.tests.testing import external_grant_kwargs, image_bytes, wav_
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch, GatewayRequest
 from core.storage import retain_uploaded_originals
+from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
@@ -91,7 +91,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(added.json(), repeated.json())
         batch = CaseAnalysisBatch.objects.get(case=self.case)
         self.assertFalse(batch.runs.exists())
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
         self.prepare_added()
         runs = list(batch.runs.all())
         self.assertEqual(
@@ -171,7 +171,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(paused.status_code, 409)
         self.assertEqual(paused.json()["code"], "duplicate_evidence")
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
 
         added = submit(duplicate_confirmation=paused.json()["confirmation"])
         self.assertEqual(added.status_code, 201)
@@ -180,7 +180,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(run.inputs[0]["evidence_id"], added.json()["id"])
         self.assertNotEqual(run.inputs[0]["evidence_id"], str(earlier.pk))
         self.assertEqual(run.inputs[0]["sha256"], earlier.sha256)
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
     def test_failed_auto_queue_rolls_back_evidence_runs_tasks_and_new_file(self):
         self.login("owner")
@@ -211,7 +211,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertNotIn("Private queue failure details", failed.content.decode())
         self.assertFalse(ImageEvidence.objects.exists())
         self.assertFalse(AnalysisRun.objects.exists())
-        self.assertFalse(DBTaskResult.objects.exists())
+        self.assertFalse(TaskDelivery.objects.exists())
         self.assertEqual(
             {path for path in self.media_root.rglob("*") if path.is_file()},
             existing_files,
@@ -273,7 +273,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         for original in (document.file, attachment.file):
             self.assertTrue(original.storage.exists(original.name))
         self.assertEqual(CaseAnalysisBatch.objects.count(), 2)
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
         self.assertRedirects(
             upload_document(), self.url("detail", document, "document")
@@ -285,7 +285,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(DocumentEvidence.objects.count(), 1)
         self.assertEqual(call.attachments.count(), 1)
         self.assertEqual(CaseAnalysisBatch.objects.count(), 2)
-        self.assertEqual(DBTaskResult.objects.count(), 2)
+        self.assertEqual(TaskDelivery.objects.count(), 2)
 
     def test_initial_call_queues_metadata_and_exact_supplied_content(self):
         self.login("owner")
@@ -416,7 +416,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         again, created = self.start(item, submission_id=submission_id)
         self.assertFalse(created)
         self.assertEqual([x.pk for x in first], [x.pk for x in again])
-        self.assertEqual(DBTaskResult.objects.count(), len(first))
+        self.assertEqual(TaskDelivery.objects.count(), len(first))
         with self.assertRaises(ValidationError):
             self.start(self.text(), submission_id=submission_id)
         editor_runs, created = self.start(
@@ -476,7 +476,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         ):
             self.start(item)
         self.assertEqual(AnalysisRun.objects.count(), 0)
-        self.assertEqual(DBTaskResult.objects.count(), 0)
+        self.assertEqual(TaskDelivery.objects.count(), 0)
         item.refresh_from_db()
 
     def test_native_extraction_chains_exact_retained_text_and_retries_once(self):
@@ -505,7 +505,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(len(again), 3)
         self.assertEqual(AnalysisRun.objects.count(), 3)
         self.assertCountEqual(
-            DBTaskResult.objects.values_list("task_path", flat=True),
+            TaskDelivery.objects.values_list("task_path", flat=True),
             ["core.analysis.tasks.process_analysis"] * 3,
         )
 
@@ -527,7 +527,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(process_run(str(runs[0].pk)), "processing_failed")
         self.assertEqual(AnalysisResult.objects.count(), 0)
         self.assertEqual(AnalysisRun.objects.count(), 1)
-        self.assertEqual(DBTaskResult.objects.count(), 1)
+        self.assertEqual(TaskDelivery.objects.count(), 1)
 
     def test_revocation_before_extraction_publication_prevents_followup(self):
         document = self.document()
@@ -607,7 +607,7 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         ):
             self.start(call, "phone-call")
         self.assertEqual(AnalysisRun.objects.count(), 0)
-        self.assertEqual(DBTaskResult.objects.count(), 0)
+        self.assertEqual(TaskDelivery.objects.count(), 0)
 
     def test_empty_call_has_no_local_text_or_audio_analysis(self):
         self.assertEqual(self.start(self.call(), "phone-call"), ([], False))

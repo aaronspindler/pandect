@@ -1,7 +1,10 @@
 """Small application maintenance and worker diagnostics."""
 
-from django.tasks import task
 from django.utils import timezone
+
+from core.task_delivery import task
+
+ANALYSIS_QUEUE = "analysis"
 
 
 @task

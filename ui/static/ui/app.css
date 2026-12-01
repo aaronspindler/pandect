@@ -225,7 +225,7 @@
 .button-danger {
   background:var(--danger);
   border-color:var(--danger);
-  color:#fff
+  color:var(--danger-ink)
 }
 
 .button-danger:hover {
@@ -1379,13 +1379,7 @@ dd {
 }
 
 @media(prefers-color-scheme:dark) {
-  .button-primary .icon {
-    filter:none
-  }
-  .button-danger {
-    color:var(--accent-ink)
-  }
-  .button-danger .icon {
+  .button-primary .icon,.button-danger .icon {
     filter:none
   }
 }

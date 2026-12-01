@@ -121,8 +121,9 @@ Follow [analysis](docs/analysis.md), [hosted search](docs/cloudflare-search.md),
 
 - Run lengthy ingestion/analysis in background jobs with visible progress, bounded
   retries, recoverable failures, and atomic publication. Retries must not duplicate
-  evidence or present partial results as complete. The PostgreSQL queue supplies
-  neither case authorization, automatic retries, nor stale-task recovery.
+  evidence or present partial results as complete. Celery uses Redis for delivery.
+  Record dispatch with the domain transaction. Case authorization and recovery
+  for started work belong to the feature that owns the job.
 - Queue applicable analysis for newly retained evidence, call additions and
   newly published CSV rows. Run deterministic checks once and use only the
   case's approved Cloudflare model route for each model check. Compare with

@@ -10,7 +10,6 @@ from django.core.files import File
 from django.db import transaction
 from django.db.models import Sum
 from django.http import Http404
-from django.tasks import task
 from django.utils import timezone
 
 from cases.models import Case
@@ -27,6 +26,7 @@ from core.storage import (
     staged_file_upload,
     verify_file_contents,
 )
+from core.task_delivery import task
 from image.models import ImageEvidence
 from phone.message_import_file_models import MessageImportFile
 

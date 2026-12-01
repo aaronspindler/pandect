@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from datetime import timedelta
 from hashlib import sha256
 from threading import BoundedSemaphore
 from types import SimpleNamespace
@@ -19,11 +20,15 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TransactionTestCase, override_settings
 from django.test.client import BOUNDARY, MULTIPART_CONTENT, encode_multipart
 from django.urls import reverse
+from django.utils import timezone
 
 from cases.models import CaseMembership
+from cases.transfer_models import CaseTransfer
+from cases.transfer_storage import workspace
 from config.access import FORM_BODY_LIMIT
 from config.asgi import application
 from config.http_body import PandectASGIHandler, RequestBody
+from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD
 from core.evidence_chat.hosted_agent import MAX_BODY, SALT
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
@@ -129,6 +134,76 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         )
         self.assertEqual(sent[0]["status"], 413)
         self.assertFalse(received)
+
+    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
+    def test_case_transfer_upload_checks_attempt_before_reading_body(self):
+        job = CaseTransfer.objects.create(
+            actor=self.users["owner"],
+            direction=CaseTransfer.Direction.IMPORT,
+            status=CaseTransfer.Status.AWAITING_UPLOAD,
+            expires_at=timezone.now() + timedelta(hours=1),
+            reservation=16_384,
+        )
+        route = reverse("cases:transfer_upload", args=[job.pk])
+        with patch("cases.transfer.enabled", return_value=True):
+            response, read = self.request(route)
+            self.assertEqual(response[0]["status"], 401)
+            self.assertFalse(read)
+            response, read = self.request(route, role="outsider")
+            self.assertEqual(response[0]["status"], 404)
+            self.assertFalse(read)
+            body_limit = (
+                settings.PANDECT_CASE_TRANSFER_MAX_BYTES + TRANSFER_MULTIPART_OVERHEAD
+            )
+            response, read = self.request(
+                route,
+                role="owner",
+                headers=[(b"content-length", str(body_limit + 1).encode())],
+            )
+            self.assertEqual(response[0]["status"], 413)
+            self.assertFalse(read)
+
+    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
+    def test_case_transfer_upload_releases_failed_csrf_claim_and_can_retry(self):
+        job = CaseTransfer.objects.create(
+            actor=self.users["owner"],
+            direction=CaseTransfer.Direction.IMPORT,
+            status=CaseTransfer.Status.AWAITING_UPLOAD,
+            expires_at=timezone.now() + timedelta(hours=1),
+            reservation=16_384,
+        )
+        route = reverse("cases:transfer_upload", args=[job.pk])
+        content = b"Synthetic package payload for transport"
+        with patch("cases.transfer.enabled", return_value=True):
+            payload = encode_multipart(
+                BOUNDARY, {"package": SimpleUploadedFile("case.pandect", content)}
+            )
+            response, read = self.request(route, role="owner", chunks=(payload,))
+            self.assertEqual(response[0]["status"], 403)
+            self.assertEqual(read, [len(payload)])
+            job.refresh_from_db()
+            self.assertIsNone(job.upload_token)
+            self.assertIsNone(job.input_generation)
+            self.assertFalse(workspace(job.pk).exists())
+
+            payload = encode_multipart(
+                BOUNDARY,
+                {
+                    "csrfmiddlewaretoken": "a" * 32,
+                    "package": SimpleUploadedFile("case.pandect", content),
+                },
+            )
+            response, read = self.request(route, role="owner", chunks=(payload,))
+            self.assertEqual(response[0]["status"], 302)
+            self.assertEqual(read, [len(payload)])
+        job.refresh_from_db()
+        self.assertEqual(job.status, CaseTransfer.Status.AWAITING_CODE)
+        self.assertIsNone(job.upload_token)
+        self.assertIsNotNone(job.input_generation)
+        self.assertEqual(
+            (workspace(job.pk, job.input_generation) / "encrypted").read_bytes(),
+            content,
+        )
 
     def test_callback_authentication_and_route_limit_apply_before_receiving_input(self):
         turn_id = uuid4()

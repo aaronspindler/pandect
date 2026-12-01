@@ -1,4 +1,5 @@
 {% extends 'core/analysis/base.html' %}
+{% load history_actors %}
 {% block title %}Sighting group · {{ case.name }}{% endblock %}
 {% block content %}
 {% if important_back_url %}<a class="back-link" href="{{ important_back_url }}">Back to Important</a>
@@ -67,7 +68,7 @@
 {% if history_rows %}
 <details class="disclosure" id="sighting-review-history"{% if request.GET.reviews %} open{% endif %}>
   <summary>Review history</summary>
-  <ul class="source-list">{% for entry,label in history_rows %}<li><strong>{{ label }}</strong> · {{ entry.reviewed_by.get_username }} · <time datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:'j M Y, H:i T' }}</time></li>{% endfor %}</ul>
+  <ul class="source-list">{% for entry,label in history_rows %}<li><strong>{{ label }}</strong> · {{ entry.reviewed_by|history_name:case }} · <time datetime="{{ entry.created_at|date:'c' }}">{{ entry.created_at|date:'j M Y, H:i T' }}</time></li>{% endfor %}</ul>
   {% include 'ui/components/pagination.html' with page=history label='Review history pages' query=request.GET parameter='reviews' anchor='sighting-review-history' only %}
 </details>
 {% endif %}
