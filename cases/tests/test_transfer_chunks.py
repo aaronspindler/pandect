@@ -60,6 +60,21 @@ class TransferChunkTests(TestCase):
         finally:
             transfer.release_upload(self.job.pk, token)
 
+    def test_workspace_rejects_unexpected_identifiers_and_directory_redirects(self):
+        with self.assertRaises(TransferError):
+            workspace("not-a-transfer-id")
+        with self.assertRaises(TransferError):
+            workspace(self.job.pk, "not-an-upload-id")
+        directory = workspace(self.job.pk)
+        directory.mkdir(parents=True)
+        different_job = workspace(uuid4())
+        different_job.mkdir()
+        (directory / str(self.upload_id)).symlink_to(
+            different_job, target_is_directory=True
+        )
+        with self.assertRaises(TransferError):
+            workspace(self.job.pk, self.upload_id)
+
     def test_retries_ranges_safely_after_writing_an_uncommitted_tail(self):
         first = self._put(b"abcd", 0, total=7)
         self.assertEqual(first.status, CaseTransfer.Status.AWAITING_UPLOAD)

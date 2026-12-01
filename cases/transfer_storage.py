@@ -5,6 +5,7 @@ import os
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import UUID
 
 from django.core.files.storage import FileSystemStorage, default_storage
 
@@ -23,9 +24,25 @@ def _root():
     return Path(default_storage.location) / "case-transfers"
 
 
+def _private_child(root, identifier):
+    name = str(identifier)
+    try:
+        canonical = str(UUID(name))
+    except ValueError:
+        raise TransferError("invalid") from None
+    if name != canonical:
+        raise TransferError("invalid")
+    prefix = os.path.realpath(root) + os.sep
+    child = os.path.join(prefix, canonical)
+    resolved = os.path.realpath(child)
+    if not resolved.startswith(prefix) or resolved != child:
+        raise TransferError("invalid")
+    return Path(resolved)
+
+
 def workspace(job_id, generation=None):
-    root = _root() / str(job_id)
-    return root if generation is None else root / str(generation)
+    root = _private_child(_root(), job_id)
+    return root if generation is None else _private_child(root, generation)
 
 
 def clear_workspace(job_id, *, keep=()):
@@ -55,7 +72,7 @@ def exclusive_writer(job_id, *, wait=False):
 
 
 def _lock_path(job_id):
-    return _root() / ".locks" / str(job_id)
+    return _private_child(_root() / ".locks", job_id)
 
 
 def remove_disposed_lock(job_id):

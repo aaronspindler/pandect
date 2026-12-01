@@ -320,8 +320,9 @@ def _upload_progress(request, job):
     )
 
 
-def _upload_chunk_error(error, status=409):
-    return JsonResponse({"code": error.code, "message": str(error)}, status=status)
+def _upload_chunk_error(code, status=409):
+    message = transfer.TransferError.messages[code]
+    return JsonResponse({"code": code, "message": message}, status=status)
 
 
 @product_login_required
@@ -347,9 +348,9 @@ def upload_chunk(request, job_id):
             else transfer.upload_limit()
         )
         if not 1 <= total <= limit:
-            error = transfer.TransferError("limit")
+            error = "limit"
         elif job.expires_at <= timezone.now():
-            error = transfer.TransferError("expired")
+            error = "expired"
         elif job.status in {
             CaseTransfer.Status.FAILED,
             CaseTransfer.Status.CANCELLED,
@@ -359,7 +360,7 @@ def upload_chunk(request, job_id):
                 job.input_generation != upload_id or job.expected_upload_bytes != total
             )
         ):
-            error = transfer.TransferError("state")
+            error = "state"
         if error is not None:
             return _upload_chunk_error(error)
         return _upload_progress(request, job)
@@ -370,7 +371,7 @@ def upload_chunk(request, job_id):
         raise Http404("Upload attempt unavailable.")
     form = UploadPackageForm(request.POST, request.FILES)
     if getattr(request, "evidence_upload_too_large", False):
-        return _upload_chunk_error(transfer.TransferError("limit"), status=413)
+        return _upload_chunk_error("limit", status=413)
     if not form.is_valid():
         return JsonResponse(
             {"code": "package_required", "message": "The package chunk is missing."},
@@ -388,7 +389,7 @@ def upload_chunk(request, job_id):
             total=total,
         )
     except transfer.TransferError as error:
-        return _upload_chunk_error(error)
+        return _upload_chunk_error(error.code)
     return _upload_progress(request, job)
 
 
