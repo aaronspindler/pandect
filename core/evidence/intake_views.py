@@ -13,6 +13,7 @@ from django.views.decorators.http import (
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
+from core.evidence.citation_navigation import citation_link
 from core.evidence.form_registry import evidence_form
 from core.evidence.forms import SOURCE_FIELDS
 from core.evidence.navigation import intake_params, list_params
@@ -33,14 +34,17 @@ from core.evidence.types import (
     KINDS,
     READER_TEMPLATES,
 )
+from geo.map_navigation import trip_intake_params
 
 
-def _created_response(request, case, kind, item, *, created):
+def _created_response(request, case, kind, item, *, created, trips_url):
     url = reverse(
         "core:evidence:detail",
         args=[case.pk, kind, item.pk],
         query=list_params(request),
     )
+    if trips_url:
+        url = citation_link(url, trips_url, case.pk, "Back to Trips")
     if wants_json(request):
         return JsonResponse(
             {"type": kind, "id": str(item.pk), "detail_url": url},
@@ -149,6 +153,16 @@ def create(request, case_id):
         return error_response(
             request, "invalid_type", "Choose a supported evidence type."
         )
+    trip_filters = (
+        trip_intake_params(case, request.GET) if kind == "vehicle-location" else None
+    )
+    trips_url = (
+        ""
+        if trip_filters is None
+        else reverse(
+            "geo:case_map", args=(case.pk,), query=trip_filters, fragment="trip-list"
+        )
+    )
     status = 200
     duplicates = None
     if request.method == "POST":
@@ -202,7 +216,12 @@ def create(request, case_id):
             case = form.instance.case
             if submission.item is not None:
                 return _created_response(
-                    request, case, kind, submission.item, created=submission.created
+                    request,
+                    case,
+                    kind,
+                    submission.item,
+                    created=submission.created,
+                    trips_url=trips_url,
                 )
             if submission.duplicates:
                 duplicates = _duplicate_context(
@@ -235,7 +254,11 @@ def create(request, case_id):
         form = evidence_form(kind)(
             kind=kind,
             instance=KINDS[kind](case=case, uploaded_by=request.user),
-            initial={"vehicle": request.GET.get("vehicle")}
+            initial={
+                "vehicle": (
+                    (trip_filters or {}).get("vehicle_id") or request.GET.get("vehicle")
+                )
+            }
             if kind == "vehicle-location"
             else None,
         )
@@ -260,4 +283,10 @@ def create(request, case_id):
         or form.fields["vehicle"].queryset.exists(),
         "nav_section": "evidence",
     }
+    if trips_url:
+        context.update(
+            cancel_url=trips_url,
+            intake_url=trips_url,
+            intake_back_label="Back to Trips",
+        )
     return render(request, "core/evidence/form.html", context, status=status)

@@ -1,7 +1,7 @@
 # Vehicle locations and Asset Location CSV imports
 
 Owners/editors add **Vehicle location** evidence or choose **Import vehicle
-locations** from Vehicles/Add evidence. Viewers inspect sources, reviews,
+locations** from Trips, Vehicles, or Add evidence. Viewers inspect sources, reviews,
 observations, and private downloads. Every vehicle choice/request is case-scoped;
 superusers have no access bypass.
 
@@ -9,9 +9,9 @@ superusers have no access bypass.
 
 1. Choose the UTF-8 Asset Location CSV, an optional vehicle, and the export
    timezone. Use the timezone in the export account's profile. The form starts
-   at **America/Toronto**. Starting from a vehicle preselects it. Optionally
-   supply a citation and confirm that **Created Time** represents observation
-   time.
+   at **America/Toronto**. Starting from a vehicle or filtered Trips preselects
+   the vehicle. Optionally supply a citation and confirm that **Created Time**
+   represents observation time.
 2. **Upload CSV** retains the exact file as a Document and queues review
    preparation. Progress updates automatically with JavaScript. **Refresh
    status** works without JavaScript and **Retry updates** resumes paused
@@ -37,9 +37,12 @@ confirmer separately from the source uploader. Workers recheck edit access and
 verified email during preparation/publication. A verified owner/editor can retry
 if the original requester loses access/verification.
 
-Completion shows imported and skipped counts, **View source CSV**, and **Open
-case map** when observations were retained. **Imported observations** links to
-each original and its source row, receipt time, asset labels and parser
+Use **Back to Trips** from an upload or review opened from Trips to return to
+the vehicle and date you were viewing. Completion shows imported and skipped
+counts, **View source CSV**, and **Open Trips** when observations were retained.
+If all imported observations refer to one vehicle, **Open Trips** opens that
+vehicle's history. **Imported observations** is visible immediately and links to
+each original with its CSV row, receipt time, asset labels and parser
 provenance.
 
 ## Supported columns and interpretation

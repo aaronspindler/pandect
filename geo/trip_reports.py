@@ -26,7 +26,7 @@ def saved_trip_report(
     trips = saved_trips(case, vehicle_id=vehicle_id, start=start, end=end)
     jump_requested = day_bounds is not None and not page
     anchor = None
-    if jump_requested:
+    if day_bounds is not None:
         day_start, next_day = day_bounds
         if day_start < next_day:
             anchor = (
@@ -34,7 +34,7 @@ def saved_trip_report(
                 .values("start_at", "pk")
                 .first()
             )
-        if anchor:
+        if anchor and jump_requested:
             preceding = trips.filter(
                 Q(start_at__gt=anchor["start_at"])
                 | Q(start_at=anchor["start_at"], pk__lt=anchor["pk"])
@@ -80,8 +80,8 @@ def saved_trip_report(
         ),
         "items": format_trips(case, page_obj),
         "page_obj": page_obj,
-        "day_trip_id": str(anchor["pk"]) if anchor else "",
-        "day_not_found": jump_requested and not anchor,
+        "day_trip_id": str(anchor["pk"]) if anchor and jump_requested else "",
+        "day_not_found": day_bounds is not None and not anchor,
         "gaps": format_trips(case, gap_page_obj),
         "gap_page_obj": gap_page_obj,
         "warnings": warnings,

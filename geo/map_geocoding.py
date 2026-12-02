@@ -25,6 +25,10 @@ def local_geocoder_ready():
     return True
 
 
+def supported_lookup_address(address):
+    return len(address) <= 2_000 and bool(address.strip())
+
+
 def local_forward_runs(case):
     """Select retained forward lookups with a versioned private execution route."""
     return (
@@ -91,7 +95,7 @@ def address_estimates(case, rows):
             "retryable": False,
             "points": [],
         }
-        if not row["address"].strip() or len(row["address"]) > 2_000:
+        if not supported_lookup_address(row["address"]):
             row["geocode"]["label"] = "Address is unsupported for lookup"
             continue
         by_kind[row["kind"]].append(row)

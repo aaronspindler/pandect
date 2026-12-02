@@ -174,7 +174,9 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
             | {"state": "all", "next": "https://example.test/", "from_person": "1"},
         )
         point_url = map_page.context["points"][0]["url"]
-        self.assertContains(map_page, f'href="{escape(point_url)}"')
+        list_url = f"{point_url}&from_poi_list=1"
+        self.assertContains(map_page, f'href="{escape(list_url)}"')
+        self.assertContains(map_page, f'id="poi-{self.poi.pk}"')
         self.assertEqual(
             parse_qs(urlsplit(point_url).query),
             {"from_map": ["1"]} | {key: [value] for key, value in filters.items()},
@@ -188,6 +190,15 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
         self.assertContains(
             self.client.get(point_url),
             f'href="{escape(map_back_url)}">Back to map',
+        )
+        list_back_url = reverse(
+            "geo:case_map",
+            args=(self.case.pk,),
+            query=filters,
+            fragment=f"poi-{self.poi.pk}",
+        )
+        self.assertContains(
+            self.client.get(list_url), f'href="{escape(list_back_url)}">Back to map'
         )
 
         person_url = reverse("people:detail", args=(self.case.pk, self.person.pk))

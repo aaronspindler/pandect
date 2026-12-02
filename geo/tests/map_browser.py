@@ -214,7 +214,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         "link", name="Review background map provider"
                     ).click()
                     expect(settings_page).to_have_url(
-                        settings_url + "#tile-approval-heading"
+                        settings_url + "?destinations=1#tile-approval-heading"
                     )
                     self.assertEqual(tile_requests, [])
                     expect(
@@ -435,7 +435,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 self.assertGreater(path["runs"][speed_colors[1]], 2)
                 self.assertGreater(path["runs"][speed_colors[2]], 2)
                 self.assertGreater(path["runs"][speed_colors[3]], 2)
-                show = page.get_by_role("button", name="Show selected trip and POIs")
+                show = page.get_by_role("button", name="Fit trip", exact=True)
                 show.focus()
                 page.keyboard.press("Enter")
                 canvas = page.locator("#investigation-map")
@@ -525,7 +525,8 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 )
                 page.get_by_role("link", name="Next observations").click()
                 page.wait_for_url(
-                    re.compile(r"\?sources_page=2#trip-list$"), wait_until="load"
+                    re.compile(r"[?&]sources_page=2(?:&[^#]*)?#trip-list$"),
+                    wait_until="load",
                 )
                 expect(page.locator(".map-location-list > li").first).to_contain_text(
                     "50 Example Street"
@@ -585,10 +586,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     map_section = page.locator("[data-case-map]")
                     expect(map_section).to_have_attribute("data-trip-complete", "true")
                     while_rechecking = []
+                    while_reloading = []
 
-                    def reject_cache(
-                        route, *, snapshots=while_rechecking, status=status, page=page
-                    ):
+                    def reject_cache(route, *, snapshots=while_rechecking, page=page):
                         try:
                             has_pixels = page.locator(".trip-path-canvas").evaluate(
                                 """canvas => {
@@ -605,16 +605,29 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                             )
                             snapshots.append(
                                 (
-                                    status.inner_text(),
-                                    status.is_visible(),
-                                    page.locator(".case-map-endpoint").count(),
+                                    page.locator("[data-case-map]").get_attribute(
+                                        "data-trip-complete"
+                                    ),
+                                    page.locator(".trip-path-canvas").is_hidden(),
                                     has_pixels,
                                 )
                             )
                         finally:
                             route.fulfill(status=409)
 
+                    def check_reload(
+                        route, *, snapshots=while_reloading, status=status, page=page
+                    ):
+                        snapshots.append(
+                            (
+                                status.inner_text(),
+                                page.locator(".case-map-endpoint").count(),
+                            )
+                        )
+                        route.continue_()
+
                     page.route(recheck, reject_cache)
+                    page.route(url + "?cursor=0", check_reload)
                     with (
                         page.expect_response(
                             lambda response: (
@@ -631,8 +644,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         page.get_by_role("button", name="Zoom in").click()
                     self.assertTrue(while_rechecking)
                     for pending in while_rechecking:
+                        self.assertEqual(pending, ("false", True, False))
+                    self.assertTrue(while_reloading)
+                    for pending in while_reloading:
                         self.assertEqual(
-                            pending, ("Loading the complete trip path…", True, 0, False)
+                            pending, ("Loading the complete trip path…", 0)
                         )
                     expect(status).to_contain_text("2 of 2")
                     expect(map_section).to_have_attribute("data-trip-complete", "true")
@@ -656,7 +672,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 expect(page.get_by_label("Search POIs", exact=True)).to_be_hidden()
                 vehicle.select_option(str(self.vehicle.pk))
                 day.fill("2026-11-01")
-                page.get_by_role("button", name="Go", exact=True).press("Enter")
+                page.get_by_role("button", name="Show trips", exact=True).press("Enter")
                 expect(page).to_have_url(re.compile(r"#trip-day-result$"))
                 expect(vehicle).to_have_value(str(self.vehicle.pk))
                 expect(vehicle).to_be_visible()
@@ -669,7 +685,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 self.assertTrue(
                     trips.evaluate("""element => Boolean(
                     element.compareDocumentPosition(document.querySelector('[data-case-map]'))
-                    & Node.DOCUMENT_POSITION_FOLLOWING
+                    & Node.DOCUMENT_POSITION_PRECEDING
                 )""")
                 )
                 page.locator(".trip-list").get_by_role(
@@ -848,7 +864,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 page.goto(filtered_map)
                 page.bring_to_front()
                 show = page.get_by_role(
-                    "button", name=f"Show {label} on map", exact=True
+                    "button", name=f"Show on map · {label}", exact=True
                 )
                 show.scroll_into_view_if_needed()
                 show.press("Enter")
@@ -860,9 +876,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         "link", name=re.compile("Work · Alex Example")
                     )
                 ).to_be_visible()
-                expect(
-                    page.locator(".case-map-poi").filter(has_text="POIs")
-                ).to_have_count(1)
+                group = page.get_by_role(
+                    "button", name=re.compile(r"^\d+ investigator POIs at P\d+$")
+                )
+                expect(group).to_have_count(1)
+                expect(group.locator("b")).to_have_text(re.compile(r"^×\d+$"))
                 self.assertGreaterEqual(page.locator(".case-map-poi").count(), 1)
                 for width, height in (
                     (1440, 900),
@@ -1087,6 +1105,135 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 browser.close()
 
     @override_settings(**LOCAL_GEOCODER)
+    def test_isolated_positions_and_trip_fit_keep_sources_accessible(self):
+        vehicle = Vehicle.objects.create(case=self.case, make="Synthetic coverage van")
+        PointOfInterest.objects.create(
+            person=self.person,
+            kind="custom",
+            custom_label="Distant office",
+            latitude="45.51",
+            longitude="-73.57",
+            created_by=self.owner,
+        )
+        coordinates = (
+            ("43.640", "-79.395"),
+            (None, None),
+            ("43.644", "-79.388"),
+            (None, None),
+            (None, None),
+            (None, None),
+            ("43.641", "-79.381"),
+        )
+        records = [
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title=f"Synthetic coverage source {index}",
+                address=f"{10 + index} Example Pier Drive",
+                latitude=latitude,
+                longitude=longitude,
+                observed_at=datetime(2026, 11, 2, 12, tzinfo=UTC)
+                + timedelta(seconds=30 * index),
+                speed_kmh=25,
+            )
+            for index, (latitude, longitude) in enumerate(coordinates)
+        ]
+        self.build_trips(vehicle_ids=[vehicle.pk])
+        trip = saved_trips(self.case, vehicle_id=vehicle.pk).get()
+        self.assertEqual(trip.source_count, len(records))
+        trip_url = self.live_server_url + reverse(
+            "geo:trip_detail", args=(self.case.pk, trip.pk)
+        )
+        source = records[4]
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "geocode_locations",
+            [{"kind": "vehicle-location", "id": str(source.pk)}],
+            parameters={"reverse": False},
+        )
+        with patch.object(
+            Geocoder,
+            "lookup",
+            return_value=[
+                {
+                    "latitude": 43.638,
+                    "longitude": -79.385,
+                    "address": source.address,
+                    "granularity": "house",
+                    "reference_id": "node:14",
+                }
+            ],
+        ):
+            process_run(run.pk)
+        set_address_estimate(self.owner, self.case.pk, run.pk, 0, use=True)
+        source_url = reverse(
+            "core:evidence:detail", args=(self.case.pk, "vehicle-location", source.pk)
+        )
+        endpoint_distance = """() => {
+            const [first, last] = document.querySelectorAll(".case-map-endpoint");
+            const firstX = first.getBoundingClientRect().x;
+            return Math.abs(firstX - last.getBoundingClientRect().x);
+        }"""
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with self.subTest(engine=engine):
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context(
+                        viewport={"width": 1440, "height": 900}
+                    )
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    page = context.new_page()
+                    page.goto(trip_url)
+                    estimate = page.get_by_role(
+                        "button", name="Address estimate", exact=True
+                    )
+                    expect(estimate).to_be_visible()
+                    expect(
+                        page.get_by_role("button", name="Reported position", exact=True)
+                    ).to_be_visible()
+                    expect(page.locator("[data-trip-legend]")).to_be_hidden()
+                    expect(page.locator("[data-trip-status]")).to_contain_text(
+                        "4 of 7 observations mapped, including 1 address estimate"
+                    )
+                    page.wait_for_function(f"() => ({endpoint_distance})() > 100")
+                    page.get_by_role("button", name="Show all", exact=True).click()
+                    page.wait_for_function(f"() => ({endpoint_distance})() < 10")
+                    page.get_by_role("button", name="Fit trip", exact=True).click()
+                    page.wait_for_function(f"() => ({endpoint_distance})() > 100")
+                    expect(estimate).to_be_visible()
+                    estimate.focus()
+                    marker = estimate.element_handle()
+                    with page.expect_response(
+                        lambda response: response.url.startswith(trip_url + "?cursor=0")
+                    ):
+                        page.get_by_role(
+                            "button", name="Zoom out", exact=True
+                        ).evaluate("(button) => button.click()")
+                    expect(page.locator("[data-case-map]")).to_have_attribute(
+                        "data-trip-complete", "true"
+                    )
+                    expect(estimate).to_be_focused()
+                    self.assertTrue(
+                        estimate.evaluate("(el, old) => el === old", marker)
+                    )
+                    estimate.press("Enter")
+                    evidence = page.locator(".leaflet-popup-content").get_by_role(
+                        "link", name="View source observation", exact=True
+                    )
+                    expect(evidence).to_have_attribute(
+                        "href", self.live_server_url + source_url
+                    )
+                    expect(evidence).to_be_focused()
+                    self.capture(page, engine, "trip-isolated-positions")
+                    page.keyboard.press("Escape")
+                    expect(estimate).to_be_focused()
+                    context.close()
+                    browser.close()
+
+    @override_settings(**LOCAL_GEOCODER)
     def test_flagged_pin_breaks_both_sides_at_geometry_page_boundary(self):
         vehicle = Vehicle.objects.create(case=self.case, make="Synthetic flagged van")
         start = datetime(2026, 11, 2, 12, tzinfo=UTC)
@@ -1262,7 +1409,20 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         self.capture(page, engine, "address-check-forced-colors")
                     page.emulate_media(color_scheme="light", forced_colors="none")
                     page.set_viewport_size({"width": 390, "height": 844})
-                    page.get_by_role("link", name="Back to Processing").press("Enter")
+                    page.get_by_role("link", name="Back to trip", exact=True).press(
+                        "Enter"
+                    )
+                    page.wait_for_url(
+                        re.compile(
+                            re.escape(trip_url)
+                            + rf".*#trip-observation-{flagged_source.pk}$"
+                        )
+                    )
+                    page.goto(
+                        self.live_server_url
+                        + reverse("core:analysis:processing", args=(self.case.pk,))
+                        + "#pending-heading"
+                    )
                     review = page.locator(
                         f'#trip-address-reviews a[href="{review_url}"]'
                     )

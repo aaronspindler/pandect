@@ -1,13 +1,13 @@
 {% if poi_page %}
 <ul class="record-list">
 {% for poi in poi_page %}
-  <li class="record-row">
+  <li class="record-row" id="poi-{{ poi.pk }}" tabindex="-1">
     <div><a class="record-link" href="{% if poi.map_detail_url %}{{ poi.map_detail_url }}{% else %}{% url 'geo:poi_detail' case.pk poi.pk %}?from_person={{ person.pk }}{% if list_query %}&amp;{{ list_query }}{% endif %}{% if poi_page.has_other_pages %}&amp;poi_page={{ poi_page.number }}{% endif %}{% endif %}">{% if poi.number %}{{ poi.number }}. {% endif %}{{ poi }}</a>
     <p class="muted">Investigator POI · {{ poi.latitude }}, {{ poi.longitude }}{% if not poi.plottable %} · Outside map display range{% endif %}</p>
     {% if poi.address %}<p>{{ poi.address|linebreaksbr }}</p>{% endif %}</div>
-    {% if poi.number %}<button class="button button-secondary" type="button" data-map-show="{{ poi.number }}" aria-label="Show {{ poi }} on map" hidden>Show on map</button>{% endif %}
+    {% if poi.number %}<button class="button button-secondary" type="button" data-map-show="{{ poi.number }}" aria-label="Show on map · {{ poi }}" hidden>Show on map</button>{% endif %}
   </li>
 {% endfor %}
 </ul>
 {% include 'ui/components/pagination.html' with page=poi_page label='POI pages' query=request.GET parameter='poi_page' anchor='poi-list' item_label='POIs' only %}
-{% else %}<p class="muted">{% if query %}No matching POIs. Try another search.{% else %}No POIs yet. Add a Home, Work, or custom place linked to a person.{% endif %}</p>{% endif %}
+{% else %}<p class="muted">{% if query and not poi_search_notice %}No matching POIs. Try another search.{% else %}No POIs yet.{% if can_edit %} Add a Home, Work, or custom place linked to a person.{% endif %}{% endif %}</p>{% endif %}

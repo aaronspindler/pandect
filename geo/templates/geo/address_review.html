@@ -1,13 +1,13 @@
 {% extends 'ui/base.html' %}
-{% load history_actors l10n %}
+{% load history_actors %}
 {% block title %}Trip address check · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="detail-layout">
-  <a class="back-link" href="{% url 'core:analysis:processing' case.pk %}#pending-heading">Back to Processing</a>
+  <a class="back-link" {% if back_label == 'Back to trip' %}data-workspace-document {% endif %}href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header">
     <div><h1>Trip address check</h1><p>{{ assessment.get_reason_display }}</p></div>
     {% if can_mark_reviewed %}
-    <form method="post" action="{% url 'geo:mark_trip_address_reviewed' case.pk assessment.pk %}">
+    <form method="post" action="{{ review_url }}">
       {% csrf_token %}
       <button class="button button-primary" type="submit">Mark reviewed</button>
     </form>
@@ -23,20 +23,7 @@
   {% with details=assessment.details %}
   <section class="content-section" aria-labelledby="address-comparison">
     <h2 id="address-comparison">Address comparison</h2>
-    <dl class="metadata-grid">
-      {% if details.original_address %}<div><dt>Reported address</dt><dd>{{ details.original_address }}</dd></div>{% endif %}
-      {% if details.original_postal_code %}<div><dt>Reported postal code</dt><dd>{{ details.original_postal_code }}</dd></div>{% endif %}
-      {% if details.candidate_address %}<div><dt>Geocoder address</dt><dd>{{ details.candidate_address }}</dd></div>{% endif %}
-      {% if details.candidate_postal_code %}<div><dt>Geocoder postal code</dt><dd>{{ details.candidate_postal_code }}</dd></div>{% endif %}
-      {% if details.register_postal_code %}<div><dt>Register postal code</dt><dd>{{ details.register_postal_code }}</dd></div>{% endif %}
-      {% if details.register_position %}<div><dt>Register coordinates (latitude, longitude)</dt><dd>{{ details.register_position.0|unlocalize }}, {{ details.register_position.1|unlocalize }}</dd></div>{% endif %}
-      {% if details.register_distance_m is not None %}<div><dt>Distance to compared geocoder point</dt><dd>{{ details.register_distance_m|floatformat:'-1' }} m</dd></div>{% endif %}
-      {% if details.register_release %}<div><dt>Register release</dt><dd>{{ details.register_release }}</dd></div>{% endif %}
-      {% if details.register_reference %}<div><dt>Register record</dt><dd>{{ details.register_reference }}</dd></div>{% endif %}
-      {% if details.register_location_reference %}<div><dt>Register location record</dt><dd>{{ details.register_location_reference }}</dd></div>{% endif %}
-      {% if details.retry_query %}<div><dt>Address used for retry</dt><dd>{{ details.retry_query }}</dd></div>{% endif %}
-      {% if details.retry_address %}<div><dt>Geocoder address after retry</dt><dd>{{ details.retry_address }}</dd></div>{% endif %}
-    </dl>
+    {% include 'geo/address_comparison_fields.html' with details=details only %}
     {% if details.register_position %}<p class="muted">The register’s point estimates the address location and can represent a building, driveway, or road access.</p>{% endif %}
     {% if details.register_attribution %}<p class="muted">{{ details.register_attribution }}{% if details.register_province == 'YT' %} <a href="https://yukon.ca/en/your-government/open-government/open-government-licence-yukon" rel="noreferrer">Yukon licence</a>{% endif %}</p>{% endif %}
     <a class="record-link" href="{{ lookup_url }}">Open original geocoder result</a>
@@ -50,8 +37,8 @@
       {% for observation, trip_url in source_rows %}
       <li>
         <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'vehicle-location' observation.pk %}">{{ observation.title }}</a>
-        {% if observation.observed_at %} · <time datetime="{{ observation.observed_at|date:'c' }}">{{ observation.observed_at|date:'j M Y, H:i T' }}</time>{% endif %}
-        {% if trip_url %} · <a class="record-link" href="{{ trip_url }}#trip-list">View in trip</a>{% endif %}
+        {% if observation.observed_at %} · <time datetime="{{ observation.observed_at|date:'c' }}">{{ observation.observed_at|date:'j M Y, H:i:s T' }}</time>{% endif %}
+        {% if trip_url %} · <a class="record-link" href="{{ trip_url }}">View in trip</a>{% endif %}
       </li>
       {% endfor %}
     </ul>

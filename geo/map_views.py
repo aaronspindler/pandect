@@ -1,10 +1,8 @@
 """Saved, complete vehicle trips and investigator-maintained person POIs."""
 
 from contextlib import suppress
-from urllib.parse import urlencode
 from uuid import UUID
 
-from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -18,11 +16,18 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.analysis.catalogue import PER_PAGE, finding_queryset, finding_rows
 from core.models import AnalysisFindingSource
+from geo.address_review_views import trip_address_review_url
 from geo.map_navigation import current_map_trip, map_query, trip_query
-from geo.map_tiles import case_tile_url
+from geo.map_tiles import map_tile_context
 from geo.models import PointOfInterest
 from geo.report_forms import TripMapForm
-from geo.trip_geometry import GEOMETRY_CHUNK_SIZE, geometry_revision, source_positions
+from geo.trip_geometry import (
+    GEOMETRY_CHUNK_SIZE,
+    TRIP_SOURCE_PAGE_SIZE,
+    geometry_revision,
+    source_positions,
+)
+from geo.trip_models import VehicleTrip
 from geo.trip_processing import (
     _source_rows,
     format_trip,
@@ -39,14 +44,17 @@ def poi_map_data(request, case, query, return_query):
     from core.case_search.discovery import discover
 
     results = discover(case, request.user, query, kind="poi", records=True)
-    if query:
+    if query and not results.notice:
         pois = pois.filter(pk__in=results.records["poi"])
     page = Paginator(pois, 100).get_page(request.GET.get("poi_page"))
     points = []
     for index, poi in enumerate(page, start=page.start_index()):
         poi.number = f"P{index}"
+        detail_args = (case.pk, poi.pk)
         poi.map_detail_url = reverse(
-            "geo:poi_detail", args=(case.pk, poi.pk), query=return_query
+            "geo:poi_detail",
+            args=detail_args,
+            query=return_query | {"from_poi_list": "1"},
         )
         if poi.plottable:
             points.append(
@@ -56,35 +64,79 @@ def poi_map_data(request, case, query, return_query):
                     "longitude": float(poi.longitude),
                     "title": str(poi),
                     "poi": True,
-                    "url": poi.map_detail_url,
+                    "url": reverse(
+                        "geo:poi_detail", args=detail_args, query=return_query
+                    ),
                 }
             )
     return page, points, results.notice
 
 
 def _map_context(request, case, *, trip=None):
+    context = case_context(case, request.user)
+    if request.headers.get("X-Pandect-Live") == "1":
+        return context
     query = request.GET.get("q", "")[:200].strip()
     if trip is None:
-        return_query = {"from_map": "1"} | map_query(request.GET)
+        filters = map_query(request.GET)
+        return_query = {"from_map": "1"} | filters
+        poi_route, poi_args = "geo:case_map", (case.pk,)
     else:
-        return_query = {"from_trip": trip.pk} | trip_query(request.GET)
+        filters = trip_query(request.GET)
+        return_query = {"from_trip": trip.pk} | filters
+        poi_route, poi_args = "geo:trip_detail", (case.pk, trip.pk)
     poi_page, points, notice = poi_map_data(request, case, query, return_query)
-    tiles = case_tile_url(request, case)
     return {
-        **case_context(case, request.user),
+        **context,
+        **map_tile_context(request, case),
         "poi_page": poi_page,
-        "search_notice": notice,
+        "poi_search_notice": notice,
         "points": points,
         "poi_mapped_count": len(points),
         "query": query,
-        "tiles_configured": bool(settings.PANDECT_MAP_TILE_URL),
-        "tile_url": tiles,
-        "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION if tiles else "",
-        "map_url": reverse("geo:case_map", args=(case.pk,)),
+        "poi_clear_url": reverse(
+            poi_route,
+            args=poi_args,
+            fragment="poi-list",
+            query={
+                key: value
+                for key, value in filters.items()
+                if key not in {"q", "poi_page"}
+            },
+        )
+        if query
+        else "",
         "poi_create_url": reverse(
             "geo:poi_create",
             args=(case.pk,),
             query=return_query,
+        ),
+    }
+
+
+def _map_preview(request, case, trip, *, record=None, no_match=False):
+    if not trip:
+        return {"preview_no_match": no_match}
+    watch_estimates = record and record.basis != "Reported coordinates"
+    position_revision = geometry_revision(case, record) if watch_estimates else ""
+    address_status = trip["address_status"]
+    address_progress = trip["address_progress"]
+    return {
+        "selected_trip": trip,
+        "geometry_url": trip["trip_url"],
+        "geometry_request_url": reverse(
+            "geo:trip_detail", args=(case.pk, trip["id"]), query=trip_query(request.GET)
+        ),
+        "address_pending": address_status in {"queued", "running"},
+        "address_failed": address_status == "failed",
+        "watch_estimates": watch_estimates,
+        "geometry_state": f"{address_status}:{address_progress}:{position_revision}",
+        "processing_url": reverse(
+            "core:analysis:processing",
+            args=(case.pk,),
+            fragment="needs-attention-heading"
+            if address_status == "failed"
+            else "in-progress-heading",
         ),
     }
 
@@ -105,14 +157,38 @@ def case_map(request, case_id):
             day_bounds=form.day_bounds,
         )
     summaries = trip_report["items"] if trip_report else []
-    suffix = "?" + urlencode(params) if params else ""
+    map_url = reverse("geo:case_map", args=(case.pk,))
     for summary in summaries:
-        summary["detail_url"] = summary["trip_url"] + suffix
+        selected_params = params | {"preview": summary["id"]}
+        if trip_report["page_obj"].number > 1:
+            selected_params["page"] = trip_report["page_obj"].number
+        summary["detail_url"] = reverse(
+            "geo:trip_detail", args=(case.pk, summary["id"]), query=selected_params
+        )
+        summary["preview_url"] = reverse(
+            "geo:case_map",
+            args=(case.pk,),
+            query=selected_params,
+            fragment="map-heading",
+        )
     day_trip = next(
         (trip for trip in summaries if trip["id"] == trip_report["day_trip_id"]),
         None,
     )
-    selected = day_trip or (summaries[0] if summaries else None)
+    no_match = bool(trip_report and trip_report["day_not_found"])
+    selected = next(
+        (trip for trip in summaries if trip["id"] == params.get("preview")), None
+    )
+    if selected is None and not no_match and not params.get("preview"):
+        selected = day_trip or (summaries[0] if summaries else None)
+    record = (
+        next(
+            (row for row in trip_report["page_obj"] if str(row.pk) == selected["id"]),
+            None,
+        )
+        if selected
+        else None
+    )
     context = _map_context(request, case)
     if trip_report:
         context.update(
@@ -121,13 +197,18 @@ def case_map(request, case_id):
             needs_prepare=trip_report["needs_prepare"],
         )
     else:
-        context.update(trip_readiness(case))
+        context.update(pending=False, failed=False, needs_prepare=False)
     clear_keys = {"q", "poi_page"}
     if form["day"].value() and not form["vehicle_id"].errors:
         clear_keys.add("vehicle_id")
     context.update(
+        **_map_preview(request, case, selected, record=record, no_match=no_match),
         form=form,
+        map_url=map_url,
         map_params=params,
+        trip_pages_params={
+            key: value for key, value in params.items() if key != "preview"
+        },
         clear_trip_url=reverse(
             "geo:case_map",
             args=(case.pk,),
@@ -137,8 +218,16 @@ def case_map(request, case_id):
         page_obj=trip_report["page_obj"] if trip_report else None,
         trips=summaries,
         day_trip=day_trip,
-        selected_trip=selected,
-        geometry_url=selected["trip_url"] if selected else "",
+        import_locations_url=reverse(
+            "geo:vehicle_import_upload",
+            args=(case.pk,),
+            query=params | {"from": "trips"},
+        ),
+        add_location_url=reverse(
+            "core:evidence:create",
+            args=(case.pk,),
+            query=params | {"from": "trips", "kind": "vehicle-location"},
+        ),
     )
     if wants_json(request):
         return JsonResponse(
@@ -177,7 +266,46 @@ def _trip_findings(case, sources, page_number):
 def trip_detail(request, case_id, trip_id):
     case = get_case(request.user, case_id)
     geometry = wants_json(request)
-    trip = current_map_trip(case, trip_id, geometry=geometry)
+    live = request.headers.get("X-Pandect-Live") == "1"
+    try:
+        trip = current_map_trip(case, trip_id, geometry=geometry)
+    except Http404:
+        if geometry:
+            raise
+        params = map_query(request.GET)
+        params.pop("preview", None)
+        back_url = reverse(
+            "geo:case_map", args=(case.pk,), query=params, fragment="trip-list"
+        )
+        if live:
+            return render_live(
+                request,
+                "geo/trip_detail.html",
+                {"detail": True, "trip_expired": True, "back_url": back_url},
+            )
+        if (
+            not VehicleTrip.objects.filter(
+                case=case,
+                vehicle__case=case,
+                kind="trip",
+                evidence_state="active",
+                pk=trip_id,
+                generation__case=case,
+                generation__vehicle_id=F("vehicle_id"),
+                generation__state__case=case,
+                generation__state__vehicle_id=F("vehicle_id"),
+            )
+            .exclude(
+                generation__state__current_generation_id=F("generation_id"),
+                generation__state__revision=F("generation__revision"),
+            )
+            .exists()
+        ):
+            raise
+        messages.warning(
+            request, "This trip changed. Choose from the current trips below."
+        )
+        return redirect(back_url)
     if geometry:
         cursor = request.GET.get("cursor", "0")
         if not cursor.isascii() or not cursor.isdecimal() or len(cursor) > 18:
@@ -227,6 +355,7 @@ def trip_detail(request, case_id, trip_id):
             return JsonResponse(
                 {"message": "Trip positions changed. Reload the trip."}, status=409
             )
+        source_query = trip_query(request.GET)
         return JsonResponse(
             {
                 "trip_id": str(trip.pk),
@@ -244,7 +373,14 @@ def trip_detail(request, case_id, trip_id):
                         "connect": row["position_kind"] in {"reported", "estimate"},
                         "label": row["position_label"],
                         "reason": row["position_reason"],
-                        "url": row["assessment_url"]
+                        "source_url": row["url"],
+                        "url": trip_address_review_url(
+                            case.pk,
+                            row["assessment_id"],
+                            trip.pk,
+                            row["id"],
+                            source_query,
+                        )
                         if row["position_kind"] == "flagged"
                         else "",
                         "attribution": row["attribution"],
@@ -261,11 +397,19 @@ def trip_detail(request, case_id, trip_id):
     sources = _source_rows(case, trip)
     address_sources = sources.filter(snapshot__latitude=None)
     address_only = request.GET.get("view") == "estimates"
-    page = Paginator(address_sources if address_only else sources, 50).get_page(
-        request.GET.get("sources_page")
-    )
+    page = Paginator(
+        address_sources if address_only else sources, TRIP_SOURCE_PAGE_SIZE
+    ).get_page(request.GET.get("sources_page"))
     context = _map_context(request, case, trip=trip)
     source_rows = source_positions(case, list(page))
+    source_query = trip_query(request.GET)
+    if page.number > 1 or "sources_page" in source_query:
+        source_query["sources_page"] = str(page.number)
+    for row in source_rows:
+        if row.get("assessment_id"):
+            row["assessment_url"] = trip_address_review_url(
+                case.pk, row["assessment_id"], trip.pk, row["id"], source_query
+            )
     has_address_sources = (
         bool(page.paginator.count) if address_only else address_sources.exists()
     )
@@ -277,13 +421,24 @@ def trip_detail(request, case_id, trip_id):
     )
     back_params = map_query(request.GET)
     context.update(
-        back_url=reverse("geo:case_map", args=(case.pk,), query=back_params),
-        selected_trip=format_trip(case, trip),
+        **_map_preview(request, case, format_trip(case, trip), record=trip),
+        back_url=reverse(
+            "geo:case_map",
+            args=(case.pk,),
+            query=back_params,
+            fragment=f"trip-{trip.pk}"
+            if back_params.get("preview") == str(trip.pk)
+            else "trip-list",
+        ),
         findings_page=_trip_findings(case, sources, request.GET.get("findings_page")),
-        geometry_url=reverse("geo:trip_detail", args=(case.pk, trip.pk)),
         source_page=page,
         source_rows=source_rows,
         has_address_sources=has_address_sources,
+        has_poi_section=(
+            context["can_edit"]
+            or bool(request.GET.get("q", "").strip())
+            or PointOfInterest.objects.filter(person__case=case).exists()
+        ),
         prepare_vehicle_id=trip.vehicle_id if needs_prepare else None,
         prepare_trip_query=prepare_trip_query,
         recheck_generation=trip.generation_id
@@ -296,7 +451,7 @@ def trip_detail(request, case_id, trip_id):
         address_only=address_only,
         detail=True,
     )
-    return render(request, "geo/trip_detail.html", context)
+    return render_live(request, "geo/trip_detail.html", context)
 
 
 @product_login_required

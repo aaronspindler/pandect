@@ -181,19 +181,56 @@ def current_address_assessments(case, *, assessment_id=None):
     return assessments
 
 
-def assessments_for_observations(case, observations):
+def assessments_for_observations(case, observations, *, include_details=False):
     checksums = dict(observations)
     links = (
         _current_sources(case)
         .filter(observation_id__in=checksums)
         .select_related("assessment")
-        .defer("assessment__details")
     )
+    if not include_details:
+        links = links.defer("assessment__details")
     return {
         link.observation_id: link.assessment
         for link in links
         if checksums[link.observation_id] == link.sha256
     }
+
+
+def add_candidate_address_checks(case, result, items, source_map):
+    """Attach current conflicts to their exact visible geocoder candidates."""
+    candidates = [item for item in items if item["can_select_estimate"]]
+    sources = {
+        source_id: source.item
+        for item in candidates
+        for source_id in item.get("source_ids", [])
+        if (source := source_map.get(source_id))
+        and source.kind == "vehicle-location"
+        and source.derived_result_id is None
+    }
+    if not sources:
+        return
+    assessments = assessments_for_observations(
+        case,
+        {(source.pk, source.sha256) for source in sources.values()},
+        include_details=True,
+    )
+    for item in candidates:
+        matches = {}
+        for source_id in item.get("source_ids", []):
+            source = sources.get(source_id)
+            assessment = assessments.get(source.pk) if source else None
+            if (
+                assessment
+                and assessment.lookup_id == result.pk
+                and assessment.outcome in {Outcome.FLAGGED, Outcome.UNMAPPED}
+                and assessment.details.get(
+                    "candidate_finding_index", assessment.finding_index
+                )
+                == item["index"]
+            ):
+                matches[assessment.pk] = assessment
+        item["trip_address_checks"] = list(matches.values())
 
 
 def assessment_revision(case):

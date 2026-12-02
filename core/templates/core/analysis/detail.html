@@ -3,7 +3,7 @@
 {% block title %}{{ operation_label }} · {{ case.name }}{% endblock %}
 {% block extra_head %}
   {{ block.super }}
-  {% if observation_tile_url %}{% include 'geo/analysis/position_map_assets.html' %}{% endif %}
+  {% if load_observation_map %}{% include 'geo/analysis/position_map_assets.html' %}{% endif %}
 {% endblock %}
 {% block content %}
 {% if important_back_url %}<a class="back-link" href="{{ important_back_url }}">Back to Important</a>

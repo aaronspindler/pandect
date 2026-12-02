@@ -266,6 +266,13 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                         expect(page.locator(".trip-list")).to_contain_text(
                             "Synthetic live van"
                         )
+                        expect(page.locator("#map-preview")).to_contain_text(
+                            "Synthetic live van"
+                        )
+                        expect(page.locator("[data-case-map]")).to_have_attribute(
+                            "data-trip-sources", "2", timeout=15000
+                        )
+                        expect(page.locator(".case-map-endpoint")).to_have_count(2)
                     else:
                         expect(
                             page.get_by_role(

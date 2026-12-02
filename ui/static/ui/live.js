@@ -50,7 +50,8 @@
     const localWork = () => regions().some(region => (waiting.get(region) || region).dataset.livePoll === "true");
     const chatId = document.querySelector("[data-live-chat]")?.dataset.liveChat;
     let chatProgress;
-    const discoversWork = Boolean(document.querySelector("#processing-activity, #evidence-findings"));
+    const watchesTripWork = Boolean(document.querySelector("[data-live-watch-work]"));
+    const discoversWork = watchesTripWork || Boolean(document.querySelector("#processing-activity, #evidence-findings"));
     const initial = document.getElementById("case-activity-versions");
     let versions = initial ? JSON.parse(initial.textContent) : null;
     let displayed = versions;
@@ -145,6 +146,8 @@
       // Compare the displayed rows and their destinations. Open disclosures,
       // unsent field values and freshly masked CSRF tokens belong to the reader.
       if (region.textContent !== fresh.textContent) return true;
+      if (region.querySelector("[data-live-key]")?.dataset.liveKey !==
+          fresh.querySelector("[data-live-key]")?.dataset.liveKey) return true;
       const links = region.querySelectorAll("a[href]");
       const next = fresh.querySelectorAll("a[href]");
       return links.length !== next.length || [...links].some((link, index) =>
@@ -156,6 +159,7 @@
         if (!region.isConnected) { waiting.delete(region); continue; }
         if (region.querySelector("form[data-live-dirty]")) continue;
         const active = document.activeElement;
+        if (region.dataset.liveGroup && active?.closest("[data-live-group]")?.dataset.liveGroup === region.dataset.liveGroup) continue;
         let nextFocus;
         if (region.contains(active)) {
           const disclosure = active.closest("details[data-live-keep-focus]");
@@ -214,7 +218,9 @@
         const snapshot = await response.json();
         if (stopped || !window.PandectPrivateSession.checkRole(snapshot.role)) return;
         const changed = !versions || versions.work !== snapshot.versions.work ||
-          (document.getElementById("evidence-saved-findings") && versions.findings !== snapshot.versions.findings);
+          (watchesTripWork && versions.evidence !== snapshot.versions.evidence) ||
+          (versions.findings !== snapshot.versions.findings &&
+            document.querySelector("#evidence-saved-findings, [data-live-watch-estimates]"));
         caseBusy = snapshot.active;
         updateBadge(snapshot);
         // Use the page URL including current filters and pagination.

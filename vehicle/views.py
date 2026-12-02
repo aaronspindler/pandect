@@ -15,6 +15,7 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.reports import report
 from core.evidence.queries import same_case_evidence
+from geo.map_navigation import import_trips_return_query, trip_intake_params
 from geo.models import VehicleLocationImport
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
@@ -100,7 +101,12 @@ def vehicle_create(request, case_id, import_id=None):
                 case=case,
                 document__case=case,
             )
-            review_url = reverse("geo:vehicle_import_review", args=[case.pk, batch.pk])
+            trips_params = trip_intake_params(case, request.GET, encoded=True)
+            review_url = reverse(
+                "geo:vehicle_import_review",
+                args=(case.pk, batch.pk),
+                query=import_trips_return_query(trips_params),
+            )
             if (
                 batch.document.is_archived
                 or batch.status != "review"

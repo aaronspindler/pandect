@@ -147,6 +147,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         delivery = start_message_lead_case.enqueue(str(self.case.pk))
         delivery.published_at = timezone.now()
         delivery.save(update_fields=("published_at",))
+        celery_app.loader.import_default_modules()
         worker_task = celery_app.tasks[delivery.task_path]
         worker_task.push_request(retries=worker_task.max_retries)
         try:

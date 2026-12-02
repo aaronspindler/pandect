@@ -8,8 +8,8 @@
     const canvas = section.querySelector("[data-observation-map-canvas]");
     const status = section.querySelector("[data-map-status]");
     section.querySelector("[data-observation-map-info]").hidden = false;
-    if (!window.L || !window.PandectMapTiles) {
-      status.textContent = "The background map could not start. Reload the page to try again. Coordinates and sources are still available.";
+    if (!window.L) {
+      status.textContent = "The observation map could not start. Reload the page to try again. Coordinates and sources are still available.";
       status.classList.remove("sr-only");
       return;
     }
@@ -76,8 +76,15 @@
       marker.getElement().setAttribute("aria-label", name);
     }
 
-    window.PandectMapTiles(map, section.dataset, status,
-      "Some map tiles are unavailable. Coordinates and sources are still available. Pan or zoom to retry.");
+    if (section.dataset.tileUrl) {
+      if (window.PandectMapTiles) {
+        window.PandectMapTiles(map, section.dataset, status,
+          "Some map tiles are unavailable. Coordinates and sources are still available. Pan or zoom to retry.");
+      } else {
+        status.textContent = "The background map could not start. Observation markers are still available.";
+        status.classList.remove("sr-only");
+      }
+    }
     const plot = section.querySelector("[data-position-plot]");
     if (plot) plot.hidden = true;
     return map;

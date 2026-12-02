@@ -12,7 +12,7 @@
     {% else %}
       <button class="button button-primary" type="submit" name="action" value="enable">Enable external AI</button>
     {% endif %}
-    <details class="ai-destinations" id="external-analysis">
+    <details class="ai-destinations" id="external-analysis"{% if request.GET.destinations == '1' %} open{% endif %}>
       <summary>
         {% include 'ui/components/icon.html' with name='shield' only %}
         <strong>Approved destinations</strong>

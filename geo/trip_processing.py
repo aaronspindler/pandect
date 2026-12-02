@@ -463,6 +463,25 @@ def observation_trip_url(case, observation):
     return observation_trip_urls(case, [observation]).get(observation.pk, "")
 
 
+def current_observation_trip_memberships(case, observation_ids, *, vehicle_ids=None):
+    """Find the exact current trip rows for a bounded set of original IDs."""
+    trips = saved_trips(case).order_by()
+    if vehicle_ids is not None:
+        trips = trips.filter(vehicle_id__in=vehicle_ids)
+    return VehicleTripSource.objects.filter(
+        case=case,
+        trip__in=trips,
+        input__case=case,
+        input__generation_id=F("trip__generation_id"),
+        input__observation_id__in=observation_ids,
+        input__observation__case=case,
+        input__observation__vehicle_id=F("trip__vehicle_id"),
+        input__observation__is_archived=False,
+        input__sha256=F("input__observation__sha256"),
+        ordinal=F("input__ordinal"),
+    ).order_by()
+
+
 def observation_trip_urls(case, observations):
     """Resolve exact current trip memberships together for a set of citations."""
     originals = {
@@ -472,19 +491,11 @@ def observation_trip_urls(case, observations):
     }
     if not originals:
         return {}
-    trips = saved_trips(case).filter(
-        vehicle_id__in={item.vehicle_id for item in originals.values()}
-    )
-    memberships = VehicleTripSource.objects.filter(
-        case=case,
-        trip__in=trips.order_by(),
-        input__case=case,
-        input__generation_id=F("trip__generation_id"),
-        input__observation_id__in=originals,
-        input__observation__is_archived=False,
+    memberships = current_observation_trip_memberships(
+        case, originals, vehicle_ids={item.vehicle_id for item in originals.values()}
     )
     matches = defaultdict(set)
-    for pk, sha256, trip_id in memberships.order_by().values_list(
+    for pk, sha256, trip_id in memberships.values_list(
         "input__observation_id", "input__sha256", "trip_id"
     ):
         if originals[pk].sha256 == sha256:
@@ -662,6 +673,8 @@ def _format_trip(case, trip, first, last, listed=()):
     return {
         "id": str(trip.pk),
         "generation_id": str(trip.generation_id),
+        "address_status": trip.generation.geocode_status,
+        "address_progress": trip.generation.geocode_cursor,
         "label": "Possible trip" if trip.kind == "trip" else "Coverage gap",
         "text": "Movement suggested by the retained observations.",
         "url": trip_url,

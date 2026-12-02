@@ -1,5 +1,6 @@
 """Database/configuration-only prerequisites; never probe services on page loads."""
 
+from enum import StrEnum
 from urllib.parse import urlencode
 
 from django.db.models import F, Func, IntegerField, OuterRef, Q, Subquery
@@ -57,20 +58,30 @@ UNSUPPORTED_FORMATS = {
 }
 
 
+class ConfigurationBlocker(StrEnum):
+    MISSING_SERVICE = "A service for this analysis is not configured."
+    AI_DISABLED = "Enable external AI in Case settings to run this analysis."
+    APPROVAL_REQUIRED = "This analysis needs a destination approved in Case settings."
+
+    @property
+    def needs_operator(self):
+        return self is ConfigurationBlocker.MISSING_SERVICE
+
+
 def configuration_readiness(operation, parameters=None, *, case=None):
     if parameters is None:
         parameters = {"include_summary": True, "semantic_links": True}
     configured = configured_executions(operation, parameters, case=case)
     if not configured:
-        return "A service for this analysis is not configured."
+        return ConfigurationBlocker.MISSING_SERVICE
     if case is None:
         return ""
     if requires_inference(operation, parameters) and not case.external_ai_enabled:
-        return "Enable external AI in Case settings to run this analysis."
+        return ConfigurationBlocker.AI_DISABLED
     ready = available_executions(case, operation, parameters)
     if ready:
         return ""
-    return "This analysis needs a destination approved in Case settings."
+    return ConfigurationBlocker.APPROVAL_REQUIRED
 
 
 def _inspections(case, operation, selected, records, attachments):

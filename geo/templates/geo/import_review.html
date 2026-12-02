@@ -4,19 +4,26 @@
 {% load import_checks tz %}
 {% if not batch.completed_at %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef import_pages %}
-  {% include 'ui/components/pagination.html' with page=page_obj label='Vehicle location import pages' query=request.GET only %}
+  {% include 'ui/components/pagination.html' with page=page_obj label='Vehicle location import pages' query=request.GET anchor=anchor only %}
 {% endpartialdef %}
 {% partialdef live inline %}
 {% get_current_timezone as current_timezone %}
 <div class="page-content" id="vehicle-import" data-live-region data-live-poll="{% if batch.status == 'queued' or batch.status == 'running' %}true{% else %}false{% endif %}"{% if batch.completed_at %} data-live-outcome="Vehicle locations imported"{% elif batch.status == 'failed' or batch.status == 'review' and batch.error_code %} data-live-outcome="Vehicle location import needs attention"{% elif batch.status == 'review' %} data-live-outcome="Vehicle location review ready"{% endif %}>
-  <a class="back-link" href="{% url 'core:evidence:list' case_id=case.pk %}">Back to evidence</a>
+  <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header"><div><h1>{% if batch.completed_at %}Vehicle locations imported{% else %}Import vehicle locations{% endif %}</h1></div></header>
   {% if batch.completed_at %}
     <p role="status">{{ imported_count }} observation{{ imported_count|pluralize }} imported.{% if skipped_count %} {{ skipped_count }} possible duplicate row{{ skipped_count|pluralize }} skipped.{% endif %}</p>
     <div class="actions">
-      {% if observations %}<a class="button button-primary" href="{% url 'geo:case_map' case.pk %}#map-heading">Open case map</a>{% endif %}
       <a class="record-link" href="{% url 'core:evidence:detail' case_id=case.pk kind='document' evidence_id=batch.document_id %}">View source CSV</a>
+      {% if trips_url %}<a class="record-link" href="{{ trips_url }}">Open Trips</a>{% endif %}
     </div>
+    {% if observations %}
+    <section aria-labelledby="imported-observations">
+      <h2 id="imported-observations" tabindex="-1">Imported observations</h2>
+      <ul class="import-results">{% for observation in observations %}<li><a href="{% url 'core:evidence:detail' case_id=case.pk kind='vehicle-location' evidence_id=observation.pk %}">{{ observation.title }}</a> · {{ observation.vehicle }} · CSV row {{ observation.source_row }}{% if observation.is_archived %} · Archived{% endif %}</li>{% endfor %}</ul>
+      {% with anchor='imported-observations' %}{% partial import_pages %}{% endwith %}
+    </section>
+    {% endif %}
   {% else %}
     <p class="muted">Export timezone: <strong>{{ batch.timezone }}</strong> · Created Time is the reported observation time.</p>
   {% endif %}
@@ -43,10 +50,6 @@
     {% if can_retry %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retry"><button class="button button-primary" type="submit">Retry import</button></form>{% elif can_edit and not batch.document.is_archived %}<p>This import has reached its retry limit. Review the source and upload a corrected CSV, or ask the operator for help.</p>{% endif %}
   {% endif %}
   {% if batch.completed_at %}
-    {% if observations %}<details class="disclosure"{% if request.GET.page %} open{% endif %}><summary>Imported observations</summary>
-      <ul class="import-results">{% for observation in observations %}<li><a href="{% url 'core:evidence:detail' case_id=case.pk kind='vehicle-location' evidence_id=observation.pk %}">{{ observation.title }}</a> · {{ observation.vehicle }}{% if observation.is_archived %} · Archived{% endif %}</li>{% endfor %}</ul>
-      {% partial import_pages %}
-    </details>{% endif %}
     {% import_checks 'vehicle' batch.pk %}
   {% else %}
     {% if invalid %}<p class="notice" role="alert"><a href="{% if correction_only %}#import-source-rows{% else %}{% querystring rows=None page=None %}#import-source-rows{% endif %}">{{ batch.invalid_count }} row{{ batch.invalid_count|pluralize }} need{{ batch.invalid_count|pluralize:"s," }} correction</a> before import. Upload a corrected CSV after reviewing the errors. The original file stays saved.</p>{% endif %}
@@ -57,7 +60,7 @@
     <p class="muted">A reported association does not verify identity, ownership, or presence.</p>
     <form id="vehicle-mapping" method="post" class="form-layout" data-unsaved-form>
       {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
-      <div class="actions"><button class="button button-primary" type="submit">Import locations</button><a class="button button-secondary" href="{% url 'core:evidence:list' case_id=case.pk %}">Cancel</a></div>
+      <div class="actions"><button class="button button-primary" type="submit">Import locations</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
     </form></section>
     {% elif not can_edit and not invalid and not batch.document.is_archived %}<p class="role-note">You have Viewer access. An owner or editor can complete this import.</p>{% endif %}
     {% if rows %}
@@ -81,7 +84,7 @@
     {% endif %}
     {% partial import_pages %}
   {% endif %}
-  {% if can_edit %}<p><a href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}">Upload another CSV</a></p>{% endif %}
+  {% if can_edit %}<p><a href="{{ upload_url }}">Upload another CSV</a></p>{% endif %}
 </div>
 {% endpartialdef %}
 {% endblock %}

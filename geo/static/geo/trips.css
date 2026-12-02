@@ -10,6 +10,17 @@
 .trip-route a { overflow-wrap: anywhere; }
 .trip-arrow { align-self: center; color: var(--secondary); }
 .trip-row .disclosure { margin-block: .25rem .75rem; border: 0; }
+.trip-row-selected { border-inline-start: 3px solid var(--accent); padding-inline-start: .75rem; }
+.trip-row-footer { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.trip-row-footer p { margin: 0; }
+.trip-row-footer a, .poi-clear { display: inline-flex; min-height: 44px; align-items: center; }
+.trip-filters { margin-block: 1rem; }
+.trip-results > .content-section { margin-top: 0; border-top: 0; padding-top: .5rem; }
+.trip-jump-links { flex-wrap: wrap; }
+@media (min-width: 22.5rem) and (max-width: 47.99rem) {
+  .trip-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); justify-items: start; }
+  .trip-filters .field { width: 100%; }
+}
 @media (max-width: 30rem) {
   .trip-route { grid-template-columns: minmax(0, 1fr); gap: .75rem; }
   .trip-arrow { display: none; }
