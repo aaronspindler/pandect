@@ -42,6 +42,7 @@ class AISettingsChange:
 
 def _publish_change(case):
     from core.case_search.hosted import case_setting_changed
+    from phone.message_lead_jobs import wake_message_lead_scan
 
     case.external_ai_revision = uuid4()
     case.save(
@@ -54,6 +55,7 @@ def _publish_change(case):
         )
     )
     case_setting_changed(case)
+    wake_message_lead_scan(case.pk)
     if case.daily_reports_enabled:
         from phone.daily_tasks import wake_case_daily_analysis
 

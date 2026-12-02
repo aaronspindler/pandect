@@ -2,18 +2,16 @@
 
 ## Choosing checks
 
-Choose coverage using the [contributor requirements](../AGENTS.md#validation-and-handoff)
-and, for visible changes, [DESIGN.md](../DESIGN.md#completion-and-design-review):
-
-- Application changes: run `make check`; visible changes also need the affected
-  browser journeys.
-- Container, startup, or asset packaging changes: also run `make compose-smoke`.
-- Dependency changes: also run `make security-check`.
-- Documentation-only changes: check source accuracy, links, and whitespace;
-  application tests that restate prose are unnecessary.
-
-Complete the required [simplicity review](README.md#simplicity-review) after
-validation. Report local checks, hosted CI, and live verification separately.
+- For documentation alone, verify accuracy against the owning source, check
+  headings and links (including incoming section links), and run `git diff --check`.
+- For application changes, run `make check`. Validate schema changes against
+  PostgreSQL. Cover affected case roles, unrelated and revoked users, cross-case
+  references, and private file access where relevant. For processing changes,
+  cover retries and partial failures with mocked inference.
+- For visible interface changes, run the affected browser journeys and complete
+  the [design review](../DESIGN.md#completion-and-design-review).
+- For container, startup, or asset packaging changes, also run `make compose-smoke`.
+- For dependency changes, also run `make security-check`.
 
 ## Local checks
 
@@ -52,11 +50,12 @@ or by their module labels.
 temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
-It checks dispatch recovery after a broker outage, retained messages after a
+It checks that Flower shows distinct task types without domain arguments,
+dispatch recovery after a broker outage, retained messages after a
 Redis restart, and queue execution through the hosted worker entrypoint.
 See the [smoke script](../scripts/compose-smoke.sh). Use
 `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
-The database and optional proxy images can still be pulled.
+The database, broker, Flower, and optional proxy images can still be pulled.
 
 With the development Chromium installed,
 `PANDECT_SMOKE_WORKSPACE_BROWSER=1 make compose-smoke` exercises job updates
@@ -136,10 +135,8 @@ overrides paths for the shared harness and marketing within
 `data/validation/`. Paths and symlinks escaping that directory are rejected.
 Map captures use `data/validation/maps`. Keep artifacts local and synthetic.
 
-Inspect affected journeys and captures at [design review viewports](../DESIGN.md#completion-and-design-review).
 Use accessible roles and named regions in tests and wait for the expected
-navigation or content before checking results. Manual screen-reader testing
-requires an explicit request.
+navigation or content before checking results.
 
 ## Focused checks
 
@@ -178,6 +175,15 @@ use disposable case instances and generated evidence. Verify OCR page and region
 anchors and recording timestamps against the fixture originals. Exercise an
 approved external model and Workers AI separately and record their actual
 routing, usage and citation outcomes.
+
+To qualify [message leads](analysis-communications.md#automatic-message-leads),
+label held-out synthetic conversations before scanning them. Include conflicting
+direct accounts sent days apart about the same event, a resolved correction,
+a group secrecy request, a standalone channel hint, a denial and an ordinary
+conversation. Compare the saved input IDs with the expected pairs first. Then
+check category, speaker and exact quotations. Count missed pairs separately
+from missed or unsupported interpretations for each category. Record the model
+route and comparison limits with the results.
 
 ## GitHub Actions
 

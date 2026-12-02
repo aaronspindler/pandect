@@ -5,12 +5,26 @@ domain write in PostgreSQL, then a separate publisher hands the committed job to
 Redis. Redis messages carry only delivery UUIDs. Case permissions, progress and
 recovery remain in Pandect's domain workflows. Development uses the same setup.
 
+Celery uses the queued operation's task path as its type, for example
+`core.analysis.tasks.process_analysis` or `core.evidence_chat.tasks.process_chat_turn`.
+Existing broker messages published as `pandect.execute` can still run.
+
 | Queue | Work |
 | --- | --- |
 | `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search |
-| `analysis` | New analysis runs that use a configured inference or geographic service, and generation of daily conversation reports |
+| `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, and Sherlock scans |
 
 The local Compose `worker` consumes both queues with one Celery prefork pool.
+
+Sherlock scans are queued from a person in the case. A worker checks current
+edit access before and during the public requests and before publishing results.
+The worker uses the pinned Sherlock release and bundled site catalogue. Sites on
+the [pinned upstream false-positive exclusion list](https://github.com/sherlock-project/sherlock/blob/f69300dba9efb5597ccc04072d60874b2b75c472/false_positive_exclusions.txt)
+appear as skipped. The scan retains the Sherlock version, catalogue fingerprint
+and a status for each site. Investigators can open progress and results from
+**Processing** or the person's scan history. Retry failed scans from their status
+page. See [Sherlock scans](people.md#find-accounts-with-sherlock) for review and
+coverage.
 
 Case transfer uses private attempt rows for export, package verification, and
 final publication. The queue receives only the attempt ID. The worker checks
@@ -24,6 +38,13 @@ exact source/import membership or reviewed evidence types and eligible AI routes
 Each continuation commits its cursor and next task together, rechecking edit
 access, execution settings and approval. Failed methods leave other results
 intact. Preparation records up to 100 source or method errors.
+
+**Message lead scan** prepares the message lead check with a retained cursor.
+Release discovery covers cases with the dedicated message-lead destination
+approval. Later approvals and new messages wake the case scan. After a
+successful preparation, individual analysis runs may still be pending or running.
+Open the batch in **Processing** to inspect progress, skipped inputs, failures
+and the saved findings. See [automatic message leads](analysis-communications.md#automatic-message-leads).
 
 Conversation grouping publishes a revision only after its source count and
 checksums match the reviewed originals. A changed pair needs fresh grouping,
@@ -172,6 +193,27 @@ ages. Use queue age alongside domain outcomes when tuning concurrency.
 For host development, run these commands through the
 [host Django environment](development.md#run-python-on-the-host).
 
+### Local Flower dashboard
+
+After `make run`, start the optional monitor:
+
+```sh
+docker compose --profile monitoring up -d --wait flower
+```
+
+Open [Flower](http://127.0.0.1:5555/tasks) and use **Tasks** to filter by type
+or state. **Workers** shows worker health and activity. Set `PANDECT_FLOWER_PORT`
+in `.env` if the default port is in use. Keep Flower on loopback for trusted
+local operators. The dashboard is read-only and shows worker and delivery
+metadata. Pandect keeps domain arguments and results in PostgreSQL.
+
+Flower shows events it receives while running and keeps a bounded history in
+memory. Restarting Flower clears that history. Scheduled and unpublished work
+is tracked in PostgreSQL and can be inspected with `check_task_worker --status`.
+Use Pandect's **Processing** page for case-scoped outcomes and recovery.
+
+Stop the monitor with `docker compose --profile monitoring stop flower`.
+
 ### Local worker concurrency
 
 The worker starts two child processes by default. Set a positive integer for
@@ -247,8 +289,10 @@ operation-specific recovery before retrying. Failed and interrupted delivery
 records remain inspectable. See [hosted search indexing](#hosted-search-indexing)
 for its retry schedule.
 
-If a broker was lost or Celery exhausted its database-connectivity retries, an
-operator can request publication for an individual delivery still marked `READY`:
+Exhausted database retries mark an unclaimed delivery failed when PostgreSQL is
+available to record the outcome. After a lost broker or prolonged database
+outage, an operator can request publication for an individual delivery still
+marked `READY`:
 
 ```sh
 docker compose exec web python manage.py publish_task_deliveries --republish DELIVERY_UUID

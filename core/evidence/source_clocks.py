@@ -157,6 +157,29 @@ def message_event_time(message):
     return getattr(message, "occurred_at", None)
 
 
+def reported_message_day(message):
+    """Return the calendar day as written in the message's retained export."""
+    context = getattr(message, "communication_context", None)
+    if not context or context.case_id != message.case_id:
+        return None
+    document = context.source_document
+    if (
+        context.message_id != message.pk
+        or document.case_id != message.case_id
+        or document.is_archived
+        or document.sha256 != context.source_sha256
+    ):
+        return None
+    raw = context.raw_timestamp
+    try:
+        if re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, raw):
+            return date.fromisoformat(raw)
+        supplied = parse_datetime(raw)
+        return supplied.date() if supplied else None
+    except ValueError, OverflowError:
+        return None
+
+
 def messages_on_recorded_day(queryset, case, day, *, tzinfo=None):
     # Imported date-only messages follow the source calendar day. Other
     # messages follow their reported time in the reader's selected timezone.

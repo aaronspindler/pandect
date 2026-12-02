@@ -15,14 +15,14 @@
       <button type="submit" class="icon-button" aria-label="Submit findings search" title="Submit findings search" data-tooltip="Submit findings search">{% include 'ui/components/icon.html' with name='search' %}</button>
     </div>
     <details class="catalogue-menu" data-disclosure{% if advanced_filters or form.errors %} open{% endif %}>
-      <summary class="button button-secondary">{% include 'ui/components/icon.html' with name='filter' %}Filters{% if advanced_filters %} · Applied{% endif %}</summary>
+      <summary class="button button-secondary">{% include 'ui/components/icon.html' with name='filter' %}Filters and sort{% if advanced_filters %} · Applied{% endif %}</summary>
       <div class="catalogue-fields">
         {% for field in form.visible_fields %}{% if field.name != 'q' %}
         <div><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}</div>
         {% endif %}{% endfor %}
         <div class="actions">
           <button class="button button-secondary" type="submit">Apply filters</button>
-          {% if advanced_filters or form.errors %}<a data-collection-context class="record-link" href="{% querystring method=None kind=None person=None history=None page=None %}">Clear filters</a>{% endif %}
+          {% if advanced_filters or form.errors %}<a data-collection-context class="record-link" href="{% querystring method=None kind=None person=None history=None sort=None page=None %}">Clear filters and sort</a>{% endif %}
         </div>
       </div>
     </details>

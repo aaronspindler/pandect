@@ -1,11 +1,52 @@
 """Base queries for same-case published analysis and exact result history."""
 
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import OuterRef, Q, Subquery, UUIDField, Value
+from django.db.models.expressions import RawSQL
 
+from core.evidence.queries import scoped_evidence
+from core.evidence.types import KINDS
 from core.models import AnalysisResult, AnalysisRun, ExtractedPassage
 
 SUCCESSFUL = ("complete", "partial", "empty")
 PASSAGE_OPERATIONS = ("native_text", "ocr", "plate_ocr", "transcription")
+
+
+def archived_result_ids(case):
+    """Find results that use archived originals, including report-only inputs."""
+    sources = [
+        scoped_evidence(case, kind)
+        .filter(is_archived=True)
+        .order_by()
+        .annotate(archive_kind=Value(kind))
+        .values_list("archive_kind", "pk")
+        for kind in KINDS
+    ]
+    archived = sources[0].union(*sources[1:], all=True).order_by()
+    sql, params = archived.query.sql_with_params()
+    return RawSQL(
+        f"""
+        WITH archived(kind, evidence_id) AS ({sql})
+        SELECT result.id
+          FROM archived
+          JOIN core_analysisrun run
+            ON run.case_id = %s
+           AND run.inputs @> jsonb_build_array(jsonb_build_object(
+               'kind', archived.kind, 'evidence_id', archived.evidence_id::text
+           ))
+          JOIN core_analysisresult result ON result.run_id = run.id
+         WHERE result.case_id = %s
+        UNION
+        SELECT finding.result_id
+          FROM archived
+          JOIN core_analysisfindingsource source
+            ON source.case_id = %s
+           AND source.kind = archived.kind AND source.evidence_id = archived.evidence_id
+          JOIN core_analysisfinding finding ON finding.id = source.finding_id
+         WHERE finding.case_id = %s
+        """,
+        (*params, case.pk, case.pk, case.pk, case.pk),
+        output_field=UUIDField(),
+    )
 
 
 def successful_results(case):

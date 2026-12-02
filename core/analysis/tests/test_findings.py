@@ -266,6 +266,75 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
         self.assertIn(str(newest.pk), highlights[0]["url"])
         self.assertNotIn(str(first.pk), highlights[0]["url"])
 
+    def test_latest_records_keep_findings_during_message_lead_backfill(self):
+        identifier = self.entities(self.source("earlier@example.test"))
+        recipient = Person.objects.create(case=self.case, first_name="Recipient")
+
+        def original(body):
+            return TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                title="Reported message",
+                body=body,
+                sender=self.person,
+                recipient=recipient,
+            )
+
+        originals = [original("Keep this between us."), original("Call me instead.")]
+        first, second = snapshot_sources(
+            self.case,
+            [{"kind": "text-message", "id": message.pk} for message in originals],
+        )
+
+        def scan(inputs, status, quote=""):
+            run = AnalysisRun.objects.create(
+                case=self.case,
+                requested_by=self.users["owner"],
+                operation="message_leads",
+                method_version="test",
+                inputs=inputs,
+                parameters={"focus_message": inputs[0]["evidence_id"]},
+                status=status,
+            )
+            items = (
+                [
+                    {
+                        "label": "Message lead",
+                        "text": quote,
+                        "source_ids": [source["id"] for source in inputs],
+                    }
+                ]
+                if quote
+                else []
+            )
+            project_result(
+                AnalysisResult.objects.create(
+                    case=self.case, run=run, data={"items": items}
+                )
+            )
+            return run
+
+        first_run = scan([first, second], "complete", originals[0].body)
+        second_run = scan([second, first], "complete", originals[1].body)
+        for index in range(40):
+            message = original(f"Routine update {index}")
+            [source] = snapshot_sources(
+                self.case, [{"kind": "text-message", "id": message.pk}]
+            )
+            scan([source, first], "partial" if index % 2 else "empty")
+
+        self.login("viewer")
+        _, highlights = self.findings()
+        for row, run in zip(
+            highlights, (second_run, first_run, identifier), strict=True
+        ):
+            self.assertIn(str(run.pk), row["url"])
+
+        scan([first, second], "empty")
+        _, highlights = self.findings()
+        for row, run in zip(highlights, (second_run, identifier), strict=True):
+            self.assertIn(str(run.pk), row["url"])
+
     def test_latest_records_reserve_each_kind_and_order_by_added_or_saved_time(self):
         sources = [
             self.source(f"source-{n}@example.test", title=f"Record {n}")

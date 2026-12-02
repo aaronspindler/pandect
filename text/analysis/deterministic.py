@@ -14,9 +14,11 @@ from core.evidence.source_clocks import date_only_message_dates
 from text.analysis.shared import FUNCTION_WORDS, STOPWORDS, WORD, bounded_sources
 
 VERSION = "text-rules-v1"
-ENTITY_VERSION = "entity-rules-v2"
+ENTITY_VERSION = "entity-rules-v3"
 QUOTATION_LIMIT_REASON = "Original excluded: too many quotation spans"
 RELATIVE_DATES = ("today", "tomorrow", "yesterday")
+NUMERIC_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}")
+COORDINATE_CUE = re.compile(r"\b(?:gps|coordinates?|coords?)\s*[:=]?\s*\(?\s*$", re.I)
 ABBREVIATIONS = set(
     "lol lmao brb btw idk imo imho rn tbh ttyl asap fyi omg thx pls u ur bc".split()
 )
@@ -75,7 +77,7 @@ def extract_entities(sources, parameters):
             "Date candidate",
             re.compile(
                 rf"\b(?:{'|'.join(RELATIVE_DATES)}|"
-                r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}|"
+                rf"{NUMERIC_DATE.pattern}|"
                 r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
                 r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|"
                 r"Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?)\b",
@@ -98,7 +100,7 @@ def extract_entities(sources, parameters):
         (
             "Coordinate candidate",
             re.compile(
-                r"(?<![\w.])([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)(?![\w.])"
+                r"(?<![\w.])([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)(?!\w|\.\w)"
             ),
         ),
     )
@@ -152,9 +154,7 @@ def extract_entities(sources, parameters):
                     }
                 elif label == "Phone candidate":
                     digits = re.sub(r"\D", "", raw)
-                    if not 7 <= len(digits) <= 15 or re.fullmatch(
-                        r"\d{4}-\d{2}-\d{2}", raw
-                    ):
+                    if not 7 <= len(digits) <= 15 or NUMERIC_DATE.fullmatch(raw):
                         continue
                     values["digits_candidate"] = digits
                 elif label == "Date candidate":
@@ -172,7 +172,13 @@ def extract_entities(sources, parameters):
                         "ambiguous."
                     )
                 elif label == "Coordinate candidate":
-                    latitude, longitude = map(float, match.groups())
+                    parts = match.groups()
+                    # A bare integer pair also matches list and quantity wording.
+                    if all("." not in part for part in parts) and not (
+                        COORDINATE_CUE.search(source.text, max(0, start - 40), start)
+                    ):
+                        continue
+                    latitude, longitude = map(float, parts)
                     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
                         continue
                     values |= {

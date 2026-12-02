@@ -15,14 +15,14 @@ coordinates, and comparisons can flag disagreements.
 | Method | Result and interpretation |
 | --- | --- |
 | Compare address wording | Raw text, conservative Unicode/whitespace derivatives, recognizable leading street numbers and explicit units. Limited street-suffix aliases suggest equivalent wording; units and unrecognized international formats remain distinct. Common street names prove no geographic equivalence. |
-| Review location quality | Event/receipt/collection/upload times, export timezone, missing times/positions, possible repeats, negative receipt delays and reversed event times in export-row order. Selection order is not chronology. |
+| Review location quality | Event/receipt/collection/upload times, export timezone, missing times/positions, possible repeats and receipt-before-event discrepancies. Processing summarizes each selected import and subject’s event-time sort order. Mixed order includes cited examples. |
 | Group nearby observations | Deterministic anchor-radius groups with original members. Proximity proves no visits, meetings or occupancy; no road/building reference layer is used. |
 | Compare distance or geofence | Compares coordinates to an investigator-supplied centre/radius or polygon, showing inside/outside candidates and boundary ambiguity. Missing coordinates are counted exclusions. |
 | Find candidate visits | Segments subjects separately. Consecutive nearby samples need the minimum observed span; large gaps split candidates. Retains visit/sample counts, first/last bounds, UTC start patterns and each excluded gap's endpoints/elapsed time. Frequent places receive no home/work labels. |
 | Find candidate journeys | Uses timed subject observations, stationary candidates and maximum gaps. Retains every included sample, endpoints, largest sampling interval, elapsed time, straight-segment distance sum and each excluded gap's endpoints/interval. Segments are not road routes. |
 | Compare movement patterns | Directed journey endpoint pairs, samples, durations, UTC departures and monthly counts/coverage. Two-period comparisons expose denominators, pair shares, differences and interior-sample corridor candidates. Reversed pairs stay separate; missing periods/reporting density limit comparison. |
 | Find candidate nearby subjects | Exact pairs of different person/vehicle associations within time/distance tolerances. Point samples establish no overlapping presence interval, meeting or relationship. |
-| Review travel discrepancies | Adjacent same-subject times/positions: equal-time distant points, rapid transitions, row-order problems and unsupported gaps. Thresholds screen interpretation/data issues, without inferring transport mode or deception. |
+| Review travel discrepancies | Adjacent same-subject times/positions: equal-time distant points, rapid transitions and unsupported gaps. Thresholds screen interpretation/data issues, without inferring transport mode or deception. |
 | Compare same-event location claims | At least two selected observations plus an investigator-described event/place. Compares claims, associations and time/distance differences; similar timestamps alone establish no contradiction. |
 
 Coordinates retain decimal precision, not measured accuracy; address estimates
@@ -30,6 +30,12 @@ may describe broad areas. Precise arithmetic does not remove proximity/boundary
 uncertainty. Offline grouping uses coordinates alone; separate
 [geographic lookup](analysis-geographic-context.md) retains attributed, dated
 references and coverage limits.
+
+The sort-order summary covers selected timed originals. Newest-first and
+oldest-first order are ordinary export formats. For mixed order, inspect the
+cited rows in Processing. Address transformations and coordinate coverage also
+stay with the saved run. Findings retain actual time and position flags,
+candidate matches between observations, and geographic estimates for review.
 
 ## Compare plans with locations
 

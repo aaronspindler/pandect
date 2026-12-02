@@ -148,6 +148,11 @@ class TextMessageEvidence(CommunicationEvidence):
     class Meta(CommunicationEvidence.Meta):
         indexes = [
             models.Index(
+                fields=("case", "created_at", "id"),
+                condition=models.Q(is_archived=False),
+                name="phone_active_message_retained",
+            ),
+            models.Index(
                 fields=("case", "occurred_at", "id"),
                 condition=models.Q(is_archived=False, occurred_at__isnull=False),
                 name="phone_message_case_time",

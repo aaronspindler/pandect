@@ -11,9 +11,19 @@ for navigation.
 **Case Tools → Latest records** previews up to three findings from the 40 most
 recent eligible runs with published results. The preview uses the result's save
 time and keeps the latest result per method and source or attachment.
+For automatic message leads, the saved comparison set determines which runs
+replace earlier results. Checks with no visible findings leave room for other
+results in the preview.
 Unavailable sources, weak OCR and timing-only findings are excluded. Open
 **Findings** for the catalogue or **Processing** for results and run history.
 For saved possible trips, use [Trips and the investigation map](maps.md).
+
+Findings surface source-backed observations and comparisons that warrant review.
+Routine address normalization, export sort order, coverage-only location checks,
+failed or empty geographic lookups, and technical file diagnostics are saved in
+**Processing**. Geocoding results group candidate alternatives by lookup on each
+page. Ordinary extracted text remains searchable. Date mentions are available
+in **Chronology**, and inferred message groupings in **Conversations**.
 
 **Browse all findings** uses [Cloudflare AI Search](cloudflare-search.md) for
 keyword queries. Clear the query to browse by method, evidence type, exact
@@ -25,15 +35,28 @@ directly to its conversation or trip. **Back to findings** restores the search,
 filters and page.
 **Mark important** saves the exact result in [Important](cases.md#important-items).
 
+Choose **Sort by → Highest value first** to rank the entire filtered list before
+pagination. Possible conflicts between direct accounts, explicit secrecy requests
+and coordinated accounts rise to the top. Concrete leads from other evidence,
+such as an identifier in two different originals, can outrank a standalone
+“Call me instead” hint. Each reason describes what to check in the cited
+evidence. Returning from a finding restores the selected sort.
+Use **Clear filters and sort** to restore the default order and clear the
+advanced filters.
+Sorting works on saved findings with AI off. See [automatic message leads](analysis-communications.md#automatic-message-leads)
+for what triggers new analysis.
+
 The newest requested successful equivalent run supersedes earlier findings
 before filters apply, even if it found nothing. Equivalence includes method
 version, execution settings, meaningful parameters, and ordered source versions
 and hashes. **Result history → All saved results** opens earlier results.
+Findings that depend on an archived original stay hidden until it is restored.
 Changed or missing sources show unavailable rows without finding content.
 
-Finding lists rank distinct observations before repeats, preserving each original
-link. Promoted findings explain the next review step, such as checking a native
-reply, used address estimate, matching identifier or uncertain speech interval.
+Evidence-specific finding lists rank distinct observations before repeats and
+preserve each original link. Promoted findings explain the next review step,
+such as checking a native reply, used address estimate, matching identifier or
+uncertain speech interval.
 Identifier promotion checks up to 64 keys with two to five active originals or
 attachments and at least two different content hashes. Address promotion checks
 the 32 most recent applicable acceptances and up to two recent uses each. Other
@@ -190,7 +213,8 @@ several citations appear once for each relevant evidence record.
 
 ## Inspecting run results
 
-Results lead with findings, key measurements, and cited evidence. **Limitations**
+Saved results lead with findings, supporting entries, measurements, and cited
+evidence. **Limitations**
 shows warnings and coverage. **Finding details** holds technical anchors and
 secondary measurements. **Analysis run details** or **Details and history**
 holds selected inputs, execution settings, earlier runs, downloads and rerun

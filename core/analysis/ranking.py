@@ -24,15 +24,6 @@ from core.models import AnalysisFinding, AnalysisFindingSource
 MAX_MATCH_KEYS = 64
 MAX_MATCH_ORIGINALS = 5
 
-REVIEW_ORDER = (
-    "repeat_position",
-    "review_priority",
-    "-review_created_at",
-    "-review_run_id",
-    "item_index",
-    "pk",
-)
-
 
 def _verified_matches(queryset, case, *, match_digests):
     # Files can disappear and source snapshots can change. Count only keys with
@@ -133,7 +124,7 @@ def review_context(queryset, case, *, match_digests=None):
     ), verified_estimate_uses(queryset, case)
 
 
-def rank_findings(queryset, case, *, context=None):
+def rank_findings(queryset, case, *, context=None, by_value=False):
     matches, estimates = review_context(queryset, case) if context is None else context
     conditions = {signal: Q(review_signal=signal) for signal in REVIEW_SIGNALS}
     conditions["used_estimate"] = Q(pk__in=estimates)
@@ -157,8 +148,13 @@ def rank_findings(queryset, case, *, context=None):
         ),
         default=Value(len(REVIEW_SIGNALS)),
     )
-    # Select the most useful representative in each group, then place the first
-    # occurrence of every group before revisiting observations already shown.
+    # The value sort groups repeats within each priority. Evidence readers
+    # keep their established order, showing distinct observations first.
+    leading_order = (
+        ("review_priority", "repeat_position")
+        if by_value
+        else ("repeat_position", "review_priority")
+    )
     group = Coalesce(NullIf("repeat_key", Value("")), Cast("pk", CharField()))
     return (
         queryset.annotate(
@@ -186,5 +182,7 @@ def rank_findings(queryset, case, *, context=None):
                 When(repeat_position=1, then=F("candidate_reason")), default=Value("")
             )
         )
-        .order_by(*REVIEW_ORDER)
+        .order_by(
+            *leading_order, "-review_created_at", "-review_run_id", "item_index", "pk"
+        )
     )

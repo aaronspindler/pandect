@@ -1,7 +1,7 @@
 """Shared case observation selection, bounds, and finding presentation."""
 
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from itertools import pairwise
 
@@ -100,14 +100,17 @@ def position_kind(source):
     )
 
 
-def location_item(label, text, sources, **values):
-    return {
+def location_item(label, text, sources, *, report_only=False, **values):
+    item = {
         "label": label,
         "text": text,
         "source_ids": [str(s.id) for s in sources],
         "anchors": [s.anchor() for s in sources],
         "values": values,
     }
+    if report_only:
+        item["report_only"] = True
+    return item
 
 
 def observation_metrics(sources):
@@ -163,37 +166,56 @@ def cluster_observations(sources, radius):
     return groups
 
 
-def source_order_discrepancies(sources):
-    groups = defaultdict(list)
+def source_order_coverage(sources):
+    imports = defaultdict(dict)
     for source in sources:
-        if subject_key(source) is not None:
-            groups[subject_key(source)].append(source)
+        subject = subject_key(source)
+        batch = getattr(source.item, "import_batch_id", None)
+        row = getattr(source.item, "source_row", None)
+        time = observed_time(source)
+        if subject is not None and batch and row and time is not None:
+            # Alternative interpretations share the original time and export row.
+            imports[(batch, subject)].setdefault(row, (time, source))
+    counts = Counter()
     items = []
-    for group in groups.values():
-        # Source row order is meaningful only within the same retained export.
-        imports = defaultdict(list)
-        for source in group:
-            if getattr(source.item, "import_batch_id", None) and getattr(
-                source.item, "source_row", None
-            ):
-                imports[str(source.item.import_batch_id)].append(source)
-        for imported in imports.values():
-            ordered = sorted(imported, key=lambda s: s.item.source_row)
-            for first, second in pairwise(ordered):
-                if (
-                    observed_time(first)
-                    and observed_time(second)
-                    and observed_time(second) < observed_time(first)
-                ):
-                    items.append(
-                        location_item(
-                            "Source-row ordering discrepancy",
-                            (
-                                "Later export row reports an earlier event "
-                                "time; originals are not reordered or "
-                                "corrected."
-                            ),
-                            [first, second],
-                        )
-                    )
-    return items
+    for imported in imports.values():
+        transitions = Counter()
+        examples = {}
+        for (first_time, first), (second_time, second) in pairwise(
+            value for _, value in sorted(imported.items())
+        ):
+            if first_time == second_time:
+                continue
+            direction = "Newest first" if second_time < first_time else "Oldest first"
+            transitions[direction] += 1
+            examples.setdefault(direction, (first, second))
+        if len(transitions) == 2:
+            counts["Mixed"] += 1
+            cited = {
+                source.item.source_row: source
+                for pair in examples.values()
+                for source in pair
+            }
+            items.append(
+                location_item(
+                    "Mixed export row order",
+                    "Within this subject's selected timed rows, event times move "
+                    "earlier and later in export order. The cited rows show one "
+                    "example in each direction.",
+                    [cited[row] for row in sorted(cited)],
+                    report_only=True,
+                    **{
+                        "Selected timed rows": len(imported),
+                        "Transitions to earlier times": transitions["Newest first"],
+                        "Transitions to later times": transitions["Oldest first"],
+                    },
+                )
+            )
+        elif transitions:
+            counts[next(iter(transitions))] += 1
+    measurements = {
+        f"Selected import and subject groups · {order}": counts[order]
+        for order in ("Newest first", "Oldest first", "Mixed")
+        if counts[order]
+    }
+    return measurements, items

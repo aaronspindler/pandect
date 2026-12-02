@@ -1,9 +1,9 @@
 # Pandect documentation
 
-[PRINCIPLES.md](../PRINCIPLES.md) owns principles, [AGENTS.md](../AGENTS.md)
-contributor requirements, and [DESIGN.md](../DESIGN.md) interface standards.
-The guides cover current behavior and procedures. Dated reports live in the
-[archive](archive/README.md).
+Start with the [contributor guide](../AGENTS.md). Apply the
+[project principles](../PRINCIPLES.md) to every change and the
+[design standard](../DESIGN.md) to interface changes. Use the guides below for
+current behavior and the [archive](archive/README.md) for dated reports.
 
 ## Setup and operation
 
@@ -43,18 +43,21 @@ The guides cover current behavior and procedures. Dated reports live in the
 
 ## Codex project configuration
 
-Trusted sessions read [`.codex/config.toml`](../.codex/config.toml) for project
-defaults. Use GPT-6 Astra with Fast for planning and the configured implementation
-model with Fast for coding. Select the model explicitly when switching modes
-because `plan_mode_reasoning_effort` controls effort only. See
-[configuration layering](https://learn.chatgpt.com/docs/config-file/config-basic)
-and the [settings reference](https://learn.chatgpt.com/docs/config-file/config-reference).
+When switching modes in a trusted session, select GPT-6 Astra for planning or
+the [configured implementation model](../.codex/config.toml) for coding. Use
+Fast for both. The project setting `plan_mode_reasoning_effort` sets effort
+only.
 
 ### Simplicity review
 
-Install the Agentics reviewer with `agentics install --agent simplicity_reviewer`
-and start a new session to load it from `${CODEX_HOME:-~/.codex}/agents/`. Invoke
-it read-only with the final scoped diff and task requirements. If the custom
-agent cannot load, delegate its shared instructions and report the fallback.
-Follow the [handoff requirements](../AGENTS.md#simplicity-and-maintainability).
-See [custom-agent setup](https://learn.chatgpt.com/docs/agent-configuration/subagents#custom-agents).
+If the [Agentics](https://github.com/aaronspindler/agentics) reviewer is missing,
+run `agentics install --agent simplicity_reviewer` and start a new session.
+
+1. After validation, give `simplicity_reviewer` the task requirements and the
+   final diff. Include new files and exclude unrelated edits, even within a
+   changed file. The reviewer works read-only and must not invoke another reviewer.
+2. Wait for findings and resolve material issues. After substantive fixes, rerun
+   the affected checks and repeat the review.
+3. Report remaining findings. If the custom role cannot load, delegate its
+   shared instructions to a read-only reviewer and disclose the fallback. If
+   review could not run, say why.

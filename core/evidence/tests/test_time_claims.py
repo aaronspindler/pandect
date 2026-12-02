@@ -58,7 +58,7 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
         key = inputs[0]["id"]
         run, _ = start_run(self.users["owner"], self.case.pk, "entities", choice)
         self.process(run)
-        self.assertEqual(run.method_version, "2")
+        self.assertEqual(run.method_version, "3")
 
         def claim(label, status, quote):
             start = message.body.index(quote)
@@ -92,7 +92,11 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(all(r["url"] for r in rows))
         self.assertTrue(
-            all(r["method_version"] == "2" for r in rows if not r["uses_ai"])
+            all(
+                r["method_version"] == run.method_version
+                for r in rows
+                if not r["uses_ai"]
+            )
         )
         self.assertEqual(
             [(r["status"], r["url"]) for r in rows if r["uses_ai"] and r["partial"]],

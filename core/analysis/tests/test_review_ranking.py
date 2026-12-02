@@ -3,10 +3,12 @@
 from importlib import import_module
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.apps import apps
 from django.db import connection
 from django.test import TestCase
+from django.urls import reverse
 from django.utils import timezone
 
 from core.analysis.catalogue import finding_queryset
@@ -16,6 +18,8 @@ from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests import test_catalogue
 from core.models import AnalysisFinding
 from core.tests.testing import EvidenceViewTestMixin
+from people.models import Person
+from phone.models import TextMessageEvidence
 from text.models import TextEvidence
 
 
@@ -50,6 +54,87 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
                 "item_index", "review_reason", "repeat_position"
             )
         )
+
+    def test_value_sort_mixes_all_sources_before_paging_and_preserves_citations(self):
+        messages = [
+            TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                title=f"Message to {name}",
+                body=body,
+                sender=self.person,
+                recipient=Person.objects.create(case=self.case, first_name=name),
+            )
+            for name, body in (
+                ("Jordan", "I was home at six on Monday."),
+                ("Sam", "I was at the office at six on Monday."),
+                ("Lee", "Call me instead."),
+            )
+        ]
+        sources = snapshot_sources(
+            self.case,
+            [{"kind": "text-message", "id": message.pk} for message in messages],
+        )
+        for label, category, selection, originals in (
+            ("Possibly conflicting accounts", "conflict", sources[:2], messages[:2]),
+            ("Request to switch channels", "hint", sources[2:], messages[2:]),
+        ):
+            self.publish(
+                sources=selection,
+                operation="message_leads",
+                items=[
+                    {
+                        "label": label,
+                        "text": originals[0].body,
+                        "source_ids": [source["id"] for source in selection],
+                        "anchors": [
+                            {
+                                "source_id": source["id"],
+                                "start": 0,
+                                "end": len(message.body),
+                            }
+                            for source, message in zip(
+                                selection, originals, strict=True
+                            )
+                        ],
+                        "values": {"category": category, "status": "AI suggestion"},
+                    }
+                ],
+            )
+        self.publish_items(self.note, [("Identifier candidate", self.key)])
+        self.publish_items(
+            self.original("Independent original"), [("Identifier candidate", self.key)]
+        )
+        self.publish_items(
+            self.original("Latest original"), [("Detail", str(n)) for n in range(30)]
+        )
+        self.login("viewer")
+        browse = reverse("core:analysis:browse", args=[self.case.pk])
+        self.assertEqual(self.client.get(browse).context["rows"][0]["label"], "Detail")
+        sorted_page = self.client.get(browse, {"sort": "value"}).context
+        self.assertEqual(sorted_page["page_obj"].paginator.count, 34)
+        self.assertIn("sort=value", sorted_page["next_url"])
+        rows = sorted_page["rows"]
+        self.assertEqual(
+            [row["label"] for row in rows[:4]],
+            [
+                "Possibly conflicting accounts",
+                "Identifier candidate",
+                "Identifier candidate",
+                "Request to switch channels",
+            ],
+        )
+        detail = self.client.get(rows[0]["cited_evidence_url"])
+        self.assertEqual(detail.context["back_to_analysis"], browse + "?sort=value")
+        citations = detail.context["items"][0]["display_sources"]
+        self.assertEqual(
+            [c["excerpt"] for c in citations], [m.body for m in messages[:2]]
+        )
+        for source, message in zip(citations, messages[:2], strict=True):
+            self.assertContains(detail, f"{message.sender} to {message.recipient}")
+            self.assertContains(detail, message.body, count=1)
+            query = parse_qs(urlsplit(source["context_link"][0]).query)
+            self.assertEqual(query["message"], [str(message.pk)])
 
     def test_distinct_matches_move_before_cutoff_and_repeats_follow_other_observations(
         self,

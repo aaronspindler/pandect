@@ -1,0 +1,29 @@
+{% extends 'ui/base.html' %}
+{% block title %}Profile review history · {{ person }} · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout">
+  <a class="back-link" href="{{ scan_url }}">Back to Sherlock results</a>
+  <header class="page-header">
+    <div><h1>Profile review history</h1><p><a href="{{ person_url }}">{{ person }}</a> · {{ candidate.site }} · {{ candidate.username }}</p></div>
+  </header>
+  {% if profile_url %}<p><a class="record-link" href="{{ profile_url }}" target="_blank" rel="noopener noreferrer">Open public profile<span class="visually-hidden"> (opens in a new tab)</span></a></p>{% endif %}
+  <section class="content-section" aria-labelledby="review-history-heading">
+    <h2 id="review-history-heading" tabindex="-1">Decisions</h2>
+    {% if reviews.object_list %}
+    <ul class="record-list">
+      {% for review in reviews %}
+      <li class="record-row">
+        <div><strong>{% if review.decision == 'pending' %}Reopened{% else %}{{ review.get_decision_display }}{% endif %}</strong>
+          {% include 'socialmedia/sherlock_review_summary.html' with review=review case=case only %}
+          <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk review.scan_id %}?results=all{% if list_query %}&amp;{{ list_query }}{% endif %}"><span>Scan · <time datetime="{{ review.scan.created_at|date:'c' }}">{{ review.scan.created_at|date:'j M Y, H:i T' }}</time></span></a>
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=reviews label='Review history pages' query=request.GET parameter='review_page' anchor='review-history-heading' only %}
+    {% else %}
+    <p class="muted">No decisions have been recorded for this profile.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

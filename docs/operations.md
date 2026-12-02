@@ -16,7 +16,11 @@ evidence), and `redis_data` (the Celery broker). Never use `down --volumes`
 on retained data.
 
 The local Compose web command runs pending schema migrations after database
-readiness and before starting the ASGI web server. `/health/` checks
+readiness and queues discovery of cases with dedicated message lead approval
+before starting the ASGI web server. The singleton hosted worker also queues
+discovery after migration. For a host-native release, run
+`python manage.py queue_message_lead_scans` after `migrate`. Repeating the
+command resumes eligible work. `/health/` checks
 PostgreSQL. On startup failure, inspect the logs and configuration, then rerun
 `make run`. Rotate existing database passwords in PostgreSQL before updating
 `.env`. After startup, run the [queue execution diagnostic](background-tasks.md#startup-and-diagnostics).
@@ -235,6 +239,12 @@ work or disable outbound analysis before starting that worker.
 
 Use the [Celery queue cutover](#celery-queue-cutover) when upgrading a release
 that uses the PostgreSQL task queue.
+
+For the upgrade to named Celery deliveries, drain and stop every old worker,
+then stop the old publisher before starting the new release. New workers accept
+the existing `pandect.execute` messages in Redis. A previous worker cannot
+consume named messages. For rollback, stop the new publisher, then drain the
+broker with the new workers before starting the previous workers and publisher.
 
 If the retired Instagram pilot was enabled, run these commands from the old
 checkout before capturing the backup:

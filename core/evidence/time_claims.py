@@ -131,7 +131,9 @@ def time_claims_page(case, filters, number, *, dates_only=False):
         )
     findings = (
         finding_queryset(
-            case, {"kind": filters.get("type"), "person": filters.get("person")}
+            case,
+            {"kind": filters.get("type"), "person": filters.get("person")},
+            include_run_details=True,
         )
         .alias(claim_kind=Lower(Trim("label")))
         .filter(eligible)

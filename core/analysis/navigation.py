@@ -19,6 +19,7 @@ FINDINGS_LIST_FIELDS = (
     "evidence",
     "person",
     "history",
+    "sort",
     "weak",
     "page",
 )

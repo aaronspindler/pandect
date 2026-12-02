@@ -569,7 +569,13 @@ class CaseInterfaceTests(TestCase):
             for row in review.context["destinations"]
             if row["name"] == "OpenAI"
         ]
-        self.assertEqual(len(review.context["destinations"]), 3)
+        self.assertEqual(len(review.context["destinations"]), 4)
+        self.assertTrue(
+            any(
+                row.get("purpose_label") == "Automatic message leads"
+                for row in review.context["destinations"]
+            )
+        )
         self.assertEqual(self.ai_confirm(review, text_scope).status_code, 302)
         self.case.refresh_from_db()
         route = available_executions(self.case, "content_events", {})["gateway"]

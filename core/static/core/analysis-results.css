@@ -508,8 +508,9 @@
       background: transparent;
       box-shadow: none;
     }
-    .catalogue-fields > div:not(.actions) { flex: 1 1 9.5rem; min-width: 0; }
-    .catalogue-fields > div:first-child { flex: 1.5 1 13rem; }
+    .catalogue-fields > div:not(.actions) { flex: 1 1 8rem; min-width: 0; }
+    .catalogue-fields > div:first-child { flex: 1.5 1 10rem; }
+    .catalogue-fields > div:has(select[name="kind"], select[name="sort"]) { flex-basis: 9.5rem; }
   }
 }
 

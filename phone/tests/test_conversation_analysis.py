@@ -305,7 +305,7 @@ class ConversationAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(outside["outside_sources"])
         self.assertNotContains(response, "Unrelated finding must stay out")
 
-    def test_mixed_model_results_have_exact_ai_labels_and_sessions_stay_shared(self):
+    def test_mixed_model_results_keep_ai_labels_and_session_context(self):
         self.publish(
             operation="text_topics",
             items=lambda inputs: [
@@ -325,7 +325,7 @@ class ConversationAnalysisTests(EvidenceViewTestMixin, TestCase):
                 ),
             ],
         )
-        self.publish(
+        session = self.publish(
             operation="sessions",
             items=lambda inputs: [self.item(inputs, "An inferred session", 0)],
         )
@@ -369,8 +369,15 @@ class ConversationAnalysisTests(EvidenceViewTestMixin, TestCase):
             {"Delivery was confirmed.": True},
         )
         shared = response.context["conversation_analysis"]
-        self.assertEqual(shared["count"], 1)
-        self.assertEqual(shared["rows"][0]["text"], "An inferred session")
+        self.assertEqual(shared["count"], 0)
+        original = next(
+            row for row in response.context["page_obj"] if row.pk == self.first.pk
+        )
+        self.assertEqual(
+            [group["reason"] for group in original.session_groups],
+            ["An inferred session"],
+        )
+        self.assertIn(str(session.run_id), original.session_groups[0]["url"])
         self.assertNotContains(response, "A suggested topic")
         self.assertNotContains(response, "Summary of a larger selected exchange")
         self.assertNotContains(response, "An unnecessary original echo")

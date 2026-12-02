@@ -14,7 +14,7 @@
   {% endif %}
   {% if focused_finding and run.status != 'complete' %}<p><span class="badge" role="status">{{ run.get_status_display }}</span></p>{% endif %}
   {% if item.text or item.weak_ocr_text %}
-    {% if not focused_finding or not item.short_value and run.operation != 'claim_comparison' %}
+    {% if not focused_finding or not item.short_value and run.operation != 'claim_comparison' and run.operation != 'message_leads' %}
     <div class="{% if focused_finding %}analysis-finding-lead{% else %}original-text{% endif %} analysis-finding-text{% if item.value_first and item.summary_text == item.text %} analysis-finding-short-value{% endif %}">{% firstof item.text item.weak_ocr_text %}</div>
     {% endif %}
   {% endif %}

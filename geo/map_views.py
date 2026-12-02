@@ -77,6 +77,7 @@ def _map_context(request, case, *, trip=None):
         "points": points,
         "poi_mapped_count": len(points),
         "query": query,
+        "tiles_configured": bool(settings.PANDECT_MAP_TILE_URL),
         "tile_url": tiles,
         "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION if tiles else "",
         "map_url": reverse("geo:case_map", args=(case.pk,)),

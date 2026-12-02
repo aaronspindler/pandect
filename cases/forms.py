@@ -29,6 +29,7 @@ ANALYSIS_MODEL_LABELS = {
     "screenshot_messages": "Screenshot message extraction",
     "plate_ocr": "Vehicle plate text",
     "claim_comparison": "Claim comparisons",
+    "message_leads": "Message leads and conflicting accounts",
     "narrative_relationships": "Candidate actors and relationships",
     "text_topics": "Topic summaries",
     "content_events": "Claims and commitments",

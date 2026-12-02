@@ -182,7 +182,7 @@ accessibility changes require an explicit user request and must not block handof
 | --- | --- |
 | Navigation | Stable case context and predictable Back. A task opened from a filtered collection should return to the same view and record after cancellation or completion. |
 | Create/edit | Named fields and explicit Save/Cancel. |
-| Read-only | Explain the role and omit unavailable mutations; permissions follow [AGENTS.md](AGENTS.md#case-authorization-and-evidence-integrity). |
+| Read-only | Explain what the viewer can inspect. Show only actions allowed by their [case role](docs/cases.md). |
 | Search/filter | Labeled controls, submit fallback, result count, clear action, filters in URL. |
 | Empty/no results | Separate a new collection, an unsuccessful search, and invalid filters. Preserve entered criteria and offer a permitted next action. |
 | Busy/success | Name the action, prevent repeat submission, and show when a decision awaits the investigator. Announce the outcome of background work and provide the next useful action. |
@@ -226,9 +226,8 @@ labels such as **AI suggestion** and **Partial coverage**.
 
 ## Completion and design review
 
-Walk through the task as a first-time user across relevant case roles, empty/error
-states, recovery, and full-page fallbacks. Apply the
-[contributor validation requirements](AGENTS.md#validation-and-handoff).
+Walk through the task as a first-time user in each relevant case role. Check
+empty and error states, recovery, and full-page fallbacks.
 
 Inspect `1440 × 900`, `1440 × 1024`, `768 × 1024`, and `390 × 844`, plus `320px`
 reflow and zoom. Verify keyboard/focus behavior, labels/status announcements,

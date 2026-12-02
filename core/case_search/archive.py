@@ -1,0 +1,338 @@
+"""Refresh search material linked to an archive or restore transition."""
+
+from dataclasses import dataclass
+from uuid import UUID
+
+from django.db import transaction
+from django.db.models import CharField, F, Q, Subquery
+from django.db.models.expressions import RawSQL
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
+from django.db.models.functions import Cast
+
+from core.evidence.queries import scoped_evidence
+from core.evidence.types import CALL_KINDS
+from core.models import (
+    AnalysisFinding,
+    AnalysisFindingSource,
+    AnalysisResult,
+    ExtractedPassage,
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchRefresh,
+    HostedSearchSource,
+)
+from geo.models import VehicleTrip
+from phone.models import CallEvidenceAttachment, ConversationSessionMember
+
+from . import material
+from .lifecycle import active, enqueue, insert_sources, sources_with_receipts
+
+REFRESH_LIMIT = 128
+
+
+@dataclass(frozen=True)
+class RefreshPage:
+    refresh: HostedSearchRefresh
+    surface: str = ""
+    kind: str = ""
+    archived: bool = False
+    ids: tuple[UUID, ...] = ()
+
+
+def _linked_messages(case, kind, item_id):
+    # A different screenshot region can supply the same text after an archive.
+    # Let the canonical reader decide which region is current at delivery.
+    linked = Q(
+        screenshot_context__case=case,
+        screenshot_context__time_source_kind=kind,
+        screenshot_context__time_source_id=item_id,
+    )
+    if kind == "image":
+        linked |= Q(
+            screenshot_sources__case=case,
+            screenshot_sources__image_id=item_id,
+            screenshot_sources__source_sha256=F("screenshot_sources__image__sha256"),
+        )
+    elif kind == "document":
+        linked |= Q(
+            communication_context__case=case,
+            communication_context__source_document_id=item_id,
+            communication_context__source_sha256=F(
+                "communication_context__source_document__sha256"
+            ),
+        )
+    return scoped_evidence(case, "text-message").filter(linked)
+
+
+def _affected_results(case, kind, item_id, trips):
+    """Resolve saved-run dependencies within PostgreSQL, without loading the graph."""
+    direct = Q(run__inputs__contains=[{"kind": kind, "evidence_id": str(item_id)}])
+    results = AnalysisResult.objects.filter(case=case, run__case=case)
+    sessions = ConversationSessionMember.objects.filter(
+        case=case, session__case=case, message__case=case
+    )
+    if kind == "document":
+        sessions = sessions.filter(
+            message__communication_context__source_document_id=item_id
+        )
+    elif kind == "text-message":
+        sessions = sessions.filter(message_id=item_id)
+    if kind in {"document", "text-message"}:
+        results = results.alias(
+            saved_session_key=KeyTextTransform(
+                "session", KeyTransform("_saved_session_range", F("run__parameters"))
+            )
+        )
+        direct |= Q(
+            saved_session_key__in=Subquery(
+                sessions.order_by()
+                .annotate(session_key=Cast("session_id", CharField()))
+                .values("session_key"),
+                output_field=CharField(),
+            )
+        )
+    if kind in {"document", "vehicle-location"}:
+        trip_sql, trip_params = (
+            trips.order_by().values("generation_id").distinct().query.sql_with_params()
+        )
+        direct |= Q(
+            run_id__in=RawSQL(
+                f"""
+                SELECT r.id
+                  FROM core_analysisrun r
+                  JOIN ({trip_sql}) AS trip ON r.parameters @> jsonb_build_object(
+                      'groups', jsonb_build_array(jsonb_build_object(
+                          'origin', 'trip', 'generation_id', trip.generation_id::text
+                      )))
+                 WHERE r.case_id = %s AND r.operation = 'journey_claims'
+                """,
+                (*trip_params, case.pk),
+            )
+        )
+    seed_sql, seed_params = (
+        results.filter(direct).order_by().values("pk").query.sql_with_params()
+    )
+    return results.filter(
+        pk__in=RawSQL(
+            f"""
+            WITH RECURSIVE affected(id) AS (
+                {seed_sql}
+                UNION
+                SELECT later_result.id
+                  FROM affected old
+                  JOIN core_analysisrun later ON later.case_id = %s AND (
+                      later.inputs @> jsonb_build_array(jsonb_build_object(
+                          'result_id', old.id::text
+                      )) OR later.parameters @> jsonb_build_object(
+                          'finding_refs', jsonb_build_array(jsonb_build_object(
+                              'result_id', old.id::text
+                          ))
+                      )
+                  )
+                  JOIN core_analysisresult later_result
+                    ON later_result.run_id = later.id
+                       AND later_result.case_id = later.case_id
+            )
+            SELECT id FROM affected
+            """,
+            (*seed_params, case.pk),
+        )
+    )
+
+
+def _affected_analysis(case, kind, item_id, trips):
+    results = _affected_results(case, kind, item_id, trips)
+    # Old projections can still record an original link separately from the
+    # run's manifest. An archived link withdraws findings and passages from that result.
+    finding_results = AnalysisFindingSource.objects.filter(
+        case=case, finding__case=case, kind=kind, evidence_id=item_id
+    ).values("finding__result_id")
+    findings = AnalysisFinding.objects.filter(
+        Q(result__in=results) | Q(result_id__in=finding_results),
+        case=case,
+        result__case=case,
+        result__run__case=case,
+    )
+    passages = ExtractedPassage.objects.filter(
+        Q(result__in=results)
+        | Q(result_id__in=finding_results)
+        | Q(kind=kind, evidence_id=item_id),
+        case=case,
+        result__case=case,
+        result__run__case=case,
+    )
+    yield "report", "", results
+    yield "finding", "", findings
+    yield "passage", "", passages
+
+
+def _affected_derivatives(case, kind, item_id):
+    yield "original", "text-message", _linked_messages(case, kind, item_id)
+    trips = VehicleTrip.objects.none()
+    if kind in {"document", "vehicle-location"}:
+        observations = scoped_evidence(case, "vehicle-location")
+        if kind == "document":
+            observations = observations.filter(import_batch__document_id=item_id)
+            yield "original", "vehicle-location", observations
+            for call_kind in CALL_KINDS:
+                calls = scoped_evidence(case, call_kind).filter(
+                    import_row__batch__document_id=item_id
+                )
+                yield "original", call_kind, calls
+        else:
+            observations = observations.filter(pk=item_id)
+        trips = VehicleTrip.objects.filter(
+            case=case,
+            vehicle__case=case,
+            generation__case=case,
+            sources__case=case,
+            sources__input__case=case,
+            sources__input__observation__in=observations,
+        )
+        yield "trip", "possible-trip", trips
+    if kind in CALL_KINDS:
+        parent = "phone_call_id" if kind == "phone-call" else "facetime_id"
+        yield (
+            "attachment",
+            kind,
+            CallEvidenceAttachment.objects.filter(case=case, **{parent: item_id}),
+        )
+    yield from _affected_analysis(case, kind, item_id, trips)
+
+
+def plan_refresh(index_id, token):
+    """Read one page without holding the lock used by archive requests."""
+    refresh = (
+        HostedSearchRefresh.objects.filter(
+            index_id=index_id,
+            index__token=token,
+            index__provisioned=True,
+            index__retired=False,
+        )
+        .select_related("index")
+        .order_by("pk")
+        .first()
+    )
+    if refresh is None:
+        return None
+    index = refresh.index
+    if (
+        HostedSearchItem.objects.filter(source__index=index, status="delete").exists()
+        or sources_with_receipts(index).filter(dirty=True).exists()
+    ):
+        return None
+    return _refresh_page(refresh, active(index))
+
+
+def _refresh_page(refresh, case):
+    is_archived = (
+        scoped_evidence(case, refresh.kind)
+        .filter(pk=refresh.source_key)
+        .values_list("is_archived", flat=True)
+        .first()
+    )
+    if is_archived is not None:
+        for phase, (surface, kind, records) in enumerate(
+            _affected_derivatives(case, refresh.kind, refresh.source_key)
+        ):
+            if phase != refresh.phase:
+                continue
+            ids = _page_keys(refresh, surface, kind, records, archived=is_archived)
+            if len(ids) == REFRESH_LIMIT:
+                refresh.cursor = ids[-1]
+            else:
+                refresh.phase += 1
+                refresh.cursor = None
+            if ids:
+                return RefreshPage(refresh, surface, kind, is_archived, ids)
+    return RefreshPage(refresh)
+
+
+def _page_keys(refresh, surface, kind, records, *, archived):
+    if archived:
+        candidates = HostedSearchSource.objects.filter(
+            index_id=refresh.index_id,
+            surface=surface,
+            kind=kind,
+            source_key__in=records.order_by().values("pk"),
+        )
+        if refresh.cursor:
+            candidates = candidates.filter(source_key__gt=refresh.cursor)
+        return tuple(
+            candidates.order_by("source_key").values_list("source_key", flat=True)[
+                :REFRESH_LIMIT
+            ]
+        )
+    if refresh.cursor:
+        records = records.filter(pk__gt=refresh.cursor)
+    return tuple(
+        records.order_by("pk").values_list("pk", flat=True).distinct()[:REFRESH_LIMIT]
+    )
+
+
+def apply_refresh(index, case, page):
+    """Commit a bounded page under the index lock after token verification."""
+    pending = HostedSearchRefresh.objects.filter(index=index)
+    if page is None:
+        return pending.exists()
+    # An archive or restore replaces the row and invalidates its in-flight page.
+    if not pending.filter(pk=page.refresh.pk).exists():
+        return True
+    if not page.ids:
+        page.refresh.delete()
+        return True
+    if page.archived:
+        HostedSearchSource.objects.filter(
+            index=index, surface=page.surface, kind=page.kind, source_key__in=page.ids
+        ).exclude(dirty=True, offset=0).update(dirty=True, offset=0)
+    else:
+        current = material.rows(case, page.surface, page.kind).filter(pk__in=page.ids)
+        insert_sources(
+            index,
+            page.surface,
+            page.kind,
+            list(current.order_by().values_list("pk", flat=True).distinct()),
+            refresh=True,
+        )
+    page.refresh.save(update_fields=["phase", "cursor"])
+    return True
+
+
+@transaction.atomic
+def refresh_evidence(case, kind, item_id, *, archived):
+    index = (
+        HostedSearchIndex.objects.select_for_update()
+        .filter(case_key=case.pk, retired=False)
+        .first()
+    )
+    if index is None:
+        return
+
+    original = scoped_evidence(case, kind).filter(pk=item_id)
+    if not original.exists():
+        return
+    source = HostedSearchSource.objects.filter(
+        index=index, surface="original", kind=kind, source_key=item_id
+    )
+    if archived:
+        # Queued receipts can already exist remotely when the upload reply was lost.
+        HostedSearchItem.objects.filter(source__in=source).exclude(
+            status="delete"
+        ).update(status="delete")
+        source.filter(dirty=True).update(dirty=False)
+    else:
+        insert_sources(index, "original", kind, [item_id], refresh=True)
+    HostedSearchRefresh.objects.filter(
+        index=index, kind=kind, source_key=item_id
+    ).delete()
+    HostedSearchRefresh.objects.create(index=index, kind=kind, source_key=item_id)
+    if (
+        index.status == "ready"
+        or index.error_code == "search_item_failed"
+        or (archived and index.status == "failed")
+    ):
+        index.failures = 0
+        enqueue(index)
+    elif archived and index.failures:
+        index.failures = 0
+        index.save(update_fields=["failures"])

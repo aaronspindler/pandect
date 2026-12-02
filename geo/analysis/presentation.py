@@ -90,6 +90,23 @@ PRIMARY_FIELDS = {
 }
 
 
+def _lookup_group(item):
+    values = item.get("values", {})
+    direction, query = values.get("Lookup direction"), values.get("Lookup query")
+    lookup_time = values.get("Lookup time")
+    source_ids = item.get("source_ids", ())
+    if (
+        direction not in ("search", "reverse")
+        or not isinstance(query, str)
+        or not query
+        or not isinstance(lookup_time, str)
+        or not lookup_time
+        or not source_ids
+    ):
+        return None
+    return direction, query, lookup_time, tuple(source_ids)
+
+
 def present(operation, items, formatter):
     for item in items:
         prioritize_measurements(
@@ -100,6 +117,20 @@ def present(operation, items, formatter):
             and len(item["sources"]) == 2
         ):
             item["comparison_sources"] = item["sources"]
+    if operation == "geocode_locations" and len(items) > 1:
+        groups = {}
+        for index, item in enumerate(items):
+            lookup = _lookup_group(item)
+            if lookup is None:
+                groups[index] = {"items": [item]}
+                continue
+            direction, query, _, _ = lookup
+            title = "Address lookup" if direction == "search" else "Reverse lookup"
+            group = groups.setdefault(
+                lookup, {"title": f"{title} · {query}", "items": []}
+            )
+            group["items"].append(item)
+        return list(groups.values())
     return [{"items": items, "compare": operation == "location_conflicts"}]
 
 

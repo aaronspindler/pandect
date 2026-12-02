@@ -52,7 +52,7 @@ def session_findings(case, message_ids):
         evidence_id__in=message_ids,
     )
     return (
-        finding_queryset(case, {"method": "sessions"})
+        finding_queryset(case, {"method": "sessions"}, include_run_details=True)
         .filter(Exists(citations))
         .annotate(
             source_order=Func(
@@ -88,22 +88,11 @@ def attach_session_groups(case, messages):
             return
         message = visible[member]
         if len(memberships) == PER_PAGE:
-            if have_saved:
-                message.session_more_url = reverse(
-                    "phone:conversation_detail",
-                    args=(case.pk, *sorted((message.sender_id, message.recipient_id))),
-                    query={"tab": "instances", "contains": member},
-                )
-            else:
-                message.session_more_url = reverse(
-                    "core:analysis:browse",
-                    args=(case.pk,),
-                    query={
-                        "method": "sessions",
-                        "kind": "text-message",
-                        "evidence": member,
-                    },
-                )
+            message.session_more_url = reverse(
+                "phone:conversation_detail",
+                args=(case.pk, *sorted((message.sender_id, message.recipient_id))),
+                query={"tab": "instances", "contains": member},
+            )
             del seen[member]
             return
         memberships.add(key)

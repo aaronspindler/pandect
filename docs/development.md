@@ -42,6 +42,7 @@ Check `/events/health/` for event listener readiness.
 Run the [worker probes](background-tasks.md#startup-and-diagnostics) to verify
 execution on both queues.
 `docker compose stop` retains the database, evidence and Redis volumes.
+For live worker and task events, start the [optional Flower dashboard](background-tasks.md#local-flower-dashboard).
 
 If you customize private storage or service settings in a local Compose
 override, align them across `web` and `worker`. See the
@@ -87,6 +88,7 @@ docker compose stop --timeout -1 worker
 docker compose stop task-publisher
 docker compose up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
+uv run --locked --env-file .env python manage.py queue_message_lead_scans
 uv run --locked --env-file .env python manage.py runserver
 ```
 
@@ -131,6 +133,7 @@ search, chat, or model processing.
 | `POSTGRES_PASSWORD` | Required by Compose; use a generated local password. |
 | `PANDECT_CELERY_BROKER_URL` | Private Redis broker for the publisher and workers. Defaults to `redis://redis:6379/0` inside Compose and `redis://127.0.0.1:6379/0` on the host. Set explicitly for the Dokploy worker. |
 | `PANDECT_CELERY_CONCURRENCY` | Number of child processes in the local Compose worker's Celery prefork pool. Defaults to `2`. |
+| `PANDECT_FLOWER_PORT` | Loopback port for the optional local Flower dashboard. Defaults to `5555`. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host commands default to `127.0.0.1:5432`; `POSTGRES_PORT` also selects Compose's loopback database port. Containers use `db:5432`. |
 | `PANDECT_WEB_PORT` | Compose's loopback web port for pages and case events, default `8000`. |
 | `PANDECT_MEDIA_BACKEND` | `filesystem` by default. Set `r2` with the credentials and bucket in [private Cloudflare R2 media storage](operations.md#private-cloudflare-r2-media-storage). Match the selection across web and workers. |

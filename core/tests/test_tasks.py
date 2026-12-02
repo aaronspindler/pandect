@@ -1,4 +1,6 @@
 import logging
+import subprocess
+import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
@@ -18,9 +20,10 @@ from kombu.exceptions import OperationalError as BrokerOperationalError
 
 from accounts.tests.testing import verify_test_email
 from cases.models import Case
+from config.celery import app as celery_app
 from core.analysis.services import start_run
 from core.analysis.tasks import process_analysis
-from core.celery_tasks import execute_task, publish_due_tasks
+from core.celery_tasks import publish_due_tasks
 from core.models import AnalysisRun
 from core.task_delivery import (
     TaskDelivery,
@@ -64,14 +67,21 @@ class QueueTests(TransactionTestCase):
             delivery.args_kwargs, {"args": ["synthetic-nonce"], "kwargs": {}}
         )
 
-        execute_task.run(str(delivery.pk))
+        celery_app.tasks[delivery.task_path].run(str(delivery.pk))
         self.assertFalse(execute_delivery(delivery.pk))
         delivery.refresh_from_db()
         self.assertEqual(delivery.status, TaskStatus.SUCCESSFUL)
         self.assertEqual(delivery.return_value, "synthetic-nonce")
 
+    def test_legacy_broker_name_still_executes_a_durable_delivery(self):
+        delivery = worker_probe.enqueue("legacy-nonce")
+        celery_app.tasks["pandect.execute"].run(str(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, TaskStatus.SUCCESSFUL)
+        self.assertEqual(delivery.return_value, "legacy-nonce")
+
     @override_settings(PANDECT_GEOCODER_LOCAL=True)
-    def test_publisher_routes_network_and_deterministic_analysis(self):
+    def test_publisher_names_operations_and_routes_analysis(self):
         owner = get_user_model().objects.create_user(username="queue-routing")
         verify_test_email(owner)
         case = Case.objects.create(owner=owner)
@@ -93,25 +103,44 @@ class QueueTests(TransactionTestCase):
         deterministic, _ = start_run(
             owner, case.pk, "entities", [{"kind": "text", "id": str(note.pk)}]
         )
-        with patch.object(execute_task, "apply_async") as send:
-            self.assertEqual(publish_due_tasks(), 2)
+        probe = worker_probe.enqueue("synthetic-nonce")
+        with patch.object(celery_app, "send_task") as send:
+            self.assertEqual(publish_due_tasks(), 3)
 
-        actual = {call.args[0][0]: call.kwargs for call in send.call_args_list}
+        actual = {call.kwargs["task_id"]: call for call in send.call_args_list}
         for run, queue in ((networked, "analysis"), (deterministic, "default")):
             delivery = TaskDelivery.objects.get(
                 args_kwargs={"args": [str(run.pk)], "kwargs": {}}
             )
             key = str(delivery.pk)
-            self.assertEqual(actual[key]["queue"], queue)
-            self.assertEqual(actual[key]["task_id"], key)
+            self.assertEqual(
+                actual[key].args, ("core.analysis.tasks.process_analysis", (key,), None)
+            )
+            self.assertEqual(actual[key].kwargs["queue"], queue)
             self.assertIsNotNone(delivery.published_at)
-        for call in send.call_args_list:
-            self.assertEqual(len(call.args[0]), 1)
+        key = str(probe.pk)
+        self.assertEqual(actual[key].args, ("core.tasks.worker_probe", (key,), None))
+
+    def test_publisher_uses_generic_handler_for_a_retired_path(self):
+        delivery = worker_probe.enqueue("retired-nonce")
+        TaskDelivery.objects.filter(pk=delivery.pk).update(
+            task_path="core.tasks.retired_probe"
+        )
+        with patch.object(celery_app, "send_task") as send:
+            self.assertEqual(publish_due_tasks(), 1)
+        self.assertEqual(send.call_args.args[0], "pandect.execute")
+        with (
+            self.assertLogs("core.task_delivery", "WARNING"),
+            self.assertRaisesMessage(TaskExecutionError, "Background task failed."),
+        ):
+            celery_app.tasks["pandect.execute"].run(str(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, TaskStatus.FAILED)
 
     def test_broker_failure_retains_due_delivery_until_published(self):
         delivery = worker_probe.enqueue("synthetic-nonce")
         with patch.object(
-            execute_task, "apply_async", side_effect=BrokerOperationalError
+            celery_app, "send_task", side_effect=BrokerOperationalError
         ) as send:
             with self.assertRaises(BrokerOperationalError):
                 publish_due_tasks()
@@ -130,7 +159,7 @@ class QueueTests(TransactionTestCase):
         delivery = worker_probe.using(run_after=now + timedelta(hours=1)).enqueue(
             "scheduled"
         )
-        with patch.object(execute_task, "apply_async") as send:
+        with patch.object(celery_app, "send_task") as send:
             with patch(
                 "django.utils.timezone.now", return_value=now + timedelta(hours=2)
             ):
@@ -150,7 +179,7 @@ class QueueTests(TransactionTestCase):
         try:
             with (
                 ThreadPoolExecutor(max_workers=1) as pool,
-                patch.object(execute_task, "apply_async") as send,
+                patch.object(celery_app, "send_task") as send,
             ):
                 with transaction.atomic():
                     case = Case.objects.create(
@@ -387,7 +416,29 @@ class TaskAdminTests(TestCase):
                     )
 
 
-class WorkerLoggingTests(SimpleTestCase):
+class WorkerPrivacyTests(SimpleTestCase):
+    def test_worker_inspection_masks_broker_credentials(self):
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                """
+from django.test import override_settings
+
+broker_url = "redis://:synthetic-secret@127.0.0.1:6379/0"
+with override_settings(CELERY_BROKER_URL=broker_url):
+    from config.celery import app
+
+    assert app.conf.broker_url == broker_url
+    inspected = app.conf.table()
+    assert "synthetic-secret" not in repr(inspected)
+    assert "broker_url" in inspected and "SECRET_KEY" not in inspected
+""",
+            ],
+            check=True,
+            timeout=15,
+        )
+
     def test_celery_logs_filter_private_urls(self):
         logger = logging.getLogger("celery")
         output = StringIO()

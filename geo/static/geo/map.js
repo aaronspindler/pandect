@@ -8,6 +8,7 @@ window.addEventListener("load", () => {
   const canvas = document.getElementById("investigation-map");
   if (!window.L) {
     status.textContent = "The interactive map could not start. Reload the page to try again, or use the trip summaries and sources below.";
+    status.classList.remove("sr-only");
     return;
   }
   const points = JSON.parse(document.getElementById("case-map-points").textContent);
@@ -89,8 +90,6 @@ window.addEventListener("load", () => {
   if (section.dataset.tileUrl) {
     window.PandectMapTiles(map, section.dataset, status,
       "Some map tiles could not load. The trip path, POIs, and sources remain available. Pan or zoom to retry.");
-  } else {
-    status.textContent = "No background map configured. Trip paths and POIs remain available.";
   }
   if (section.dataset.poiCreateUrl) {
     map.on("click", (event) => {

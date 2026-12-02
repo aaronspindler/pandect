@@ -1,0 +1,7 @@
+{% load history_actors %}
+<div class="muted">
+  {{ review.reviewed_by|history_name:case }} · <time datetime="{{ review.reviewed_at|date:'c' }}">{{ review.reviewed_at|date:'j M Y, H:i T' }}</time>
+</div>
+{% if review.evidence_title %}
+<div>Evidence · {% if review.evidence_url %}<a href="{{ review.evidence_url }}">{{ review.evidence_title }}</a>{% else %}{{ review.evidence_title }} <span class="muted">(source unavailable)</span>{% endif %}</div>
+{% endif %}

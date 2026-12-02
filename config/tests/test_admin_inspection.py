@@ -105,6 +105,7 @@ class AdminInspectionTests(TestCase):
             "cases.CaseTransferDeletion",  # Temporary deletion fence
             "cases.CaseTransferReceipt",  # Import receipt in Case Tools
             "core.HostedSearchIndex",  # Case settings and private index cleanup
+            "core.HostedSearchRefresh",  # Case search reconciliation outbox
             "core.HostedSearchSource",  # Private index delivery cursor
             "core.HostedSearchItem",  # Private indexing receipt
             "core.CloudflareSearchRateLimit",  # Automatic shared request budget
@@ -135,6 +136,10 @@ class AdminInspectionTests(TestCase):
             "phone.ScreenshotImportReview",  # Case screenshot review
             "phone.ScreenshotMessageContext",  # Conversation source and time details
             "phone.ScreenshotMessageSource",  # Private linked image regions
+            "socialmedia.SherlockScan",  # Person scan history and Processing
+            "socialmedia.SherlockCandidate",  # Person profile review
+            "socialmedia.SherlockSiteResult",  # Scoped scan coverage
+            "socialmedia.SherlockReview",  # Attributed review history
         }
         self.assertEqual(
             {

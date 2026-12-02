@@ -9,22 +9,67 @@ from core.evidence.types import KINDS
 from core.models import ExtractedPassage, HostedSearchIndex
 from phone.models import CallEvidenceAttachment
 
-from .lifecycle import changed, reconcile, retire
+from .entity_labels import entity_label_changed, entity_label_dependents
+from .lifecycle import changed, remove_source, retire
 
 RECORDS = {
     "people.Person": "person",
     "vehicle.Vehicle": "vehicle",
     "geo.PointOfInterest": "poi",
 }
+EVIDENCE_KINDS = {model: kind for kind, model in KINDS.items()}
+DERIVATIVE_FIELDS = {"title", "collected_at", "observed_at", "occurred_at"}
+# The archive workflow handles the status and attribution together.
+IGNORED_EVIDENCE_SAVE_FIELDS = {
+    "edited_at",
+    "is_archived",
+    "archive_changed_at",
+    "archive_changed_by",
+    "language",
+}
 
 
 @receiver(pre_save, sender="people.Person")
 @receiver(pre_save, sender="vehicle.Vehicle")
-def remember_label(sender, instance, raw=False, using=None, **kwargs):
+def remember_label(
+    sender, instance, raw=False, using=None, update_fields=None, **kwargs
+):
+    if raw:
+        return
+    instance._search_label_changed = entity_label_changed(
+        instance, using=using, update_fields=update_fields
+    )
+
+
+def remember_evidence_changes(
+    sender, instance, raw=False, using=None, update_fields=None, **kwargs
+):
     if raw or instance._state.adding:
         return
-    previous = sender.objects.using(using).filter(pk=instance.pk).first()
-    instance._previous_search_label = str(previous) if previous else None
+    deferred = instance.get_deferred_fields()
+    fields = [
+        field.attname
+        for field in sender._meta.concrete_fields
+        if not field.primary_key
+        and field.attname not in instance.immutable_fields
+        and field.name not in IGNORED_EVIDENCE_SAVE_FIELDS
+        and field.attname not in deferred
+        and (
+            update_fields is None
+            or field.name in update_fields
+            or field.attname in update_fields
+        )
+    ]
+    previous = (
+        sender.objects.using(using).filter(pk=instance.pk).values(*fields).first()
+        if fields
+        else None
+    )
+    instance._search_evidence_changes = {
+        name
+        for name, value in (previous or {}).items()
+        if getattr(instance, name) != value
+    }
 
 
 @receiver(pre_delete, sender="cases.Case")
@@ -35,51 +80,56 @@ def deleting_case(sender, instance, **kwargs):
         retire(index)
 
 
-def source_changed(
-    sender, instance, raw=False, created=None, update_fields=None, **kwargs
-):
-    if raw:
-        return
+def source_identity(sender, instance):
     label = sender._meta.label
     if label == "socialmedia.SocialAccount":
-        changed(instance.person.case_id, "social", "person", [instance.pk])
-    elif label in RECORDS:
+        return instance.person.case_id, "social", "person"
+    if label in RECORDS:
         case_id = (
             instance.person.case_id
             if label == "geo.PointOfInterest"
             else instance.case_id
         )
-        changed(case_id, "record", RECORDS[label], [instance.pk])
-        if (
-            created is False
-            and label in ("people.Person", "vehicle.Vehicle")
-            and getattr(instance, "_previous_search_label", None) != str(instance)
-        ):
-            # Evidence metadata, POIs and reported accounts include these entity labels.
-            reconcile(case_id)
-    elif label == "phone.CallEvidenceAttachment":
+        return case_id, "record", RECORDS[label]
+    if label == "phone.CallEvidenceAttachment":
         kind = "phone-call" if instance.phone_call_id else "facetime"
-        changed(instance.case_id, "attachment", kind, [instance.pk])
-    else:
-        kind = next(k for k, model in KINDS.items() if model is sender)
-        active = changed(instance.case_id, "original", kind, [instance.pk])
-        dates = {"collected_at", "observed_at", "occurred_at"}
-        if (
-            active
-            and created is False
-            and (update_fields is None or dates.intersection(update_fields))
+        return instance.case_id, "attachment", kind
+    return instance.case_id, "original", EVIDENCE_KINDS[sender]
+
+
+def source_changed(sender, instance, raw=False, created=False, **kwargs):
+    if raw:
+        return
+    case_id, surface, kind = source_identity(sender, instance)
+    if surface == "attachment" and not created:
+        return  # Retained attachments are immutable.
+    evidence_changes = getattr(instance, "_search_evidence_changes", set())
+    if surface == "original" and not (created or evidence_changes):
+        return
+    if not changed(case_id, surface, kind, [instance.pk]):
+        return
+    if getattr(instance, "_search_label_changed", False) and not created:
+        for related_surface, related_kind, queryset in entity_label_dependents(
+            instance
         ):
-            # Retained passages and call additions use the original's event date.
-            passages = ExtractedPassage.objects.filter(
-                case_id=instance.case_id, kind=kind, evidence_id=instance.pk
+            refresh_dependencies(case_id, related_surface, related_kind, queryset)
+    if surface == "original" and not created and evidence_changes & DERIVATIVE_FIELDS:
+        # Extracted text and call additions use the original's title and event date.
+        passages = ExtractedPassage.objects.filter(
+            case_id=case_id, kind=kind, evidence_id=instance.pk
+        )
+        refresh_dependencies(case_id, "passage", "", passages)
+        if kind in ("phone-call", "facetime"):
+            relation = "phone_call_id" if kind == "phone-call" else "facetime_id"
+            attachments = CallEvidenceAttachment.objects.filter(
+                case_id=case_id, **{relation: instance.pk}
             )
-            refresh_dependencies(instance.case_id, "passage", "", passages)
-            if kind in ("phone-call", "facetime"):
-                relation = "phone_call_id" if kind == "phone-call" else "facetime_id"
-                attachments = CallEvidenceAttachment.objects.filter(
-                    case_id=instance.case_id, **{relation: instance.pk}
-                )
-                refresh_dependencies(instance.case_id, "attachment", kind, attachments)
+            refresh_dependencies(case_id, "attachment", kind, attachments)
+
+
+def original_removed(sender, instance, **kwargs):
+    case_id, surface, kind = source_identity(sender, instance)
+    remove_source(case_id, surface, kind, instance.pk)
 
 
 def refresh_dependencies(case_id, surface, kind, queryset):
@@ -88,14 +138,18 @@ def refresh_dependencies(case_id, surface, kind, queryset):
         changed(case_id, surface, kind, ids)
 
 
+for model in EVIDENCE_KINDS:
+    pre_save.connect(remember_evidence_changes, sender=model)
+
+
 for model in (
-    *KINDS.values(),
+    *EVIDENCE_KINDS,
     *RECORDS,
     "phone.CallEvidenceAttachment",
     "socialmedia.SocialAccount",
 ):
     post_save.connect(source_changed, sender=model)
-    post_delete.connect(source_changed, sender=model)
+    post_delete.connect(original_removed, sender=model)
 
 
 @receiver(post_delete, sender="core.AnalysisResult")
@@ -109,16 +163,9 @@ def derived_removed(sender, instance, **kwargs):
         "analysisresult": "report",
         "vehicletrip": "trip",
     }[sender._meta.model_name]
-    changed(
+    remove_source(
         instance.case_id,
         surface,
         "possible-trip" if surface == "trip" else "",
-        [instance.pk],
+        instance.pk,
     )
-
-
-@receiver(post_save, sender="geo.VehicleTripGeneration")
-def trips_changed(sender, instance, raw=False, **kwargs):
-    if not raw and instance.finished_at:
-        # Generation publication switches which older trips are visible.
-        reconcile(instance.case_id)

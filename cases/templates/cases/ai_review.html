@@ -19,8 +19,8 @@
       {% for destination in destinations %}
         <div class="ai-destination">
           <label class="ai-scope-choice" for="approve-{{ forloop.counter }}">
-            <input type="checkbox" id="approve-{{ forloop.counter }}" name="allow" value="{{ destination.scope_id }}"{% if not error or destination.scope_id in selected_scope_ids %} checked{% endif %} aria-describedby="scope-{{ forloop.counter }}">
-            <strong>{{ destination.name }}</strong>
+            <input type="checkbox" id="approve-{{ forloop.counter }}" name="allow" value="{{ destination.scope_id }}"{% if destination.scope_id in selected_scope_ids or not error and not destination.purpose_label %} checked{% endif %} aria-describedby="scope-{{ forloop.counter }}">
+            <strong>{% if destination.purpose_label %}{{ destination.purpose_label }} · {% endif %}{{ destination.name }}</strong>
           </label>
           <div id="scope-{{ forloop.counter }}">
             <p>{{ destination.material }}</p>
