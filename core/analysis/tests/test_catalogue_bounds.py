@@ -55,7 +55,7 @@ class CatalogueBoundsTests(EvidenceTestMixin, TestCase):
             run = AnalysisRun.objects.create(
                 case=self.case,
                 requested_by=self.owner,
-                operation="image_metadata",
+                operation="plate_ocr",
                 method_version="1",
                 status="complete",
                 inputs=inputs,
@@ -65,7 +65,11 @@ class CatalogueBoundsTests(EvidenceTestMixin, TestCase):
                 run=run,
                 data={
                     "items": [
-                        {"label": "Synthetic metadata", "source_ids": [inputs[0]["id"]]}
+                        {
+                            "label": "Possible plate · region 1",
+                            "text": "ABC123",
+                            "source_ids": [inputs[0]["id"]],
+                        }
                     ],
                 },
             )

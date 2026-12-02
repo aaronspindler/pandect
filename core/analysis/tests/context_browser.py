@@ -382,6 +382,15 @@ class ContextBrowserTests(BrowserTestCase):
                 self.assertEqual(
                     Path(waiting.value.path()).read_bytes(), self.image_bytes
                 )
+                expect(page.locator("#evidence-saved-findings")).not_to_contain_text(
+                    "Synthetic printed pickup 07:30"
+                )
+                page.locator("#evidence-outcomes").get_by_role(
+                    "link", name=re.compile(r"^Read 1 images or scanned pages")
+                ).first.press("Enter")
+                expect(page.locator("#finding-1")).to_contain_text(
+                    "Synthetic printed pickup 07:30"
+                )
                 self.assertEqual(
                     self.db(
                         lambda identifier=run_id: (

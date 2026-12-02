@@ -14,16 +14,23 @@ time and keeps the latest result per method and source or attachment.
 For automatic message leads, the saved comparison set determines which runs
 replace earlier results. Checks with no visible findings leave room for other
 results in the preview.
-Unavailable sources, weak OCR and timing-only findings are excluded. Open
-**Findings** for the catalogue or **Processing** for results and run history.
+Unavailable sources, weak plate readings and timing-only findings are excluded.
+Open **Findings** for the catalogue or **Processing** for results and run history.
 For saved possible trips, use [Trips and the investigation map](maps.md).
 
 Findings surface source-backed observations and comparisons that warrant review.
 Routine address normalization, export sort order, coverage-only location checks,
-failed or empty geographic lookups, and technical file diagnostics are saved in
-**Processing**. Geocoding results group candidate alternatives by lookup on each
-page. Ordinary extracted text remains searchable. Date mentions are available
-in **Chronology**, and inferred message groupings in **Conversations**.
+and technical file diagnostics stay in **Processing**. Open the saved run there
+to review [geocode candidates](analysis-locations.md#geocoding-configuration-and-estimate-selection),
+routine [map lookup results](analysis-geographic-context.md#what-a-result-means),
+and lookup coverage or failures. Existing links and Important marks for these
+entries still open the exact saved result. Ordinary extracted text remains
+searchable. Date mentions are available in **Chronology**, and inferred message
+groupings in **Conversations**.
+
+Review [image metadata and OCR](analysis-extraction.md#reviewing-image-metadata-and-ocr)
+in **Processing** or the evidence's **Analysis history**. OCR text remains
+searchable in case search.
 
 **Browse all findings** uses [Cloudflare AI Search](cloudflare-search.md) for
 keyword queries. Clear the query to browse by method, evidence type, exact
@@ -55,13 +62,12 @@ Changed or missing sources show unavailable rows without finding content.
 
 Evidence-specific finding lists rank distinct observations before repeats and
 preserve each original link. Promoted findings explain the next review step,
-such as checking a native reply, used address estimate, matching identifier or
-uncertain speech interval.
+such as checking a native reply, matching identifier or uncertain speech
+interval.
 Identifier promotion checks up to 64 keys with two to five active originals or
-attachments and at least two different content hashes. Address promotion checks
-the 32 most recent applicable acceptances and up to two recent uses each. Other
-findings remain in the list. **Message details** can check an individual message
-when its page exceeds the identifier lookup limit.
+attachments and at least two different content hashes. Other findings remain in
+the list. **Message details** can check an individual message when its page
+exceeds the identifier lookup limit.
 
 New timing-only, lexical-only and broad AI topic links stay in the saved run.
 Timing-only items are hidden by default, including qualifying historical

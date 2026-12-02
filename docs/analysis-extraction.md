@@ -19,6 +19,16 @@ Uploads queue applicable deterministic file checks and case-approved model
 checks. Follow-up analysis and hosted search use the exact saved extraction.
 Verify uncertain material against the original.
 
+## Reviewing image metadata and OCR
+
+Open **Analysis history** on an image or document to review its saved
+**Inspect image metadata** or **Read text in images** results. You can also open
+these runs in **Processing**. Use [case search](cloudflare-search.md) to find OCR
+passages linked to the saved extraction and its source image or PDF page.
+
+Existing links and [Important marks](cases.md#important-items) open the exact
+saved entry. **Download results** keeps the result and its provenance in JSON.
+
 ## Email extraction
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected

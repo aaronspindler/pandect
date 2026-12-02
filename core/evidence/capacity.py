@@ -34,7 +34,15 @@ def _lock_capacity(using, key):
         )
 
 
-def _check_limits(record, using, sources, size, limits):
+def _check_limits(
+    record,
+    using,
+    sources,
+    size,
+    limits,
+    *,
+    message="The retained evidence storage limit has been reached.",
+):
     filters = {
         "account": models.Q(uploaded_by_id=record.uploaded_by_id),
         "case": models.Q(case_id=record.case_id),
@@ -62,13 +70,10 @@ def _check_limits(record, using, sources, size, limits):
             totals[f"{scope}_bytes"] + size > max_bytes
             or totals[f"{scope}_count"] >= max_count
         ):
-            raise EvidenceCapacityError(
-                "The retained evidence storage limit has been reached."
-            )
+            raise EvidenceCapacityError(message)
 
 
-def check_media_capacity(record, using):
-    _lock_capacity(using, CapacityLock.MEDIA_STORAGE)
+def _check_media_disk_capacity(record):
     storage = record.file.storage
     if isinstance(storage, FileSystemStorage):
         location = Path(storage.location)
@@ -79,6 +84,11 @@ def check_media_capacity(record, using):
             raise EvidenceCapacityError(
                 "The private storage volume has insufficient space."
             )
+
+
+def check_media_capacity(record, using):
+    _lock_capacity(using, CapacityLock.MEDIA_STORAGE)
+    _check_media_disk_capacity(record)
     sources = (
         (
             apps.get_model(*identity)._base_manager.filter(byte_size__isnull=False),
@@ -87,6 +97,22 @@ def check_media_capacity(record, using):
         for identity in MEDIA_MODELS
     )
     _check_limits(record, using, sources, record.byte_size, MEDIA_LIMITS)
+
+
+def check_message_attachment_capacity(record, using):
+    _lock_capacity(using, CapacityLock.MESSAGE_ATTACHMENT_STORAGE)
+    _check_media_disk_capacity(record)
+    _check_limits(
+        record,
+        using,
+        ((type(record)._base_manager.all(), "byte_size"),),
+        record.byte_size,
+        MEDIA_LIMITS,
+        message=(
+            "The staged attachment limit has been reached. "
+            "Publish or clear earlier reviews before retrying."
+        ),
+    )
 
 
 def check_text_capacity(record, using, size):

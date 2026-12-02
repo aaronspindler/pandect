@@ -30,7 +30,7 @@ class MessageImportFile(models.Model):
         ]
 
     def __str__(self):
-        return f"Image supplied for review {self.preview_id}"
+        return f"Attachment supplied for review {self.preview_id}"
 
     def save(self, *, using=None, **kwargs):
         using = using or router.db_for_write(type(self), instance=self)

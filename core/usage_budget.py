@@ -16,6 +16,7 @@ class CapacityLock(IntEnum):
     CASE_MAINTENANCE = 3
     TEXT_STORAGE = 4
     MEDIA_STORAGE = 5
+    MESSAGE_ATTACHMENT_STORAGE = 6
 
 
 def lock_capacity(key, *, using=DEFAULT_DB_ALIAS, wait=True):

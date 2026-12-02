@@ -1,5 +1,6 @@
 """Only findings enter the catalogue, while run details remain intact."""
 
+import hashlib
 import json
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12,15 +13,19 @@ from core.analysis.navigation import finding_url
 from core.analysis.operations import get_operation
 from core.analysis.projection import finding_values
 from core.analysis.source_selection import snapshot_sources
+from core.analysis.tests.testing import preview_image_bytes
 from core.evidence.retention import set_evidence_archive
 from core.models import (
+    AnalysisArtifact,
     AnalysisFinding,
     AnalysisFindingSource,
     AnalysisResult,
+    AnalysisReview,
     AnalysisRun,
 )
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import LocationEvidence
+from image.models import ImageEvidence
 from phone.models import TextMessageEvidence
 
 
@@ -269,6 +274,177 @@ class FindingPublicationTests(EvidenceViewTestMixin, TestCase):
                 exact = self.client.get(finding_url(self.case.pk, result.run_id, 1))
                 self.assertContains(exact, entries[1]["text"])
 
+    def test_geocoding_remains_reviewable_in_processing_and_important(self):
+        location = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Synthetic geocoding observation",
+            address="10 Example Street",
+            latitude=43,
+            longitude=-79,
+        )
+        entries = [
+            {
+                "label": "Geocode candidate 1",
+                "text": "Derived address estimate.",
+                "values": {
+                    "address": "10 Example Street",
+                    "latitude": 43.1,
+                    "longitude": -79.1,
+                    "Lookup direction": "search",
+                    "Lookup query": "10 Example Street",
+                },
+            },
+            {
+                "label": "Geocode candidate 1",
+                "text": "Derived reverse lookup.",
+                "values": {
+                    "address": "11 Example Street",
+                    "latitude": 43,
+                    "longitude": -79,
+                    "Lookup direction": "reverse",
+                    "Lookup query": "43, -79",
+                },
+            },
+        ]
+        browse = reverse("core:analysis:browse", args=[self.case.pk])
+        processing = reverse("core:analysis:processing", args=[self.case.pk])
+        important = reverse("core:important:list", args=[self.case.pk])
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                result = self.publish(
+                    "geocode_locations", "location", location, entries, legacy=legacy
+                )
+                run_args = [self.case.pk, result.run_id]
+                run_url = reverse("core:analysis:detail", args=run_args)
+                forward = finding_url(*run_args, 0)
+                reverse_lookup = finding_url(*run_args, 1)
+                self.login("editor")
+                self.assertContains(
+                    self.client.get(processing), f'href="{run_url}?outcome=completed"'
+                )
+                self.assertContains(self.client.get(run_url), "2 result entries")
+                self.assertContains(self.client.get(forward), "Use this estimate")
+                estimate = reverse("core:analysis:select_estimate", args=[*run_args, 0])
+                self.assertRedirects(
+                    self.client.post(estimate, {"action": "use"}), forward
+                )
+                self.assertContains(
+                    self.client.get(forward), "Stop using this estimate"
+                )
+                mark = reverse("core:important:mark_finding", args=[*run_args, 0])
+                self.assertRedirects(
+                    self.client.post(mark, {"action": "mark"}), forward
+                )
+                self.assertRedirects(
+                    self.client.post(estimate, {"action": "stop"}), forward
+                )
+                self.assertQuerySetEqual(
+                    result.reviews.order_by("created_at").values_list(
+                        "decision", flat=True
+                    ),
+                    [
+                        AnalysisReview.Decision.ACCEPTED,
+                        AnalysisReview.Decision.UNRESOLVED,
+                    ],
+                )
+                self.login("viewer")
+                for filters in ({}, {"history": "all", "weak": "1"}):
+                    self.assertEqual(
+                        self.client.get(browse, filters).context["rows"], []
+                    )
+                self.assertContains(self.client.get(reverse_lookup), entries[1]["text"])
+                reader = self.client.get(self.url("detail", location, kind="location"))
+                self.assertEqual(list(reader.context["findings_page"]), [])
+                rows = self.client.get(important).context["rows"]
+                mark_row = next(
+                    row for row in rows if row["item"].finding_result_id == result.pk
+                )
+                reopened = self.client.get(mark_row["source_url"])
+                self.assertContains(reopened, entries[0]["text"])
+                self.assertContains(reopened, "Back to Important")
+                download = self.client.get(
+                    reverse("core:analysis:download", args=run_args)
+                )
+                self.assertEqual(json.loads(download.content)["result"], result.data)
+
+    def test_routine_map_context_stays_in_saved_results_with_reference(self):
+        location = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Synthetic map context observation",
+            latitude=43,
+            longitude=-79,
+        )
+        entries = [
+            {"label": "Map context excluded", "text": "Query area exceeded the limit."},
+            {"label": "Map context unavailable", "text": "The lookup failed."},
+            {"label": "Map reference coverage", "text": "Some geometry was missing."},
+        ]
+        for label, relation in (
+            ("Road: Example Street", "Nearby feature"),
+            (
+                "Neighbourhood/boundary: Example Park",
+                "Nearby map label; no boundary supplied",
+            ),
+            (
+                "Building: Example Pavilion\nSpatial relation: Nearby feature",
+                "Inside retrieved polygon",
+            ),
+            ("Venue: Example Grounds", "Near boundary; containment uncertain"),
+        ):
+            entries.append(
+                {
+                    "label": label,
+                    "text": "Candidate geographic context for this observation.",
+                    "values": {
+                        "Spatial relation": relation,
+                        "Reference snapshot": "context-1",
+                    },
+                }
+            )
+        self.login("viewer")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                result = self.publish(
+                    "geographic_context", "location", location, entries, legacy=legacy
+                )
+                self.assertEqual(result.findings.count(), len(entries) if legacy else 2)
+                for history in ("", "all"):
+                    catalogue = finding_queryset(
+                        self.case, {"history": history}
+                    ).filter(result=result)
+                    self.assertEqual(
+                        list(catalogue.values_list("item_index", flat=True)), [5, 6]
+                    )
+
+                snapshot = b'{"elements": []}'
+                reference = AnalysisArtifact.objects.create(
+                    case=self.case,
+                    result=result,
+                    source_id=result.run.inputs[0]["id"],
+                    kind=AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE,
+                    file=SimpleUploadedFile("reference.json", snapshot),
+                    sha256=hashlib.sha256(snapshot).hexdigest(),
+                    metadata={"reference_key": "context-1"},
+                )
+                run_args = [self.case.pk, result.run_id]
+                run_url = reverse("core:analysis:detail", args=run_args)
+                run_view = self.client.get(run_url)
+                for entry in entries:
+                    self.assertContains(run_view, entry["label"])
+                artifact_url = reverse(
+                    "core:analysis:artifact", args=[*run_args, reference.pk]
+                )
+                exact = self.client.get(finding_url(*run_args, 3))
+                self.assertContains(exact, entries[3]["label"])
+                self.assertContains(exact, artifact_url)
+                self.assertEqual(self.client.get(artifact_url).content, snapshot)
+                download = self.client.get(
+                    reverse("core:analysis:download", args=run_args)
+                )
+                self.assertEqual(json.loads(download.content)["result"], result.data)
+
     def test_only_unresolved_claims_with_a_passage_enter_findings(self):
         entries = [
             {"label": "Source claim", "text": "The delivery is on Tuesday."},
@@ -339,31 +515,91 @@ class FindingPublicationTests(EvidenceViewTestMixin, TestCase):
             )
             self.assertEqual(findings.count(), count)
 
-    def test_legacy_empty_ocr_is_filtered_independent_of_metadata_order(self):
-        result = self.publish(
-            "ocr",
-            "text",
-            self.text(),
-            [
-                {
-                    "label": "OCR coverage",
-                    "values": {"Recognition status": "No text recognized"},
-                },
-                {
-                    "label": "Image · candidate text",
-                    "text": " ",
-                    "values": {"Coverage": "Uncertain", "Input SHA-256": "a" * 64},
-                },
-                {
-                    "label": "Page 1 · candidate text",
-                    "text": "Delivery on Friday.",
-                    "values": {"Coverage": "Candidate transcription"},
-                },
-            ],
-            legacy=True,
+    def test_routine_image_results_remain_accessible_outside_findings(self):
+        original = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Synthetic image",
+            file=SimpleUploadedFile("image.png", preview_image_bytes()),
         )
-        eligible = finding_queryset(self.case, {}).filter(result=result)
-        self.assertEqual(list(eligible.values_list("item_index", flat=True)), [2])
+        cases = (
+            (
+                "image_metadata",
+                [
+                    {
+                        "label": "Decoded image and metadata claims",
+                        "values": {"Decoded width": 80, "Decoded height": 60},
+                    },
+                    {
+                        "label": "Raw metadata · EXIF",
+                        "text": '{"Artist": "Synthetic photographer"}',
+                    },
+                ],
+                0,
+                "Decoded width",
+            ),
+            (
+                "ocr",
+                [
+                    {
+                        "label": "OCR coverage",
+                        "values": {"Recognition status": "No text recognized"},
+                    },
+                    {
+                        "label": "Text candidate",
+                        "text": "Delivery on Friday.",
+                        "values": {"Coverage": "Uncertain or unreadable"},
+                    },
+                ],
+                1,
+                "Delivery on Friday.",
+            ),
+        )
+        browse = reverse("core:analysis:browse", args=[self.case.pk])
+        processing = reverse("core:analysis:processing", args=[self.case.pk])
+        important = reverse("core:important:list", args=[self.case.pk])
+        for operation, entries, index, expected in cases:
+            for legacy in (False, True):
+                with self.subTest(operation=operation, legacy=legacy):
+                    result = self.publish(
+                        operation, "image", original, entries, legacy=legacy
+                    )
+                    args = [self.case.pk, result.run_id]
+                    run_url = reverse("core:analysis:detail", args=args)
+                    exact_url = finding_url(*args, index)
+                    self.login("editor")
+                    mark = reverse("core:important:mark_finding", args=[*args, index])
+                    self.assertRedirects(
+                        self.client.post(mark, {"action": "mark"}), exact_url
+                    )
+                    self.login("viewer")
+                    for filters in ({}, {"history": "all", "weak": "1"}):
+                        self.assertEqual(
+                            self.client.get(browse, filters).context["rows"], []
+                        )
+                    reader = self.client.get(self.url("detail", original, kind="image"))
+                    self.assertEqual(reader.context["findings_page"].paginator.count, 0)
+                    self.assertTrue(reader.context["analysis_outcomes_open"])
+                    self.assertContains(reader, f'href="{run_url}?return_evidence=')
+                    self.assertContains(
+                        self.client.get(processing),
+                        f'href="{run_url}?outcome=completed"',
+                    )
+                    self.assertContains(self.client.get(exact_url), expected)
+                    row = next(
+                        row
+                        for row in self.client.get(important).context["rows"]
+                        if row["item"].finding_result_id == result.pk
+                    )
+                    reopened = self.client.get(row["source_url"])
+                    self.assertContains(reopened, expected)
+                    self.assertContains(reopened, "Back to Important")
+                    download = self.client.get(
+                        reverse("core:analysis:download", args=args)
+                    )
+                    self.assertEqual(
+                        json.loads(download.content)["result"], result.data
+                    )
 
     def test_legacy_singleton_counts_leave_real_observations_in_findings(self):
         location = LocationEvidence.objects.create(

@@ -302,7 +302,7 @@ without two-person reduction or inference-boundary bypass.
 ## Message CSV imports
 
 Pandect imports direct and group conversations from the iMessage and WhatsApp
-CSV profiles below. To import a conversation HTML and its images, use
+CSV profiles below. To import HTML conversations and their attachments, use
 [Message HTML imports](#message-html-imports).
 
 Choose **Import message CSV** from Conversations, Add evidence, or a retained
@@ -431,35 +431,44 @@ worker stopped before using recovery. See
 
 ## Message HTML imports
 
-Choose **Import message HTML** in Conversations or Add evidence. Select one
-conversation HTML file, confirm the export timezone, and optionally limit the
-review by date. The importer recognizes the iMessage conversation structure
-with sent/received message containers and timestamp links. It retains the
-original HTML. It reads message text, including whitespace, and retains message
-IDs, source positions and ordered parts. Nested copies of chronological replies
-do not add another message. Source notifications and unsupported rows appear
-in the review with their exclusion reasons.
+Choose **Import message HTML** in Conversations or Add evidence. Select up to
+64 conversation HTML files from the same export, confirm the export timezone,
+and optionally limit the review by date. The importer recognizes the iMessage
+conversation structure with sent/received message containers and timestamp links.
+It retains the original HTML, message text and whitespace, IDs, source positions,
+and ordered parts. Nested copies of chronological replies do not add another
+message. Source notifications and unsupported rows appear in the review with
+their exclusion reasons.
 
-In **Conversation images**, choose the full export’s **attachments** folder and
-select **Match folder images**. Keep its subfolders as exported. The browser
-sends only photos and stickers referenced by the reviewed conversation, matched
-by their full relative path. Files from other conversations stay on the device.
-Shared-link artwork is never fetched. **Supply individual images** provides
-a plain file picker for each expected path and works without JavaScript.
-Review the supplied count before confirming the participants and import.
-Unpublished images stay private to the review and expire 24 hours after it
+Once preparation finishes, choose the export's **Attachments folder** and select
+**Match and upload attachments**. Keep the export's original subfolders. The
+browser matches full relative paths across the prepared conversations and sends
+referenced files one at a time. A folder of 10 GB or more can include material
+from conversations you did not select.
+Unreferenced files stay on your device. Shared-link artwork is never fetched.
+If a transfer stops, retry the folder to continue with files still needed. A
+single conversation also offers individual file pickers that work without
+JavaScript. Open each conversation's review to confirm its participants and
+publish its messages and supplied attachments.
+
+Unpublished files stay private to their review and expire 24 hours after it
 starts. To supply files later, prepare another review from the retained HTML.
 Reuploading the same HTML with the same filename, title and source under the
-same case and uploader also reuses the active original. The default limits are
-100 MiB for the HTML and 1 GiB total for the supplied image files per review.
+same case and uploader also reuses the active original. Each HTML file can be
+up to 100 MiB and each attachment up to 1 GiB. A review can stage up to 16 GiB,
+subject to shared staging space and the case's
+[retained evidence limits](evidence.md#creating-and-editing-records).
+If several reviews reference the same file, each review stages its own copy.
+The staging limits count all of those copies.
 
-Open the conversation to see retained images with their messages, or open
-**Case Tools → Images** to find them in the gallery. The image reader links back
-to the source message. An image can be a message’s entire content. Missing
-attachments appear in the import report, including filenames when recorded.
-Messages containing only missing attachments have no transcript entry. Messages
-with a caption or another available image retain that content. Preview format
-and size limits are described in [Original previews](original-previews.md#images).
+Open the conversation to see its linked attachments. Photos and stickers are
+image evidence, audio is audio evidence, and video is available as a downloadable
+document original. Find retained images in **Case Tools → Images**. A supported
+attachment can be a message's entire content. Missing attachments appear in the
+import report, including filenames when recorded. Messages containing only missing
+attachments have no transcript entry. Messages with a caption or another available
+attachment retain that content. See [Original previews](original-previews.md) for
+preview and playback limits.
 
 An HTML export and an iMazing CSV can link to one active direct message in
 either import order. The native ID must be unique in each source. UUID casing

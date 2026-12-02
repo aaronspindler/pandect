@@ -164,6 +164,41 @@ class MessageHTMLParserTests(TestCase):
         )
         self.assertEqual(read(message_html_fixture(parts))[0][3]["Text"], "one\ntwo")
 
+    def test_exported_recordings_and_video_fallback_paths(self):
+        parts = part(
+            '<div class="attachment"><div><audio controls'
+            ' src="attachments/chat/Voice%20Message.caf" type="x-caf; codecs=opus"'
+            " </audio></div><hr>"
+            '<span class="transcription">Exporter transcript</span></div>'
+        ) + part(
+            '<div class="attachment"><video controls>'
+            '<source src="attachments/chat/clip.mov" type="video/quicktime">'
+            '<source src="attachments/chat/clip.mov"></video></div>'
+        )
+        row = read(message_html_fixture(parts))[0][3]
+        self.assertEqual((row["Text"], row["HTML reason"]), ("", ""))
+        self.assertEqual(
+            [(a["kind"], a["path"]) for a in row["HTML attachments"]],
+            [("audio", "chat/Voice Message.caf"), ("video", "chat/clip.mov")],
+        )
+
+    def test_media_is_scoped_to_export_attachments_and_preserves_legacy_parsing(self):
+        body = part(
+            '<div class="attachment"><audio src="attachments/chat/voice.m4a"></audio>'
+            '<video src="../attachments/chat/clip.mov"></video></div>'
+        ) + part(
+            '<div class="app"><audio src="attachments/chat/track.m4a"></audio></div>'
+        )
+        source = message_html_fixture(body)
+        row = read(source)[0][3]
+        self.assertEqual(
+            [(a["kind"], a["path"]) for a in row["HTML attachments"]],
+            [("audio", "chat/voice.m4a"), ("video", "")],
+        )
+        legacy = read(source, include_media=False)[0][3]
+        self.assertEqual(legacy["HTML attachments"], [])
+        self.assertEqual(legacy["HTML reason"], message_html.UNSUPPORTED)
+
     def test_conflicting_sender_location_and_unsupported_markup(self):
         loc = read(
             message_html_fixture(

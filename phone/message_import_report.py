@@ -31,7 +31,7 @@ def report_items(source, parameters, *, mode, publication):
             and len(unavailable) == len(parts)
             and values["source_row"] not in retained_archived
         ):
-            values["unresolved_reason"] = "No referenced image file was supplied."
+            values["unresolved_reason"] = "No referenced attachment file was supplied."
         if mode == "excluded" and not values.get("unresolved_reason"):
             continue
         item["unavailable_images"] = unavailable

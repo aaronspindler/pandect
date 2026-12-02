@@ -34,8 +34,8 @@ references and coverage limits.
 The sort-order summary covers selected timed originals. Newest-first and
 oldest-first order are ordinary export formats. For mixed order, inspect the
 cited rows in Processing. Address transformations and coordinate coverage also
-stay with the saved run. Findings retain actual time and position flags,
-candidate matches between observations, and geographic estimates for review.
+stay with the saved run. Findings retain actual time and position flags and
+candidate matches between observations.
 
 ## Compare plans with locations
 
@@ -162,10 +162,10 @@ inconclusive private lookup can qualify for the local register check below.
 For imported comma-delimited Canadian addresses containing street, municipality,
 province, `CAN` and trailing Canadian-format postcode, forward lookup sends
 `CAN` as `countrycodes=ca`, preserving other fields/postcode. Other formats pass
-unchanged. Findings retain submitted queries; adjustments retain original address,
-country filter and explanation even on failure/no match. Each distinct original
-gets one request, without street/city-only broadening. Returned addresses can
-still disagree, including postal codes.
+unchanged. Saved lookup results retain submitted queries. Adjustments retain the
+original address, country filter and explanation even on failure or no match.
+Each distinct original gets one request, without street/city-only broadening.
+Returned addresses can still disagree, including postal codes.
 
 [Forward lookup](https://nominatim.org/release-docs/latest/api/Search/) retains
 coordinates, the display address, structured address fields, granularity,
@@ -175,9 +175,11 @@ attribution, lookup time, query and version, keeping alternatives distinct.
 a nearby indexed object that may disagree with the actual point's address.
 Neither establishes measured accuracy.
 
-For spatial use, open a candidate and choose **Use this estimate**. Choose **Stop
-using this estimate** to clear it. Saved runs retain the original estimate they
-used. No-match, unsupported, quota/authentication,
+Open the saved geocoding run in **Processing** to compare alternatives grouped
+by lookup. For spatial use, open a candidate and choose **Use this estimate**.
+Choose **Stop using this estimate** to clear it. The lookup retains these review
+decisions. A saved spatial analysis links to the exact estimate it used, even
+after that estimate is cleared. No-match, unsupported, quota/authentication,
 invalid-response and unavailable-service outcomes stay distinct. Partly failed
 batches retain candidates with partial coverage. No eligible address/coordinate
 means insufficient evidence and no service request.

@@ -1,0 +1,17 @@
+{% if attachment_message_sources %}
+<section aria-label="Source messages">
+  <h3>Source messages</h3>
+  <ul>
+    {% for source in attachment_message_sources %}
+    <li><a data-workspace-link href="{{ source.url }}">{{ source.context.message.title }}</a> · {{ source.context.source_document.title }} · Message {{ source.context.source_row }}</li>
+    {% endfor %}
+  </ul>
+  {% if attachment_message_sources.has_other_pages %}
+  <nav class="pagination" aria-label="Source message pages">
+    {% if attachment_message_sources.has_previous %}<a href="{% querystring message_source_page=attachment_message_sources.previous_page_number %}">Previous</a>{% endif %}
+    <span>Page {{ attachment_message_sources.number }} of {{ attachment_message_sources.paginator.num_pages }}</span>
+    {% if attachment_message_sources.has_next %}<a href="{% querystring message_source_page=attachment_message_sources.next_page_number %}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
+{% endif %}

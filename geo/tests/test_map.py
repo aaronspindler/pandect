@@ -471,8 +471,8 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         run = AnalysisRun.objects.create(
             case=self.case,
             requested_by=self.owner,
-            operation="geocode_locations",
-            method_version=get_operation("geocode_locations").version,
+            operation="location_quality",
+            method_version=get_operation("location_quality").version,
             inputs=inputs,
             status="complete",
         )

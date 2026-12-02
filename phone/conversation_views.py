@@ -47,7 +47,7 @@ from phone.daily_tasks import retry_daily_analysis
 from phone.forms import ConversationDayForm, ConversationSearchForm
 from phone.instance_views import conversation_instances
 from phone.message_csv import imported_message_time
-from phone.message_images import attach_message_images
+from phone.message_images import attach_message_attachments
 from phone.screenshot_presentation import attach_screenshot_provenance
 from phone.transcript import (
     preceding_transcript_messages,
@@ -126,7 +126,7 @@ def _attach_transcript_sources(
 
     attach_message_dates(case, rows)
     attach_screenshot_provenance(case, rows)
-    attach_message_images(case, rows)
+    attach_message_attachments(case, rows)
 
 
 @product_login_required

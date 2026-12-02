@@ -186,7 +186,7 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
         )
 
     @override_settings(PANDECT_AI_GATEWAY=OPENAI)
-    def test_expanding_ocr_finding_loads_only_its_image_from_a_shared_run(self):
+    def test_ocr_entry_from_evidence_history_loads_only_its_image(self):
         first, second = self.image(), self.image(image_bytes(size=(90, 60)))
         run, _ = start_run(
             self.users["owner"],
@@ -209,14 +209,19 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
         self.login("viewer")
         url = self.url("detail", first, kind="image")
         detail = self.client.get(url)
-        self.assertContains(detail, "Compare with image", count=1)
+        self.assertFalse(detail.context["findings_page"])
+        self.assertContains(detail, "Analysis history")
         self.assertNotContains(detail, "Second reading")
         self.assertNotContains(detail, artifacts[run.inputs[0]["id"]])
-        row = detail.context["findings_page"][0]
-        expanded = self.client.get(url, {"image_finding": row["id"]})
+        history_url = detail.context["analysis_page_obj"][0].history_url
+        results = self.client.get(history_url)
+        self.assertContains(results, "Second reading")
+        entry = next(item for item in results.context["items"] if item["index"] == 0)
+        expanded = self.client.get(entry["url"])
+        self.assertContains(expanded, "First reading")
+        self.assertNotContains(expanded, "Second reading")
         self.assertContains(expanded, artifacts[run.inputs[0]["id"]])
         self.assertNotContains(expanded, artifacts[run.inputs[1]["id"]])
-        self.assertContains(expanded, "Hide image comparison")
 
     def test_transparency_is_flattened_onto_white(self):
         buffer = io.BytesIO()

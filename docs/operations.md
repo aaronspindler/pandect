@@ -139,7 +139,8 @@ installation still accepts version 1 packages. Version 2 supports up to
 1,000,000 records and expanded metadata up to four times the installation's
 encrypted package limit, capped at 2 GiB. Both versions support up to 10,000
 original files. Check the limits at both installations before transferring a
-large case.
+large case. A package with linked audio or video from a message HTML import
+requires a receiving version that supports those attachment links.
 
 `PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must cover at
 least four times the configured package limit. A standard export reserves two
@@ -684,6 +685,14 @@ These application limits are defined in
 `config/settings.py`, not environment variables. Django's memory threshold controls
 temporary storage, not file size. Call audio uses normal file limits/private
 storage; transcription is a separate [analysis operation](analysis.md).
+
+[Message HTML imports](analysis-communications.md#message-html-imports) send
+each conversation and each matched attachment in its own request. The selected
+folder's total size does not affect the request limit. Unpublished attachments
+have separate staging limits of 16 GiB per review and per uploader, 32 GiB per
+case, and 256 GiB per installation. Budget space for staging and the retained
+copy until publication commits and staged files are removed. The usual
+retained-evidence limits also apply to published records.
 
 Multipart file parts require an active authorized account before temporary
 storage. Product uploads check account access before CSRF parses the body and

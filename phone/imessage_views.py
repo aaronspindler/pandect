@@ -38,9 +38,16 @@ from phone.imessage_forms import (
     IMessagePersonForm,
     IMessageUploadForm,
 )
+from phone.imessage_html_batch import (
+    MAX_HTML_BATCH_CONVERSATIONS,
+    html_batch_submission,
+    html_batch_url,
+    html_manifest_url,
+)
 from phone.imessage_imports import confirm_import, preview_source, start_preview
 from phone.message_csv import IMPORT_FORMAT_LABELS
 from phone.message_import_files import (
+    ATTACHMENT_FILE_REJECTED,
     attachment_manifest_sha256,
     image_review_expired,
     review_files,
@@ -183,6 +190,9 @@ def imessage_upload(request, case_id, source_format="csv"):
         initial=initial,
     )
     status = 200
+    enhanced = (
+        source_format == "html" and request.headers.get("Accept") == "application/json"
+    )
     if request.method == "POST":
         status = 400
         if getattr(request, "evidence_upload_too_large", False):
@@ -194,11 +204,21 @@ def imessage_upload(request, case_id, source_format="csv"):
             form.add_error(None, f"Upload one {source_label} file at a time.")
         elif form.is_valid():
             try:
+                html_batch = (
+                    html_batch_submission(
+                        request.user,
+                        form.cleaned_data,
+                        request.POST.get("batch_index", ""),
+                    )
+                    if enhanced
+                    else None
+                )
                 run, created = start_preview(
                     request.user,
                     case.pk,
                     form.cleaned_data,
                     source_format=source_format,
+                    html_batch=html_batch,
                 )
             except ValidationError as error:
                 form.add_error(None, error.messages)
@@ -214,6 +234,16 @@ def imessage_upload(request, case_id, source_format="csv"):
                 )
                 status = 503
             else:
+                if enhanced:
+                    return JsonResponse(
+                        {
+                            "review_url": reverse(
+                                "phone:imessage_review", args=(case.pk, run.pk)
+                            ),
+                            "manifest_url": html_manifest_url(case.pk, run.pk),
+                            "batch_url": html_batch_url(case.pk, run),
+                        }
+                    )
                 messages.success(
                     request,
                     f"{source_label} review queued."
@@ -221,6 +251,15 @@ def imessage_upload(request, case_id, source_format="csv"):
                     else f"This {source_label} review was already queued.",
                 )
                 return redirect("phone:imessage_review", case_id=case.pk, run_id=run.pk)
+        if enhanced:
+            return JsonResponse(
+                {
+                    "error": " ".join(
+                        error for errors in form.errors.values() for error in errors
+                    )
+                },
+                status=status,
+            )
     return render(
         request,
         "phone/imessage_upload.html",
@@ -234,6 +273,9 @@ def imessage_upload(request, case_id, source_format="csv"):
             "source_label": source_label,
             "back_url": back_url,
             "back_label": back_label,
+            "html_batch_limit": MAX_HTML_BATCH_CONVERSATIONS
+            if source_format == "html"
+            else None,
         },
         status=status,
     )
@@ -334,6 +376,7 @@ def imessage_review(request, case_id, run_id):
     if "batch" not in back_query:
         review_query.pop("batch", None)
     review_navigation = {
+        "html_batch_url": html_batch_url(case.pk, preview),
         "processing_back_url": reverse(
             "core:analysis:processing",
             args=(case.pk,),
@@ -596,13 +639,13 @@ def imessage_review(request, case_id, run_id):
         paths = summary.get("image_paths", [])
         staged = review_files(preview)
         media_context = {
-            "image_paths": paths,
             "attachment_manifest_sha256": attachment_manifest_sha256(
                 preview, files=staged
             ),
             "supplied_count": len(staged),
             "expected_count": len(paths),
-            "image_bytes_limit": settings.PANDECT_MAX_FILE_BYTES,
+            "attachment_file_limit": settings.PANDECT_MAX_FILE_BYTES,
+            "manifest_url": html_manifest_url(case.pk, preview.pk),
             "path_page": Paginator(
                 [{"path": path, "supplied": path in staged} for path in paths], 15
             ).get_page(request.GET.get("images_page")),
@@ -672,7 +715,10 @@ def imessage_image_upload(request, case_id, run_id):
     discard = request.POST.get("action") in ("clear", "cancel")
     try:
         if getattr(request, "evidence_upload_too_large", False):
-            raise ValidationError("The image exceeds the configured upload limit.")
+            raise ValidationError(
+                "The attachment exceeds the configured upload limit.",
+                code=ATTACHMENT_FILE_REJECTED,
+            )
         state = update_review_files(
             request.user,
             case_id,
@@ -689,10 +735,13 @@ def imessage_image_upload(request, case_id, run_id):
             else " ".join(error.messages)
         )
         if enhanced:
-            return JsonResponse({"error": detail}, status=409)
+            code = getattr(error, "code", None) or "attachment_upload_blocked"
+            return JsonResponse({"error": detail, "code": code}, status=409)
         messages.error(request, detail)
     except OSError, DatabaseError:
-        detail = "The image upload could not be confirmed. Retry with the same file."
+        detail = (
+            "The attachment upload could not be confirmed. Retry with the same file."
+        )
         if enhanced:
             return JsonResponse({"error": detail}, status=503)
         messages.error(request, detail)
@@ -702,7 +751,8 @@ def imessage_image_upload(request, case_id, run_id):
         if request.POST.get("action") == "cancel":
             return redirect("core:evidence:list", case_id=case_id)
         messages.success(
-            request, "Supplied images cleared." if discard else "Image supplied."
+            request,
+            "Supplied attachments cleared." if discard else "Attachment supplied.",
         )
     return redirect(
         reverse(

@@ -23,7 +23,7 @@ from cases.deletion import collected_querysets, outside_case
 from cases.permissions import get_case
 from core.analysis.operations import OPERATIONS
 from core.evidence.queries import get_evidence, same_case_evidence
-from core.evidence.types import CALL_KINDS, KIND_LABELS, KINDS
+from core.evidence.types import CALL_KINDS, FILE_KINDS, KIND_LABELS, KINDS
 from core.models import (
     AnalysisRun,
     ChatSource,
@@ -77,8 +77,8 @@ INVENTORY_LABELS = {
     "extractedpassage": "Extracted text",
     "gatewayrequest": "Processing usage",
     "communicationcontext": "Imported message source context",
-    "messageimageattachment": "Imported message image link",
-    "messageimportfile": "Staged conversation image",
+    "messageimageattachment": "Imported message attachment link",
+    "messageimportfile": "Staged conversation attachment",
     "screenshotimportreview": "Screenshot import review",
     "screenshotmessagecontext": "Screenshot message context",
     "screenshotmessagesource": "Screenshot message region",
@@ -385,45 +385,45 @@ def _screenshot_message_ids(roots, case_id):
     return deleting
 
 
-def _include_message_image_dependents(roots, kind, items):
-    if kind == "image":
-        # Deleting one photo from a multipart message preserves the remaining
-        # photos. Only messages with no text and no surviving image go with it.
-        remaining_images = MessageImageAttachment.objects.filter(
-            context__message_id=OuterRef("pk")
-        ).exclude(image__in=items)
-        roots["text-message"] = list(
-            KINDS["text-message"]
-            .objects.filter(
-                ~Exists(remaining_images),
-                image_source_anchor__isnull=False,
-                source_contexts__image_attachments__image__in=items,
-            )
-            .distinct()
-            .only("id", "case_id")
+def _include_message_attachment_dependents(roots, kind, items):
+    attachments = MessageImageAttachment.objects.all()
+    if kind in FILE_KINDS:
+        selected = Q(**{f"{kind}__in": items})
+        removed = selected
+        if kind == "document":
+            removed |= Q(context__source_document__in=items)
+        surviving = attachments.filter(context__message_id=OuterRef("pk")).exclude(
+            removed
         )
-    elif kind in {"document", "text-message"}:
+        empty_messages = KINDS["text-message"].objects.filter(
+            ~Exists(surviving),
+            image_source_anchor__isnull=False,
+            pk__in=attachments.filter(selected).values("context__message_id"),
+        )
+        existing = {message.pk for message in roots.get("text-message", ())}
+        roots.setdefault("text-message", []).extend(
+            empty_messages.exclude(pk__in=existing).only("id", "case_id")
+        )
+    if kind in {"document", "text-message"}:
         source = (
             {"context__source_document__in": items}
             if kind == "document"
             else {"context__message__in": items}
         )
-        surviving_links = MessageImageAttachment.objects.filter(
-            image_id=OuterRef("image_id")
-        ).exclude(**source)
-        removed = MessageImageAttachment.objects.filter(
-            ~Exists(surviving_links), **source
-        )
-        screenshot_support = ScreenshotMessageSource.objects.filter(
-            image_id=OuterRef("pk")
-        )
-        roots["image"] = list(
-            KINDS["image"]
-            .objects.filter(
-                ~Exists(screenshot_support), pk__in=removed.values("image_id")
-            )
-            .only("id", "case_id", "file")
-        )
+        for file_kind in FILE_KINDS:
+            field = f"{file_kind}_id"
+            surviving = attachments.filter(**{field: OuterRef(field)}).exclude(**source)
+            removed = attachments.filter(~Exists(surviving), **source)
+            unused = KINDS[file_kind].objects.filter(pk__in=removed.values(field))
+            if file_kind == "image":
+                unused = unused.filter(
+                    ~Exists(
+                        ScreenshotMessageSource.objects.filter(image_id=OuterRef("pk"))
+                    )
+                )
+            if file_kind == kind:
+                unused = unused.exclude(pk__in=[item.pk for item in items])
+            roots.setdefault(file_kind, []).extend(unused.only("id", "case_id", "file"))
 
 
 def plan_deletions(items, kind):
@@ -479,7 +479,7 @@ def plan_deletions(items, kind):
                 .objects.filter(import_row__batch__in=call_batches)
                 .only("id", "case_id")
             )
-    _include_message_image_dependents(roots, kind, items)
+    _include_message_attachment_dependents(roots, kind, items)
     screenshot_messages = _screenshot_message_ids(roots, item.case_id)
     if screenshot_messages is None:
         plan.blocker = CASE_CONFLICT
@@ -547,14 +547,15 @@ def plan_deletions(items, kind):
             plan.refresh_message_ids.add(pk)
             if description == source_row_description(document, row, parser):
                 plan.clear_source_descriptions.add(pk)
-    elif kind == "image":
+    if kind in FILE_KINDS:
         plan.refresh_message_ids.update(
             MessageImageAttachment.objects.filter(
-                image__in=items, context__case_id=item.case_id
+                context__case_id=item.case_id, **{f"{kind}__in": items}
             )
             .exclude(context__message_id__in=message_ids)
             .values_list("context__message_id", flat=True)
         )
+    if kind == "image":
         plan.refresh_message_ids.update(
             ScreenshotMessageSource.objects.filter(
                 image__in=items, case_id=item.case_id

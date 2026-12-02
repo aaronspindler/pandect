@@ -90,8 +90,12 @@ ERROR_MESSAGES = {
         "Choose a direct message or select a text analysis for group messages."
     ),
     "message_images_expired": (
-        "This image review expired. Prepare a new review from the retained HTML "
+        "This attachment review expired. Prepare a new review from the retained HTML "
         "and choose the attachments folder again."
+    ),
+    "message_attachment_capacity": (
+        "The attachments could not be saved within the available evidence storage. "
+        "Check storage capacity and retry the import."
     ),
     "imessage_source_changed": (
         "The retained export no longer matches the reviewed original. "

@@ -1,0 +1,33 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}Review HTML conversations · {{ case.name }}{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ back_url }}">Back to Add evidence</a>
+  <header class="page-header">
+    <div><h1>Review HTML conversations</h1><p>Supply the shared attachments, then confirm the participants in each conversation.</p></div>
+  </header>
+  {% if can_edit %}
+    <section class="form-layout" data-image-staging aria-labelledby="batch-attachment-heading">
+      <h2 id="batch-attachment-heading">Conversation attachments</h2>
+      {% csrf_token %}
+      {% include 'phone/imessage_attachment_folder.html' %}
+      <p role="status" data-image-upload-status></p>
+      <ul class="import-results" data-attachment-errors hidden></ul>
+      <p class="help-text" data-folder-fallback>Open each conversation to supply individual attachments.</p>
+    </section>
+  {% endif %}
+  {% if batch_pending %}{% include 'ui/components/live_updates.html' %}{% endif %}
+  {% partialdef live inline %}
+  <section id="html-batch-reviews" data-live-region data-live-poll="{{ batch_pending|yesno:'true,false' }}" aria-labelledby="html-batch-reviews-heading">
+    <h2 id="html-batch-reviews-heading">Conversations</h2>
+    <ul class="import-results">
+      {% for review in batch_reviews %}
+        <li data-attachment-review data-manifest-url="{{ review.manifest_url }}"><a href="{{ review.review_url }}">{{ review.name }}</a> · {% if review.status == 'preparing' %}Preparing review{% elif review.status == 'ready' %}Ready to review{% elif review.status == 'importing' %}Importing messages{% elif review.status == 'imported' %}Messages imported{% else %}Open for details{% endif %}</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endpartialdef %}
+</div>
+{% endblock %}

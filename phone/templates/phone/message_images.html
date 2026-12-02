@@ -1,9 +1,9 @@
-{% if message.imported_images %}
-<ul class="message-images" aria-label="Message images">
-  {% for attachment in message.imported_images %}
-  <li><a class="record-link" data-workspace-link href="{% url 'core:evidence:detail' case.pk 'image' attachment.image_id %}">
-    {% if attachment.show_thumbnail %}<img loading="lazy" decoding="async" width="120" height="90" src="{% url 'core:evidence:preview' case.pk 'image' attachment.image_id %}?size=thumbnail" alt="">{% endif %}
-    <span>{% if attachment.kind == 'sticker' %}Sticker{% else %}Photo{% endif %} · {{ attachment.image.original_filename }}</span>
+{% if message.imported_attachments %}
+<ul class="message-images" aria-label="Message attachments">
+  {% for attachment in message.imported_attachments %}
+  <li><a class="record-link" data-workspace-link href="{% url 'core:evidence:detail' case.pk attachment.evidence_kind attachment.evidence_id %}">
+    {% if attachment.show_thumbnail %}<img loading="lazy" decoding="async" width="120" height="90" src="{% url 'core:evidence:preview' case.pk attachment.evidence_kind attachment.evidence_id %}?size=thumbnail" alt="">{% endif %}
+    <span>{{ attachment.get_kind_display }} · {{ attachment.evidence.original_filename }}</span>
   </a></li>
   {% endfor %}
 </ul>

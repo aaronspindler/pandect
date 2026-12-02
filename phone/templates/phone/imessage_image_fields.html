@@ -1,34 +1,27 @@
 {% url 'phone:imessage_image_upload' case.pk preview.pk as supply_url %}
-<section class="form-layout" id="import-images" data-image-staging data-upload-url="{{ supply_url }}" aria-labelledby="import-image-heading">
-  <h2 id="import-image-heading">Conversation images</h2>
+<section class="form-layout" id="import-images" data-image-staging data-manifest-url="{{ manifest_url }}" data-upload-url="{{ supply_url }}" aria-labelledby="import-image-heading">
+  <h2 id="import-image-heading">Conversation attachments</h2>
   <p data-image-upload-status role="status">{{ supplied_count }} of {{ expected_count }} referenced files supplied.</p>
-  <p class="help-text">Unpublished image uploads expire 24 hours after the review starts.</p>
-  <div class="form-layout" data-folder-controls hidden>
-    <label for="conversation-attachments">Attachments folder</label>
-    <input id="conversation-attachments" type="file" webkitdirectory multiple aria-describedby="conversation-attachments-help">
-    <p class="help-text" id="conversation-attachments-help">Choose the full export’s attachments folder. Only paths referenced by this conversation will be uploaded. You can supply up to {{ image_bytes_limit|filesizeformat }} in total.</p>
-    <div class="actions"><button class="button button-secondary" type="button" data-match-folder>Match folder images</button></div>
-  </div>
-  {{ image_paths|json_script:"conversation-image-paths" }}
+  <p class="help-text">Unpublished attachments expire 24 hours after the review starts.</p>
+  {% include 'phone/imessage_attachment_folder.html' %}
+  <ul class="import-results" data-attachment-errors hidden></ul>
   <details class="disclosure" {% if request.GET.images_page %}open{% endif %}>
-    <summary>Supply individual images</summary>
+    <summary>Supply individual attachments</summary>
     {% for item in path_page %}
       <div data-image-path="{{ item.path }}">
-        <p>{{ item.path }}{% if item.supplied %} · Supplied{% endif %}</p>
-        {% if not item.supplied %}
-          <form method="post" enctype="multipart/form-data" action="{{ supply_url }}" class="form-layout">
-            {% csrf_token %}<input type="hidden" name="path" value="{{ item.path }}">
-            <label for="image-path-{{ forloop.counter }}">Image file for {{ item.path }}</label>
-            <input id="image-path-{{ forloop.counter }}" type="file" name="file" required>
-            <div class="actions"><button class="button button-secondary" type="submit">Supply image</button></div>
-          </form>
-        {% endif %}
+        <p>{{ item.path }}<span data-supplied-label{% if not item.supplied %} hidden{% endif %}> · Supplied</span></p>
+        <form method="post" enctype="multipart/form-data" action="{{ supply_url }}" class="form-layout"{% if item.supplied %} hidden{% endif %}>
+          {% csrf_token %}<input type="hidden" name="path" value="{{ item.path }}">
+          <label for="image-path-{{ forloop.counter }}">Attachment file for {{ item.path }}</label>
+          <input id="image-path-{{ forloop.counter }}" type="file" name="file" required>
+          <div class="actions"><button class="button button-secondary" type="submit">Supply attachment</button></div>
+        </form>
       </div>
     {% endfor %}
-    {% if path_page.has_other_pages %}<nav class="pagination" aria-label="Referenced image pages">
-      {% if path_page.has_previous %}<a href="{% querystring images_page=path_page.previous_page_number %}#import-images">Previous images</a>{% endif %}
+    {% if path_page.has_other_pages %}<nav class="pagination" aria-label="Referenced attachment pages">
+      {% if path_page.has_previous %}<a href="{% querystring images_page=path_page.previous_page_number %}#import-images">Previous attachments</a>{% endif %}
       <span>Page {{ path_page.number }} of {{ path_page.paginator.num_pages }}</span>
-      {% if path_page.has_next %}<a href="{% querystring images_page=path_page.next_page_number %}#import-images">Next images</a>{% endif %}
+      {% if path_page.has_next %}<a href="{% querystring images_page=path_page.next_page_number %}#import-images">Next attachments</a>{% endif %}
     </nav>{% endif %}
   </details>
   <form action="{{ supply_url }}" method="post">

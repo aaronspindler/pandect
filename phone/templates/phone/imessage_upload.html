@@ -1,11 +1,13 @@
 {% extends 'ui/base.html' %}
+{% load static %}
 {% block title %}Import message {{ source_label }} · {{ case.name }}{% endblock %}
+{% block extra_head %}{% if source_label == 'HTML' %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
-  <header class="page-header"><div><h1>Import message {{ source_label }}</h1><p>Review one conversation and confirm its participants.</p></div></header>
-  <p>Up to {{ max_bytes|filesizeformat }} and {{ max_source_rows }} source rows. Select up to {{ max_ready_rows }} messages per review.</p>
-  <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
+  <header class="page-header"><div><h1>Import message {{ source_label }}</h1><p>Review each conversation and confirm its participants.</p></div></header>
+  <p>Up to {{ max_bytes|filesizeformat }} and {{ max_source_rows }} source rows per file. Select up to {{ max_ready_rows }} messages per review.</p>
+  <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form{% if html_batch_limit %} data-html-batch-limit="{{ html_batch_limit }}"{% endif %}>
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}
     {% if form.document.value %}
@@ -13,6 +15,7 @@
     {% else %}
       {% include 'ui/components/form_field.html' with field=form.file only %}
     {% endif %}
+    {% if html_batch_limit %}<p class="help-text" data-html-batch-help hidden>Select up to {{ html_batch_limit }} HTML files from the same export. Multiple files use their filenames as titles. You can supply their shared attachments folder after preparation.</p>{% endif %}
     {% include 'ui/components/form_field.html' with field=form.timezone only %}
     {% include 'ui/components/form_field.html' with field=form.confirm_timezone only %}
     {% if form.document.value %}
@@ -37,6 +40,14 @@
     </details>
     <details class="disclosure"{% if form.title.value or form.source.value or form.title.errors or form.source.errors %} open{% endif %}><summary>Source details for a new {{ source_label }}</summary><div class="form-layout">{% include 'ui/components/form_field.html' with field=form.title only %}{% include 'ui/components/form_field.html' with field=form.source only %}</div></details>
     <p class="muted">The original {{ source_label }} stays in Evidence. Review the messages and participants before adding them.{% if form.errors and not form.document.value %} Select the file again to retry.{% endif %}</p>
+    {% if html_batch_limit %}
+      <p role="status" data-html-batch-feedback hidden></p>
+      <ul class="import-results" data-html-batch-errors hidden></ul>
+      <div class="actions" data-html-batch-recovery hidden>
+        <a class="record-link" data-html-batch-open hidden>Open prepared conversations</a>
+        <a class="record-link" href="{{ request.get_full_path }}">Choose different files</a>
+      </div>
+    {% endif %}
     <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>

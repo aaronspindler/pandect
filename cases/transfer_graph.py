@@ -43,6 +43,8 @@ PAIR = "phone.conversationpairrevision"
 DAILY = "phone.dailyconversationreport"
 ARTIFACT = "core.analysisartifact"
 SHERLOCK_SCAN = "socialmedia.sherlockscan"
+MESSAGE_ATTACHMENT = "phone.messageimageattachment"
+MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
 BATCH = 500
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
@@ -413,6 +415,11 @@ def capture(case, *, records=None):
                 if isinstance(field, models.FileField):
                     value = _capture_file(label, row, value, files)
                 wire[field.attname] = _wire(value)
+            if label == MESSAGE_ATTACHMENT and row.image_id is not None:
+                # Keep the shipped image-only row shape readable by older versions.
+                for name in MESSAGE_MEDIA_FIELDS:
+                    if wire[name] is None:
+                        wire.pop(name)
             if label == SHERLOCK_SCAN and row.status in ACTIVE_SCAN_STATUSES:
                 # The retained selection includes active rows only after expiry.
                 wire.update(
@@ -702,7 +709,7 @@ class _DiskModelRows:
 def _make_instance(label, fields, record, actors):
     return _model(label)(
         **{
-            field.attname: _field_value(field, record[field.attname], actors)
+            field.attname: _field_value(field, record.get(field.attname), actors)
             for field in fields
         }
     )
@@ -742,6 +749,9 @@ def _instances(graph, actors, files):
     for label in FIELDS:
         fields = _fields(label)
         names = {f.attname for f in fields}
+        allowed_names = [names]
+        if label == MESSAGE_ATTACHMENT:
+            allowed_names.append(names - MESSAGE_MEDIA_FIELDS)
         relations = [
             (field.attname, field.related_model._meta.label_lower)
             for field in fields
@@ -750,12 +760,12 @@ def _instances(graph, actors, files):
         ]
         rows = {}
         for record in records.get(label, ()):
-            if type(record) is not dict or set(record) != names:
+            if type(record) is not dict or set(record) not in allowed_names:
                 raise GraphError("Unexpected fields in a retained case record.")
             if disk:
                 _data(record, depth=3)
                 for name, target in relations:
-                    if record[name] is not None and (
+                    if record.get(name) is not None and (
                         type(record[name]) is not str
                         or record[name] not in record_ids.get(target, ())
                     ):
@@ -975,6 +985,11 @@ def _domain(instances):
             raise GraphError(
                 "Message provenance no longer matches the original export."
             )
+    for row in instances[MESSAGE_ATTACHMENT].values():
+        try:
+            row.clean()
+        except ValidationError:
+            raise GraphError("An imported message has an invalid attachment.") from None
     for row in instances["phone.screenshotmessagesource"].values():
         if row.source_sha256 != row.image.sha256 or not valid_region(row.region):
             raise GraphError("Screenshot provenance no longer matches the original.")

@@ -13,6 +13,7 @@ from django.utils import timezone
 from PIL import Image
 
 from cases.models import CaseMembership
+from core.analysis.errors import AnalysisError
 from core.analysis.operations import OPERATIONS
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
@@ -24,9 +25,10 @@ from image.models import ImageEvidence
 from phone.imessage_imports import confirm_import
 from phone.message_import_file_models import MessageImportFile
 from phone.message_import_files import (
+    REVIEW_ATTACHMENT_BYTES_LIMIT,
     attachment_manifest_sha256,
     expire_review_images,
-    publish_review_image,
+    publish_review_file,
 )
 from phone.models import TextMessageEvidence
 from phone.tests.test_message_html_parser import message_html_fixture, part
@@ -54,11 +56,12 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
             status="complete",
         )
         self.path = "first/photo.png"
+        self.other_paths = ["second/photo.png", "third/photo.png"]
         AnalysisResult.objects.create(
             run=self.preview,
             case=self.case,
             data={
-                "imessage": {"image_paths": [self.path]},
+                "imessage": {"image_paths": [self.path, *self.other_paths]},
                 "metrics": {"ready_rows": 1},
             },
         )
@@ -83,7 +86,9 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
 
     def test_exact_reference_retry_and_cancel(self):
         before = attachment_manifest_sha256(self.preview)
-        self.assertEqual(self.upload(path="other/photo.png").status_code, 409)
+        rejected = self.upload(path="other/photo.png")
+        self.assertEqual(rejected.status_code, 409)
+        self.assertEqual(rejected.json()["code"], "attachment_file_rejected")
         self.assertEqual(self.upload(filename="other.png").status_code, 409)
         self.assertEqual(
             self.upload(content=b"<html>unsupported image</html>").status_code, 409
@@ -125,6 +130,19 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.upload().status_code, 409)
         self.assertFalse(MessageImportFile.objects.exists())
 
+    def test_accepts_another_attachment_after_eleven_gibibytes_are_staged(self):
+        second, third = self.other_paths
+        self.assertEqual(self.upload().status_code, 200)
+        # Model the cumulative bytes already staged without writing GiB of fixtures.
+        first = MessageImportFile.objects.filter(relative_path=self.path)
+        first.update(byte_size=11 * 1024**3)
+        self.assertEqual(self.upload(path=second).json()["count"], 2)
+        first.update(byte_size=REVIEW_ATTACHMENT_BYTES_LIMIT)
+        rejected = self.upload(path=third)
+        self.assertContains(rejected, "total limit", status_code=409)
+        self.assertEqual(rejected.json()["code"], "attachment_upload_blocked")
+        self.assertEqual(MessageImportFile.objects.count(), 2)
+
     def test_different_reviewed_files_require_new_confirmation(self):
         before = attachment_manifest_sha256(self.preview)
         self.assertEqual(self.upload().status_code, 200)
@@ -132,7 +150,7 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
             "account": {"id": str(self.person.pk), "create": None},
             "correspondent": {"id": str(self.person.pk), "create": None},
         }
-        with self.assertRaisesMessage(ValidationError, "supplied images changed"):
+        with self.assertRaisesMessage(ValidationError, "supplied attachments changed"):
             confirm_import(
                 self.users["editor"],
                 self.case.pk,
@@ -146,9 +164,24 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.upload().status_code, 200)
         staged = MessageImportFile.objects.get()
         with retain_uploaded_originals() as originals:
-            image = publish_review_image(staged, self.users["owner"], originals)
+            image = publish_review_file(
+                staged, self.users["owner"], originals, kind="image"
+            )
         self.assertEqual(image.uploaded_by_id, self.users["editor"].pk)
         self.assertEqual(image.sha256, staged.sha256)
+
+    def test_publication_rejects_a_staged_original_that_grew(self):
+        self.assertEqual(self.upload().status_code, 200)
+        staged = MessageImportFile.objects.get()
+        with Path(staged.file.path).open("ab") as file:
+            file.write(b"unexpected bytes")
+        with (
+            self.assertRaises(AnalysisError) as error,
+            retain_uploaded_originals() as originals,
+        ):
+            publish_review_file(staged, self.users["owner"], originals, kind="image")
+        self.assertEqual(error.exception.code, "source_changed")
+        self.assertFalse(ImageEvidence.objects.exists())
 
     def test_expiry_removes_pending_bytes_and_rejects_stale_uploads(self):
         self.assertEqual(self.upload().status_code, 200)
@@ -228,5 +261,5 @@ class MessageHTMLReportTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(page, "absent.png")
         self.assertContains(page, "Source part 2")
         excluded = self.client.get(final.url, {"rows": "excluded", "page": 1})
-        self.assertContains(excluded, "No referenced image file was supplied")
+        self.assertContains(excluded, "No referenced attachment file was supplied")
         self.assertNotContains(excluded, "imessage_source_changed")

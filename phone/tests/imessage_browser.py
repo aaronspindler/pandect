@@ -86,7 +86,7 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 self.db(process_run, preview)
                 page.reload()
                 expect(
-                    page.get_by_text("Image-only message", exact=True)
+                    page.get_by_text("Attachment-only message", exact=True)
                 ).to_be_visible()
                 folder_input = page.get_by_label("Attachments folder", exact=True)
                 expect(folder_input).to_be_visible()
@@ -101,7 +101,9 @@ class IMessageImportBrowserTests(BrowserTestCase):
                         seen.append(request.post_data_buffer or b"")
 
                 page.on("request", capture_upload)
-                match_button = page.get_by_role("button", name="Match folder images")
+                match_button = page.get_by_role(
+                    "button", name="Match and upload attachments"
+                )
                 match_button.focus()
                 expect(match_button).to_be_focused()
                 page.keyboard.press("Enter")
@@ -169,6 +171,153 @@ class IMessageImportBrowserTests(BrowserTestCase):
                     self.engines.index(engine) + 1,
                 )
 
+    def test_html_batch_matches_a_large_folder_and_retries_remaining_media(self):
+        account, contact = [
+            Person.objects.create(case=self.case, first_name=name)
+            for name in ("Account", "Contact")
+        ]
+        upload_pattern = re.compile(r"/imessage/([0-9a-f-]+)/images/$")
+        movie = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                TemporaryDirectory() as directory,
+                self.browser_page(engine) as (_, page),
+            ):
+                folder = Path(directory) / "attachments"
+                (folder / "first").mkdir(parents=True)
+                (folder / "second").mkdir()
+                (folder / "first" / "garden.png").write_bytes(preview_image_bytes())
+                (folder / "second" / "clip.mp4").write_bytes(movie)
+                with (folder / "second" / "unrelated.mp4").open("wb") as unrelated:
+                    unrelated.truncate(11 * 1024**3)
+                exports = [
+                    (
+                        f"{engine}-image.html",
+                        '<img src="attachments/first/garden.png">',
+                    ),
+                    (
+                        f"{engine}-video.html",
+                        '<video src="attachments/second/clip.mp4"></video>',
+                    ),
+                ]
+                files = [
+                    {
+                        "name": name,
+                        "mimeType": "text/html",
+                        "buffer": message_html_fixture(
+                            part(f'<div class="attachment">{element}</div>'),
+                            native_id=uuid4(),
+                            direction="received",
+                            sender="Contact",
+                        ).encode(),
+                    }
+                    for name, element in exports
+                ]
+                self.sign_in(page)
+                page.goto(self.url("phone:imessage_html_upload", case_id=self.case.pk))
+                page.get_by_label("Conversation HTML", exact=True).set_input_files(
+                    files
+                )
+                page.get_by_label("Export timezone", exact=True).fill("UTC")
+                page.get_by_label("I confirm this is the export's timezone").check()
+                page.get_by_role("button", name="Prepare conversation reviews").click()
+                expect(
+                    page.get_by_role("heading", name="Review HTML conversations")
+                ).to_be_visible()
+                batch_url = page.url
+                previews = []
+                for name, _ in exports:
+                    link = page.get_by_role("link", name=name, exact=True)
+                    preview = UUID(
+                        urlsplit(link.get_attribute("href"))
+                        .path.strip("/")
+                        .split("/")[-1]
+                    )
+                    self.db(process_run, preview)
+                    previews.append(preview)
+                page.reload()
+
+                attempts = []
+
+                def upload(route, *, seen=attempts, failed_preview=previews[1]):
+                    run_id = UUID(upload_pattern.search(route.request.url).group(1))
+                    seen.append(run_id)
+                    if run_id == failed_preview and seen.count(run_id) == 1:
+                        route.abort()
+                    else:
+                        route.continue_()
+
+                page.route(upload_pattern, upload)
+                picker = page.get_by_label("Attachments folder", exact=True)
+                picker.set_input_files(str(folder))
+                page.get_by_role("button", name="Match and upload attachments").click()
+                status = page.locator("[data-image-upload-status]")
+                expect(status).to_contain_text("1 referenced attachment uploaded.")
+                expect(status).to_contain_text("1 attachment upload failed.")
+                page.get_by_role("button", name="Retry attachment uploads").click()
+                expect(status).to_have_text("1 referenced attachment uploaded.")
+                self.assertEqual(attempts, [previews[0], previews[1], previews[1]])
+                for width, height in ((1440, 900), (768, 1024), (390, 844), (320, 844)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    if width in (390, 1440):
+                        self.capture(
+                            page, engine, f"html-batch-review-{width}-{height}"
+                        )
+                page.set_viewport_size({"width": 1440, "height": 900})
+
+                for (name, _), preview in zip(exports, previews, strict=True):
+                    page.get_by_role("link", name=name, exact=True).click()
+                    expect(status).to_have_text("1 of 1 referenced files supplied.")
+                    page.get_by_role(
+                        "group", name="Export account — outgoing sender"
+                    ).get_by_label("Person", exact=True).select_option(str(account.pk))
+                    page.get_by_role(
+                        "group", name="Correspondent — incoming sender"
+                    ).get_by_label("Person", exact=True).select_option(str(contact.pk))
+                    page.locator('[name="direct_chat"]').check()
+                    page.locator('[name="confirm"]').check()
+                    page.get_by_role(
+                        "button", name="Import messages", exact=True
+                    ).click()
+                    page.wait_for_url(
+                        re.compile(r"/imessage/(?!" + str(preview) + r")[0-9a-f-]+/$")
+                    )
+                    publication = UUID(
+                        urlsplit(page.url).path.rstrip("/").split("/")[-1]
+                    )
+                    self.db(process_run, publication)
+                    page.reload()
+                    page.get_by_role("link", name="Back to HTML conversations").click()
+                    page.wait_for_url(batch_url)
+
+                self.assertFalse(
+                    self.db(
+                        lambda: DocumentEvidence.objects.filter(
+                            case=self.case, original_filename="unrelated.mp4"
+                        ).exists()
+                    )
+                )
+                self.assertEqual(
+                    self.db(
+                        lambda: DocumentEvidence.objects.filter(
+                            case=self.case,
+                            original_filename="clip.mp4",
+                            byte_size=len(movie),
+                        ).count()
+                    ),
+                    self.engines.index(engine) + 1,
+                )
+                self.assertEqual(
+                    self.db(
+                        lambda: ImageEvidence.objects.filter(case=self.case).count()
+                    ),
+                    self.engines.index(engine) + 1,
+                )
+
     def test_html_upload_one_referenced_file_without_javascript(self):
         markup = message_html_fixture(
             part('<div class="attachment"><img src="attachments/one/photo.png"></div>')
@@ -201,15 +350,17 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_label("Attachments folder", exact=True)
                 ).to_be_hidden()
-                page.get_by_text("Supply individual images", exact=True).press("Enter")
-                page.get_by_label("Image file for one/photo.png").set_input_files(
+                page.get_by_text("Supply individual attachments", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_label("Attachment file for one/photo.png").set_input_files(
                     {
                         "name": "photo.png",
                         "mimeType": "image/png",
                         "buffer": preview_image_bytes(),
                     }
                 )
-                page.get_by_role("button", name="Supply image", exact=True).press(
+                page.get_by_role("button", name="Supply attachment", exact=True).press(
                     "Enter"
                 )
                 status = page.locator("[data-image-upload-status]")

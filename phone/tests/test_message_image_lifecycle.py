@@ -6,7 +6,9 @@ from uuid import uuid4
 from django.core.files.base import ContentFile
 from django.test import TestCase
 
+from audio.models import AudioEvidence
 from cases.models import CaseMembership
+from cases.transfer_graph import capture, validate
 from core.evidence.deletion import execute_deletion, plan_deletion
 from core.evidence.retention import set_evidence_archive
 from core.tests.testing import EvidenceViewTestMixin
@@ -169,3 +171,47 @@ class MessageImageLifecycleTests(EvidenceViewTestMixin, TestCase):
         execute_deletion(plan, self.owner)
         self.assertFalse(TextMessageEvidence.objects.filter(pk=message.pk).exists())
         self.assertTrue(DocumentEvidence.objects.filter(pk=self.document.pk).exists())
+
+    def test_audio_and_video_keep_bidirectional_sources_and_deletion_inventory(self):
+        message = self.message("")
+        source = self.source_row(message, self.document)
+        photo = self.attach(source, 0)
+        audio = AudioEvidence.objects.create(
+            **self.defaults,
+            title="Voice note",
+            file=ContentFile(b"synthetic voice note", name="voice.caf"),
+        )
+        video = self.document_source("clip.mp4")
+        MessageImageAttachment.objects.create(
+            context=source, audio=audio, part=1, kind="audio", path="one/voice.caf"
+        )
+        MessageImageAttachment.objects.create(
+            context=source, document=video, part=2, kind="video", path="one/clip.mp4"
+        )
+        graph, _files = capture(self.case)
+        parts = {
+            row["kind"]: row for row in graph["records"]["phone.messageimageattachment"]
+        }
+        self.assertNotIn("audio_id", parts["photo"])
+        self.assertEqual(parts["photo"]["image_id"], str(photo.pk))
+        self.assertEqual(parts["audio"]["audio_id"], str(audio.pk))
+        self.assertEqual(parts["video"]["document_id"], str(video.pk))
+        validate(graph)
+
+        transcript = message_url(self.case, message)
+        self.login("viewer")
+        for kind, item in (("audio", audio), ("document", video)):
+            reader = self.url("detail", item, kind=kind)
+            self.assertContains(self.client.get(transcript), reader)
+            self.assertContains(self.client.get(reader), transcript)
+
+        plan = plan_deletion(video, "document")
+        self.assertFalse(plan.blocker)
+        self.assertNotIn(str(message.pk), {entry["id"] for entry in plan.entries})
+        execute_deletion(plan, self.owner)
+        plan = plan_deletion(self.document, "document")
+        self.assertFalse(plan.blocker)
+        self.assertLessEqual(
+            {str(message.pk), str(audio.pk), str(photo.pk)},
+            {entry["id"] for entry in plan.entries},
+        )

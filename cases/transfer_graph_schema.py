@@ -171,7 +171,9 @@ FIELDS = {
         "native_message_id native_id_unique native_thread_id reply_to_id "
         "participants account_identifiers attachments source_context created_at"
     ),
-    "phone.messageimageattachment": "id context_id image_id part path kind",
+    "phone.messageimageattachment": (
+        "id context_id image_id audio_id document_id part path kind"
+    ),
     "phone.screenshotimportreview": "id run_id revision state updated_at",
     "phone.screenshotmessagecontext": (
         "id case_id message_id import_id position app method_version model "

@@ -2,21 +2,28 @@
 
 import hashlib
 from datetime import timedelta
+from os import SEEK_END
 from pathlib import PurePosixPath
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.files import File
-from django.db import transaction
+from django.db import DEFAULT_DB_ALIAS, transaction
 from django.db.models import Sum
 from django.http import Http404
 from django.utils import timezone
 
+from audio.models import AudioEvidence
 from cases.models import Case
 from cases.permissions import get_case
 from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import OPERATIONS
+from core.evidence.capacity import (
+    MEDIA_LIMITS,
+    EvidenceCapacityError,
+    check_message_attachment_capacity,
+)
 from core.evidence.forms import validate_file
 from core.models import AnalysisRun
 from core.storage import (
@@ -24,13 +31,15 @@ from core.storage import (
     open_private_file,
     retain_uploaded_originals,
     staged_file_upload,
-    verify_file_contents,
 )
 from core.task_delivery import task
+from document.models import DocumentEvidence
 from image.models import ImageEvidence
 from phone.message_import_file_models import MessageImportFile
 
 REVIEW_IMAGE_LIFETIME = timedelta(hours=24)
+REVIEW_ATTACHMENT_BYTES_LIMIT = MEDIA_LIMITS[0][0]
+ATTACHMENT_FILE_REJECTED = "attachment_file_rejected"
 
 
 def image_review_expired(preview):
@@ -110,19 +119,23 @@ def _editable_preview(actor, case_id, run_id):
             parameters__phase="import",
         ).exists()
     ):
-        raise ValidationError("This review no longer accepts image uploads.")
+        raise ValidationError("This review no longer accepts attachment uploads.")
     return preview, document
 
 
-def _recognized_image(upload):
+def _recognized_attachment(upload, kind):
     position = upload.tell()
     try:
         upload.seek(0)
         header = upload.read(64)
     finally:
         upload.seek(position)
-    # Inspect a bounded signature only. Pixel decoding stays in the isolated
-    # preview parser; a signature is not proof of file integrity or content.
+    # Inspect only a bounded signature here. Retained originals are decoded
+    # separately, within the evidence preview and analysis limits.
+    if kind != "image":
+        return _recognized_media(
+            header, PurePosixPath(upload.name).suffix.lower(), kind
+        )
     if header.startswith(
         (
             b"\xff\xd8\xff",
@@ -161,14 +174,62 @@ def _recognized_image(upload):
     return False
 
 
+def _recognized_media(header, suffix, kind):
+    if kind == "video":
+        if suffix in {".webm", ".mkv"}:
+            return header.startswith(b"\x1a\x45\xdf\xa3")
+        if suffix in {".mov", ".mp4", ".m4v", ".3gp", ".3g2"}:
+            return len(header) >= 12 and (
+                header[4:8] == b"ftyp"
+                or suffix == ".mov"
+                and header[4:8] in {b"moov", b"mdat", b"wide"}
+            )
+        return False
+    if kind != "audio":
+        return False
+    if suffix == ".aac":
+        return header.startswith(b"ADIF") or (
+            len(header) >= 7 and header[0] == 0xFF and header[1] & 0xF6 == 0xF0
+        )
+    if suffix == ".mp3":
+        return header.startswith(b"ID3") or (
+            len(header) >= 4
+            and header[0] == 0xFF
+            and header[1] & 0xE0 == 0xE0
+            and header[1] & 0x06 != 0
+        )
+    if suffix in {".aif", ".aiff"}:
+        return header.startswith(b"FORM") and header[8:12] in {b"AIFF", b"AIFC"}
+    if suffix == ".wav":
+        return header[:4] in {b"RIFF", b"RF64", b"BW64"} and header[8:12] == b"WAVE"
+    if suffix == ".m4a":
+        return len(header) >= 12 and header[4:8] == b"ftyp"
+    signatures = {
+        ".amr": (b"#!AMR\n", b"#!AMR-WB\n"),
+        ".caf": b"caff",
+        ".flac": b"fLaC",
+        ".ogg": b"OggS",
+        ".opus": b"OggS",
+    }
+    return suffix in signatures and header.startswith(signatures[suffix])
+
+
 def update_review_files(
     actor, case_id, run_id, *, path="", upload=None, discard=False, include_state=False
 ):
     limit = settings.PANDECT_MAX_FILE_BYTES
     if not discard:
-        validate_file(upload)
+        try:
+            validate_file(upload)
+        except ValidationError as error:
+            raise ValidationError(
+                error.messages[0], code=ATTACHMENT_FILE_REJECTED
+            ) from error
         if not upload or not 0 < upload.size <= limit:
-            raise ValidationError("Choose one nonempty image within the upload limit.")
+            raise ValidationError(
+                "Choose one nonempty attachment within the upload limit.",
+                code=ATTACHMENT_FILE_REJECTED,
+            )
     with (
         staged_file_upload(upload, limit=limit) as measurement,
         retain_uploaded_originals() as originals,
@@ -178,34 +239,45 @@ def update_review_files(
             discard_review_files(preview)
             return
         require_fresh_image_review(preview)
-        allowed = preview.result.data.get("imessage", {}).get("image_paths", ())
-        if path not in allowed or upload.name != PurePosixPath(path).name:
+        summary = preview.result.data.get("imessage", {})
+        if (
+            path not in summary.get("image_paths", ())
+            or upload.name != PurePosixPath(path).name
+        ):
             raise ValidationError(
-                "Choose the file at the exact path listed in this conversation."
+                "Choose the file at the exact path listed in this conversation.",
+                code=ATTACHMENT_FILE_REJECTED,
             )
-        if not _recognized_image(upload):
+        if not _recognized_attachment(
+            upload, summary.get("media_paths", {}).get(path, "image")
+        ):
             raise ValidationError(
-                "The supplied file does not have a recognized image signature."
+                "The supplied file's signature does not match this attachment type.",
+                code=ATTACHMENT_FILE_REJECTED,
+            )
+        if not measurement or not 0 < measurement[1] <= limit:
+            raise ValidationError(
+                "The attachment exceeds the upload limit.",
+                code=ATTACHMENT_FILE_REJECTED,
             )
         digest, size = measurement
-        if not 0 < size <= limit:
-            raise ValidationError("The image exceeds the upload limit.")
         previous = _file_queryset(preview).filter(relative_path=path).first()
         if previous:
             if previous.sha256 != digest or previous.byte_size != size:
                 raise ValidationError(
                     "This path already has different bytes. "
-                    "Clear the supplied files before replacing it."
+                    "Clear the supplied files before replacing it.",
+                    code=ATTACHMENT_FILE_REJECTED,
                 )
         else:
             current_bytes = _file_queryset(preview).aggregate(
                 size=Sum("byte_size", default=0)
             )["size"]
-            if current_bytes + size > limit:
+            if current_bytes + size > REVIEW_ATTACHMENT_BYTES_LIMIT:
                 raise ValidationError(
-                    "The supplied images exceed the total image limit for this review."
+                    "The supplied attachments exceed this review's total limit."
                 )
-            image = MessageImportFile(
+            staged = MessageImportFile(
                 case_id=case_id,
                 preview=preview,
                 source_document=document,
@@ -216,8 +288,9 @@ def update_review_files(
                 original_filename=upload.name,
                 file=upload,
             )
-            image.save()
-            originals.append(image.file)
+            check_message_attachment_capacity(staged, DEFAULT_DB_ALIAS)
+            staged.save()
+            originals.append(staged.file)
             if current_bytes == 0:
                 expiry = preview.created_at + REVIEW_IMAGE_LIFETIME
                 expire_review_images.using(run_after=expiry).enqueue(
@@ -230,19 +303,36 @@ def update_review_files(
             }
 
 
-def publish_review_image(staged, actor, originals):
-    """Copy one verified staged original into the normal private image lifecycle."""
-    verify_file_contents(staged, staged.case_id)
-    with open_private_file(staged, staged.case_id) as stream:
-        image = ImageEvidence(
+def publish_review_file(staged, actor, originals, *, kind):
+    """Copy a staged original into the corresponding private evidence lifecycle."""
+    model = {
+        "image": ImageEvidence,
+        "audio": AudioEvidence,
+        "document": DocumentEvidence,
+    }[kind]
+    try:
+        stream = open_private_file(staged, staged.case_id)
+    except OSError as error:
+        raise AnalysisError("source_unavailable") from error
+    with stream:
+        stream.seek(0, SEEK_END)
+        if stream.tell() != staged.byte_size:
+            raise AnalysisError("source_changed")
+        stream.seek(0)
+        evidence = model(
             case_id=staged.case_id,
             uploaded_by_id=staged.uploaded_by_id,
             title=staged.original_filename,
             file=File(stream, name=staged.original_filename),
         )
-        image.save()
-        originals.append(image.file)
-    if image.sha256 != staged.sha256 or image.byte_size != staged.byte_size:
+        try:
+            evidence.save()
+        except EvidenceCapacityError as error:
+            raise AnalysisError("message_attachment_capacity") from error
+        originals.append(evidence.file)
+    if evidence.sha256 != staged.sha256 or evidence.byte_size != staged.byte_size:
         raise AnalysisError("source_changed")
-    start_added_evidence_analysis(actor, staged.case_id, "image", image.pk)
-    return image
+    # Document evidence from this importer is video, which document parsers cannot read.
+    if kind != "document":
+        start_added_evidence_analysis(actor, staged.case_id, kind, evidence.pk)
+    return evidence

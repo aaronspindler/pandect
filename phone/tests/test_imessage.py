@@ -1230,6 +1230,66 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
             verify.assert_not_called()
         self.assertEqual(MessageImageAttachment.objects.count(), 3)
 
+    def test_html_rereview_adds_video_without_replacing_legacy_photo_context(self):
+        from phone.message_import_files import (
+            attachment_manifest_sha256,
+            update_review_files,
+        )
+        from phone.models import MessageImageAttachment
+        from phone.tests.test_message_html_parser import message_html_fixture, part
+
+        source = self.source(
+            message_html_fixture(
+                part(
+                    '<div class="attachment">'
+                    '<video src="attachments/chat/clip.mp4"></video></div>'
+                )
+                + part(
+                    '<div class="attachment">'
+                    '<img src="attachments/chat/photo.jpg"></div>'
+                )
+            ).encode()
+        )
+        legacy = self.html_publication(source, stage_paths=["chat/photo.jpg"])
+        self.assertEqual(self.publish(*legacy, source), 1)
+        context = CommunicationContext.objects.get()
+        photo = MessageImageAttachment.objects.get()
+        preview = self.preview(source, source_format="html", html_media=True)
+        self.assertEqual(
+            preview.result.data["imessage"]["media_paths"], {"chat/clip.mp4": "video"}
+        )
+        video_bytes = b"\x00\x00\x00\x18ftypmp42\x00\x00\x00\x00mp42isom"
+        update_review_files(
+            self.users["owner"],
+            self.case.pk,
+            preview.pk,
+            path="chat/clip.mp4",
+            upload=SimpleUploadedFile("clip.mp4", video_bytes),
+        )
+        parameters = self.parameters(preview) | {
+            "source_format": "html",
+            "html_media": True,
+            "attachment_manifest_sha256": attachment_manifest_sha256(preview),
+        }
+        run = self.import_run(source, parameters)
+        self.assertEqual(
+            self.publish(run, prepare_import([source], parameters), source), 0
+        )
+        self.assertEqual(TextMessageEvidence.objects.count(), 1)
+        self.assertEqual(CommunicationContext.objects.count(), 1)
+        self.assertEqual(
+            CommunicationContext.objects.get().source_context, context.source_context
+        )
+        self.assertEqual(
+            CommunicationContext.objects.get().attachments, context.attachments
+        )
+        self.assertEqual(MessageImageAttachment.objects.get(kind="photo").pk, photo.pk)
+        video = MessageImageAttachment.objects.get(kind="video")
+        self.assertEqual(video.context_id, context.pk)
+        self.assertEqual(video.document.original_filename, "clip.mp4")
+        with video.document.file.open("rb") as original:
+            self.assertEqual(original.read(), video_bytes)
+
     def test_html_can_enrich_csv_message_and_rollback_image_writes(self):
         from phone.models import MessageImageAttachment
         from phone.tests.test_message_html_parser import message_html_fixture, part

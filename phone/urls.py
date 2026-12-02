@@ -4,6 +4,7 @@ from audio.views import play_attachment
 from phone import (
     call_import_views,
     conversation_views,
+    imessage_html_batch,
     imessage_views,
     instance_summary_views,
     instance_views,
@@ -61,6 +62,16 @@ urlpatterns = [
         imessage_views.imessage_upload,
         {"source_format": "html"},
         name="imessage_html_upload",
+    ),
+    path(
+        "imessage/html/batch/<str:token>/",
+        imessage_html_batch.imessage_html_batch,
+        name="imessage_html_batch",
+    ),
+    path(
+        "imessage/<uuid:run_id>/attachment-manifest/",
+        imessage_html_batch.imessage_html_manifest,
+        name="imessage_html_manifest",
     ),
     path(
         "imessage/<uuid:run_id>/images/",

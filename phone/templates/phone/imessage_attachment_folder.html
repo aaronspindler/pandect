@@ -1,0 +1,10 @@
+<div class="form-layout" data-folder-controls hidden>
+  <div class="field">
+    <label for="conversation-attachments">Attachments folder</label>
+    <input id="conversation-attachments" type="file" webkitdirectory aria-describedby="conversation-attachments-help">
+    <p class="help-text" id="conversation-attachments-help">Choose the export’s attachments folder with its original subfolders. Pandect matches files by relative path and uploads only the ones referenced by the selected conversations.</p>
+  </div>
+  {% if attachment_file_limit %}<p class="help-text">Up to {{ attachment_file_limit|filesizeformat }} per attachment.</p>{% endif %}
+  <div class="actions"><button class="button button-secondary" type="button" data-match-folder>Match and upload attachments</button></div>
+  <progress class="work-progress" aria-label="Matched attachment upload progress" data-folder-progress hidden></progress>
+</div>

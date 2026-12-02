@@ -20,10 +20,11 @@ from PIL import Image
 from cases.models import Case, CaseMembership
 from core.analysis.address_estimates import set_address_estimate
 from core.analysis.approval import approve_scopes, pending_scopes
-from core.analysis.catalogue import project_result
+from core.analysis.catalogue import finding_queryset, project_result
 from core.analysis.errors import AnalysisError
 from core.analysis.estimate_dependencies import verified_estimate_uses
 from core.analysis.execution import MAP_TILES, configured_map_tiles
+from core.analysis.navigation import finding_url
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
@@ -271,6 +272,7 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         passage = ExtractedPassage.objects.get(result=result)
         self.assertEqual(passage.evidence_sha256, original.sha256)
         self.assertEqual(passage.text, "Synthetic extraction phrase")
+        self.assertFalse(finding_queryset(self.case, {}).filter(result=result).exists())
         self.assertEqual(result.provenance["source_inputs"], run.inputs)
         self.assertEqual(result.provenance["method_version"], run.method_version)
         self.login("viewer")
@@ -279,6 +281,13 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(
             detail, self.analysis_url("artifact", run, artifact_id=artifact.pk)
         )
+        with indexed(self.case, [("passage", "", passage.pk)]):
+            results = self.client.get(self.url("list"), {"q": passage.text})
+        self.assertContains(results, passage.text)
+        (hit,) = results.context["rows"]
+        link = hit["content_match"]["url"]
+        self.assertEqual(link, finding_url(self.case.pk, run.pk, passage.item_index))
+        self.assertContains(self.client.get(link), passage.text)
 
     def test_model_extracted_html_stays_escaped_in_results_and_search_excerpts(self):
         text = "<img src=x onerror=alert(1)> Synthetic untrusted extraction"
@@ -636,7 +645,7 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertNotIn(tile_origin, withheld["Content-Security-Policy"])
 
     def test_estimate_priority_requires_a_readable_published_use(self):
-        location, _, result, _ = self.geocode_fixture()
+        location, lookup, result, _ = self.geocode_fixture()
         project_result(result)
         candidates = result.findings.filter(case=self.case)
         candidate = candidates.get()
@@ -647,10 +656,18 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
             [{"kind": "location", "id": str(location.pk), "result_id": str(result.pk)}],
         )
         self.assertEqual(verified_estimate_uses(candidates, self.case), {})
+        self.login("viewer")
+        exact = finding_url(self.case.pk, lookup.pk, 0)
+        self.assertNotContains(
+            self.client.get(exact), "Open analysis that used this estimate"
+        )
         process_run(str(run.pk))
         self.assertEqual(
             verified_estimate_uses(candidates, self.case), {candidate.pk: run.pk}
         )
+        response = self.client.get(exact)
+        self.assertContains(response, "Open analysis that used this estimate")
+        self.assertContains(response, f'href="{self.analysis_url("detail", run)}"')
         LocationEvidence.objects.filter(pk=location.pk).update(
             is_archived=True,
             archive_changed_at=timezone.now(),

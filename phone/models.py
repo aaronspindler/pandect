@@ -188,7 +188,7 @@ class TextMessageEvidence(CommunicationEvidence):
     def _check_original(self, using):
         if self.image_source_anchor and self._state.adding:
             raise ValidationError(
-                "Retain image-only messages through a reviewed conversation import."
+                "Retain attachment-only messages through a reviewed HTML import."
             )
         if self.group_source_id is None:
             return super()._check_original(using)
@@ -972,7 +972,14 @@ class CommunicationContext(models.Model):
 
 
 class MessageImageAttachment(models.Model):
-    """One ordered image occurrence in a retained conversation source."""
+    """One ordered media occurrence in a retained conversation source."""
+
+    EVIDENCE_KINDS = {
+        "photo": "image",
+        "sticker": "image",
+        "audio": "audio",
+        "video": "document",
+    }
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     context = models.ForeignKey(
@@ -982,11 +989,33 @@ class MessageImageAttachment(models.Model):
         "image.ImageEvidence",
         on_delete=models.CASCADE,
         related_name="message_attachments",
+        null=True,
+        blank=True,
+    )
+    audio = models.ForeignKey(
+        "audio.AudioEvidence",
+        on_delete=models.CASCADE,
+        related_name="message_attachments",
+        null=True,
+        blank=True,
+    )
+    document = models.ForeignKey(
+        "document.DocumentEvidence",
+        on_delete=models.CASCADE,
+        related_name="message_attachments",
+        null=True,
+        blank=True,
     )
     part = models.PositiveIntegerField()
     path = models.TextField()
     kind = models.CharField(
-        max_length=8, choices=[("photo", "Photo"), ("sticker", "Sticker")]
+        max_length=8,
+        choices=[
+            ("photo", "Photo"),
+            ("sticker", "Sticker"),
+            ("audio", "Audio"),
+            ("video", "Video"),
+        ],
     )
 
     class Meta:
@@ -995,15 +1024,38 @@ class MessageImageAttachment(models.Model):
             models.UniqueConstraint(
                 fields=("context", "part"), name="message_image_part_once"
             ),
+            models.CheckConstraint(
+                condition=(
+                    models.Q(
+                        kind__in=("photo", "sticker"),
+                        image__isnull=False,
+                        audio__isnull=True,
+                        document__isnull=True,
+                    )
+                    | models.Q(
+                        kind="audio",
+                        image__isnull=True,
+                        audio__isnull=False,
+                        document__isnull=True,
+                    )
+                    | models.Q(
+                        kind="video",
+                        image__isnull=True,
+                        audio__isnull=True,
+                        document__isnull=False,
+                    )
+                ),
+                name="message_attachment_evidence_kind",
+            ),
         ]
 
     def __str__(self):
-        return f"Message image occurrence {self.pk}"
+        return f"Message attachment occurrence {self.pk}"
 
     def save(self, *args, **kwargs):
         if not self._state.adding or type(self).objects.filter(pk=self.pk).exists():
             raise ValidationError(
-                "A retained message image occurrence cannot be replaced."
+                "A retained message attachment occurrence cannot be replaced."
             )
         self.full_clean()
         kwargs["force_insert"] = True
@@ -1011,11 +1063,37 @@ class MessageImageAttachment(models.Model):
 
     def clean(self):
         super().clean()
-        if self.context_id and self.image_id:
+        if (
+            self.kind not in self.EVIDENCE_KINDS
+            or not self.evidence_id
+            or sum(
+                value is not None
+                for value in (self.image_id, self.audio_id, self.document_id)
+            )
+            != 1
+        ):
+            raise ValidationError(
+                "Choose the evidence type specified by this attachment."
+            )
+        if self.context_id:
             scope = self.context.case_id
             if (
-                self.image.case_id != scope
+                self.evidence.case_id != scope
                 or self.context.message.case_id != scope
                 or self.context.source_document.case_id != scope
             ):
-                raise ValidationError("Choose a message and image from the same case.")
+                raise ValidationError(
+                    "Choose a message and attachment from the same case."
+                )
+
+    @property
+    def evidence_kind(self):
+        return self.EVIDENCE_KINDS[self.kind]
+
+    @property
+    def evidence_id(self):
+        return getattr(self, f"{self.evidence_kind}_id")
+
+    @property
+    def evidence(self):
+        return getattr(self, self.evidence_kind)

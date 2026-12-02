@@ -22,6 +22,7 @@ from core.evidence.responses import (
 from core.evidence.types import (
     CALL_KINDS,
     COMMUNICATION_KINDS,
+    FILE_KINDS,
     KIND_LABELS,
     LOCATION_KINDS,
     READER_TEMPLATES,
@@ -214,11 +215,11 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             ),
         )
     )
-    if kind == "image":
-        from phone.message_images import image_message_sources
+    if kind in FILE_KINDS:
+        from phone.message_images import message_attachment_sources
 
-        context["image_message_sources"] = image_message_sources(
-            case, item, request.GET.get("message_source_page")
+        context["attachment_message_sources"] = message_attachment_sources(
+            case, kind, item, request.GET.get("message_source_page")
         )
     if kind in COMMUNICATION_KINDS:
         from phone.conversations import conversation_list_page

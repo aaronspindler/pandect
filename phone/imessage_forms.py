@@ -62,7 +62,7 @@ class IMessageUploadForm(forms.Form):
             self.fields[
                 "file"
             ].help_text = (
-                "Choose one conversation. You can supply its images during review."
+                "Choose a conversation HTML export. Supply attachments during review."
             )
             self.fields["file"].widget.attrs["accept"] = ".html,.htm,text/html"
             self.fields["file"].error_messages["required"] = (

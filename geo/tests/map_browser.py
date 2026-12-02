@@ -1113,19 +1113,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     "No mapped positions"
                 )
                 expect(page.locator(".case-map-endpoint")).to_have_count(0)
-                page.get_by_role("link", name="Findings (2)", exact=True).press("Enter")
-                findings = page.get_by_role(
-                    "region", name="Findings from trip observations"
-                )
-                expect(findings.locator(".analysis-finding-rows > li")).to_have_count(2)
-                findings.get_by_role("link", name=records[1].title, exact=True).press(
-                    "Enter"
-                )
                 expect(
-                    page.get_by_role("heading", name=records[1].title, exact=True)
+                    page.get_by_text("No saved findings cite these observations.")
                 ).to_be_visible()
-                page.go_back()
-                expect(findings).to_be_in_viewport()
                 page.get_by_role(
                     "link", name="Show address-only observations", exact=True
                 ).click()

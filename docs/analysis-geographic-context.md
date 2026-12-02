@@ -29,6 +29,10 @@ multipolygons and holes are distinct from roads/point labels. A neighbourhood
 point supplies no boundary. Shared buildings prove no occupancy, visit, meeting,
 identity or presence.
 
+Open the saved lookup in **Processing** to review nearby features, map labels,
+coverage, exclusions and failures. Polygon containment and uncertain boundary
+comparisons can appear in **Findings**.
+
 Defaults are **500 m** search radius (1–5,000), **10 m** boundary ambiguity band
 (0–100) and **100 m** grouping distance. Queries cover the anchor, farthest member
 and search radius. Combined radii above 5,000 m, windows reaching 85° latitude or
@@ -56,9 +60,9 @@ not independently verified real-world conditions.
 
 Each successful response retains exact private bytes/SHA-256, query, selection,
 endpoint identity, source/version, attribution, retrieval time, requested date and
-supplied dataset timestamp. Findings link snapshot/feature IDs to observations;
-reruns preserve responses and the exact estimates used. Viewer downloads verify current case/source
-access and checksum.
+supplied dataset timestamp. Results link snapshot and feature IDs to
+observations. Reruns preserve responses and the exact estimates used. Viewer
+downloads verify current case and source access and the checksum.
 
 ## Operator configuration
 

@@ -10,7 +10,7 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS
 from phone.conversations import conversation_url
 from phone.message_csv import imported_message_time
-from phone.message_images import attach_message_images
+from phone.message_images import attach_message_attachments
 from phone.models import CommunicationContext
 from phone.screenshot_presentation import attach_screenshot_provenance
 
@@ -102,7 +102,7 @@ def reader_context(
             )
     if kind == "text-message":
         attach_screenshot_provenance(case, [item])
-        attach_message_images(case, [item])
+        attach_message_attachments(case, [item])
         context["display_title"] = message_evidence_label(
             item.body, item.sender, item.occurred_at
         )

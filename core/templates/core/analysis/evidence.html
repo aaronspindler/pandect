@@ -42,7 +42,6 @@
           {% endif %}
         </div>
       </a>
-      {% if kind == 'image' and item.operation == 'image_metadata' and item.text|length > 110 %}<details class="disclosure"><summary>Full metadata value</summary><div class="original-text">{{ item.text }}</div></details>{% endif %}
       {% if item.other_sources %}<details class="disclosure"><summary>{{ item.other_sources|length }} other cited source{{ item.other_sources|pluralize }}</summary>
         <ul>{% for source in item.other_sources %}<li><a href="{{ source.url }}">{{ source.title }}</a>{% if source.attachment_label %} · {{ source.attachment_label }}{% endif %}{% if source.archived %} · Archived{% endif %}</li>{% endfor %}</ul></details>{% endif %}
       {% if kind == 'image' and not item.unavailable %}{% include 'image/finding_preview.html' %}{% endif %}

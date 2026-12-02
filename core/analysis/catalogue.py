@@ -21,6 +21,7 @@ from django.db.models import (
 from django.db.models.functions import Cast
 from django.http import Http404
 
+from core.analysis.address_estimates import address_estimate
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import requires_inference
 from core.analysis.navigation import citation_context_links, retained_finding_url
@@ -48,7 +49,6 @@ PER_PAGE = 25
 VALUE_HEADINGS = {
     "entities",
     "native_text",
-    "ocr",
     "plate_ocr",
     "transcription",
     "copied_text",
@@ -86,7 +86,14 @@ REPORT_DETAIL_LABELS = {
     ),
 }
 ADJACENCY_BASIS = "temporal adjacency; lexical overlap is a separate weak content cue"
-RUN_DETAIL_OPERATIONS = ("audio_metadata", "native_text", "sessions")
+RUN_DETAIL_OPERATIONS = (
+    "audio_metadata",
+    "geocode_locations",
+    "image_metadata",
+    "native_text",
+    "ocr",
+    "sessions",
+)
 RUN_DETAIL_LABELS = {
     "claim_comparison": (
         "Source claim",
@@ -94,12 +101,11 @@ RUN_DETAIL_LABELS = {
         "Exact copy of claim source",
     ),
     "entities": ("Date candidate", "Amount candidate"),
-    "geocode_locations": (
-        "Lookup unavailable",
-        "Lookup unsupported",
-        "No geocode match",
+    "geographic_context": (
+        "Map context excluded",
+        "Map context unavailable",
+        "Map reference coverage",
     ),
-    "image_metadata": ("Interpreted XMP attributes",),
     "location_quality": ("Source-row ordering discrepancy",),
     "movement_routines": (
         "Period A observation coverage",
@@ -107,18 +113,23 @@ RUN_DETAIL_LABELS = {
         "Selected calendar-month coverage",
     ),
     "normalize_addresses": ("Address derivative",),
-    "ocr": ("All pages have native text", "Recognition limit reached", "OCR coverage"),
     "plate_ocr": ("Plate search coverage",),
     "transcription": ("Digital-zero recording interval",),
     "travel_discrepancies": ("Source-row ordering discrepancy",),
 }
+ROUTINE_MAP_RELATIONS = ("Nearby feature", "Nearby map label; no boundary supplied")
+# A feature name may contain line breaks. The retained relation follows the name.
+ROUTINE_MAP_RELATION_LINE = (
+    r"\nSpatial relation: ("
+    + "|".join(map(re.escape, ROUTINE_MAP_RELATIONS))
+    + r")(?=\n|$)(?!.*\nSpatial relation: )"
+)
 OBSERVATION_COVERAGE = (
     "No configured discrepancy found; source accuracy remains unknown.",
     "No usable coordinates; spatial checks unavailable",
 )
 BLANK_RUN_DETAILS = {
     "claim_comparison": "Unresolved",
-    "ocr": "",
     "plate_ocr": "",
 }
 SINGLETON_RUN_DETAILS = {
@@ -146,8 +157,8 @@ def is_run_detail(operation, item):
         operation in RUN_DETAIL_OPERATIONS
         or label == "Unsupported retained input"
         or label in RUN_DETAIL_LABELS.get(operation, ())
-        or operation == "image_metadata"
-        and label.startswith("Raw metadata · ")
+        or operation == "geographic_context"
+        and item.get("values", {}).get("Spatial relation") in ROUTINE_MAP_RELATIONS
         or operation == "location_quality"
         and label == "Observation quality"
         and text in OBSERVATION_COVERAGE
@@ -165,7 +176,8 @@ def run_detail_projections():
         Q(result__run__operation__in=RUN_DETAIL_OPERATIONS)
         | Q(label="Unsupported retained input")
         | Q(
-            result__run__operation="image_metadata", label__startswith="Raw metadata · "
+            result__run__operation="geographic_context",
+            search_text__regex=ROUTINE_MAP_RELATION_LINE,
         )
         | Q(
             result__run__operation="location_quality",
@@ -180,11 +192,6 @@ def run_detail_projections():
             search_text__contains=(
                 "\nReason: No relevant passage was identified in this source."
             ),
-        )
-        | Q(
-            result__run__operation="ocr",
-            label__endswith=" · candidate text",
-            search_text__regex=r"^[^\n]+\n[[:blank:]\r]*\n",
         )
         | Q(
             result__run__operation="plate_ocr",
@@ -291,11 +298,13 @@ def project_result(result):
         (index, item)
         for index, item in enumerate(result.data.get("items", []))
         if not (is_result_detail(operation, item) or is_timing_only(operation, item))
-        # Chronology and conversation groups read these exact source projections.
+        # Chronology, conversation groups and estimate provenance use these rows.
         and (
             operation == "sessions"
             or operation == "entities"
             and item.get("label") == "Date candidate"
+            or operation == "geocode_locations"
+            and address_estimate(item) is not None
             or not is_run_detail(operation, item)
         )
     )

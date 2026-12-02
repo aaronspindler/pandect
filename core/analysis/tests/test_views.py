@@ -978,7 +978,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "source@example.test", count=3)
         self.assertContains(response, target.replace("&", "&amp;"))
 
-    def test_evidence_highlights_show_embedded_capture_time_until_source_changes(self):
+    def test_evidence_history_opens_embedded_capture_time_until_source_changes(self):
         image = ImageEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -995,15 +995,17 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.login("owner")
         url = self.url("detail", image, kind="image")
         response = self.client.get(url)
-        self.assertContains(response, "Capture time candidate")
-        self.assertContains(response, "2026-10-27T12:34:56")
-        self.assertNotContains(response, "Input SHA-256")
-        self.assertNotContains(response, "GPS candidate")
+        self.assertFalse(response.context["findings_page"])
+        self.assertContains(response, "Analysis history")
+        history_url = response.context["analysis_page_obj"][0].history_url
+        metadata = self.client.get(history_url)
+        self.assertContains(metadata, "Capture time candidate")
+        self.assertContains(metadata, "2026-10-27T12:34:56")
 
         ImageEvidence.objects.filter(pk=image.pk).update(sha256="a" * 64)
         response = self.client.get(url)
-        self.assertNotContains(response, "2026-10-27T12:34:56")
-        self.assertContains(response, self.analysis_url("detail", run=run))
+        self.assertContains(response, "Result unavailable")
+        self.assertNotContains(self.client.get(history_url), "2026-10-27T12:34:56")
 
     def test_external_evidence_picker_preselects_target_beyond_case_choice_limit(self):
         TextEvidence.objects.bulk_create(

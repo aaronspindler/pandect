@@ -34,7 +34,7 @@ from phone.message_import_files import (
 )
 
 
-def start_preview(actor, case_id, values, *, source_format="csv"):
+def start_preview(actor, case_id, values, *, source_format="csv", html_batch=None):
     original = values.get("file")
     if original:
         get_case(actor, case_id, edit=True)
@@ -95,6 +95,29 @@ def start_preview(actor, case_id, values, *, source_format="csv"):
             document = get_evidence(case, "document", values["document"].pk, lock=True)
             if document.byte_size > import_file_limit():
                 raise AnalysisError("imessage_import_limit")
+        submission_id = uuid5(
+            values["submission_id"],
+            "html-preview" if source_format == "html" else "imessage-preview",
+        )
+        html_parameters = {}
+        if source_format == "html":
+            html_parameters = {"source_format": "html", "html_media": True}
+            if html_batch is not None:
+                html_parameters["html_batch"] = html_batch
+            else:
+                # A native submission may be retried across an application upgrade.
+                existing = (
+                    AnalysisRun.objects.filter(
+                        case=case,
+                        requested_by=actor,
+                        submission_id=submission_id,
+                        operation="imessage_import",
+                    )
+                    .values_list("parameters", flat=True)
+                    .first()
+                )
+                if existing is not None and "html_media" not in existing:
+                    html_parameters.pop("html_media")
         return start_run(
             actor,
             case.pk,
@@ -102,7 +125,7 @@ def start_preview(actor, case_id, values, *, source_format="csv"):
             [{"kind": "document", "id": str(document.pk)}],
             parameters={
                 "phase": "preview",
-                **({"source_format": "html"} if source_format == "html" else {}),
+                **html_parameters,
                 "timezone": values["timezone"],
                 **{
                     field: values[field].isoformat()
@@ -110,10 +133,7 @@ def start_preview(actor, case_id, values, *, source_format="csv"):
                     if values.get(field) is not None
                 },
             },
-            submission_id=uuid5(
-                values["submission_id"],
-                "html-preview" if source_format == "html" else "imessage-preview",
-            ),
+            submission_id=submission_id,
         )
 
 
@@ -201,11 +221,14 @@ def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None
         )
         if reviewed_manifest != current_manifest:
             raise ValidationError(
-                "The supplied images changed. Review the image count and confirm again."
+                "The supplied attachments changed. "
+                "Review the attachment count and confirm again."
             )
         parameters.update(
             source_format="html", attachment_manifest_sha256=current_manifest
         )
+        if preview.parameters.get("html_media"):
+            parameters["html_media"] = True
     if previous is None:
         for scope, subject, limit in (
             ("message_import_actor", actor.pk, 100_000),

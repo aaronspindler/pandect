@@ -364,7 +364,6 @@ def case_highlights(case):
             operation__in=(
                 *REPORT_OPERATIONS,
                 *RUN_DETAIL_OPERATIONS,
-                "ocr",
                 "location_quality",
                 "normalize_addresses",
             )
@@ -500,7 +499,6 @@ def _highlight_row(finding, index, run, case, sources, selected_sources):
 
 
 MEASUREMENT_KEYS = {
-    "image_metadata": ("Capture time candidate", "GPS candidate"),
     "audio_metadata": (
         "Decoded duration (seconds)",
         "Decoded sample rate (Hz)",
@@ -528,11 +526,6 @@ def source_reading(
     operation = run.operation
     values = finding.get("values", {})
     keys = MEASUREMENT_KEYS.get(operation, ())
-    if history and operation == "image_metadata":
-        if finding["label"] == "Decoded image and metadata claims":
-            keys = ("Decoded format", "Decoded width", "Decoded height", *keys)
-        elif finding["label"] == "Interpreted XMP attributes":
-            keys = values
     fields = {
         key: values[key] for key in keys if values.get(key) not in (None, "", "Unknown")
     }
@@ -549,11 +542,6 @@ def source_reading(
     if fields:
         row["summary_text"] = ""
         row["measurements"] = measurement_formatter(fields, case=case)(fields)
-    if (
-        operation == "image_metadata"
-        and finding["label"] == "Decoded image and metadata claims"
-    ):
-        row["label"] = "Embedded metadata claims"
     if operation == "geocode_locations" and fields:
         row["label"] = "Geographic lookup candidate"
     row["anchors"] = [

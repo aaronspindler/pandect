@@ -228,7 +228,9 @@ def _people(parameters, case, *, roles=None):
     return people
 
 
-def _raw_rows(source, *, source_format=None, review=None, checkpoint=None):
+def _raw_rows(
+    source, *, source_format=None, include_media=False, review=None, checkpoint=None
+):
     """Yield logical records with their profile and verify file integrity at EOF."""
     if source.item.byte_size > import_file_limit():
         raise AnalysisError("imessage_import_limit")
@@ -238,7 +240,10 @@ def _raw_rows(source, *, source_format=None, review=None, checkpoint=None):
                 bounded = BoundedCSVStream(original, byte_limit=import_file_limit())
                 with io.BufferedReader(bounded) as binary:
                     for row in message_html.html_rows(
-                        binary, headers=HEADERS, byte_limit=import_file_limit()
+                        binary,
+                        headers=HEADERS,
+                        byte_limit=import_file_limit(),
+                        include_media=include_media,
                     ):
                         if row[0] > MAX_SOURCE_ROWS:
                             raise AnalysisError("imessage_source_row_limit")
@@ -559,12 +564,14 @@ def _message_id_digest(native_id, parser_version):
     return hashlib.blake2b(key.encode(), digest_size=16).digest()
 
 
-def _source_shape(source, *, check_repeats, source_format=None):
+def _source_shape(source, *, check_repeats, source_format=None, include_media=False):
     """Classify verified source bytes before applying any row or date filters."""
     first_identifier = ""
     is_group = False
     seen, repeated = set(), set()
-    for _, _, _, raw, parser_version in _raw_rows(source, source_format=source_format):
+    for _, _, _, raw, parser_version in _raw_rows(
+        source, source_format=source_format, include_media=include_media
+    ):
         if not is_group and raw["Type"] == "Incoming":
             identifier = raw["Sender ID"]
             if identifier.strip():
@@ -606,6 +613,7 @@ def _stream_rows(source, parameters, state):
     if source_format not in (None, "html"):
         raise AnalysisError("imessage_invalid_confirmation")
     is_html = source_format == "html"
+    include_media = is_html and parameters.get("html_media") is True
     if (
         is_html
         and phase == "import"
@@ -615,7 +623,10 @@ def _stream_rows(source, parameters, state):
     ):
         raise AnalysisError("imessage_invalid_confirmation")
     is_group, repeated_ids = _source_shape(
-        source, check_repeats=phase == "import", source_format=source_format
+        source,
+        check_repeats=phase == "import",
+        source_format=source_format,
+        include_media=include_media,
     )
     people = (
         _people(parameters, source.item.case, roles=None if is_group else ROLES)
@@ -648,12 +659,12 @@ def _stream_rows(source, parameters, state):
     requires_account = False
     review = state.get("review")
     checkpoints = []
-    image_paths = {}
+    attachment_paths = {}
     path_bytes = ready_text_bytes = ready_attachments = 0
     if is_html:
         metrics["unavailable_attachments"] = 0
     for number, start, end, raw, parser_version in _raw_rows(
-        source, source_format=source_format, review=review
+        source, source_format=source_format, include_media=include_media, review=review
     ):
         if (
             review
@@ -717,11 +728,16 @@ def _stream_rows(source, parameters, state):
                 path = attachment["path"]
                 if not path:
                     metrics["unavailable_attachments"] += 1
-                elif not reason and path not in image_paths:
-                    image_paths[path] = None
-                    path_bytes += len(path.encode("utf-8"))
-                    if len(image_paths) > 10000 or path_bytes > 512 * 1024:
-                        raise AnalysisError("imessage_import_limit")
+                elif not reason:
+                    kind = attachment["kind"]
+                    media_kind = kind if kind in message_html.MEDIA_SUFFIXES else None
+                    if path not in attachment_paths:
+                        attachment_paths[path] = media_kind
+                        path_bytes += len(path.encode("utf-8"))
+                        if len(attachment_paths) > 10000 or path_bytes > 512 * 1024:
+                            raise AnalysisError("imessage_import_limit")
+                    elif attachment_paths[path] != media_kind:
+                        raise AnalysisError("imessage_conflict")
         if reason == OUTSIDE_DATE_RANGE:
             metrics["date_excluded_rows"] += 1
         elif reason:
@@ -761,7 +777,10 @@ def _stream_rows(source, parameters, state):
         if people is not None and set(people) != set(message_import_roles(summary)):
             raise AnalysisError("imessage_invalid_confirmation")
     if is_html:
-        summary["image_paths"] = sorted(image_paths)
+        summary["image_paths"] = sorted(attachment_paths)
+        media_paths = {path: kind for path, kind in attachment_paths.items() if kind}
+        if media_paths:
+            summary["media_paths"] = media_paths
     summary["interpretation_sha256"] = digest.hexdigest()
     expected = parameters.get("_imessage_interpretation_sha256")
     if expected is not None and expected != summary["interpretation_sha256"]:
@@ -1126,6 +1145,45 @@ def _matching_messages(case, source, parser_version, pending):
     return matches
 
 
+def _verify_retained_context(context, fields, *, include_media):
+    if all(getattr(context, key) == value for key, value in fields.items()):
+        return {}
+    if not include_media:
+        raise AnalysisError("imessage_conflict")
+
+    # Older runs only recorded image occurrences. Verify their exact
+    # interpretation and keep its immutable context and occurrence numbers.
+    legacy, media = [], []
+    for attachment in fields["attachments"]:
+        if attachment["kind"] in message_html.MEDIA_SUFFIXES:
+            media.append(attachment["part"])
+        else:
+            legacy.append(attachment)
+    parts = {item["part"]: index for index, item in enumerate(legacy, start=1)}
+    source_context = fields["source_context"]
+    legacy_fields = fields | {
+        "attachments": [item | {"part": parts[item["part"]]} for item in legacy],
+        "source_context": source_context
+        | {
+            "parts": [
+                part
+                if "attachment" not in part
+                else part | {"attachment": parts[part["attachment"]]}
+                for part in source_context["parts"]
+                if "attachment" not in part or part["attachment"] in parts
+            ]
+        },
+    }
+    if not media or any(
+        getattr(context, key) != value for key, value in legacy_fields.items()
+    ):
+        raise AnalysisError("imessage_conflict")
+    parts.update(
+        (part, index) for index, part in enumerate(media, start=len(parts) + 1)
+    )
+    return parts
+
+
 def apply_import(
     run, data, sources, *, publication=None, source_marker=None, originals=None
 ):
@@ -1215,9 +1273,7 @@ def apply_import(
     if run.parameters.get("source_format") == "html":
         from phone.analysis.deterministic.message_images import ImagePublication
 
-        media = ImagePublication(
-            run, source, preview, summary["image_paths"], originals
-        )
+        media = ImagePublication(run, source, preview, summary, originals)
     people_checked = False
     group_source_id = source.item.pk if summary.get("is_group") else None
     parser_version = summary["parser_version"]
@@ -1248,7 +1304,17 @@ def apply_import(
             fields = {name: values[name] for name in CONTEXT_FIELDS}
             existing = existing_rows.get(values["source_row"])
             recorded = known_attachments.get(existing.pk, {}) if existing else {}
-            attachments = media.occurrences(item, recorded) if media else []
+            parts = (
+                _verify_retained_context(
+                    existing,
+                    fields,
+                    include_media=media is not None
+                    and run.parameters.get("html_media") is True,
+                )
+                if existing
+                else {}
+            )
+            attachments = media.occurrences(item, recorded, parts) if media else []
             if media and not item["text"] and not attachments:
                 if existing is not None:
                     raise AnalysisError("imessage_conflict")
@@ -1271,10 +1337,6 @@ def apply_import(
                         if prepared["occurred_at"]
                         else None
                     )
-                    or any(
-                        getattr(existing, name) != value
-                        for name, value in fields.items()
-                    )
                 ):
                     raise AnalysisError("imessage_conflict")
                 for attachment in attachments:
@@ -1284,8 +1346,8 @@ def apply_import(
                             raise AnalysisError("imessage_conflict")
                         attachment.context = existing
                         new_attachments.append(attachment)
-                    elif (previous.image_id, previous.kind, previous.path) != (
-                        attachment.image_id,
+                    elif (previous.evidence_id, previous.kind, previous.path) != (
+                        attachment.evidence_id,
                         attachment.kind,
                         attachment.path,
                     ):

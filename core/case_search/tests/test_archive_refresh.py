@@ -102,14 +102,14 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(receipt.source.dirty)
         self.assertEqual(receipt.source.offset, offset)
 
-    def result(self, *originals, operation="entities"):
+    def result(self, *originals):
         inputs = snapshot_sources(
             self.case, [{"kind": "text", "id": item.pk} for item in originals]
         )
         run = AnalysisRun.objects.create(
             case=self.case,
             requested_by=self.owner,
-            operation=operation,
+            operation="entities",
             method_version="2",
             inputs=inputs,
             status="complete",
@@ -197,11 +197,13 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
 
     def test_archive_tracks_legacy_finding_source_for_entire_result(self):
         changing, original, sibling = self.text(), self.text(), self.text()
-        result = self.result(original, sibling, operation="ocr")
+        result = self.result(original, sibling)
         receipts = [
             self.stage_receipt("finding", "", finding)
             for finding in result.findings.all()
         ]
+        # Simulate an OCR result indexed before it moved out of Findings.
+        AnalysisRun.objects.filter(pk=result.run_id).update(operation="ocr")
         passage = ExtractedPassage.objects.create(
             case=self.case,
             result=result,

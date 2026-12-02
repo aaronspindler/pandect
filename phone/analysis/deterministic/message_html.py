@@ -34,6 +34,10 @@ IMAGE_SUFFIXES = {
     "tiff",
     "webp",
 }
+MEDIA_SUFFIXES = {
+    "audio": frozenset("aac aif aiff amr caf flac m4a mp3 ogg opus wav".split()),
+    "video": frozenset("3g2 3gp m4v mkv mov mp4 webm".split()),
+}
 UNSUPPORTED = "No supported message content in this HTML entry."
 AMBIGUOUS = "The HTML entry has an ambiguous sender or direction."
 LOCATION = "Location notification without an authored message."
@@ -69,7 +73,12 @@ def _message_guid(href):
     return ""
 
 
-def _attachment_path(src):
+def _suffix(path):
+    name = path.rsplit("/", 1)[-1]
+    return name.rsplit(".", 1)[-1].lower() if "." in name else ""
+
+
+def _attachment_path(src, kind):
     """Resolve only a file within the export's selected attachments directory."""
     if not src or src != src.strip() or any(ord(c) < 32 or ord(c) == 127 for c in src):
         return ""
@@ -98,8 +107,10 @@ def _attachment_path(src):
     path = "/".join(components[1:])
     if len(path.encode("utf-8")) > MAX_PATH_BYTES:
         return ""
-    suffix = components[-1].rsplit(".", 1)
-    if len(suffix) == 2 and suffix[1].lower() not in IMAGE_SUFFIXES:
+    suffix = _suffix(path)
+    if kind in MEDIA_SUFFIXES:
+        return path if suffix in MEDIA_SUFFIXES[kind] else ""
+    if "." in components[-1] and suffix not in IMAGE_SUFFIXES:
         return ""
     return path
 
@@ -168,19 +179,16 @@ def _header(container, raw):
     return True
 
 
-def _media(raw, node, ordinal, kind):
+def _media(raw, ordinal, kind, *, path="", marker=""):
     assets = raw["HTML attachments"]
     if len(assets) >= MAX_PARTS:
         raise AnalysisError("imessage_import_limit")
     if kind == "unavailable":
-        marker = _text(node).strip()
         prefix = "Unable to locate attachment:"
         name = marker.removeprefix(prefix).strip() if marker.startswith(prefix) else ""
-        path = ""
     else:
-        path = _attachment_path(node.get("src", ""))
         name = path.rpartition("/")[2]
-        if not path:
+        if not path and kind not in MEDIA_SUFFIXES:
             kind = "unavailable"
     occurrence = len(assets) + 1
     assets.append(
@@ -195,7 +203,33 @@ def _media(raw, node, ordinal, kind):
     raw["HTML parts"].append({"part": ordinal, "kind": kind, "attachment": occurrence})
 
 
-def _read_part(raw, node, ordinal, bubbles):
+def _embedded_media(raw, node, ordinal):
+    # Exporters include the video path twice as browser fallbacks and sometimes
+    # wrap the audio tag beside a source transcription. Each player is one part.
+    candidates = node.findall("audio") if node.tag == "div" else (node,)
+    for player in candidates:
+        if player.tag in MEDIA_SUFFIXES:
+            kind = player.tag
+            sources = [player.get("src", "")]
+            sources.extend(source.get("src", "") for source in player.findall("source"))
+            path = next(
+                (
+                    path
+                    for source in sources
+                    if (path := _attachment_path(source, kind))
+                ),
+                "",
+            )
+            _media(raw, ordinal, kind, path=path)
+        elif player.tag == "a":
+            href = player.get("href", "")
+            for kind, suffixes in MEDIA_SUFFIXES.items():
+                if _suffix(unquote(href)) in suffixes:
+                    _media(raw, ordinal, kind, path=_attachment_path(href, kind))
+                    break
+
+
+def _read_part(raw, node, ordinal, bubbles, *, include_media):
     for child in node:
         if child.tag == "span" and _has(child, "bubble"):
             text = _text(child)
@@ -206,15 +240,28 @@ def _read_part(raw, node, ordinal, bubbles):
                 )
             for image in child.findall("img"):
                 if _has(image, "inline_sticker"):
-                    _media(raw, image, ordinal, "sticker")
+                    _media(
+                        raw,
+                        ordinal,
+                        "sticker",
+                        path=_attachment_path(image.get("src", ""), "sticker"),
+                    )
         elif child.tag == "span" and _has(child, "attachment_error"):
-            _media(raw, child, ordinal, "unavailable")
+            _media(raw, ordinal, "unavailable", marker=_text(child).strip())
         elif child.tag == "div" and (
             _has(child, "attachment") or _has(child, "sticker")
         ):
             kind = "sticker" if _has(child, "sticker") else "photo"
-            for image in child.findall("img"):
-                _media(raw, image, ordinal, kind)
+            for attachment in child:
+                if attachment.tag == "img":
+                    _media(
+                        raw,
+                        ordinal,
+                        kind,
+                        path=_attachment_path(attachment.get("src", ""), kind),
+                    )
+                elif include_media and kind == "photo":
+                    _embedded_media(raw, attachment, ordinal)
         elif _has(child, "app"):
             link = child.find("a")
             raw["HTML parts"].append(
@@ -226,7 +273,7 @@ def _read_part(raw, node, ordinal, bubbles):
             )
 
 
-def _row(root, headers):
+def _row(root, headers, *, include_media):
     raw = dict.fromkeys(headers, "") | {
         "Chat Session": "",
         "Message ID": "",
@@ -272,7 +319,7 @@ def _row(root, headers):
             ordinal += 1
             if ordinal > MAX_PARTS:
                 raise AnalysisError("imessage_import_limit")
-            _read_part(raw, node, ordinal, bubbles)
+            _read_part(raw, node, ordinal, bubbles, include_media=include_media)
         elif _has(node, "tapbacks"):
             reactions.extend(
                 _text(child).strip() for child in node if _has(child, "tapback")
@@ -307,9 +354,10 @@ def _row(root, headers):
 class _Reader(HTMLParser):
     """Build at most one bounded message subtree, tracking decoded character spans."""
 
-    def __init__(self, headers):
+    def __init__(self, headers, *, include_media):
         super().__init__(convert_charrefs=True)
         self.headers = headers
+        self.include_media = include_media
         self.tree = None
         self.tags = []
         self.source_offset = self.start = self.nodes = self.count = 0
@@ -351,7 +399,13 @@ class _Reader(HTMLParser):
                 if k in {"class", "href", "src", "id"}
             },
         )
-        if tag in VOID:
+        # Some exports embed the closing audio tag in an unclosed start tag.
+        # Treat that exact exporter spelling as a complete empty player.
+        if tag in VOID or (
+            self.include_media
+            and tag == "audio"
+            and self.get_starttag_text().lower().endswith(" </audio>")
+        ):
             self.tree.end(tag)
         else:
             self.tags.append(tag)
@@ -375,15 +429,15 @@ class _Reader(HTMLParser):
         if not self.tags:
             root = self.tree.close()
             self.tree = None
-            self.pending = _row(root, self.headers)
+            self.pending = _row(root, self.headers, include_media=self.include_media)
             self.recognized |= bool(
                 self.pending["HTML timestamp"] and self.pending["Sender Name"]
             )
 
 
-def html_rows(binary_stream, *, byte_limit, headers=()):
+def html_rows(binary_stream, *, byte_limit, headers=(), include_media=True):
     """Yield (ordinal, start, end, fields) from UTF-8 bytes. Offsets exclude a BOM."""
-    reader = _Reader(headers)
+    reader = _Reader(headers, include_media=include_media)
     decoder = codecs.getincrementaldecoder("utf-8-sig")()
     size = 0
     try:

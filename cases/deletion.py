@@ -108,7 +108,6 @@ CASE_PATHS = {
         "context__case_id",
         "context__source_document__case_id",
         "context__message__case_id",
-        "image__case_id",
     ),
     "phone.messageimportfile": (
         "case_id",
@@ -310,6 +309,13 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "phone.messageimageattachment":
+        return any(
+            rows.filter(**{f"{kind}__isnull": False})
+            .exclude(**{f"{kind}__case_id": case_id})
+            .exists()
+            for kind in ("image", "audio", "document")
+        )
     if label == "socialmedia.sherlockcandidate":
         return (
             rows.filter(social_account__isnull=False)
