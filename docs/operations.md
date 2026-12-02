@@ -67,11 +67,14 @@ of the database and private storage. Backups can retain staging files and
 wrapped codes until their own retention period ends.
 
 The encrypted package limit defaults to 64 MiB
-(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`) and can be raised to 1 GiB. The
-receiving proxy needs to accept the configured limit plus up to 64 KiB of
-multipart overhead. Qualify that size with a synthetic package, including slow
-and interrupted uploads. Pandect allows up to 180 seconds to receive the
-request body. Each attempt accepts one package.
+(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`) and can be raised to 1 GiB. With
+JavaScript enabled, the upload form sends packages larger than 32 MiB as
+separate authenticated requests. Allow 32 MiB plus up to 64 KiB of multipart
+overhead per request at ingress. The form without JavaScript uploads the whole
+file in one request, subject to the receiving proxy's body limit. Pandect
+allows up to 180 seconds per request. Qualify the configured package and
+request limits with a synthetic upload, including a lost response and retry.
+Each attempt accepts one encrypted package.
 
 Pandect writes version 1 packages when the case fits the encrypted package
 limit, the 16 MiB metadata limit, and the 300,000-record limit. Larger cases use
@@ -590,7 +593,7 @@ and multipart overhead. Providers with smaller request caps require an ingress
 that supports the intended upload size. Keep request and application limits aligned.
 Ensure upstream request timeouts permit a bounded upload and original save. The
 image's Gunicorn timeout is 180 seconds, matching the enhanced upload request
-window; slow or interrupted transfers may need retry, not automatic resume.
+window. Case imports use the [transfer request limits](#case-transfer).
 Provide a safe 413 response at the proxy. Unknown responses retain a frozen
 submission ID so retry can reconcile a committed record without creating another.
 

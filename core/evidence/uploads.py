@@ -1,5 +1,7 @@
 """Bound each original while streaming, before it fills temporary storage."""
 
+from uuid import UUID
+
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, TooManyFilesSent
 from django.core.files.uploadhandler import FileUploadHandler, SkipFile, StopUpload
@@ -9,7 +11,10 @@ from cases.permissions import get_case
 
 SCREENSHOT_UPLOAD = "phone:screenshot_upload"
 TRANSFER_UPLOAD = "cases:transfer_upload"
+TRANSFER_UPLOAD_CHUNK = "cases:transfer_upload_chunk"
+TRANSFER_UPLOAD_ROUTES = {TRANSFER_UPLOAD, TRANSFER_UPLOAD_CHUNK}
 TRANSFER_MULTIPART_OVERHEAD = 65_536
+TRANSFER_CHUNK_BYTES = 32 * 1024 * 1024
 
 CASE_FILE_FORMS = {
     "core:evidence:create",
@@ -36,11 +41,35 @@ def screenshot_batch_limit():
     )
 
 
+def transfer_chunk_limit():
+    return min(TRANSFER_CHUNK_BYTES, settings.PANDECT_CASE_TRANSFER_MAX_BYTES)
+
+
+def transfer_chunk_headers(request):
+    def byte_count(name):
+        value = request.headers.get(name, "")
+        if not (value.isascii() and value.isdecimal() and len(value) <= 10):
+            raise ValueError("Invalid transfer byte count.")
+        return int(value)
+
+    raw_id = request.headers.get("X-Pandect-Upload-ID", "")
+    if len(raw_id) != 36:
+        raise ValueError("Invalid transfer upload ID.")
+    upload_id = UUID(raw_id)
+    total = byte_count("X-Pandect-Upload-Size")
+    offset = None
+    if request.method == "POST":
+        offset = byte_count("X-Pandect-Upload-Offset")
+    return upload_id, offset, total
+
+
 def file_limit(match):
     if match.view_name == TRANSFER_UPLOAD:
         from cases.transfer import upload_limit
 
         return upload_limit()
+    if match.view_name == TRANSFER_UPLOAD_CHUNK:
+        return transfer_chunk_limit()
     if match.view_name == SCREENSHOT_UPLOAD:
         return screenshot_file_limit()
     if match.view_name == "geo:vehicle_import_upload":
@@ -101,7 +130,7 @@ class LimitedUploadHandler(FileUploadHandler):
                 # Forged read-only originals must not replace retained files.
                 # The other fields of a legitimate metadata edit still apply.
                 raise SkipFile
-        elif match and match.view_name == TRANSFER_UPLOAD:
+        elif match and match.view_name in TRANSFER_UPLOAD_ROUTES:
             from cases.transfer import TransferError, check_upload
 
             claim = getattr(self.request, "transfer_upload_claim", None)
@@ -135,6 +164,9 @@ class LimitedUploadHandler(FileUploadHandler):
         super().new_file(*args, **kwargs)
         self.received = 0
         self.limit = file_limit(match)
+        if chunk := getattr(self.request, "transfer_chunk", None):
+            _, offset, total = chunk
+            self.limit = min(self.limit, total - offset)
         self.total_limit = request_file_limit(match)
         if self.content_length and self.content_length > self.limit:
             self.request.evidence_upload_too_large = True

@@ -163,7 +163,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             self.assertEqual(response[0]["status"], 413)
             self.assertFalse(read)
 
-    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
+    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=8192)
     def test_case_transfer_upload_releases_failed_csrf_claim_and_can_retry(self):
         job = CaseTransfer.objects.create(
             actor=self.users["owner"],
@@ -203,6 +203,156 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(
             (workspace(job.pk, job.input_generation) / "encrypted").read_bytes(),
             content,
+        )
+
+    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
+    def test_transfer_chunk_rejects_unavailable_requests_before_reading_body(self):
+        job = CaseTransfer.objects.create(
+            actor=self.users["owner"],
+            direction=CaseTransfer.Direction.IMPORT,
+            status=CaseTransfer.Status.AWAITING_UPLOAD,
+            expires_at=timezone.now() + timedelta(hours=1),
+            reservation=16_384,
+        )
+        route = reverse("cases:transfer_upload_chunk", args=[job.pk])
+        identity = [(b"x-pandect-upload-id", str(uuid4()).encode())]
+        size = (b"x-pandect-upload-size", b"32")
+        offset = (b"x-pandect-upload-offset", b"0")
+        with (
+            patch("cases.transfer.enabled", return_value=True),
+            patch("core.evidence.uploads.TRANSFER_CHUNK_BYTES", 16),
+        ):
+            for role, headers, status in (
+                (None, [*identity, size, offset], 401),
+                ("outsider", [*identity, size, offset], 404),
+                ("owner", [], 400),
+                ("owner", [*identity, size, (offset[0], b"1")], 409),
+                ("owner", [*identity, (size[0], b"4097"), offset], 409),
+                (
+                    "owner",
+                    [
+                        *identity,
+                        size,
+                        offset,
+                        (
+                            b"content-length",
+                            str(17 + TRANSFER_MULTIPART_OVERHEAD).encode(),
+                        ),
+                    ],
+                    413,
+                ),
+            ):
+                with self.subTest(role=role, status=status):
+                    sent, received = self.request(route, role=role, headers=headers)
+                    self.assertEqual(sent[0]["status"], status)
+                    self.assertFalse(received)
+        job.refresh_from_db()
+        self.assertIsNone(job.upload_token)
+        self.assertIsNone(job.input_generation)
+        self.assertFalse(workspace(job.pk).exists())
+
+    @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
+    def test_transfer_chunk_checks_csrf_and_reports_durable_offset(self):
+        job = CaseTransfer.objects.create(
+            actor=self.users["owner"],
+            direction=CaseTransfer.Direction.IMPORT,
+            status=CaseTransfer.Status.AWAITING_UPLOAD,
+            expires_at=timezone.now() + timedelta(hours=1),
+            reservation=16_384,
+        )
+        route = reverse("cases:transfer_upload_chunk", args=[job.pk])
+        upload_id = uuid4()
+        headers = [
+            (b"x-pandect-upload-id", str(upload_id).encode()),
+            (b"x-pandect-upload-size", b"10"),
+        ]
+        first = [*headers, (b"x-pandect-upload-offset", b"0")]
+
+        def post(data, headers, *, csrf=True):
+            payload = encode_multipart(
+                BOUNDARY, {"package": SimpleUploadedFile("case.pandect", data)}
+            )
+            if csrf:
+                headers = [*headers, (b"x-csrftoken", b"a" * 32)]
+            return self.request(
+                route, role="owner", headers=headers, chunks=(payload,)
+            )[0]
+
+        with (
+            patch("cases.transfer.enabled", return_value=True),
+            patch("core.evidence.uploads.TRANSFER_CHUNK_BYTES", 6),
+        ):
+            sent = post(b"123456", first, csrf=False)
+            self.assertEqual(sent[0]["status"], 403)
+            job.refresh_from_db()
+            self.assertIsNone(job.upload_token)
+            self.assertIsNone(job.input_generation)
+
+            sent = post(b"1234567", first)
+            self.assertEqual(sent[0]["status"], 413)
+            job.refresh_from_db()
+            self.assertIsNone(job.upload_token)
+            self.assertIsNone(job.input_generation)
+
+            sent = post(b"123456", first)
+            self.assertEqual(sent[0]["status"], 200)
+            response_headers = {
+                name.lower(): value for name, value in sent[0]["headers"]
+            }
+            self.assertIn(b"no-store", response_headers[b"cache-control"])
+            self.assertTrue(response_headers[b"x-pandect-session"])
+            self.assertEqual(
+                json.loads(sent[1]["body"]),
+                {
+                    "received": 6,
+                    "complete": False,
+                    "next": None,
+                },
+            )
+            job.refresh_from_db()
+            self.assertEqual(job.input_generation, upload_id)
+            self.assertEqual(job.status, CaseTransfer.Status.AWAITING_UPLOAD)
+            sent, received = self.request(
+                route,
+                role="owner",
+                headers=[*headers, (b"x-pandect-upload-offset", b"1")],
+            )
+            self.assertEqual(sent[0]["status"], 409)
+            self.assertFalse(received)
+            sent, received = self.request(
+                route,
+                role="owner",
+                method="GET",
+                headers=[(headers[0][0], str(uuid4()).encode()), headers[1]],
+            )
+            self.assertEqual(sent[0]["status"], 409)
+            self.assertFalse(received)
+
+            sent = post(b"78901", [*headers, (b"x-pandect-upload-offset", b"6")])
+            self.assertEqual(sent[0]["status"], 413)
+            job.refresh_from_db()
+            self.assertEqual(job.bytes, 6)
+
+            sent = post(b"7890", [*headers, (b"x-pandect-upload-offset", b"6")])
+            self.assertEqual(sent[0]["status"], 200)
+            sent, received = self.request(
+                route, role="owner", headers=headers, method="GET"
+            )
+            self.assertEqual(sent[0]["status"], 200)
+            self.assertFalse(received)
+            self.assertEqual(
+                json.loads(sent[1]["body"]),
+                {
+                    "received": 10,
+                    "complete": True,
+                    "next": reverse("cases:transfer_status", args=[job.pk]),
+                },
+            )
+        job.refresh_from_db()
+        self.assertEqual(job.status, CaseTransfer.Status.AWAITING_CODE)
+        self.assertIsNone(job.upload_token)
+        self.assertEqual(
+            (workspace(job.pk, upload_id) / "encrypted").read_bytes(), b"1234567890"
         )
 
     def test_callback_authentication_and_route_limit_apply_before_receiving_input(self):
