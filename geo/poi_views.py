@@ -26,7 +26,7 @@ def _workspace_context(request, case, origin):
     }
 
 
-def _navigation(case, values, person_id=None):
+def _navigation(case, values, person_id=None, *, poi_id=None):
     """Resolve the originating case view independently of the saved association."""
     from_person = values.get("from_person", "")
     origin_person_id = None
@@ -51,29 +51,34 @@ def _navigation(case, values, person_id=None):
             "Back to person",
         )
     from_trip = values.get("from_trip", "")
+    list_origin = {"from_poi_list": "1"} if values.get("from_poi_list") == "1" else {}
+    fragment = "map-heading"
+    if list_origin:
+        fragment = f"poi-{poi_id}" if poi_id else "poi-list"
     if len(from_trip) == 36:
         with suppress(ValueError, Http404):
             trip = current_map_trip(case, UUID(from_trip))
             filters = trip_query(values)
             return (
-                {"from_trip": trip.pk} | filters,
+                {"from_trip": trip.pk} | filters | list_origin,
                 reverse(
                     "geo:trip_detail",
                     args=(case.pk, trip.pk),
                     query=filters,
-                    fragment="map-heading",
+                    fragment=fragment,
                 ),
                 "Back to trip",
             )
     filters = map_query(values)
     return (
         ({"from_map": "1"} if from_trip or values.get("from_map") == "1" else {})
-        | filters,
+        | filters
+        | list_origin,
         reverse(
             "geo:case_map",
             args=(case.pk,),
             query=filters,
-            fragment="map-heading",
+            fragment=fragment,
         ),
         "Back to map",
     )
@@ -88,7 +93,9 @@ def poi_detail(request, case_id, poi_id):
         person__case=case,
         pk=poi_id,
     )
-    origin, back_url, back_label = _navigation(case, request.GET, poi.person_id)
+    origin, back_url, back_label = _navigation(
+        case, request.GET, poi.person_id, poi_id=poi.pk
+    )
     return render(
         request,
         "geo/poi_detail.html",

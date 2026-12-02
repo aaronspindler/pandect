@@ -113,6 +113,24 @@ class LocationOperationTests(SimpleTestCase):
             },
         )
 
+    def test_fallback_plot_keeps_local_scale_across_the_dateline(self):
+        positions = [(0, 179.9), (1, -179.9)]
+        items = [
+            {
+                "index": index,
+                "sources": [],
+                "label": f"Candidate {index}",
+                "url": f"/lookup/{index}/",
+                "values": {"latitude": latitude, "longitude": longitude},
+            }
+            for index, (latitude, longitude) in enumerate(positions)
+        ]
+        west, east = map_points("geocode_locations", items)
+        self.assertGreater(east["x"], west["x"])
+        self.assertLess(east["y"], west["y"])
+        self.assertAlmostEqual(east["x"] - west["x"], 24, places=1)
+        self.assertAlmostEqual(west["y"] - east["y"], 120)
+
     def test_geodesic_zero_dateline_and_poles(self):
         self.assertEqual(distance_m((0, 0), (0, 0)), 0)
         self.assertAlmostEqual(distance_m((0, 179.9), (0, -179.9)), 22_239, delta=10)

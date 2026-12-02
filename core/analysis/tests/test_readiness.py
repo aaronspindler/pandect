@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from django.core.files.base import ContentFile
 from django.db import connection
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -23,6 +23,36 @@ from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 
 
 class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
+    def test_geographic_setup_and_approval_are_shown_before_source_selection(self):
+        url = reverse(
+            "core:analysis:create",
+            args=(self.case.pk,),
+            query={"operation": "geographic_context"},
+        )
+        self.login("owner")
+        response = self.client.get(url)
+        message = "Ask the operator to configure the service."
+        self.assertContains(response, message, count=1)
+        self.assertLess(
+            response.content.index(message.encode()),
+            response.content.index(b"Choose evidence"),
+        )
+        with override_settings(
+            PANDECT_MAP_CONTEXT_URL="https://maps.example.test/api/interpreter",
+            PANDECT_MAP_CONTEXT_NAME="Synthetic reference",
+            PANDECT_MAP_CONTEXT_VERSION="version 1",
+            PANDECT_MAP_CONTEXT_ATTRIBUTION="Synthetic reference",
+            PANDECT_MAP_CONTEXT_USER_AGENT="Pandect test",
+            PANDECT_MAP_CONTEXT_LOCAL=False,
+        ):
+            owner = self.client.get(url)
+            self.assertContains(owner, "Review geographic destinations")
+            self.assertContains(owner, "?destinations=1#geographic-approval-heading")
+            self.login("editor")
+            editor = self.client.get(url)
+            self.assertContains(editor, "Ask the case owner to review Case settings.")
+            self.assertNotContains(editor, "#geographic-approval-heading")
+
     def document(self, **kwargs):
         return DocumentEvidence.objects.create(
             case=kwargs.pop("case", self.case),

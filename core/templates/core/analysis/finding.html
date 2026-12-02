@@ -183,6 +183,16 @@
 {% partialdef estimate_action %}
   {% if item.can_select_estimate %}
     {% if item.estimate_in_use %}<p class="muted">Selected for use in maps and spatial analysis.</p>{% endif %}
+    {% for check in item.trip_address_checks %}
+    <div class="notice">
+      <p><strong>Trip address check</strong> · {{ check.get_reason_display }}</p>
+      {% include 'geo/address_comparison_fields.html' with details=check.details compact=True only %}
+      <a class="record-link" href="{% url 'geo:trip_address_review' case.pk check.pk %}">View address check</a>
+    </div>
+    {% endfor %}
+    {% if item.trip_address_checks and can_edit and not item.estimate_in_use %}
+      <p class="muted">Using this estimate can connect the trip line at this position.</p>
+    {% endif %}
     {% if can_edit %}
     <form class="form-actions" method="post" action="{% url 'core:analysis:select_estimate' case.pk run.pk item.index %}{{ run_suffix }}">
       {% csrf_token %}

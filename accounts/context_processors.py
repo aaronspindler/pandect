@@ -139,6 +139,8 @@ def _reader_selectors(route):
     elif route.view_name == "core:evidence:detail":
         selectors["info"] = "1"
         selectors.update(EVIDENCE_SELECTION.get(route.kwargs["kind"], {}))
+    elif route.view_name in {"geo:case_map", "geo:trip_detail"}:
+        selectors["preview"] = UUID
     return selectors
 
 

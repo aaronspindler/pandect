@@ -1,12 +1,14 @@
 """Trip address acknowledgement and retained details are case-scoped."""
 
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
+from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.worker import process_run
@@ -15,11 +17,15 @@ from core.case_search.tests.fixtures import indexed
 from core.evidence.deletion import CASE_CONFLICT, plan_deletion
 from core.evidence_chat.analysis_reports import read_analysis_material
 from core.models import HostedSearchIndex, HostedSearchSource
+from geo.address_review_views import trip_address_review_url
 from geo.analysis.external.geocoding import Geocoder
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
 from geo.models import VehicleLocationEvidence
 from geo.tests.test_map import SavedTripFixtures
 from geo.tests.testing import LOCAL_GEOCODER
+from geo.trip_geometry import source_positions
+from geo.trip_jobs import _snapshot
+from geo.trip_models import VehicleTripInput
 from text.analysis.synthesis import records_for_selection
 
 
@@ -36,7 +42,7 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
     def address_url(self, name, assessment):
         return reverse(f"geo:{name}", args=[self.case.pk, assessment.pk])
 
-    def assess(self, *, outcome="flagged", register_revision=""):
+    def assess(self, *, outcome="flagged", register_revision="", candidates=()):
         run, _ = start_run(
             self.owner,
             self.case.pk,
@@ -44,7 +50,7 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
             [{"kind": "vehicle-location", "id": str(self.observation.pk)}],
             parameters={"reverse": False},
         )
-        with patch.object(Geocoder, "lookup", return_value=[]):
+        with patch.object(Geocoder, "lookup", return_value=candidates):
             process_run(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.status, "complete", run.error_code)
@@ -135,6 +141,149 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         )
         self.assertContains(comparison, "building, driveway, or road access")
         self.assertContains(comparison, "Open original geocoder result")
+
+    def test_address_review_returns_to_the_exact_observation_on_its_source_page(self):
+        trip, observations = self.add_trip(count=51, addresses=True, minute=100)
+        self.observation = observations[-1]
+        assessment = self.assess()
+        assessment_url = self.address_url("trip_address_review", assessment)
+        filters = {
+            "vehicle_id": str(self.vehicle.pk),
+            "day": "2026-11-01",
+            "view": "estimates",
+            "page": "3",
+            "findings_page": "2",
+            "sources_page": "2",
+        }
+        origin = trip_address_review_url(
+            self.case.pk, assessment.pk, trip.pk, self.observation.pk, filters
+        )
+        fragment = f"trip-observation-{self.observation.pk}"
+        self.client.force_login(self.editor)
+        direct = self.client.get(assessment_url)
+        self.assertContains(direct, "Back to Processing")
+        self.assertEqual(
+            direct.context["source_rows"][0][1],
+            reverse(
+                "geo:trip_detail",
+                args=[self.case.pk, trip.pk],
+                query={"sources_page": 2},
+                fragment=fragment,
+            ),
+        )
+        response = self.client.get(origin)
+        self.assertContains(response, "Back to trip")
+        back_url = response.context["back_url"]
+        parts = urlsplit(back_url)
+        self.assertEqual(
+            parts.path, reverse("geo:trip_detail", args=[self.case.pk, trip.pk])
+        )
+        self.assertEqual(parts.fragment, fragment)
+        self.assertEqual(
+            parse_qs(parts.query), {key: [value] for key, value in filters.items()}
+        )
+        self.assertEqual(response.context["source_rows"][0][1], back_url)
+        follow = self.client.post(response.context["review_url"], follow=True)
+        self.assertContains(follow, "Marked reviewed")
+        self.assertEqual(follow.context["back_url"], back_url)
+        trip_detail = self.client.get(back_url)
+        self.assertEqual(trip_detail.context["source_page"].number, 2)
+        self.assertContains(trip_detail, f'id="{fragment}"')
+
+        invalid_origin = trip_address_review_url(
+            self.case.pk, assessment.pk, self.trip.pk, self.observation.pk, filters
+        )
+        invalid_response = self.client.get(invalid_origin)
+        self.assertContains(invalid_response, "Back to Processing")
+        self.assertRedirects(
+            self.client.post(invalid_response.context["review_url"]), assessment_url
+        )
+
+    def test_candidate_shows_only_its_current_comparison_before_and_after_selection(
+        self,
+    ):
+        candidates = [
+            {
+                "latitude": 43.65,
+                "longitude": -79.39,
+                "address": "Synthetic candidate one",
+            },
+            {
+                "latitude": 43.66,
+                "longitude": -79.39,
+                "address": "Synthetic candidate two",
+            },
+        ]
+        assessment = self.assess(
+            register_revision="candidate-check", candidates=candidates
+        )
+        assessment.reason = "register_position_conflict"
+        assessment.details.update(
+            candidate_finding_index=0,
+            register_distance_m=171.8,
+            original_postal_code="M5J 0A1",
+            candidate_postal_code="M5J 0A2",
+        )
+        assessment.save(update_fields=("details", "reason"))
+        comparison_url = self.address_url("trip_address_review", assessment)
+        run = assessment.lookup.run
+        candidate = finding_url(self.case.pk, run.pk, 0)
+        self.client.force_login(self.owner)
+        response = self.client.get(candidate)
+        self.assertContains(response, "Use this estimate")
+        self.assertContains(
+            response, "The register and geocoder disagree on the address point."
+        )
+        self.assertContains(response, "171.8 m")
+        self.assertContains(response, comparison_url)
+        self.assertNotContains(
+            self.client.get(finding_url(self.case.pk, run.pk, 1)), "171.8 m"
+        )
+        select_url = reverse(
+            "core:analysis:select_estimate", args=[self.case.pk, run.pk, 0]
+        )
+        selected = self.client.post(select_url, {"action": "use"}, follow=True)
+        self.assertContains(selected, "Stop using this estimate")
+        self.assertContains(selected, "171.8 m")
+        self.assertContains(selected, comparison_url)
+        trip = self.client.get(
+            reverse("geo:trip_detail", args=[self.case.pk, self.address_trip.pk])
+        )
+        self.assertContains(trip, "Selected address estimate")
+        self.assertContains(trip, comparison_url)
+        assessment.refresh_from_db()
+        self.assertEqual(assessment.outcome, "flagged")
+        self.assertIsNone(assessment.reviewed_at)
+
+        self.assess(register_revision="new-lookup")
+        self.assertNotContains(self.client.get(candidate), "171.8 m")
+
+    def test_long_reported_address_shows_unavailable_lookup_and_retains_original(self):
+        observation = VehicleLocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            vehicle=self.vehicle,
+            title="Synthetic long address",
+            address="A" * 2_001,
+        )
+        source = VehicleTripInput(
+            case=self.case,
+            generation=self.generation,
+            observation=observation,
+            sha256=observation.sha256,
+            ordinal=500,
+            snapshot=_snapshot(observation),
+        )
+        (row,) = source_positions(self.case, [source])
+        self.assertEqual(row["position_label"], "Address is unsupported for lookup")
+        self.assertEqual(row["place"], observation.address)
+        self.assertEqual(
+            row["url"],
+            reverse(
+                "core:evidence:detail",
+                args=[self.case.pk, "vehicle-location", observation.pk],
+            ),
+        )
 
     def test_older_revision_cannot_clear_new_review_and_failed_stays_separate(self):
         current = self.assess(register_revision="new")

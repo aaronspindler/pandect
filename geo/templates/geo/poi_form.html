@@ -1,7 +1,7 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add POI{% else %}Edit POI{% endif %}{% endblock %}
 {% block content %}
-<a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
+<a class="back-link" {% if back_label == 'Back to map' or back_label == 'Back to trip' %}data-workspace-document {% endif %}href="{{ back_url }}">{{ back_label }}</a>
 <div class="page-header"><div><h1>{% if creating %}Add POI{% else %}Edit POI{% endif %}</h1><p>Link a place to a person. This annotation does not verify residence, employment, or presence.</p></div></div>
 {% if latest_poi %}<section class="notice" aria-labelledby="latest-heading"><h2 id="latest-heading">Review the latest saved details</h2><p>Your proposed values remain below. Compare them before saving again.</p>{% include "geo/poi_metadata.html" with poi=latest_poi show_empty=True %}</section>{% endif %}
 {% if has_people %}

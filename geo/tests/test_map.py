@@ -132,6 +132,21 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             "view": "estimates",
         }
         origin = {"from_trip": self.trip.pk} | filters
+        detail_with_search = self.client.get(self.detail_url, filters)
+        self.assertContains(detail_with_search, "POI search is unavailable")
+        self.assertEqual(
+            detail_with_search.context["poi_clear_url"],
+            reverse(
+                "geo:trip_detail",
+                args=(self.case.pk, self.trip.pk),
+                query={
+                    key: value
+                    for key, value in filters.items()
+                    if key not in {"q", "poi_page"}
+                },
+                fragment="poi-list",
+            ),
+        )
         trip_url = reverse(
             "geo:trip_detail",
             args=(self.case.pk, self.trip.pk),
@@ -258,22 +273,32 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             query for query in queries if 'FROM "geo_vehicletripsource"' in query["sql"]
         ]
         self.assertEqual(len(endpoint_queries), 1)
-        self.assertContains(
-            response, f'href="{response.context["trips"][0]["trip_url"]}"', count=1
-        )
+        opening = response.context["trips"][0]["detail_url"]
+        self.assertContains(response, f'href="{opening}"', count=2)
 
     def test_empty_map_links_to_vehicle_intake_for_editors(self):
-        self.state.current_generation = None
-        self.state.save(update_fields=("current_generation",))
+        vehicle = Vehicle.objects.create(case=self.case, model="New vehicle")
         for user in (self.viewer, self.editor):
             self.client.force_login(user)
-            response = self.client.get(self.url)
+            response = self.client.get(self.url, {"vehicle_id": vehicle.pk})
             self.assertContains(
                 response, "Import vehicle locations", count=int(user == self.editor)
             )
             self.assertContains(
                 response, "Add a vehicle location", count=int(user == self.editor)
             )
+        manual = response.context["add_location_url"]
+        intake = self.client.get(manual)
+        self.assertEqual(intake.context["form"]["vehicle"].value(), str(vehicle.pk))
+        self.assertEqual(
+            intake.context["cancel_url"],
+            reverse(
+                "geo:case_map",
+                args=(self.case.pk,),
+                query={"vehicle_id": vehicle.pk},
+                fragment="trip-list",
+            ),
+        )
 
     def test_roles_read_saved_trips_without_raw_locations_or_get_side_effects(self):
         for role in ("owner", "editor", "viewer"):
@@ -551,6 +576,22 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertIn("vehicle_id", response.context["form"].errors)
         self.assertNotContains(response, "Secret")
 
+    def test_unmatched_date_preserves_history_and_only_previews_on_request(self):
+        self.client.force_login(self.viewer)
+        filters = {"vehicle_id": self.vehicle.pk, "day": "2000-01-01", "page": "1"}
+        unmatched = self.client.get(self.url, filters)
+        self.assertContains(unmatched, "No trips overlap this date")
+        self.assertContains(unmatched, "Preview on map")
+        self.assertFalse(unmatched.context.get("geometry_url"))
+        explicit = self.client.get(self.url, filters | {"preview": self.trip.pk})
+        self.assertEqual(explicit.context["geometry_url"], self.detail_url)
+        self.assertContains(explicit, "No trips overlap this date")
+        self.assertContains(explicit, "Open trip")
+        history_href = explicit.context["selected_trip"]["detail_url"]
+        detail = self.client.get(history_href)
+        self.assertIn(f"preview={self.trip.pk}", detail.context["back_url"])
+        self.assertIn("day=2000-01-01", detail.context["back_url"])
+
     def test_stale_cross_case_checksum_and_archive_changes_withhold_trip(self):
         self.client.force_login(self.viewer)
         record = self.observations[0]
@@ -579,11 +620,27 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             VehicleLocationEvidence.objects.filter(pk=record.pk).update(**original)
         self.state.current_generation = None
         self.state.save(update_fields=("current_generation",))
-        self.assertEqual(self.client.get(self.detail_url).status_code, 404)
+        self.assertRedirects(self.client.get(self.detail_url), self.url + "#trip-list")
+        live = self.client.get(self.detail_url, HTTP_X_PANDECT_LIVE="1")
+        self.assertContains(live, "Open current trips")
+        self.assertContains(live, 'data-geometry-url=""')
+        self.assertNotContains(live, str(self.observations[0].pk))
+        self.assertEqual(
+            self.client.get(
+                self.detail_url, HTTP_ACCEPT="application/json"
+            ).status_code,
+            404,
+        )
         self.assertEqual(observation_trip_url(self.case, record), "")
         self.assertNotContains(
             self.client.get(evidence_url), f'href="{self.detail_url}"'
         )
+        self.trip.delete()
+        self.assertContains(
+            self.client.get(self.detail_url, HTTP_X_PANDECT_LIVE="1"),
+            "Open current trips",
+        )
+        self.assertEqual(self.client.get(self.detail_url).status_code, 404)
 
     @override_settings(
         PANDECT_MAP_TILE_URL="https://maps.example.test/{z}/{x}/{y}.png",
@@ -596,7 +653,10 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         origin = "https://maps.example.test"
         template = f"{origin}/{{z}}/{{x}}/{{y}}.png"
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(self.url), 'data-tile-url=""')
+        map_response = self.client.get(self.url)
+        self.assertContains(map_response, 'data-tile-url=""')
+        self.assertContains(map_response, "Background map needs case-owner approval.")
+        self.assertContains(map_response, "destinations=1#tile-approval-heading")
         self.assertNotIn(origin, self.client.get(self.url)["Content-Security-Policy"])
         settings_response = self.client.get(settings_url)
         self.assertContains(settings_response, "Approve background map provider")
@@ -606,6 +666,9 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         ]
         approval = {"action": "approve_tiles", "confirmation": confirmation}
         self.client.force_login(self.editor)
+        self.assertNotContains(
+            self.client.get(self.url), "Review background map provider"
+        )
         self.assertEqual(self.client.post(approval_url, approval).status_code, 403)
         self.client.force_login(self.owner)
         with override_settings(
@@ -708,6 +771,15 @@ class PersonPOIMapTests(MapCaseFixtures, TestCase):
             0,
         )
 
+    def test_unavailable_poi_search_keeps_the_list_browsable(self):
+        self.client.force_login(self.viewer)
+        response = self.client.get(self.url, {"q": "Unavailable search"})
+        self.assertEqual(response.context["poi_page"].paginator.count, 1)
+        self.assertContains(response, "POI search is unavailable")
+        self.assertContains(response, "Clear POI search")
+        self.assertNotContains(response, "No matching POIs")
+        self.assertNotContains(response, "Secret person")
+
     def test_poi_pagination_and_polar_coordinates_remain_explicit(self):
         self.poi.delete()
         PointOfInterest.objects.bulk_create(
@@ -739,6 +811,9 @@ class PersonPOIMapTests(MapCaseFixtures, TestCase):
         prepare.assert_not_called()
         self.assertTrue(initial.context["needs_prepare"])
         self.assertContains(initial, "data-auto-prepare")
+        invalid = self.client.get(self.url, {"day": "invalid"})
+        self.assertIn("day", invalid.context["form"].errors)
+        self.assertNotContains(invalid, "data-auto-prepare")
         state = VehicleTripState.objects.create(case=self.case, vehicle=self.vehicle)
         VehicleTripGeneration.objects.create(
             case=self.case,

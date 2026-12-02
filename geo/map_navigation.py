@@ -1,5 +1,6 @@
 """Keep case map and trip navigation scoped to current records and filters."""
 
+from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
 
 from django.http import Http404
@@ -32,12 +33,13 @@ def poi_list_query(values):
 
 def map_query(values):
     params = poi_list_query(values)
-    vehicle_id = values.get("vehicle_id", "")
-    if len(vehicle_id) == 36:
-        try:
-            params["vehicle_id"] = str(UUID(vehicle_id))
-        except ValueError:
-            pass
+    for key in ("vehicle_id", "preview"):
+        value = values.get(key, "")
+        if len(value) == 36:
+            try:
+                params[key] = str(UUID(value))
+            except ValueError:
+                pass
     day = values.get("day", "")
     if 0 < len(day) <= 10:
         params["day"] = day
@@ -56,3 +58,27 @@ def trip_query(values):
     if values.get("view") == "estimates":
         params["view"] = "estimates"
     return params
+
+
+def trip_intake_params(case, values, *, encoded=False):
+    """Validate the optional Trips origin independently of import pagination."""
+    if encoded:
+        raw = values.get("return_trips")
+        if raw is None or len(raw) > 2500:
+            return None
+        try:
+            values = dict(parse_qsl(raw, max_num_fields=10))
+        except ValueError:
+            return None
+    elif values.get("from") != "trips":
+        return None
+    params = map_query(values)
+    if (vehicle_id := params.get("vehicle_id")) and not case.vehicles.filter(
+        pk=vehicle_id
+    ).exists():
+        params.pop("vehicle_id")
+    return params
+
+
+def import_trips_return_query(params):
+    return None if params is None else {"return_trips": urlencode(params)}

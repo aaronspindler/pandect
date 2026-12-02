@@ -1,5 +1,6 @@
 """Trip paths distinguish reported, selected, automatic and flagged positions."""
 
+from html import escape
 from unittest.mock import patch
 
 from django.test import Client, TestCase, override_settings
@@ -10,6 +11,7 @@ from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisReview, AnalysisRun
 from geo.address_assessments import METHOD_VERSION as ADDRESS_METHOD_VERSION
+from geo.address_review_views import trip_address_review_url
 from geo.analysis.external.geocoding import Geocoder
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
 from geo.tests.test_map import SavedTripFixtures
@@ -318,11 +320,13 @@ class ReviewedTripGeometryTests(SavedTripFixtures, TestCase):
         self.assertIsNone(third["position"])
         self.assertIsNone(third["flag_position"])
         self.assertFalse(run.result.reviews.exists())
-        review_url = reverse("geo:trip_address_review", args=(self.case.pk, flagged.pk))
+        review_url = trip_address_review_url(
+            self.case.pk, flagged.pk, self.address_trip.pk, flagged_source.pk
+        )
         self.assertEqual(second["url"], review_url)
         detail = self.client.get(self.address_url)
         self.assertContains(detail, "The local register gives a different postal code.")
-        self.assertContains(detail, f'href="{review_url}">Review address</a>')
+        self.assertContains(detail, f'href="{escape(review_url)}">Review address</a>')
         self.assertContains(detail, flagged_source.address)
 
     def test_explicit_clear_does_not_fall_back_to_newer_automatic_estimate(self):

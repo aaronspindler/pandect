@@ -11,7 +11,13 @@
   --trip-speed-fast:#a53b1b;
   --trip-speed-unknown:#56636d;
 }
-.case-map { height:clamp(22rem, 55vh, 40rem); width:100%; isolation:isolate; border:1px solid var(--boundary); border-radius:var(--radius); margin-bottom:1rem; color:#1d1d1f; background:var(--map-background); font-family:inherit; }
+.case-map { height:clamp(22rem, 50vh, 38rem); width:100%; isolation:isolate; border:1px solid var(--boundary); border-radius:var(--radius); margin-bottom:1rem; color:#1d1d1f; background:var(--map-background); font-family:inherit; }
+.case-map-section .section-header { gap:.5rem; flex-wrap:wrap; }
+.case-map-section [data-map-status]:empty,
+.case-map-section [data-trip-status]:empty { display:none; }
+.case-map-section [data-map-status], .case-map-section [data-trip-status],
+.map-approval, .map-interpretation, .trip-map-selection { margin-block:.45rem; }
+.map-interpretation { font-size:.875rem; }
 .map-summary { margin-bottom:0; }
 .trip-map-legend p { margin-bottom:.25rem; }
 .trip-speed-key { display:flex; flex-wrap:wrap; gap:.25rem 1rem; margin:0 0 1rem; padding:0; list-style:none; font-size:.875rem; }
@@ -52,7 +58,7 @@
 .map-location-list p { margin-bottom:.25rem; }
 @media (max-width:47.99rem) {
   .map-filters .field { flex-basis:100%; max-width:none; }
-  .case-map { height:24rem; }
+  .case-map { height:clamp(18rem, 42vh, 24rem); }
 }
 @media (forced-colors:active) {
   .trip-speed-key { --map-background:Canvas; --trip-speed-slow:CanvasText; --trip-speed-medium:CanvasText; --trip-speed-fast:CanvasText; --trip-speed-unknown:CanvasText; }
@@ -60,9 +66,11 @@
 }
 .trip-path-canvas { position:absolute; pointer-events:none; }
 .case-map-endpoint span { background:#0066cc; color:#fff; }
+.case-map-isolated span { background:#155e6e; color:#fff; }
+.case-map-estimate span { border-radius:var(--radius); background:#5b3c79; }
 .case-map-flag span { border-radius:var(--radius); background:var(--trip-speed-fast); color:#fff; }
 @media (forced-colors:active) {
-  .case-map-endpoint span, .case-map-flag span { background:Highlight; color:HighlightText; }
+  .case-map-endpoint span, .case-map-flag span, .case-map-isolated span, .case-map-estimate span { background:Highlight; color:HighlightText; }
 }
 .observation-map { height:clamp(18rem, 45vh, 28rem); max-width:38rem; margin-top:1rem; }
 .observation-map .observation-marker-reviewed span { border-radius:var(--radius); }
@@ -73,5 +81,5 @@
 .trip-overview { display:grid; align-items:start; gap:1.5rem; }
 .trip-results { min-width:0; }
 @media (min-width:70rem) {
-  .trip-overview { grid-template-columns:minmax(0, 1fr) minmax(0, 1.1fr); }
+  .trip-overview { grid-template-columns:minmax(0, 1.15fr) minmax(0, 1fr); }
 }

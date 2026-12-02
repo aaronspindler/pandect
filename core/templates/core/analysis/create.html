@@ -43,6 +43,15 @@
   {% partialdef source_browser inline %}
   <div id="analysis-source-browser">
   {% include 'ui/components/form_errors.html' with error_heading='Review your selection' %}
+  {% if form.configuration_readiness %}
+    <p class="notice">{{ form.configuration_readiness }}
+      {% if form.configuration_readiness.needs_operator %}Ask the operator to configure the service.
+      {% elif is_owner %}
+        {% if operation == 'geocode_locations' or operation == 'geographic_context' %}<a href="{% url 'cases:case_settings' case.pk %}?destinations=1#geographic-approval-heading">Review geographic destinations</a>.
+        {% else %}<a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Review AI processing in Case settings</a>.{% endif %}
+      {% else %}Ask the case owner to review Case settings.{% endif %}
+    </p>
+  {% endif %}
   {% if search_notice %}{% include 'ui/components/search_notice.html' with announce=True %}{% endif %}
   {% if source_page_reset %}<p role="status">The source list changed. Showing the first page.</p>{% endif %}
   <input type="hidden" name="sources_page" value="{{ form.source_page.number }}">
@@ -121,7 +130,6 @@
 
   {% partialdef source_submit inline %}
   <div class="form-layout" id="analysis-source-submit">
-    {% if form.configuration_readiness %}<p class="help-text">{{ form.configuration_readiness }}</p>{% endif %}
     {% if has_blocked_selection %}<p>Resolve or remove blocked sources before starting.</p>{% endif %}
     <div class="form-actions">
       <button class="button button-primary" id="analysis-source-start" type="submit"{% if not has_compatible_source or has_blocked_selection or form.processing_unavailable %} disabled{% endif %}>{% if operation == 'claim_comparison' %}Choose claim{% else %}Start analysis{% endif %}</button>

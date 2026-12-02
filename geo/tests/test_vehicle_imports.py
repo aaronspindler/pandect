@@ -166,9 +166,11 @@ class VehicleCSVParserTests(SimpleTestCase):
 
 
 class VehicleImportTests(EvidenceViewTestMixin, TestCase):
-    def upload_url(self, case=None):
+    def upload_url(self, case=None, *, query=None):
         return reverse(
-            "geo:vehicle_import_upload", kwargs={"case_id": (case or self.case).pk}
+            "geo:vehicle_import_upload",
+            kwargs={"case_id": (case or self.case).pk},
+            query=query,
         )
 
     def review_url(self, batch, case=None):
@@ -177,9 +179,9 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
             kwargs={"case_id": (case or self.case).pk, "import_id": batch.pk},
         )
 
-    def upload(self, content=None, *, case=None, **changes):
+    def upload(self, content=None, *, case=None, query=None, **changes):
         return self.client.post(
-            self.upload_url(case),
+            self.upload_url(case, query=query),
             {
                 "file": SimpleUploadedFile(
                     "synthetic-assets.csv",
@@ -466,8 +468,16 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         results = self.client.get(self.review_url(batch))
         self.assertContains(results, "2 observations imported.")
         self.assertContains(results, "2 possible duplicate rows skipped.")
-        self.assertContains(results, reverse("geo:case_map", args=(self.case.pk,)))
-        self.assertContains(results, "Open case map")
+        self.assertContains(
+            results,
+            reverse(
+                "geo:case_map",
+                args=(self.case.pk,),
+                query={"vehicle_id": self.vehicle.pk},
+            ),
+        )
+        self.assertContains(results, "Open Trips")
+        self.assertContains(results, 'id="imported-observations"')
         self.assertContains(results, "View source CSV")
         self.assertNotContains(results, "Refresh status")
         self.assertEqual(self.complete(batch, confirm_duplicates="on").status_code, 302)
@@ -496,7 +506,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         result = self.client.get(self.review_url(another))
         self.assertContains(result, "0 observations imported.")
         self.assertContains(result, "1 possible duplicate row skipped.")
-        self.assertNotContains(result, "Open case map")
+        self.assertNotContains(result, "Open Trips")
         self.assertContains(result, "View source CSV")
         self.assertEqual(self.complete(another).status_code, 302)
         self.assertEqual(VehicleLocationEvidence.objects.count(), 1)
@@ -612,6 +622,49 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(VehicleLocationImport.objects.count(), 1)
         self.assertEqual(self.complete(batch).status_code, 302)
+
+    def test_trips_origin_preselects_vehicle_and_survives_import_review(self):
+        self.login("editor")
+        filters = {"page": "2", "vehicle_id": str(self.vehicle.pk), "day": "2026-09-16"}
+        trip_url = reverse(
+            "geo:case_map", args=(self.case.pk,), query=filters, fragment="trip-list"
+        )
+        query = {"from": "trips"} | filters
+        upload = self.client.get(self.upload_url(query=query))
+        self.assertEqual(
+            str(upload.context["form"]["vehicle"].value()), str(self.vehicle.pk)
+        )
+        self.assertEqual(upload.context["back_url"], trip_url)
+        retained = self.upload(query=query, vehicle=str(self.vehicle.pk))
+        self.assertEqual(retained.status_code, 302)
+        batch = VehicleLocationImport.objects.get()
+        self.run_job(batch)
+        review = self.client.get(retained.url)
+        self.assertEqual(review.context["back_url"], trip_url)
+        create = self.client.post(retained.url, {"action": "add_vehicle"})
+        self.assertEqual(create.status_code, 302)
+        self.assertEqual(
+            self.client.get(create.url).context["review_url"],
+            retained.url + "#mapping-heading",
+        )
+        published = self.client.post(
+            retained.url, {"vehicle_0": str(self.vehicle.pk), "confirm": "on"}
+        )
+        self.assertEqual(published.url, retained.url)
+        self.run_job(batch)
+        result = self.client.get(published.url)
+        self.assertEqual(result.context["back_url"], trip_url)
+        self.assertContains(result, "Imported observations")
+
+        foreign_vehicle = Vehicle.objects.create(
+            case=self.other_case, model="Private van"
+        )
+        foreign = self.client.get(
+            self.upload_url(query=query | {"vehicle_id": foreign_vehicle.pk})
+        )
+        self.assertIsNone(foreign.context["form"]["vehicle"].value())
+        self.assertNotIn("vehicle_id", foreign.context["back_url"])
+        self.assertNotContains(foreign, "Private van")
 
     def test_add_vehicle_from_review_returns_without_publishing_or_weaker_access(self):
         row = parse_csv(csv_content(), "UTC")[0].raw

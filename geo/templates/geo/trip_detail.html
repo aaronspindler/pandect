@@ -1,5 +1,6 @@
 {% extends "geo/map.html" %}
 {% block trip_detail %}
+{% partialdef findings %}
 <section class="content-section" aria-labelledby="trip-findings">
   <h2 id="trip-findings" tabindex="-1">Findings from trip observations</h2>
   {% if findings_page %}
@@ -7,8 +8,12 @@
     {% include 'ui/components/pagination.html' with page=findings_page label='Trip finding pages' query=request.GET parameter='findings_page' anchor='trip-findings' item_label='findings' only %}
   {% else %}<p class="muted">No saved findings cite these observations.</p>{% endif %}
 </section>
+{% endpartialdef %}
+{% partialdef observations inline %}
+<div id="trip-observations" data-live-region data-live-saved="false" data-live-group="trip-results" data-live-poll="false">
+{% if not trip_expired %}
 <section class="content-section" aria-labelledby="trip-list" tabindex="-1">
-  <div class="section-header"><h2 id="trip-list">{% if address_only %}Address-only observations{% else %}Trip observations{% endif %}</h2><span class="muted">{{ source_page.paginator.count }} observation{{ source_page.paginator.count|pluralize }}</span></div>
+  <div class="section-header"><h2 id="trip-list" tabindex="-1">{% if address_only %}Address-only observations{% else %}Trip observations{% endif %}</h2><span class="muted">{{ source_page.paginator.count }} observation{{ source_page.paginator.count|pluralize }}</span></div>
   {% if address_only %}
     <a class="record-link" href="{{ geometry_url }}{% querystring view=None sources_page=None %}#trip-list">Show all trip observations</a>
   {% else %}
@@ -24,13 +29,18 @@
   {% endif %}
   <ol class="map-location-list" start="{{ source_page.start_index }}">
     {% for source in source_rows %}
-    <li>
+    <li id="trip-observation-{{ source.id }}" tabindex="-1">
       <a class="record-link" href="{{ source.url }}">{{ source.place }}</a>
-      <p><time datetime="{{ source.time|date:'c' }}">{{ source.time|date:'j M Y, H:i T' }}</time>{% if source.row %} · CSV row {{ source.row }} · <a href="{{ source.import_url }}">View import</a>{% endif %}</p>
+      <p><time datetime="{{ source.time|date:'c' }}">{{ source.time|date:'j M Y, H:i:s T' }}</time>{% if source.row %} · CSV row {{ source.row }} · <a href="{{ source.import_url }}">View import</a>{% endif %}</p>
       <p class="muted">{% if source.position_kind == "flagged" %}<strong>{{ source.position_label }}</strong>{% else %}{{ source.position_label }}{% endif %}{% if source.position_reason %} · {{ source.position_reason }}{% endif %} · {% if source.speed_kmh is not None %}Reported speed {{ source.speed_kmh|floatformat:'-3' }} km/h{% else %}Reported speed unavailable{% endif %}{% if source.attribution %} · {{ source.attribution }}{% endif %}{% if source.assessment_url %} · <a href="{{ source.assessment_url }}">{% if source.position_kind == "flagged" %}Review address{% else %}View address check{% endif %}</a>{% elif source.estimate_url %} · <a href="{{ source.estimate_url }}">Open address lookup</a>{% endif %}</p>
     </li>
     {% empty %}<li>No address-only observations in this trip.</li>{% endfor %}
   </ol>
   {% include 'ui/components/pagination.html' with page=source_page label='Trip observation pages' query=request.GET parameter='sources_page' anchor='trip-list' item_label='observations' only %}
 </section>
+{% partial findings %}
+{% endif %}
+</div>
+{% endpartialdef %}
 {% endblock %}
+{% partialdef live %}{% include 'geo/trip_outcome.html' %}{% include 'geo/map_preview.html' %}{% partial observations %}{% endpartialdef %}

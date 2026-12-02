@@ -233,6 +233,7 @@ def prepare_addresses(generation_id, token):
                 address_estimates,
                 local_geocoder_ready,
                 queue_addresses,
+                supported_lookup_address,
             )
 
             if not local_geocoder_ready():
@@ -277,10 +278,8 @@ def prepare_addresses(generation_id, token):
             rows, addresses, handled = [], set(), []
             for source in sources:
                 value = _snapshot(source.observation)
-                if (
-                    value["latitude"] is None
-                    and value["address"].strip()
-                    and len(value["address"]) <= 2000
+                if value["latitude"] is None and supported_lookup_address(
+                    value["address"]
                 ):
                     if value["address"] not in addresses and len(addresses) >= 25:
                         break

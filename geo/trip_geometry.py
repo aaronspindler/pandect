@@ -26,10 +26,16 @@ from geo.coordinates import (
     WEB_MERCATOR_MAX_LATITUDE,
     coordinate,
 )
-from geo.map_geocoding import latest_local_run, local_forward_runs, local_geocoder_ready
+from geo.map_geocoding import (
+    latest_local_run,
+    local_forward_runs,
+    local_geocoder_ready,
+    supported_lookup_address,
+)
 from geo.trip_models import VehicleTrip
 
 GEOMETRY_CHUNK_SIZE = 500
+TRIP_SOURCE_PAGE_SIZE = 50
 
 
 def geometry_revision(case, trip, *, reported_only=False):
@@ -146,7 +152,7 @@ def source_positions(case, inputs):
             "position_label": "Address awaiting local lookup",
             "position_reason": "",
             "estimate_url": "",
-            "assessment_url": "",
+            "assessment_id": None,
             "attribution": "",
         }
         if original.get("latitude") is not None:
@@ -197,12 +203,18 @@ def source_positions(case, inputs):
         )
         if sha256 != item.sha256:
             row["position_label"] = "Source position unavailable"
-        elif reviewed_result:
+            continue
+        assessment = assessments.get(item.observation_id)
+        if assessment:
+            row["assessment_id"] = assessment.pk
+        if reviewed_result:
             by_result[reviewed_result].append((item, row))
-        elif assessment := assessments.get(item.observation_id):
-            _apply_assessment(case, assessment, row)
+        elif assessment:
+            _apply_assessment(assessment, row)
         elif run_id:
             by_run[run_id].append((item, row))
+        elif not supported_lookup_address(item.snapshot["address"]):
+            row["position_label"] = "Address is unsupported for lookup"
         elif not local_ready:
             row["position_label"] = "Local address lookup is not configured"
 
@@ -226,10 +238,7 @@ def _address_items(result, item):
     )
 
 
-def _apply_assessment(case, assessment, row):
-    row["assessment_url"] = reverse(
-        "geo:trip_address_review", args=(case.pk, assessment.pk)
-    )
+def _apply_assessment(assessment, row):
     row["position_reason"] = assessment.get_reason_display()
     position = None
     if assessment.position is not None:

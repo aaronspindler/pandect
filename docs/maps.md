@@ -2,10 +2,11 @@
 
 **Case Tools → Trips** brings saved possible trips, location coverage gaps, and
 the map together for all case roles. Owners and editors can also **Add POI**.
-The vehicle and date controls apply to the trip list. On wide screens the map
-sits beside that list. Use **View map** or **Points of interest** at the top
-to jump to either section. **Search POIs** is in Points of interest. Existing Vehicle trips report links redirect
-here with supported filters.
+The vehicle and date controls stay above the map and history. On wide screens,
+the map and history sit side by side. On narrow screens the map follows the
+filters. Use **View map**, **Trip history**, or **Points of interest** to jump
+between sections. Existing Vehicle trips report links redirect here with
+supported filters.
 
 ## Person points of interest
 
@@ -26,12 +27,14 @@ POIs. **Show on map** offers keyboard selection. Polar positions beyond display
 limits remain in the list without coordinate changes.
 
 **Search POIs** uses [hosted search](cloudflare-search.md) for POI fields such
-as label, address and source. Clear the query to browse if search is unavailable.
+as label, address and source. If search is unavailable, the POI section explains
+the issue, shows the unfiltered list, and offers **Clear POI search**.
 The map plots the current page of up to 100 POIs alongside the trip. Person
 details list 25 POIs per page and preselect the person when adding.
 
 POI actions preserve the originating map, trip or person and its filters and
-pages. **Back to trip** falls back to Trips if the selected trip becomes
+pages. Opening a POI from the map or trip's POI list returns to that row.
+**Back to trip** falls back to Trips if the selected trip becomes
 unavailable. Changing the POI's person keeps the return link to its original
 person context.
 
@@ -52,11 +55,13 @@ location observations remain in Evidence rather than the map's main display.
 Editors can open vehicle CSV intake or add a vehicle observation from an empty map.
 
 The **Vehicle** and **Jump to date** controls stay visible above the trip list.
-Select a vehicle and use **Go** to see its history. Choose a date in the displayed
-timezone and use **Go** to jump to the first whole trip that overlaps that day.
+Select a vehicle and use **Show trips** to see its history. Choose a date in the
+displayed timezone to jump to the first whole trip that overlaps that day.
 The map previews that trip, and the full history for the selected vehicle or all
-vehicles stays available in reverse chronological order. **Clear date** keeps
-the vehicle selection.
+vehicles stays available in reverse chronological order. When no trip overlaps,
+the preview stays clear until you choose **Preview on map** in the history.
+**Open trip** takes you to the sources and findings. **Back to trips** restores
+the selection and filters. **Clear date** keeps the vehicle selection.
 
 Trip lists and coverage gaps paginate independently at 25 per page. Trip details
 show 50 observations per page with evidence and CSV-row links. Processing uses
@@ -66,19 +71,24 @@ New manual observations, completed imports, archive/restore, and confirmed sourc
 deletion invalidate affected vehicles' trips. A verified owner or editor's write
 queues rebuilding. If a superuser with viewer-only case access deletes a source,
 an owner or editor must [prepare replacement trips](background-tasks.md#saved-vehicle-trips).
-Trips and vehicle details share the current completed generation.
+Trips and vehicle details share the current completed generation. When preparation
+publishes a trip, the open list and its preview update together. A saved link to
+a retained trip whose current generation has changed leads back to Trips.
 Cases lacking trips offer **Prepare trips** to owners and editors. JavaScript
 submits this idempotent POST automatically for eligible users. GET never
 enqueues work. Processing shows progress and recovery.
 
 Lines connect reported positions or usable address estimates in time order.
+An isolated reported position or estimate has its own marker with source links.
 Flagged address pins are visible and leave breaks in the line, as do missing
-positions. Arrows follow
+positions. The initial map extent fits the selected trip if it has drawable
+positions. **Fit trip** returns to that extent and **Show all** includes POIs on
+the current page. Arrows follow
 observation order. Color and line pattern show the speed reported at the next
 observation. The key distinguishes under 30, 30 to under 60, 60 km/h or more, and
 unavailable speed. The bands represent point-in-time readings. Speed between
-observations remains unknown. **Trip observations** lists exact reported speeds,
-including zero, and identifies unavailable readings. Concise context and
+observations remains unknown. **Trip observations** displays seconds in
+timestamps and lists exact reported speeds, including zero. Concise context and
 tile-provider privacy details stay visible beside the map. **Map details**
 retains interpretation, lookup, and keyboard help.
 Trips without drawable positions remain listed.
@@ -93,10 +103,12 @@ lists work without JavaScript or tiles.
 
 ## Local address lookup
 
-Address-only trips process without geocoding. After publication, the worker
+Address-only trips process without geocoding. The trip map names pending or
+failed address preparation and links to Processing. After publication, the worker
 can queue missing private-geocoder lookups in batches of 25 distinct addresses.
 Batches continue across eligible trip history. Failed lookups have a deliberate
-retry in Processing and leave trip summaries available.
+retry in Processing and leave trip summaries available. Addresses over the lookup
+limit stay readable in the original and are labeled as unsupported for lookup.
 
 When a saved trip still needs address checks, an owner or editor can open it
 to start the background work. Pandect reuses compatible retained lookups. Older
@@ -120,7 +132,9 @@ check, including the register point and its source when used. If the result is
 inconclusive, the map shows a flagged estimate where one plausible point exists.
 Otherwise it shows a gap. Open **Processing → Pending
 → Needs review** to find these cases across a case. **Mark reviewed** clears the
-Processing item and preserves the map state and review history. A changed result
+Processing item and preserves the map state and review history. Enter from a trip
+to return to its filters and exact observation. The estimate choice shows the
+current address conflict when one was retained. A changed result
 can need review again. Selecting or clearing an estimate refreshes geometry and
 preserves original observations and trip segmentation.
 When the operator switches back to a previous register release, Pandect reuses
@@ -136,8 +150,10 @@ shows geographic context for orientation. Candidate status and retained
 coordinates still govern interpretation.
 
 **Coordinates and sources** works without JavaScript or tiles and includes
-positions outside Web Mercator's latitude range. If the interactive map cannot
-start, distinct coordinates also appear in a relative position plot.
+positions outside Web Mercator's latitude range. The interactive markers remain
+available when no background map has been approved. If the interactive map
+cannot start, distinct coordinates also appear in a north-up relative position
+plot with one approximate local distance scale.
 
 ## External tiles and privacy
 
@@ -152,7 +168,9 @@ referrers and follow the provider's cache headers.
 
 Pandect checks current case access and approval on each tile request before
 sending the browser to the provider. **Revoke approval** stops new tile requests
-from an open page. Tiles the browser already loaded can remain visible until
+from an open page. Trips distinguishes an unavailable provider configuration
+from pending case-owner approval and links owners to the approval control.
+Tiles the browser already loaded can remain visible until
 the page reloads. Changing the configured URL template requires review of the
 new template. Trip paths, POIs and source links remain available with tiles off.
 

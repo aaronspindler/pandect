@@ -26,6 +26,7 @@ from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
+from geo.address_assessments import add_candidate_address_checks
 from geo.analysis import presentation as geo_presentation
 from image.analysis.presentation import (
     finding_images,
@@ -228,6 +229,8 @@ def retained_result_context(
         for item in items:
             item["can_select_estimate"] = address_estimate(item) is not None
             item["estimate_in_use"] = item["index"] in in_use
+        if focused:
+            add_candidate_address_checks(case, result, items, source_map)
     groups, template = result_view(run.operation, items, formatter, query=request.GET)
     if focused:
         context["finding_citation_origin"] = context.get(

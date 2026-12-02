@@ -42,7 +42,12 @@ def citation_link(url, origin, case_id, label):
         }
         or destination.kwargs["case_id"] != case_id
         or referring_screen.view_name
-        not in {"core:analysis:detail", "core:chat:reply", "core:search:results"}
+        not in {
+            "core:analysis:detail",
+            "core:chat:reply",
+            "core:search:results",
+            "geo:case_map",
+        }
         or referring_screen.kwargs["case_id"] != case_id
     ):
         return url

@@ -1,5 +1,7 @@
 """Location results use the recorded positions and measurements on the page."""
 
+from math import cos, radians
+
 from core.analysis.presentation import prioritize_measurements, table_rows
 from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE
 
@@ -103,6 +105,31 @@ def present(operation, items, formatter):
     return [{"items": items, "compare": operation == "location_conflicts"}]
 
 
+def _plot_positions(coordinates):
+    """Fit a north-up local position plot while keeping one scale on both axes."""
+    latitudes, longitudes = zip(*coordinates, strict=True)
+    low_lat, high_lat = min(latitudes), max(latitudes)
+    mid_lat = (low_lat + high_lat) / 2
+    lon_scale = cos(radians(mid_lat))
+    origin_lon = longitudes[0]
+    east = [
+        ((longitude - origin_lon + 180) % 360 - 180) * lon_scale
+        for longitude in longitudes
+    ]
+    low_east, high_east = min(east), max(east)
+    mid_east = (low_east + high_east) / 2
+    degrees_per_pixel = max((high_east - low_east) / 540, (high_lat - low_lat) / 120)
+    if not degrees_per_pixel:
+        return [(300, 90)] * len(coordinates)
+    return [
+        (
+            300 + (x - mid_east) / degrees_per_pixel,
+            90 - (y - mid_lat) / degrees_per_pixel,
+        )
+        for x, y in zip(east, latitudes, strict=True)
+    ]
+
+
 def map_points(operation, items):
     points = {}
     for item in items:
@@ -141,25 +168,21 @@ def map_points(operation, items):
                 )
     if not points:
         return []
-    latitudes, longitudes = zip(*(entry[0] for entry in points.values()), strict=True)
-    low_lat, high_lat = min(latitudes), max(latitudes)
-    low_lon, high_lon = min(longitudes), max(longitudes)
+    positions = _plot_positions([entry[0] for entry in points.values()])
     return [
         {
             "latitude": lat,
             "longitude": lon,
             "plottable": abs(lat) <= WEB_MERCATOR_MAX_LATITUDE,
-            "x": 30 + 540 * (lon - low_lon) / (high_lon - low_lon)
-            if high_lon > low_lon
-            else 300,
-            "y": 150 - 120 * (lat - low_lat) / (high_lat - low_lat)
-            if high_lat > low_lat
-            else 90,
+            "x": x,
+            "y": y,
             "label": label,
             "url": url,
             "kind": kind,
         }
-        for (lat, lon), label, url, kind in points.values()
+        for ((lat, lon), label, url, kind), (x, y) in zip(
+            points.values(), positions, strict=True
+        )
     ]
 
 

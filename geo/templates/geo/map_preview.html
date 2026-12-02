@@ -1,0 +1,15 @@
+<div id="map-preview" data-live-region data-live-watch-work data-live-saved="false" data-live-group="trip-results" data-live-poll="{{ address_pending|yesno:'true,false' }}"{% if selected_trip and not address_pending %} data-live-outcome="Trip map updated."{% endif %}>
+  <div data-geometry-url="{{ geometry_request_url }}" data-geometry-state="{{ geometry_state }}" data-live-key="{{ geometry_request_url }}|{{ geometry_state }}"{% if watch_estimates %} data-live-watch-estimates{% endif %}>
+    {% if selected_trip and not detail %}
+    <p class="trip-map-selection"><strong>{{ selected_trip.vehicle }}</strong> · <time datetime="{{ selected_trip.start.time|date:'c' }}">{{ selected_trip.start.time|date:'j M Y, H:i T' }}</time> <a class="record-link" href="{{ selected_trip.detail_url }}">Open trip</a></p>
+    {% elif preview_no_match %}
+    <p class="muted map-summary">No trip selected for this date. You can preview another trip from the history.</p>
+    {% elif not detail %}
+    <p class="muted map-summary">Choose a trip from the history to preview its positions.</p>
+    {% endif %}
+    {% if address_pending or address_failed %}
+    <p class="notice" role="status">{% if address_pending %}Preparing address estimates. Reported positions and sources are available now.{% else %}Address preparation needs attention. Retained positions and sources are still available.{% endif %} <a href="{{ processing_url }}">{% if address_pending %}View progress{% else %}Open Processing{% endif %}</a></p>
+    {% endif %}
+    {% if prepare_vehicle_id %}{% include 'geo/prepare_trips.html' with return_query=prepare_trip_query %}{% endif %}
+  </div>
+</div>

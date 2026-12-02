@@ -14,7 +14,8 @@ interpretation for context lookup. Retained coordinates work directly; timestamp
 alone supply neither location nor reference geometry. No GeoJSON upload is needed.
 
 Choose observations or selected estimates, a grouping distance and search
-radius. External lookup requires case-owner approval in Case settings. Requests
+radius. The method shows any setup or approval requirement before the evidence
+list. External lookup requires case-owner approval in Case Settings. Requests
 send coordinate areas, fixed feature filters and the reference date. Pandect
 checks access before and after requests and before publication.
 

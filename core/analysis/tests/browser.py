@@ -2229,6 +2229,55 @@ class AnalysisBrowserTests(BrowserTestCase):
         page.set_viewport_size({"width": 1440, "height": 900})
 
     @override_settings(
+        PANDECT_MAP_TILE_URL="https://tiles.example.test/{z}/{x}/{y}.png",
+        PANDECT_MAP_TILE_ORIGIN="https://tiles.example.test",
+    )
+    def test_observation_markers_work_without_background_approval(self):
+        observation = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic reported coordinates",
+            latitude=43,
+            longitude=-79,
+        )
+        run, _ = self.db(
+            start_run,
+            self.owner,
+            self.case.pk,
+            "location_quality",
+            [{"kind": "location", "id": str(observation.pk)}],
+        )
+        self.db(self._complete, run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+
+        def block_tiles(route):
+            tile_requests.append(route.request.url)
+            route.abort()
+
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine) as (context, page),
+            ):
+                tile_requests = []
+                context.route("**/map/tiles/**", block_tiles)
+                self.sign_in(page, self.viewer)
+                page.goto(url)
+                region = page.get_by_role("region", name="Observation map")
+                expect(region).to_be_visible()
+                expect(
+                    page.get_by_text("Background map needs case-owner approval.")
+                ).to_be_visible()
+                marker = region.get_by_role(
+                    "button", name="Reported position · Synthetic reported coordinates"
+                )
+                marker.press("Enter")
+                expect(
+                    region.get_by_role("link", name=observation.title)
+                ).to_be_visible()
+                self.assertEqual(tile_requests, [])
+
+    @override_settings(
         **LOCAL_GEOCODER,
         PANDECT_MAP_TILE_URL="https://tiles.example.test/{z}/{x}/{y}.png",
         PANDECT_MAP_TILE_ORIGIN="https://tiles.example.test",

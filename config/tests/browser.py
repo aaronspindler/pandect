@@ -1462,13 +1462,24 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Vehicle locations imported")
                 ).to_be_visible()
                 self.capture(page, engine, "vehicle-import-complete")
-                expect(page.get_by_role("link", name="Open case map")).to_be_visible()
+                expect(page.get_by_role("link", name="Open Trips")).to_have_attribute(
+                    "href",
+                    reverse(
+                        "geo:case_map",
+                        args=(self.case.pk,),
+                        query={"vehicle_id": vehicle.pk},
+                    ),
+                )
                 expect(page.get_by_role("link", name="View source CSV")).to_be_visible()
                 expect(page.get_by_role("link", name="Refresh status")).to_have_count(0)
                 page.set_viewport_size({"width": 390, "height": 844})
                 self.capture(page, engine, "vehicle-import-complete-390")
                 page.set_viewport_size({"width": 1440, "height": 900})
-                page.get_by_text("Imported observations", exact=True).press("Enter")
+                expect(
+                    page.get_by_role(
+                        "heading", name="Imported observations", exact=True
+                    )
+                ).to_be_visible()
                 page.locator(".import-results a").click()
                 expect(
                     page.get_by_role("heading", name="Reported location")

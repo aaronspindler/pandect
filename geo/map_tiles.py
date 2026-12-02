@@ -26,6 +26,29 @@ def case_tile_url(request, case):
     return path + "?z={z}&x={x}&y={y}"
 
 
+def map_tile_context(request, case):
+    url = case_tile_url(request, case)
+    approval_required = bool(not url and configured_map_tiles())
+    return {
+        "tile_url": url,
+        "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION if url else "",
+        "tile_approval_required": approval_required,
+        "tile_approval_url": reverse(
+            "cases:case_settings",
+            args=(case.pk,),
+            query={"destinations": "1"},
+            fragment="tile-approval-heading",
+        )
+        if approval_required
+        else "",
+        "tile_status": (
+            "Background map needs case-owner approval."
+            if approval_required
+            else "No background map configured."
+        ),
+    }
+
+
 @product_login_required
 @require_safe
 def map_tile(request, case_id, grant_revision):

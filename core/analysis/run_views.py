@@ -3,7 +3,6 @@
 from urllib.parse import parse_qsl, urlencode
 from uuid import uuid4
 
-from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
@@ -46,7 +45,7 @@ from core.analysis.source_resolution import resolve_active_inputs
 from core.important.navigation import return_params
 from core.models import AnalysisResult, AnalysisRun
 from geo.analysis import presentation as geo_presentation
-from geo.map_tiles import case_tile_url
+from geo.map_tiles import map_tile_context
 from people.models import Person
 from text.analysis.attributed_sources import (
     restore_excluded_source_links,
@@ -258,13 +257,8 @@ def detail(request, case_id, run_id):
             context.get("position_map_available") or run.status in ("queued", "running")
         )
     ):
-        if tiles := case_tile_url(request, case):
-            context.update(
-                observation_tile_url=tiles,
-                observation_tile_attribution=settings.PANDECT_MAP_TILE_ATTRIBUTION,
-            )
-        else:
-            context["position_map_available"] = False
+        context["load_observation_map"] = True
+        context.update(map_tile_context(request, case))
     context["can_retry"] = run.operation in OPERATIONS and run.status in {
         "failed",
         "cancelled",

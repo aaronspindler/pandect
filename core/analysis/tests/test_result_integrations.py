@@ -594,15 +594,17 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         PANDECT_MAP_TILE_URL="https://tiles.example.test/{z}/{x}/{y}.png",
         PANDECT_MAP_TILE_ORIGIN="https://tiles.example.test",
     )
-    def test_observation_map_requires_an_accessible_location_result(self):
+    def test_observation_map_does_not_require_tiles_but_checks_source_access(self):
         location, run, _, _ = self.geocode_fixture()
         tile_origin = "https://tiles.example.test"
         url = self.analysis_url("detail", run) + "?page=1&finding=1"
         self.login("viewer")
         response = self.client.get(url)
         self.assertNotIn(tile_origin, response["Content-Security-Policy"])
-        self.assertNotContains(response, "data-observation-map")
-        self.assertFalse(response.context["position_map_available"])
+        self.assertContains(response, 'data-observation-map data-tile-url=""')
+        self.assertContains(response, "Coordinates and sources")
+        self.assertContains(response, "Background map needs case-owner approval.")
+        self.assertTrue(response.context["position_map_available"])
 
         approve_scopes(
             self.case,

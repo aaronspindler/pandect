@@ -305,9 +305,11 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
   **About this report**. Totals cover the full filtered scope. Paginate grouped
   and long structured lists independently and keep complete downloads available.
 
-**Trips** keeps **Vehicle** and **Jump to date** visible above the saved trip
-list and map. A date jump opens the first overlapping trip in the displayed
-timezone. Trip history, coverage gaps and POIs paginate separately. See
+**Trips** keeps **Vehicle** and **Jump to date** visible above the trip map and
+history. A date jump previews the first overlapping trip in the displayed
+timezone. If there are no matches, the investigator can preview another trip
+from the retained history. The map follows the filters on narrow screens.
+Trip history, coverage gaps and POIs paginate separately. See
 [Trips and the investigation map](maps.md).
 
 ## Collaboration and request behavior

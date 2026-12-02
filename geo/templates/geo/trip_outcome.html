@@ -1,3 +1,18 @@
+<div id="trip-outcome" data-live-region data-live-saved="false" data-live-group="trip-results" data-live-poll="false">
+{% if trip_expired %}
+<header class="page-header"><h1>Trip unavailable</h1></header>
+<p class="notice" role="status">The trip may have changed. <a href="{{ back_url }}">Open current trips</a>.</p>
+{% else %}
+<a class="back-link" href="{{ back_url }}">Back to trips</a>
+<header class="page-header">
+  <h1>Possible trip</h1>
+  <nav class="actions trip-jump-links" aria-label="On this page">
+    <a class="record-link" href="#map-heading">View map</a>
+    <a class="record-link" href="#trip-list">Observations</a>
+    {% if findings_page.paginator.count %}<a class="record-link" href="#trip-findings">Findings ({{ findings_page.paginator.count }})</a>{% endif %}
+    {% if has_poi_section %}<a class="record-link" href="#poi-list">Points of interest</a>{% endif %}
+  </nav>
+</header>
 <section class="content-section" aria-labelledby="trip-outcome-heading">
   <div class="section-header">
     <h2 id="trip-outcome-heading"><a href="{{ selected_trip.vehicle_url }}">{{ selected_trip.vehicle }}</a></h2>
@@ -9,3 +24,5 @@
     <div><span class="muted">Last observation</span><a class="record-link" href="{{ selected_trip.end.url }}">{{ selected_trip.end.place }}</a><time datetime="{{ selected_trip.end.time|date:'c' }}">{{ selected_trip.end.time|date:'j M Y, H:i T' }}</time></div>
   </div>
 </section>
+{% endif %}
+</div>
