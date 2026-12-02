@@ -75,8 +75,10 @@ Trips and vehicle details share the current completed generation. When preparati
 publishes a trip, the open list and its preview update together. A saved link to
 a retained trip whose current generation has changed leads back to Trips.
 Cases lacking trips offer **Prepare trips** to owners and editors. JavaScript
-submits this idempotent POST automatically for eligible users. GET never
-enqueues work. Processing shows progress and recovery.
+submits this idempotent POST automatically for eligible users and shows when the
+request is pending. If the request cannot be confirmed, **Prepare trips** is
+available to retry. Follow the link to **Processing** for status and recovery.
+GET never enqueues work.
 
 Lines connect reported positions or usable address estimates in time order.
 An isolated reported position or estimate has its own marker with source links.
@@ -98,10 +100,15 @@ inspectable without clamping originals.
 
 Geometry streams in pages of up to 500 sources. Requests recheck current case
 access and trip generation. The map can reuse complete reported-coordinate data
-after rechecking its revision. Address estimates are read fresh. Trip and source
-lists work without JavaScript or tiles.
+after rechecking its revision. Address estimates are read fresh. The map shows
+when a route is loading and offers a page reload if a geometry request fails or
+times out. Trip and source lists work without JavaScript or tiles.
 
 ## Local address lookup
+
+Trips use [linked miTrail GPS coordinates](vehicle-location-imports.md#link-a-mitrail-detailed-history-export)
+as reported positions. The source list links to the retained Detailed History
+CSV and row. Linked positions take precedence over address estimates.
 
 Address-only trips process without geocoding. The trip map names pending or
 failed address preparation and links to Processing. After publication, the worker

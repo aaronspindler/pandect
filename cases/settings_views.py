@@ -1,5 +1,8 @@
 """Render Case Settings and handle case details and processing approvals."""
 
+import logging
+from functools import partial
+
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect
@@ -14,6 +17,8 @@ from .analysis_settings import change_ai_settings, change_external_approval
 from .forms import CaseAISettingsForm, CaseForm, CaseReportingTimezoneForm
 from .permissions import get_case
 from .responses import render_case
+
+logger = logging.getLogger("pandect.cases")
 
 
 @product_login_required
@@ -44,6 +49,14 @@ def case_settings(request, case_id):
                     status = 409
                 else:
                     form.save()
+                    if "name" in form.changed_data:
+                        transaction.on_commit(
+                            partial(
+                                logger.info,
+                                "event=case_details_updated target=Case/%s",
+                                case.pk,
+                            )
+                        )
                     messages.success(request, "Case details saved.")
                     return redirect("cases:case_settings", case_id=case.pk)
     else:
@@ -121,6 +134,15 @@ def case_reporting_timezone(request, case_id):
                     case.daily_reports_enabled = enabled
                     case.save(
                         update_fields=("reporting_timezone", "daily_reports_enabled")
+                    )
+                    transaction.on_commit(
+                        partial(
+                            logger.info,
+                            "event=case_reporting_updated target=Case/%s "
+                            "daily_reports_enabled=%s",
+                            case.pk,
+                            enabled,
+                        )
                     )
                     if enabled and case.external_ai_enabled:
                         from phone.daily_tasks import wake_case_daily_analysis

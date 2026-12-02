@@ -1,9 +1,10 @@
 # Background workers
 
 Celery workers consume jobs from Redis. Pandect records the delivery with the
-domain write in PostgreSQL, then a separate publisher hands the committed job to
-Redis. Redis messages carry only delivery UUIDs. Case permissions, progress and
-recovery remain in Pandect's domain workflows. Development uses the same setup.
+domain write in PostgreSQL. After commit, the process that queued the job sends
+it directly to Redis. Messages carry only delivery UUIDs. Case permissions,
+progress and recovery remain in Pandect's domain workflows. Development uses
+the same setup.
 
 Celery uses the queued operation's task path as its type, for example
 `core.analysis.tasks.process_analysis` or `core.evidence_chat.tasks.process_chat_turn`.
@@ -12,7 +13,7 @@ Existing broker messages published as `pandect.execute` can still run.
 | Queue | Work |
 | --- | --- |
 | `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search |
-| `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, and Sherlock scans |
+| `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, Sherlock scans, case transfers, and large case deletions |
 
 The local Compose `worker` consumes both queues with one Celery prefork pool.
 
@@ -32,6 +33,15 @@ current access and uses the shared private filesystem to exclude other writers
 and cleanup. A stopped delivery can be retried from its status page. Retries
 use a new write generation and check the committed receipt before redoing
 publication. See [case transfer setup and cleanup](operations.md#case-transfer).
+
+Large case deletions run after the owner confirms. While the job is pending,
+the owner can open its status from **All cases**. The worker rechecks the
+owner's verified account and current deletion request. It applies a
+100,000-related-row collection budget and keeps the database deletion atomic.
+Each installation processes at most one import or large case deletion at a
+time. If the worker stops before confirming an outcome, the status page offers
+recovery after 45 minutes. Cases above the worker budget require operator
+assistance.
 
 Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.
@@ -101,8 +111,9 @@ review the current status before retrying.
 
 Vehicle and message CSV publication queues analysis for newly published rows.
 Preview, excluded and reused rows start no analysis batch. Vehicle trip
-preparation runs independently. Call history publication rechecks edit access,
-source integrity, people and overlap candidates before committing calls. Changed
+preparation runs independently. Call history publication reloads and locks the
+requester's account. It rechecks edit access, source integrity, people and
+overlap candidates before committing calls. Changed
 overlaps return the import to review. Recover running imports only after the
 original worker has stopped. See [vehicle CSV imports](vehicle-location-imports.md)
 and [call history CSV imports](evidence.md#call-history-csv-import).
@@ -159,17 +170,26 @@ After [local setup](development.md#first-run), verify execution and inspect logs
 ```sh
 docker compose exec web python manage.py check_task_worker --timeout 30
 docker compose exec web python manage.py check_task_worker --queue-name analysis --timeout 30
-docker compose logs --tail 100 redis task-publisher worker
+docker compose logs --tail 100 web redis worker
 ```
 
-The Compose worker shares web's image, configuration and private volume. The
-publisher starts after Redis and the migrated web service are healthy.
-Web can start and accept new work while Redis is unavailable. The publisher
-sends that work when the broker is reachable.
+Follow Pandect's background activity from both processes:
+
+```sh
+docker compose logs --follow --tail 100 web worker
+```
+
+In Dokploy, open the **Logs** view for the web and worker Applications.
+Search both streams for a `delivery_id` to follow one delivery, or for a
+model UUID to follow the same record through retries and continuations.
+
+The Compose worker shares web's image, configuration, private volume, and Redis
+broker. Web can start and save new work while Redis is unavailable. Use
+[dispatch recovery](#recover-dispatch-to-redis) once the broker is reachable.
 [`make run`](development.md#first-run) drains active tasks before restarting.
 A regular `docker compose stop` gives the worker 15 minutes to finish its
-active tasks. The hosted worker Application starts a publisher and one Celery
-worker for both queues after migrations. See
+active tasks. The hosted worker Application starts one Celery worker for both
+queues after migrations. See
 [Dokploy deployment](operations.md#first-dokploy-deployment).
 
 `check_task_worker` enqueues a probe in `default` unless `--queue-name` selects
@@ -187,25 +207,28 @@ for inspecting queue pressure:
 docker compose exec web python manage.py check_task_worker --status
 ```
 
-Status distinguishes eligible jobs awaiting their first publish from those sent
-to Redis. It also reports scheduled jobs, running jobs, recent failures and job
-ages. Use queue age alongside domain outcomes when tuning concurrency.
+Status distinguishes eligible jobs without a recorded submission from those
+sent to Redis. It also reports scheduled jobs, running jobs, recent failures and
+job ages. Use queue age alongside domain outcomes when tuning concurrency.
 For host development, run these commands through the
 [host Django environment](development.md#run-python-on-the-host).
 
 ### Local Flower dashboard
 
-After `make run`, start the optional monitor:
+After `make run`, set a strong, unique `PANDECT_FLOWER_PASSWORD` in `.env` and
+start the optional monitor:
 
 ```sh
 docker compose --profile monitoring up -d --wait flower
 ```
 
-Open [Flower](http://127.0.0.1:5555/tasks) and use **Tasks** to filter by type
+Open [Flower](http://127.0.0.1:5555/tasks) and sign in as `pandect` with the
+configured password. Use **Tasks** to filter by type
 or state. **Workers** shows worker health and activity. Set `PANDECT_FLOWER_PORT`
 in `.env` if the default port is in use. Keep Flower on loopback for trusted
 local operators. The dashboard is read-only and shows worker and delivery
 metadata. Pandect keeps domain arguments and results in PostgreSQL.
+The readiness endpoint is available on loopback and the metrics endpoint is disabled.
 
 Flower shows events it receives while running and keeps a bounded history in
 memory. Restarting Flower clears that history. Scheduled and unpublished work
@@ -232,8 +255,8 @@ changing concurrency.
 
 ## Failure inspection and recovery
 
-Task states are `READY`, `RUNNING`, `SUCCESSFUL` and `FAILED`. An unstarted
-`READY` delivery has a `published_at` timestamp after the relay sends it.
+Task states are `READY`, `RUNNING`, `SUCCESSFUL` and `FAILED`. The
+`published_at` timestamp records a confirmed send to Redis.
 Operational UUIDs grant no case access. Processing exposes case-scoped domain
 history. Delivery records are available to trusted operators through the CLI.
 
@@ -260,14 +283,28 @@ list(
 )
 ```
 
-Private worker logs contain task IDs, paths and status. Failed analysis also logs
-its run UUID, known operation, safe error code, execution stage, exception class,
-and at most eight application code locations (module, function and line number).
+Pandect's background records include a timestamp, severity, logger and process
+ID. Delivery events record Redis publication, execution start and completion,
+failures, deferrals, and retries. They include the delivery UUID and, where the
+task declares one, the model and UUID in `target=ModelName/UUID`. For example, a
+search for `target=AnalysisRun/RUN_UUID` finds deliveries and analysis progress
+for the same run. `scheduled_for` shows when a scheduled delivery becomes
+eligible. `queue_delay_ms` starts at the later of enqueue time and scheduled
+eligibility. `elapsed_ms` measures delivery execution.
+
+`event=completed` on a delivery means the task returned and saved its delivery
+result. A domain record can report a failure, intermediate stage, or a later
+completion. Analysis, Case Chat, and hosted search log selected domain stages.
+Case transfers, call history imports, daily reports, and Sherlock scans also log
+saved outcomes. Failed analysis logs its run UUID, known operation, safe
+error code, execution stage, exception class, and at most eight application
+code locations (module, function and line number).
 Model validation adds a fixed category for input size, result structure,
 suggestion citations, citation structure, citation source, required quotation
-offset, or quotation mismatch. Logs exclude exception messages, source lines,
-local variables, evidence text and model responses. PostgreSQL retains private
-arguments and small operational results. Protect the database and its backups.
+offset, or quotation mismatch. These records use operational metadata and omit
+raw exception messages, task arguments and results, evidence contents, and
+provider payloads. PostgreSQL retains private arguments and small operational
+results. Keep the logs, database and backups restricted to trusted operators.
 
 Compare a saved analysis outcome with its ten most recent deliveries:
 
@@ -281,25 +318,43 @@ byte counts and token usage. For a generic `processing_failed` after a
 completed request, inspect the safe analysis log for validation or publication
 errors. External retries require current case-owner approval.
 
-The publisher retries broker outages. Celery acknowledges jobs after execution
-and can redeliver when the worker disappears. A claim on the delivery UUID allows
-only one attempt to start. Crashes can leave `RUNNING` jobs with effects already
-completed. Confirm the original worker stopped, review effects and follow the
-operation-specific recovery before retrying. Failed and interrupted delivery
-records remain inspectable. See [hosted search indexing](#hosted-search-indexing)
-for its retry schedule.
+Celery acknowledges jobs after execution and can redeliver when the worker
+disappears. A claim on the delivery UUID allows only one attempt to start.
+Crashes can leave `RUNNING` jobs with effects already completed. Confirm the
+original worker stopped, review effects and follow the operation-specific
+recovery before retrying. Failed and interrupted delivery records remain
+inspectable. See [hosted search indexing](#hosted-search-indexing) for its
+retry schedule.
 
 Exhausted database retries mark an unclaimed delivery failed when PostgreSQL is
-available to record the outcome. After a lost broker or prolonged database
-outage, an operator can request publication for an individual delivery still
-marked `READY`:
+available to record the outcome.
+
+### Recover dispatch to Redis
+
+A broker outage can exhaust submission retries. A process can also stop after
+the database commit and before sending the message. Both can leave committed
+`READY` deliveries without a `published_at` timestamp. After restoring Redis,
+use this command to resend them, including future deliveries.
 
 ```sh
-docker compose exec web python manage.py publish_task_deliveries --republish DELIVERY_UUID
+docker compose exec web python manage.py resend_task_deliveries --unpublished
 ```
 
-The publisher sends the same UUID. If both copies arrive, the claim prevents a
-second attempt from starting.
+After a broker loses a message or a worker fails to defer a scheduled message,
+review the delivery and resend its UUID if it is still `READY`. An abruptly
+stopped worker can also leave an unstarted message reserved in Redis until
+the visibility timeout expires. Once you confirm the worker stopped, resend
+that delivery to avoid waiting.
+
+```sh
+docker compose exec web python manage.py resend_task_deliveries --delivery-id DELIVERY_UUID
+```
+
+The command sends the same UUID. If both copies arrive, the claim prevents a
+second attempt from starting. Check [queue execution](#startup-and-diagnostics)
+after recovery.
+
+### Prune finished deliveries
 
 Review pruning with a dry run. These commands remove successful deliveries at
 least 14 days old and failed deliveries at least 30 days old. Without
@@ -320,9 +375,19 @@ task module and add new modules to the dispatch allowlist. Pass JSON-compatible
 IDs and reload records. Return small operational results. Drain or migrate
 queued work before changing task paths or argument shapes.
 
+Use `@task(log_target=("ModelName", "parameter_name"))` when a task has a
+primary model UUID. The logger validates and formats only that argument. Use
+fixed stage and status codes for domain events. Never log evidence values or
+delivery tokens.
+
 Enqueue within the domain transaction when the write and its dispatch must
-commit together. The publisher sends committed deliveries when eligible. A
-future `run_after` stays in the outbox until due.
+commit together. Django submits the delivery after commit. A future `run_after`
+sets the earliest execution time with [Celery's ETA](https://docs.celeryq.dev/en/stable/userguide/calling.html#eta-and-countdown).
+Each Redis message waits up to 24 hours. For a longer schedule, the worker
+defers the message again until PostgreSQL shows the job is due. Redis uses a
+25-hour visibility timeout to cover the wait and execution. Only workers
+recover Redis task reservations. Workers hold reserved ETA messages in memory.
+Review delay and volume before adding new scheduled work.
 
 Workers recheck case/role access, same-case references and revocation.
 Bound resources, preserve originals and provenance, sanitize errors, make

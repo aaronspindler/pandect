@@ -51,7 +51,7 @@ temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
 It checks that Flower shows distinct task types without domain arguments,
-dispatch recovery after a broker outage, retained messages after a
+explicit dispatch recovery after a broker outage, retained messages after a
 Redis restart, and queue execution through the hosted worker entrypoint.
 See the [smoke script](../scripts/compose-smoke.sh). Use
 `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
@@ -272,5 +272,8 @@ separately. Review security-update settings in GitHub.
 
 uv updates both `pyproject.toml` and `uv.lock`, including developer dependencies.
 The Docker group excludes Python image updates and PostgreSQL major upgrades.
+The production Dockerfile uses the upstream multi-platform manifest digests for
+uv and Python. When changing the exact Python runtime pin, verify the digest
+for the tagged base and confirm that it includes Linux AMD64 and ARM64.
 Follow the [coordinated runtime pins](architecture.md#runtime-decisions) for
 Python changes and plan a data migration for PostgreSQL major upgrades.

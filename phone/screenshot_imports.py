@@ -595,6 +595,7 @@ def _queue_checks(actor, case, run, revision, published):
         actor,
         case.pk,
         submission_id=_publication_id(run, revision),
+        automatic=True,
         scope={
             "type": "messages",
             "id": str(run.pk),

@@ -3,13 +3,16 @@ from email.message import Message
 from email.utils import format_datetime
 from unittest.mock import patch
 from urllib.error import HTTPError
+from uuid import uuid4
 
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
 from core.case_search import cloudflare, rate_limit
+from core.case_search.hosted import reserve_interactive_search
 from core.case_search.tests.fixtures import CONFIG
 from core.models import HostedSearchIndex
+from core.usage_budget import reserve
 
 
 class RetryDeadlineTests(SimpleTestCase):
@@ -25,6 +28,25 @@ class RetryDeadlineTests(SimpleTestCase):
 
 @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
 class SharedSearchRateLimitTests(TransactionTestCase):
+    def test_account_limit_preserves_capacity_for_another_reader(self):
+        first, second, case = uuid4(), uuid4(), uuid4()
+        self.assertTrue(
+            reserve(
+                "interactive-search-account",
+                first,
+                amount=16,
+                limit=16,
+                window=timedelta(minutes=1),
+            )
+        )
+        with self.assertRaisesMessage(
+            cloudflare.HostedSearchError, "search_view_budget"
+        ):
+            reserve_interactive_search(first, case)
+        reserve_interactive_search(second, case)
+        with rate_limit.budget(CONFIG["account"]) as budget:
+            self.assertIsNone(budget.reserve(rate_limit.BURST))
+
     def test_idle_budget_allows_an_eight_case_search_page(self):
         with rate_limit.budget(CONFIG["account"]) as budget:
             for _ in range(8):

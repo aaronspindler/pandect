@@ -325,10 +325,14 @@ detects the format from the exact headers in any order.
 `Attachment info`.
 
 Both support UTF-8 with an optional BOM, quoted commas, and multiline text.
-No message-row ceiling applies. Message CSV files allow 100 MiB, separately
-from ordinary uploads. Fields allow 131,072 characters and each message allows
-at most 1 MiB UTF-8. Preparation,
-review and publication stream rows rather than accumulating conversations in results.
+Message CSV and HTML imports allow 250,000 source rows and 50,000 ready rows per
+review, with up to 64 MiB of ready message text and 25,000 ready attachment
+references. The worker also limits the expanded publication staging stream to
+192 MiB. Export a shorter span if the source exceeds its row limit, or select a
+shorter date range if the ready rows exceed a review limit. Unpublished work
+leaves the retained source available. Message CSV files allow 100 MiB. Fields
+allow 131,072 characters and each message allows up to 1 MiB UTF-8. Preparation,
+review and publication stream rows in bounded batches.
 
 Background preparation creates no people/messages. Review shows contact labels,
 counts, times, text and excluded-row reasons. In each participant's **Person**
@@ -362,7 +366,10 @@ per page. Review and confirmation share a budget of 10 requests per minute per
 user and 30 per case. Excess requests return HTTP 429 before source reads or
 queueing. Summary and progress pages remain available.
 
-Confirmation queues a separate publication run. It verifies current edit access,
+Confirmation queues a separate publication run. New confirmations reserve
+ready rows against daily UTC limits of 100,000 per account, 150,000 per case,
+and 500,000 per installation. Retrying the same confirmation reuses its
+reservation. Publication verifies current edit access,
 source integrity and the reviewed interpretation before atomically saving people,
 messages, source links and results. Reruns reuse rows already published from the
 same CSV. A new direct-message export links an active case message when an active

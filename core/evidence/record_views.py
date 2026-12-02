@@ -1,5 +1,8 @@
 """Edit evidence details and manage archive, restore, and reviewed deletion."""
 
+import logging
+from functools import partial
+
 from django.contrib import messages
 from django.contrib.admin.models import DELETION, LogEntry
 from django.db import transaction
@@ -38,6 +41,8 @@ from core.evidence.types import (
     READER_TEMPLATES,
 )
 from ui.dialogs import form_saved, render_quick_form
+
+logger = logging.getLogger("pandect.evidence")
 
 
 def _info_url(request, case, kind, item):
@@ -83,6 +88,19 @@ def edit(request, case_id, kind, evidence_id):
                 status = 409
             else:
                 form.save()
+                if any(
+                    field in form.changed_data
+                    for field in COMMON_FIELDS + TYPE_FIELDS[kind]
+                ):
+                    transaction.on_commit(
+                        partial(
+                            logger.info,
+                            "event=evidence_details_updated case_id=%s target=%s/%s",
+                            case.pk,
+                            item._meta.object_name,
+                            item.pk,
+                        )
+                    )
                 return form_saved(
                     request,
                     "Evidence details saved. The original is unchanged.",

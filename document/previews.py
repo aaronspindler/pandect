@@ -21,8 +21,8 @@ MESSAGES = {
 }
 
 
-def inspect_document(item, *, page=1, render=False):
-    with preview_slot():
+def inspect_document(item, *, actor_id, page=1, render=False):
+    with preview_slot(actor_id, item.case_id):
         content, _ = read_source(Source(str(item.pk), "document", item))
         parsed = run_parser(
             "document_preview",

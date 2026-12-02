@@ -1,9 +1,11 @@
 """Authorize, save and continue one delivery against current case evidence."""
 
+import logging
 from functools import partial
 from hashlib import sha256
 from uuid import uuid4
 
+from django.db import transaction
 from django.utils import timezone
 
 from cases.models import CaseActivity
@@ -15,6 +17,8 @@ from core.models import ChatSource, ChatTurn
 from . import activity, ai, corpus
 from .history import read_context_window, reply_context
 from .search_scope import context_source_allowed, question_filters, review_restart_code
+
+logger = logging.getLogger("core.background.chat")
 
 
 def enqueue_turn(turn):
@@ -138,6 +142,14 @@ def complete_turn(turn, result):
         )
     )
     resume_idle_chat(turn.case_id, turn.chat_id)
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "Case Chat event=completed target=ChatTurn/%s case_id=%s",
+            turn.pk,
+            turn.case_id,
+        )
+    )
 
 
 def continue_turn(turn):

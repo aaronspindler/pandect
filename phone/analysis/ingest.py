@@ -85,6 +85,7 @@ def start_import_analysis(run, data):
             run.case_id,
             submission_id=uuid5(run.pk, "imessage-analysis-v1"),
             scope=scope,
+            automatic=True,
         )
         wake_message_lead_scan(run.case_id, published_import=scope)
 
@@ -219,6 +220,7 @@ def prepare_import_analysis(batch, case, messages):
                     batch.pk, f"{operation}:{selected[0].pk}:{parameters}"
                 ),
                 batch=batch,
+                prepared=True,
                 approved_execution=route,
                 external_grant_revision=batch_grant_revision(batch.scope, operation),
             )

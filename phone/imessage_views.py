@@ -26,6 +26,8 @@ from core.evidence.navigation import import_intake_url
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.models import AnalysisRun, CaseAnalysisBatch
 from phone.analysis.deterministic.imessage import (
+    MAX_READY_ROWS,
+    MAX_SOURCE_ROWS,
     import_file_limit,
     message_import_roles,
     read_import_page,
@@ -227,6 +229,8 @@ def imessage_upload(request, case_id, source_format="csv"):
             "form": form,
             "nav_section": "evidence",
             "max_bytes": import_file_limit(),
+            "max_source_rows": f"{MAX_SOURCE_ROWS:,}",
+            "max_ready_rows": f"{MAX_READY_ROWS:,}",
             "source_label": source_label,
             "back_url": back_url,
             "back_label": back_label,

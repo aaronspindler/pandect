@@ -1,36 +1,66 @@
-"""Store large transfer records on disk with a bounded ID and offset index."""
+"""Store large transfer records and their offset index in private temporary files."""
 
 import json
+import sqlite3
 from collections.abc import Mapping
+from contextlib import closing, contextmanager
+from tempfile import NamedTemporaryFile, TemporaryFile
 from uuid import UUID
 
 from .transfer_archive import MAX_MANIFEST, TransferError
 from .transfer_large_archive import MAX_LARGE_METADATA, MAX_LARGE_RECORDS
 
+MAX_INDEX_BYTES = 256 * 1024**2
+
+
+class _Ids:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def __contains__(self, identifier):
+        return self._rows._location(identifier) is not None
+
 
 class _Rows:
-    def __init__(self, file, offsets):
+    def __init__(self, file, index, label, count):
         self._file = file
-        self._offsets = offsets
+        self._index = index
+        self._label = label
+        self._count = count
 
     def __len__(self):
-        return len(self._offsets)
+        return self._count
 
     def __iter__(self):
-        for identifier in self._offsets:
-            yield self.get(identifier)
+        with closing(
+            self._index.execute(
+                "SELECT offset, size FROM offsets WHERE label = ? ORDER BY rowid",
+                (self._label,),
+            )
+        ) as rows:
+            for offset, size in rows:
+                yield self._read(offset, size)
 
     def ids(self):
-        return self._offsets.keys()
+        return _Ids(self)
+
+    def _location(self, identifier):
+        with closing(
+            self._index.execute(
+                "SELECT offset, size FROM offsets WHERE label = ? AND identifier = ?",
+                (self._label, identifier),
+            )
+        ) as rows:
+            return rows.fetchone()
 
     def encoded_size(self, identifier):
-        return self._offsets[identifier][1]
+        return self._location(identifier)[1]
 
     def get(self, identifier):
-        location = self._offsets.get(identifier)
-        if location is None:
-            return None
-        offset, size = location
+        location = self._location(identifier)
+        return self._read(*location) if location is not None else None
+
+    def _read(self, offset, size):
         # Every lookup seeks independently, so nested readers and edits to an
         # existing row do not change the position of another iterator.
         self._file.seek(offset)
@@ -41,17 +71,45 @@ class _Rows:
 
 
 class DiskRecords(Mapping):
-    """Index rows in the caller's initially empty temporary file."""
+    """Index rows using a fixed-size cache backed by a temporary database."""
 
-    def __init__(self, file, metadata_limit):
+    def __init__(self, file, index, metadata_limit):
         self._file = file
+        self._index = index
         self.metadata_limit = min(metadata_limit, MAX_LARGE_METADATA)
         self._labels = {}
         self._size = 0
         self._count = 0
 
+    @classmethod
+    @contextmanager
+    def open(cls, metadata_limit, *, directory=None):
+        with (
+            TemporaryFile(dir=directory) as spool,
+            NamedTemporaryFile(dir=directory) as database,
+            closing(sqlite3.connect(database.name)) as index,
+        ):
+            index.execute("PRAGMA journal_mode = OFF")
+            index.execute("PRAGMA cache_size = -2048")
+            page_size = index.execute("PRAGMA page_size").fetchone()[0]
+            index.execute(f"PRAGMA max_page_count = {MAX_INDEX_BYTES // page_size}")
+            index.executescript(
+                """
+                CREATE TABLE offsets (
+                    label INTEGER NOT NULL,
+                    identifier TEXT NOT NULL,
+                    offset INTEGER NOT NULL,
+                    size INTEGER NOT NULL,
+                    UNIQUE (label, identifier)
+                );
+                CREATE INDEX offsets_label ON offsets (label);
+                """
+            )
+            yield cls(spool, index, metadata_limit)
+
     def __getitem__(self, label):
-        return _Rows(self._file, self._labels[label])
+        number, count = self._labels[label]
+        return _Rows(self._file, self._index, number, count)
 
     def __iter__(self):
         return iter(self._labels)
@@ -65,10 +123,10 @@ class DiskRecords(Mapping):
         if type(identifier) is not str or len(identifier) != 36:
             raise TransferError("invalid")
         try:
-            canonical = str(UUID(identifier))
+            value = UUID(identifier)
         except ValueError:
             raise TransferError("invalid") from None
-        if canonical != identifier:
+        if str(value) != identifier:
             raise TransferError("invalid")
         return identifier
 
@@ -96,16 +154,28 @@ class DiskRecords(Mapping):
 
     def add(self, label, row):
         identifier = self._identifier(row)
-        offsets = self._labels.get(label)
-        if offsets is not None and identifier in offsets:
+        offsets = self.get(label)
+        if offsets is not None and offsets._location(identifier) is not None:
             raise TransferError("invalid")
         if self._count >= MAX_LARGE_RECORDS:
             raise TransferError("record_limit")
-        location = self._store(row)
-        self._labels.setdefault(label, {})[identifier] = location
+        number, count = self._labels.get(label, (len(self._labels), 0))
+        offset, size = self._store(row)
+        self._index.execute(
+            "INSERT INTO offsets VALUES (?, ?, ?, ?)",
+            (number, identifier, offset, size),
+        )
+        self._labels[label] = number, count + 1
         self._count += 1
 
     def replace(self, label, row):
         identifier = self._identifier(row)
-        offsets = self._labels[label]
-        offsets[identifier] = self._store(row, offsets[identifier])
+        location = self[label]._location(identifier)
+        if location is None:
+            raise KeyError(identifier)
+        offset, size = self._store(row, location)
+        self._index.execute(
+            "UPDATE offsets SET offset = ?, size = ? "
+            "WHERE label = ? AND identifier = ?",
+            (offset, size, self._labels[label][0], identifier),
+        )

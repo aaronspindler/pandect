@@ -1,6 +1,7 @@
 """Synthetic current-field reports: missingness, byte domains and source links."""
 
 from datetime import UTC, datetime, timedelta
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12,6 +13,7 @@ from django.utils.html import strip_tags
 from audio.models import AudioEvidence
 from core.analysis.reports import report
 from core.tests.testing import EvidenceViewTestMixin
+from core.usage_budget import reserve
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
 from image.models import ImageEvidence
@@ -23,6 +25,25 @@ INSTANT = datetime(2026, 10, 27, 12, tzinfo=UTC)
 
 
 class ExistingFieldReportTests(EvidenceViewTestMixin, TestCase):
+    def test_vehicle_request_budget_and_head_skip_report_computation(self):
+        self.login("viewer")
+        url = reverse("core:analysis:report", args=[self.case.pk, "vehicle-speed"])
+        self.assertTrue(
+            reserve(
+                "vehicle-report-account",
+                self.users["viewer"].pk,
+                amount=6,
+                limit=6,
+                window=timedelta(minutes=1),
+            )
+        )
+        with patch("core.analysis.report_views.report") as computation:
+            self.assertEqual(self.client.head(url).status_code, 200)
+            limited = self.client.get(url)
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(limited["Retry-After"], "60")
+        computation.assert_not_called()
+
     def test_call_report_displays_names_for_filters_and_pair_counts(self):
         recipient = Person.objects.create(case=self.case, first_name="Recipient")
         self.call(recipient=recipient)

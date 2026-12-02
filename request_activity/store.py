@@ -13,9 +13,12 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 EVENTS = sql.Identifier("request_activity", "events")
 FINGERPRINT_PATTERN = re.compile(r"v[1-9][0-9]{0,8}:[0-9a-f]{64}")
+MAX_RETAINED_EVENTS = 1_000_000
+RETENTION_BATCH_SIZE = 5000
+RETENTION_BATCH_COUNT = 10
 
 
 class StoreUnavailable(Exception):
@@ -81,8 +84,64 @@ def _connect(role):
         ) from None
 
 
+def _install_capacity(connection):
+    # Freeze event writes while initializing from previously retained records.
+    connection.execute("LOCK TABLE request_activity.events IN SHARE ROW EXCLUSIVE MODE")
+    connection.execute("""
+        CREATE TABLE request_activity.capacity (
+            singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+            retained_rows bigint NOT NULL CHECK (retained_rows >= 0)
+        )
+        """)
+    connection.execute("""
+        INSERT INTO request_activity.capacity (retained_rows)
+        SELECT count(*) FROM request_activity.events
+        """)
+    connection.execute(
+        sql.SQL("""
+            CREATE FUNCTION request_activity.bound_retained_events()
+            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
+            SET search_path = pg_catalog, pg_temp AS $$
+            DECLARE
+                changed bigint;
+            BEGIN
+                SELECT count(*) INTO changed FROM changed_events;
+                IF TG_OP = 'DELETE' THEN
+                    changed := -changed;
+                END IF;
+                IF changed <> 0 THEN
+                    UPDATE request_activity.capacity
+                    SET retained_rows = retained_rows + changed
+                    WHERE singleton AND (
+                        changed < 0 OR retained_rows <= {maximum} - changed
+                    );
+                    IF NOT FOUND THEN
+                        RAISE EXCEPTION USING ERRCODE = '53000',
+                            MESSAGE = 'Request activity retention capacity reached';
+                    END IF;
+                END IF;
+                RETURN NULL;
+            END;
+            $$
+            """).format(maximum=sql.Literal(MAX_RETAINED_EVENTS))
+    )
+    connection.execute("""
+        REVOKE EXECUTE ON FUNCTION request_activity.bound_retained_events() FROM PUBLIC
+        """)
+    connection.execute("""
+        CREATE TRIGGER count_retained_inserts
+        AFTER INSERT ON request_activity.events REFERENCING NEW TABLE AS changed_events
+        FOR EACH STATEMENT EXECUTE FUNCTION request_activity.bound_retained_events()
+        """)
+    connection.execute("""
+        CREATE TRIGGER count_retained_deletes
+        AFTER DELETE ON request_activity.events REFERENCING OLD TABLE AS changed_events
+        FOR EACH STATEMENT EXECUTE FUNCTION request_activity.bound_retained_events()
+        """)
+
+
 def initialize_schema():
-    """Apply the initial, independently managed schema before ingest starts."""
+    """Install or upgrade the independently managed schema before ingest starts."""
     try:
         with _connect("MIGRATION") as connection, connection.transaction():
             connection.execute("SELECT pg_advisory_xact_lock(1645204998)")
@@ -97,7 +156,13 @@ def initialize_schema():
                 "SELECT version FROM request_activity.schema_revision"
             ).fetchone()
             if revision:
-                if revision["version"] != SCHEMA_VERSION:
+                if revision["version"] == 1:
+                    _install_capacity(connection)
+                    connection.execute(
+                        "UPDATE request_activity.schema_revision SET version = %s",
+                        (SCHEMA_VERSION,),
+                    )
+                elif revision["version"] != SCHEMA_VERSION:
                     raise StoreUnavailable(
                         "The request activity database has an unsupported schema."
                     )
@@ -134,6 +199,7 @@ def initialize_schema():
                 CREATE INDEX events_public_time
                 ON request_activity.events (occurred_at) WHERE public_html
                 """)
+            _install_capacity(connection)
             connection.execute(
                 "INSERT INTO request_activity.schema_revision (version) VALUES (%s)",
                 (SCHEMA_VERSION,),
@@ -142,6 +208,44 @@ def initialize_schema():
         raise StoreUnavailable(
             "The request activity schema could not be initialized."
         ) from None
+
+
+def prune_expired(days):
+    """Expire a bounded batch of records using the separate maintenance role."""
+    if not 1 <= days <= 365:
+        raise ValueError("Request activity retention must be between 1 and 365 days.")
+    cutoff = datetime.now(UTC) - timedelta(days=days)
+    removed = 0
+    try:
+        with _connect("RETENTION") as connection:
+            for _ in range(RETENTION_BATCH_COUNT):
+                count = connection.execute(
+                    """
+                    WITH expired AS (
+                        SELECT event_id FROM request_activity.events
+                        WHERE occurred_at < %s
+                        ORDER BY occurred_at, event_id
+                        LIMIT %s
+                    )
+                    DELETE FROM request_activity.events AS event
+                    USING expired WHERE event.event_id = expired.event_id
+                    """,
+                    (cutoff, RETENTION_BATCH_SIZE),
+                ).rowcount
+                removed += count
+                if count < RETENTION_BATCH_SIZE:
+                    break
+            pending = connection.execute(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM request_activity.events WHERE occurred_at < %s
+                ) AS pending
+                """,
+                (cutoff,),
+            ).fetchone()["pending"]
+    except psycopg.Error:
+        raise StoreUnavailable("Request activity retention could not run.") from None
+    return removed, pending
 
 
 class Writer:
@@ -167,11 +271,23 @@ class Writer:
         with self._connected() as connection:
             grants = connection.execute("""
                 SELECT has_schema_privilege('request_activity', 'USAGE')
-                   AND has_table_privilege('request_activity.events', 'INSERT') AS ready
+                   AND has_table_privilege('request_activity.events', 'INSERT')
+                       AS ready,
+                   (
+                       SELECT count(*) = 2 FROM pg_catalog.pg_trigger
+                       WHERE tgrelid = 'request_activity.events'::regclass
+                         AND tgname IN (
+                             'count_retained_inserts', 'count_retained_deletes'
+                         )
+                         AND tgenabled IN ('O', 'A')
+                   ) AS bounded
                 """).fetchone()
         if not grants["ready"]:
             self.close()
             raise StoreUnavailable("The request activity writer needs insert access.")
+        if not grants["bounded"]:
+            self.close()
+            raise StoreUnavailable("Initialize the bounded request activity schema.")
 
     def write(self, events):
         with (

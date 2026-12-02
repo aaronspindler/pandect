@@ -1,15 +1,17 @@
 """Prepare local checks for all active evidence in bounded background steps."""
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from uuid import uuid5
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
 from django.http import Http404
+from django.utils import timezone
 
 from cases.permissions import get_case, require_verified_email
 from core.analysis.automatic import start_evidence_analysis
+from core.analysis.capacity import check_batch_submissions, queue_has_capacity
 from core.analysis.errors import AnalysisError, error_message
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, KINDS
@@ -67,7 +69,7 @@ def resume_case_analysis(actor, case_id, batch_id):
 
 
 @transaction.atomic
-def start_case_analysis(actor, case_id, *, submission_id, scope):
+def start_case_analysis(actor, case_id, *, submission_id, scope, automatic=False):
     case = get_case(actor, case_id, edit=True, lock=True)
     if not scope:
         raise ValidationError("Choose an analysis scope.")
@@ -97,6 +99,8 @@ def start_case_analysis(actor, case_id, *, submission_id, scope):
         return existing, False
     try:
         with transaction.atomic():
+            if not automatic:
+                check_batch_submissions(actor, case)
             batch = CaseAnalysisBatch.objects.create(
                 submission_id=submission_id, case=case, requested_by=actor, scope=scope
             )
@@ -206,7 +210,7 @@ def _prepare_evidence_step(batch, case):
     return bool(rows)
 
 
-def prepare_case_analysis_batch(batch_id):
+def prepare_case_analysis_batch(batch_id, *, defer_for_capacity=False):
     """Commit a page of runs, its cursor and its continuation task together."""
     try:
         with transaction.atomic():
@@ -223,6 +227,13 @@ def prepare_case_analysis_batch(batch_id):
             require_verified_email(batch.requested_by)
             batch = CaseAnalysisBatch.objects.select_for_update().get(pk=batch_id)
             if batch.status != CaseAnalysisBatch.Status.QUEUED:
+                return batch.status
+            if defer_for_capacity and not queue_has_capacity(batch.requested_by, case):
+                from core.analysis.tasks import prepare_case_analysis
+
+                prepare_case_analysis.using(
+                    run_after=timezone.now() + timedelta(seconds=30)
+                ).enqueue(str(batch.pk))
                 return batch.status
             scope_type = batch.scope.get("type")
             grouping_phase = scope_type == "conversation_grouping" or batch.scope.get(

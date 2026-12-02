@@ -1,21 +1,47 @@
 """Check the scope of an ORM deletion before exposing or applying its cascade."""
 
+import logging
 from collections import defaultdict
+from contextlib import contextmanager
+from datetime import timedelta
+from functools import partial
 from itertools import batched
 
-from django.db import router, transaction
+from django.contrib.auth import get_user_model
+from django.db import connection, router, transaction
 from django.db.models import FileField, QuerySet
-from django.db.models.deletion import Collector
+from django.db.models.deletion import Collector, ProtectedError, RestrictedError
+from django.utils import timezone
 
+from accounts.verification import has_verified_email
 from core.storage import case_storage_key
+from core.task_delivery import task
+from core.usage_budget import CapacityLock, lock_capacity, reserve
 
 from .models import Case
 from .transfer_attribution import delete_unused_actors
+
+logger = logging.getLogger("pandect.cases")
 
 CASCADE_CONFLICT = (
     "Related records have inconsistent case links. "
     "Ask an operator to review them before deleting this record."
 )
+CASE_DELETION_WEB_ROWS = 1000
+CASE_DELETION_WORKER_ROWS = 100_000
+CASE_MAINTENANCE_WORKER_LOCK = 720195610911856057
+CASE_DELETION_RETRY_AFTER = timedelta(minutes=45)
+CASE_DELETION_BUSY = "Case maintenance is busy. Try again later."
+CASE_DELETION_MESSAGES = {
+    "blocked": CASCADE_CONFLICT,
+    "limit": (
+        "This case exceeds the worker's safe deletion limit. Ask an operator for help."
+    ),
+    "access": (
+        "The owner's account could not authorize deletion. Verify access and retry."
+    ),
+    "interrupted": "Case deletion stopped before it committed. Review the case first.",
+}
 
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
@@ -36,6 +62,10 @@ CASE_PATHS = {
         "source__turn__case_id",
     ),
     "core.importantnote": ("item__case_id",),
+    "core.hostedsearchrefreshresult": (
+        "refresh__index__case_key",
+        "result__case_id",
+    ),
     "geo.pointofinterest": ("person__case_id",),
     "geo.tripaddressassessment": ("case_id", "lookup__case_id", "lookup__run__case_id"),
     "geo.tripaddressassessmentsource": (
@@ -45,6 +75,14 @@ CASE_PATHS = {
         "assessment__lookup__run__case_id",
         "observation__case_id",
         "observation__vehicle__case_id",
+    ),
+    "geo.vehiclelocationgpslink": (
+        "case_id",
+        "document__case_id",
+        "observation__case_id",
+        "observation__vehicle__case_id",
+        "observation__import_batch__case_id",
+        "observation__import_batch__document__case_id",
     ),
     "geo.vehiclelocationimportrow": ("batch__case_id",),
     "phone.callhistoryimport": ("case_id", "source__case_id", "document__case_id"),
@@ -98,6 +136,147 @@ CASE_PATHS = {
 
 class CaseDeletionBlocked(Exception):
     pass
+
+
+class CaseDeletionTooLarge(Exception):
+    pass
+
+
+class CaseDeletionBusy(Exception):
+    pass
+
+
+class BoundedCaseCollector:
+    """Check the row budget before Django materializes each related queryset."""
+
+    def __init__(self, *args, row_limit, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.rows_left = row_limit
+
+    def related_objects(self, related_model, related_fields, objs):
+        rows = super().related_objects(related_model, related_fields, objs)
+        self.rows_left -= rows.values("pk")[: self.rows_left + 1].count()
+        if self.rows_left < 0:
+            raise CaseDeletionTooLarge
+        return rows
+
+
+class BoundedCaseDelete(BoundedCaseCollector, Collector):
+    def related_objects(self, related_model, related_fields, objs):
+        rows = super().related_objects(related_model, related_fields, objs)
+        # Whole-case search retirement uses the root row. The remaining
+        # per-record deletion hooks only need an original file's storage key.
+        fields = [
+            field.attname
+            for field in related_model._meta.concrete_fields
+            if field.primary_key or field.is_relation or isinstance(field, FileField)
+        ]
+        return rows.only(*fields)
+
+
+def pending_case_deletions():
+    return Case.objects.filter(
+        deletion_requested_at__gt=timezone.now() - CASE_DELETION_RETRY_AFTER
+    )
+
+
+@contextmanager
+def maintenance_worker_slot():
+    with connection.cursor() as cursor:
+        cursor.execute(
+            "SELECT pg_try_advisory_lock(%s)", [CASE_MAINTENANCE_WORKER_LOCK]
+        )
+        acquired = cursor.fetchone()[0]
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_unlock(%s)", [CASE_MAINTENANCE_WORKER_LOCK]
+                )
+
+
+@transaction.atomic
+def queue_case_deletion(case):
+    from .transfer import pending_import_work
+
+    lock_capacity(CapacityLock.CASE_MAINTENANCE)
+    if pending_case_deletions().exists() or pending_import_work().exists():
+        raise CaseDeletionBusy
+    if not reserve(
+        "case-deletion", case.owner_id, limit=2, window=timedelta(days=1)
+    ) or not reserve(
+        "case-deletion", "installation", limit=8, window=timedelta(days=1)
+    ):
+        raise CaseDeletionBusy
+    case.deletion_requested_at = timezone.now()
+    case.deletion_error = ""
+    case.save(update_fields=("deletion_requested_at", "deletion_error"))
+    transaction.on_commit(
+        partial(logger.info, "event=case_deletion_requested target=Case/%s", case.pk)
+    )
+    finish_case_deletion.enqueue(str(case.pk), case.deletion_requested_at.isoformat())
+
+
+@task(queue_name="analysis", log_target=("Case", "case_id"))
+def finish_case_deletion(case_id, requested_at):
+    with maintenance_worker_slot() as acquired:
+        if acquired:
+            _finish_case_deletion(case_id, requested_at)
+        elif (
+            pending_case_deletions()
+            .filter(pk=case_id, deletion_requested_at=requested_at)
+            .exists()
+        ):
+            finish_case_deletion.using(
+                run_after=timezone.now() + timedelta(minutes=2)
+            ).enqueue(case_id, requested_at)
+
+
+def _finish_case_deletion(case_id, requested_at):
+    failure = "interrupted"
+    try:
+        with transaction.atomic():
+            with connection.cursor() as cursor:
+                cursor.execute("SET LOCAL lock_timeout = '5s'")
+            pending = pending_case_deletions().filter(
+                pk=case_id, deletion_requested_at=requested_at
+            )
+            owner_id = pending.values_list("owner_id", flat=True).first()
+            if owner_id is None:
+                return
+            actor = (
+                get_user_model()
+                .objects.select_for_update()
+                .filter(pk=owner_id, is_active=True)
+                .first()
+            )
+            case = pending.select_for_update().filter(owner_id=owner_id).first()
+            if case is None:
+                return
+            if actor is not None and has_verified_email(actor):
+                delete_case_record(case, case.pk, row_limit=CASE_DELETION_WORKER_ROWS)
+                return
+            failure = "access"
+    except CaseDeletionBlocked, ProtectedError, RestrictedError:
+        failure = "blocked"
+    except CaseDeletionTooLarge:
+        failure = "limit"
+    finally:
+        # The matching marker survives any rolled-back cascade. A stale
+        # delivery cannot unlock or change a later request.
+        if Case.objects.filter(pk=case_id, deletion_requested_at=requested_at).update(
+            deletion_requested_at=None, deletion_error=failure
+        ):
+            transaction.on_commit(
+                partial(
+                    logger.warning,
+                    "event=case_deletion_failed target=Case/%s error_code=%s",
+                    case_id,
+                    failure,
+                )
+            )
 
 
 def collected_querysets(model, objects, using):
@@ -197,10 +376,14 @@ def cascade_conflicts(collector, case_id, *, protected=()):
     )
 
 
-def delete_case_record(obj, case_id):
+def delete_case_record(obj, case_id, *, row_limit=None):
     """Delete under the case lock held by the authorized caller."""
     using = router.db_for_write(type(obj), instance=obj)
-    collector = Collector(using=using, origin=obj)
+    collector = (
+        BoundedCaseDelete(using=using, origin=obj, row_limit=row_limit)
+        if row_limit is not None
+        else Collector(using=using, origin=obj)
+    )
     collector.collect([obj])
     if cascade_conflicts(collector, case_id):
         raise CaseDeletionBlocked(CASCADE_CONFLICT)
@@ -222,3 +405,7 @@ def delete_case_record(obj, case_id):
 
             for job_id in transfer_ids:
                 clean_case_transfer.enqueue(str(job_id))
+        transaction.on_commit(
+            partial(logger.info, "event=case_deleted target=Case/%s", case_id),
+            using=using,
+        )

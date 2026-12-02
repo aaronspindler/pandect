@@ -1,13 +1,16 @@
 from django.contrib import admin
+from django.contrib.admin.utils import unquote
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.forms.models import BaseInlineFormSet
+from django.http import Http404
 from django.urls import reverse
 
 from core.evidence.types import KINDS
 
 from .admin_access import CaseAdminCascadeMixin, CaseScopedReadOnlyAdmin
 from .models import Case, CaseActivity, CaseInvitation, CaseMembership
-from .permissions import accessible_cases
+from .permissions import accessible_cases, get_case
 
 
 class CaseMembershipFormSet(BaseInlineFormSet):
@@ -106,6 +109,20 @@ class CaseAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
                 ),
             )
         return ((None, {"fields": self.readonly_fields}),)
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        if request.method == "POST" and object_id is not None:
+            with transaction.atomic():
+                try:
+                    get_case(request.user, unquote(object_id), owner=True, lock=True)
+                except Http404:
+                    return self._get_obj_does_not_exist_redirect(
+                        request, self.opts, object_id
+                    )
+                return super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+        return super().changeform_view(request, object_id, form_url, extra_context)
 
     def save_model(self, request, obj, form, change):
         if change:

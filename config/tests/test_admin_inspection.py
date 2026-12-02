@@ -106,9 +106,11 @@ class AdminInspectionTests(TestCase):
             "cases.CaseTransferReceipt",  # Import receipt in Case Tools
             "core.HostedSearchIndex",  # Case settings and private index cleanup
             "core.HostedSearchRefresh",  # Case search reconciliation outbox
+            "core.HostedSearchRefreshResult",  # Private pending search reconciliation
             "core.HostedSearchSource",  # Private index delivery cursor
             "core.HostedSearchItem",  # Private indexing receipt
             "core.CloudflareSearchRateLimit",  # Automatic shared request budget
+            "core.UsageBudget",  # Automatic shared admission counters
             "core.NarrativeRelationship",  # Case relationship review
             "core.ChatAnalysisProposal",  # Reviewed in Evidence chat
             "core.ChatSelectionMember",  # Source-bound matching records
@@ -120,6 +122,7 @@ class AdminInspectionTests(TestCase):
             "core.TaskDelivery",  # Private worker diagnostics
             "geo.TripAddressAssessment",  # Case trip map and Processing review
             "geo.TripAddressAssessmentSource",  # Trip address source attribution
+            "geo.VehicleLocationGpsLink",  # miTrail CSV and trip source attribution
             "geo.VehicleLocationImportRow",  # Paginated import review
             "geo.VehicleTripInput",  # Trip observation provenance
             "geo.VehicleTripSource",  # Trip observation provenance

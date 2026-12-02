@@ -8,7 +8,7 @@ from uuid import uuid4
 from django.core.files.storage import FileSystemStorage
 from django.db import connection
 from django.http import QueryDict
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
 from core.analysis.catalogue import catalogue_page, project_result
@@ -84,7 +84,8 @@ class CatalogueBoundsTests(EvidenceTestMixin, TestCase):
                 duration = perf_counter() - started
                 self.assertEqual(len(page["rows"]), 25)
                 self.assertTrue(all(not row["unavailable"] for row in page["rows"]))
-                self.assertEqual(checks.call_count, 12_500)
+                # Each row cites one file, and all those files share a key.
+                self.assertEqual(checks.call_count, 1)
                 self.assertLessEqual(len(queries), query_limit)
                 self.assertFalse(
                     any('"core_analysisresult"."data"' in q["sql"] for q in queries)
@@ -93,3 +94,10 @@ class CatalogueBoundsTests(EvidenceTestMixin, TestCase):
                     f"Catalogue maximum page ({query or 'newest'}): {duration:.3f}s, "
                     f"{len(queries)} SQL queries, {checks.call_count} local file checks"
                 )
+        with (
+            override_settings(PANDECT_MEDIA_BACKEND="r2"),
+            patch.object(FileSystemStorage, "exists") as checks,
+        ):
+            page = catalogue_page(self.case, QueryDict())
+        self.assertTrue(all(not row["unavailable"] for row in page["rows"]))
+        checks.assert_not_called()

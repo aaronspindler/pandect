@@ -101,6 +101,7 @@ class Evidence(models.Model):
             if not self.case_id or not self.uploaded_by_id:
                 raise ValidationError("Evidence requires a case and an uploader.")
             self._prepare_original()
+            self._check_storage_capacity(using)
             # A preassigned UUID must never turn a new record into an UPDATE.
             force_insert = True
         else:
@@ -117,6 +118,9 @@ class Evidence(models.Model):
 
     def _prepare_original(self):
         raise NotImplementedError
+
+    def _check_storage_capacity(self, using):
+        pass
 
     def _check_original(self, using):
         if self._state.adding:
@@ -198,6 +202,11 @@ class FileEvidence(Evidence):
             self.file, self.declared_content_type
         ).items():
             setattr(self, name, value)
+
+    def _check_storage_capacity(self, using):
+        from core.evidence.capacity import check_media_capacity
+
+        check_media_capacity(self, using)
 
 
 class PendingFileDeletion(models.Model):

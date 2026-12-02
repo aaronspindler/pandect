@@ -109,6 +109,11 @@ per Cloudflare account, with a burst of 24. HTTP 429 shares a cooldown using
 `Retry-After` or five minutes. See
 [Cloudflare API rate limits](https://developers.cloudflare.com/fundamentals/api/reference/limits/).
 
+Interactive case search shares a separate per-minute budget before reserving
+provider capacity. It admits 16 case lookups per account, 24 per case, and 36
+per installation. Each case in a cross-case search counts as one lookup.
+The rest of the sustained provider capacity serves indexing and retained work.
+
 Passages become searchable individually after indexing completes. Queries
 recheck membership, owner approval, the cutoff and exact source version and
 offset. Evidence chat uses the same locators to verify quotations. Narrative
@@ -127,8 +132,9 @@ position. Work already queued or underway continues on its existing schedule.
 Allow time for Cloudflare to finish indexing passages it has already received.
 
 Archiving evidence queues removal of its indexed passages in the archive
-transaction. The index worker rechecks affected derivatives in pages before
-unrelated uploads. Restoring evidence queues the same background reconciliation
+transaction. The index worker resolves the affected analysis results once per
+archive or restore and rechecks their derivatives in pages before unrelated
+uploads. Restoring evidence queues the same background reconciliation
 against current case records. Archiving also restarts a failed active index.
 Canonical verification excludes archived originals during cleanup. Renaming a
 person or vehicle refreshes records that render that label. Saving unchanged
@@ -176,6 +182,6 @@ python manage.py prepare_case_search --cleanup --case CASE_UUID
 Omit `--case` to resume all pending private instance deletions, including deleted cases.
 Retain credentials for the original account until cleanup succeeds. If the installation
 has moved accounts, run cleanup with credentials configured for the original account.
-Search receipts and outbox rows are part of the PostgreSQL backup. Restore the current
+Search receipts and delivery records are part of the PostgreSQL backup. Restore the current
 approval state before resuming workers. Use the case recovery command to reconcile current
 originals after a restore.

@@ -1,3 +1,5 @@
+import logging
+from functools import partial
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -22,6 +24,20 @@ from socialmedia.models import SherlockReview
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
 from ui.navigation import list_query
+
+logger = logging.getLogger("pandect.people")
+
+
+def _log_person_change(event, case_id, person_id):
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "event=%s case_id=%s target=Person/%s",
+            event,
+            case_id,
+            person_id,
+        )
+    )
 
 
 @product_login_required
@@ -121,6 +137,7 @@ def person_create(request, case_id):
             person = form.save(commit=False)
             person.case = case
             person.save(force_insert=True)
+            _log_person_change("person_created", case.pk, person.pk)
             url = reverse(
                 "people:detail", kwargs={"case_id": case.pk, "person_id": person.pk}
             )
@@ -156,6 +173,7 @@ def person_edit(request, case_id, person_id):
         if request.method == "POST" and form.is_valid():
             if form.has_record_changes():
                 form.save(commit=False).save(force_update=True)
+                _log_person_change("person_updated", case.pk, person.pk)
             url = reverse(
                 "people:detail", kwargs={"case_id": case.pk, "person_id": person.pk}
             )
@@ -208,6 +226,7 @@ def person_delete(request, case_id, person_id):
                     "be deleted individually. Archived evidence also retains its link.",
                 )
             else:
+                _log_person_change("person_deleted", case.pk, person_id)
                 messages.success(request, "Person record deleted.")
                 url = reverse("people:list", kwargs={"case_id": case.pk})
                 if query := list_query(request):

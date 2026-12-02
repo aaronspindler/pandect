@@ -23,6 +23,7 @@ from cases.transfer_archive import (
     tools_available,
 )
 from cases.transfer_large_archive import LARGE_MAGIC
+from cases.transfer_large_records import MAX_INDEX_BYTES
 from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
 from core.models import AnalysisRun
@@ -92,6 +93,9 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self.assertEqual(job.status, Status.READY, job.error_message)
         with transfer.download(self.source_owner, job.pk) as package:
             ciphertext = package.read()
+        self.enterContext(
+            override_settings(PANDECT_CASE_TRANSFER_TRUSTED_SHA256={job.package_sha256})
+        )
         self.assertNotIn(ORIGINAL, ciphertext)
         self.assertNotIn(code.encode(), ciphertext)
         self.assertEqual(job.bytes, len(ciphertext))
@@ -175,12 +179,15 @@ class CaseTransferLifecycleTests(TransactionTestCase):
 
         self._assert_package_header(ciphertext, code, LARGE_MAGIC)
         delete_case_record(self.source, self.case_id)
+        # The source-side worker would release the cancelled export's staging
+        # before this fixture switches to the receiving installation.
+        self.assertTrue(dispose_transfer(export.pk))
 
         job = self._upload(ciphertext)
         self._verify(job, code)
         self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
         self.assertEqual(job.digest, export.digest)
-        self.assertEqual(job.reservation, 8 * transfer.upload_limit())
+        self.assertEqual(job.reservation, 8 * transfer.upload_limit() + MAX_INDEX_BYTES)
         with self.assertRaises(Http404):
             transfer.confirm_import(self.unrelated, job.pk, job.digest, "Other case")
         self._publish(job)
@@ -365,7 +372,7 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             patch(
                 "cases.transfer_tasks.transfer_graph.insert", side_effect=RuntimeError
             ),
-            self.assertLogs("cases.transfer_tasks", "ERROR"),
+            self.assertLogs("core.background.transfer", "ERROR"),
             self.assertRaises(TransferError),
         ):
             self._run(job)
@@ -403,7 +410,7 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         transfer.confirm_import(self.importer, job.pk, job.digest, "Committed")
         with (
             patch("cases.transfer_tasks._dispose", side_effect=RuntimeError),
-            self.assertLogs("cases.transfer_tasks", "ERROR"),
+            self.assertLogs("core.background.transfer", "ERROR"),
             self.assertRaises(TransferError),
         ):
             self._run(job)
@@ -428,8 +435,7 @@ class CaseTransferLifecycleTests(TransactionTestCase):
                 job = self._upload(bad_package)
                 transfer.unlock(self.importer, job.pk, code)
                 self._run(job)
-                self.assertEqual(job.status, Status.AWAITING_CODE)
-                self.assertEqual(job.error, "key")
+                self.assertEqual(job.status, Status.FAILED)
+                self.assertEqual(job.error, "untrusted")
                 self.assertFalse(Case.objects.filter(pk=self.case_id).exists())
-                transfer.cancel(self.importer, job.pk)
-                self.assertTrue(dispose_transfer(job.pk))
+                self.assertFalse(workspace(job.pk).exists())

@@ -16,7 +16,7 @@ from psycopg.conninfo import conninfo_to_dict
 from request_activity.management.commands.request_activity import (
     Command,
     _ingest_batch,
-    _read_ingest_heartbeat,
+    _read_heartbeat,
     _write_heartbeat,
 )
 from request_activity.spool import (
@@ -34,9 +34,11 @@ from request_activity.store import (
     initialize_schema,
     normalize_fingerprint,
     normalize_ip,
+    prune_expired,
 )
 
 TEST_DSN = os.environ.get("PANDECT_REQUEST_ACTIVITY_TEST_DSN", "")
+TEST_ROW_CAP = 12
 
 
 class RequestStoreTests(TestCase):
@@ -107,18 +109,18 @@ class RequestStoreTests(TestCase):
             directory = Path(temporary_dir)
             spool = directory / "spool.sqlite3"
             _write_heartbeat(spool)
-            heartbeat = _read_ingest_heartbeat(spool)
+            heartbeat = _read_heartbeat(spool, "ingest")
             self.assertIsNotNone(heartbeat)
 
             directory.chmod(0o755)
             with self.assertRaises(PermissionError):
                 _write_heartbeat(spool)
-            self.assertIsNone(_read_ingest_heartbeat(spool))
+            self.assertIsNone(_read_heartbeat(spool, "ingest"))
 
             directory.chmod(0o700)
-            self.assertEqual(_read_ingest_heartbeat(spool), heartbeat)
+            self.assertEqual(_read_heartbeat(spool, "ingest"), heartbeat)
 
-    def test_health_tracks_both_processes_without_visitor_traffic(self):
+    def test_health_tracks_capture_ingest_and_retention_without_traffic(self):
         with TemporaryDirectory() as temporary_dir:
             spool = Path(temporary_dir) / "spool.sqlite3"
             now = datetime.now(UTC)
@@ -131,6 +133,9 @@ class RequestStoreTests(TestCase):
                 command._report_health(spool)
 
             _write_heartbeat(spool)
+            with self.assertRaisesRegex(CommandError, "retention is absent"):
+                command._report_health(spool)
+            _write_heartbeat(spool, "retention")
             command._report_health(spool)
             self.assertIn("buffered records: 0", output.getvalue())
 
@@ -157,6 +162,20 @@ class RequestStoreTests(TestCase):
         heartbeat.assert_called_once_with(spool)
         ingest.assert_called_once_with(spool, writer.return_value)
         self.assertIn("Ingested 1 buffered request records", output.getvalue())
+
+    @patch(
+        "request_activity.management.commands.request_activity.prune_expired",
+        return_value=(5, True),
+    )
+    def test_incomplete_retention_does_not_mark_maintenance_current(self, prune):
+        with TemporaryDirectory() as temporary_dir:
+            spool = Path(temporary_dir) / "spool.sqlite3"
+            with self.assertRaisesRegex(CommandError, "Expired .* records remain"):
+                Command(stdout=StringIO())._prune(spool)
+            self.assertIsNone(_read_heartbeat(spool, "retention"))
+            prune.return_value = (1, False)
+            Command(stdout=StringIO())._prune(spool)
+            self.assertIsNotNone(_read_heartbeat(spool, "retention"))
 
 
 @skipUnless(
@@ -187,17 +206,36 @@ class RequestStorePostgreSQLTests(TestCase):
                     "PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN": TEST_DSN,
                     "PANDECT_REQUEST_ACTIVITY_WRITER_DSN": TEST_DSN,
                     "PANDECT_REQUEST_ACTIVITY_READER_DSN": TEST_DSN,
+                    "PANDECT_REQUEST_ACTIVITY_RETENTION_DSN": TEST_DSN,
                 },
             )
         )
         cls.addClassCleanup(cls.drop_schema)
-        initialize_schema()
-        initialize_schema()
+        with patch("request_activity.store.MAX_RETAINED_EVENTS", TEST_ROW_CAP):
+            initialize_schema()
+            initialize_schema()
 
     @classmethod
     def drop_schema(cls):
         with psycopg.connect(TEST_DSN) as connection:
             connection.execute("DROP SCHEMA IF EXISTS request_activity CASCADE")
+
+    def setUp(self):
+        with psycopg.connect(TEST_DSN) as connection:
+            connection.execute("DELETE FROM request_activity.events")
+
+    @staticmethod
+    def event(when, fingerprint=None, *, public_html=True, ip="2001:db8::1"):
+        return {
+            "event_id": str(uuid4()),
+            "occurred_at": when.isoformat(),
+            "method": "GET",
+            "status": 200,
+            "route": "home" if public_html else "cases",
+            "ip": ip,
+            "fingerprint": fingerprint,
+            "public_html": public_html,
+        }
 
     def test_replay_lookup_keyset_and_repeat_versions(self):
         first = datetime(2026, 1, 1, 23, 50, tzinfo=UTC)
@@ -205,25 +243,13 @@ class RequestStorePostgreSQLTests(TestCase):
         original = f"v1:{'a' * 64}"
         second_version = f"v2:{'a' * 64}"
 
-        def event(when, fingerprint, *, public_html=True):
-            return {
-                "event_id": str(uuid4()),
-                "occurred_at": when.isoformat(),
-                "method": "GET",
-                "status": 200,
-                "route": "home" if public_html else "cases",
-                "ip": "2001:db8::1",
-                "fingerprint": fingerprint,
-                "public_html": public_html,
-            }
-
         batch = [
-            event(first, original),
-            event(first, original),
-            event(second, original),
-            event(second, second_version),
-            event(second, None),
-            event(first, second_version, public_html=False),
+            self.event(first, original),
+            self.event(first, original),
+            self.event(second, original),
+            self.event(second, second_version),
+            self.event(second),
+            self.event(first, second_version, public_html=False),
         ]
         writer = Writer()
         self.addCleanup(writer.close)
@@ -263,3 +289,58 @@ class RequestStorePostgreSQLTests(TestCase):
             report.versions, (VersionCounts("v1", 1, 1), VersionCounts("v2", 1, 0))
         )
         self.assertEqual(report.latest_record_at, second)
+
+    def test_existing_schema_upgrade_bounds_ingestion_even_without_retention(self):
+        # The disposable schema can represent a version one store with history.
+        with psycopg.connect(TEST_DSN) as connection:
+            connection.execute("""
+                DROP FUNCTION request_activity.bound_retained_events() CASCADE
+                """)
+            connection.execute("DROP TABLE request_activity.capacity")
+            connection.execute("UPDATE request_activity.schema_revision SET version=1")
+        source = "192.0.2.53"
+        now = datetime.now(UTC)
+        writer = Writer()
+        self.addCleanup(writer.close)
+        with self.assertRaisesRegex(
+            StoreUnavailable, "Initialize the bounded request activity schema"
+        ):
+            writer.verify()
+        accepted = [self.event(now, ip=source) for _ in range(TEST_ROW_CAP - 1)]
+        accepted.append(self.event(now - timedelta(days=100), ip=source))
+        writer.write(accepted)
+        writer.close()
+        with patch("request_activity.store.MAX_RETAINED_EVENTS", TEST_ROW_CAP):
+            initialize_schema()
+        writer.verify()
+        writer.write(accepted)  # Retrying already accepted records costs no capacity.
+        extra = self.event(now, ip=source)
+        with self.assertRaises(StoreUnavailable):
+            writer.write([extra])
+        with Reader() as reader:
+            self.assertEqual(len(reader.lookup(ip=source).rows), TEST_ROW_CAP)
+
+        self.assertEqual(prune_expired(90), (1, False))
+        writer.write([extra])
+        with Reader() as reader:
+            rows = reader.lookup(ip=source).rows
+        self.assertEqual(len(rows), TEST_ROW_CAP)
+        self.assertTrue(all(row.occurred_at == now for row in rows))
+
+    def test_retention_prunes_old_events_without_deleting_recent_records(self):
+        now = datetime.now(UTC)
+        source = "192.0.2.53"
+        writer = Writer()
+        self.addCleanup(writer.close)
+        writer.write(
+            [
+                self.event(when, ip=source)
+                for when in (now - timedelta(days=95), now - timedelta(days=1))
+            ]
+        )
+        removed, pending = prune_expired(90)
+        self.assertGreaterEqual(removed, 1)
+        self.assertFalse(pending)
+        with Reader() as reader:
+            rows = reader.lookup(ip=source).rows
+        self.assertEqual([row.occurred_at for row in rows], [now - timedelta(days=1)])

@@ -1,5 +1,8 @@
 """Manage case invitations and investigator access."""
 
+import logging
+from functools import partial
+
 from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
@@ -16,6 +19,8 @@ from .forms import (
     MembershipRoleForm,
 )
 from .invitations import (
+    DELIVERY_WAIT,
+    InvitationThrottled,
     InvitationUnavailable,
     create_invitation,
     edit_invitation,
@@ -26,6 +31,8 @@ from .invitations import (
 )
 from .permissions import get_case
 from .responses import render_case
+
+logger = logging.getLogger("pandect.cases")
 
 
 def _settings_link(case_id, fragment):
@@ -92,7 +99,11 @@ def invitation_edit(request, case_id, invitation_id):
 @product_login_required
 @require_http_methods(["POST"])
 def invitation_resend(request, case_id, invitation_id):
-    delivered = resend_invitation(request.user, case_id, invitation_id)
+    try:
+        delivered = resend_invitation(request.user, case_id, invitation_id)
+    except InvitationThrottled:
+        messages.error(request, DELIVERY_WAIT)
+        return redirect(_settings_link(case_id, "case-invitations"))
     return _invitation_sent(request, case_id, delivered)
 
 
@@ -133,6 +144,17 @@ def membership_edit(request, case_id, membership_id):
         )
         if request.method == "POST" and form.is_valid():
             form.save()
+            if "role" in form.changed_data:
+                transaction.on_commit(
+                    partial(
+                        logger.info,
+                        "event=case_role_changed case_id=%s target=CaseMembership/%s "
+                        "role=%s",
+                        case.pk,
+                        membership.pk,
+                        membership.role,
+                    )
+                )
             messages.success(request, "Collaborator access updated.")
             return redirect(_settings_link(case.pk, f"collaborator-{membership.pk}"))
     return render_case(
@@ -158,7 +180,17 @@ def membership_remove(request, case_id, membership_id):
         )
         target = membership.user.get_username()
         if request.method == "POST" and form.is_valid():
+            removed_id = membership.pk
             membership.delete()
+            transaction.on_commit(
+                partial(
+                    logger.info,
+                    "event=case_collaborator_removed case_id=%s "
+                    "target=CaseMembership/%s",
+                    case.pk,
+                    removed_id,
+                )
+            )
             messages.success(
                 request, "Collaborator removed. Their evidence is retained."
             )

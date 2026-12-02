@@ -1,0 +1,28 @@
+{% extends 'marketing/base.html' %}
+{% load static %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
+{% block content %}
+<article class="marketing-story examples-directory">
+  <header class="hero">
+    <h1 id="investigations-heading">{{ page_copy.title }}</h1>
+    <p>{{ page_copy.intro }}</p>
+  </header>
+  {% for group in page_copy.task_groups %}
+    <section class="readsection example-task" id="{{ group.id }}" aria-labelledby="{{ group.id }}-heading">
+      <h2 id="{{ group.id }}-heading">{{ group.title }}</h2>
+      <ul class="example-list">
+        {% for entry in group.entries %}
+          <li class="example-entry">
+            <h3>{{ entry.title }}</h3>
+            {% if entry.intro %}<p>{{ entry.intro }}</p>{% endif %}
+            {% include 'marketing/links.html' with links=entry.links only %}
+          </li>
+        {% endfor %}
+      </ul>
+    </section>
+  {% endfor %}
+  {% if page_copy.links %}
+    <div class="bottom-links">{% include 'marketing/links.html' with links=page_copy.links only %}</div>
+  {% endif %}
+</article>
+{% endblock %}

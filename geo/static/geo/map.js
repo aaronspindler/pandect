@@ -293,7 +293,10 @@ window.addEventListener("load", () => {
   const requestGeometry = async (active, params) => {
     const url = new URL(geometryUrl, window.location.origin);
     for (const [name, value] of Object.entries(params)) url.searchParams.set(name, value);
-    const response = await fetch(url, { headers: { Accept: "application/json" }, cache: "no-store", signal: active.signal });
+    const response = await fetch(url, {
+      headers: { Accept: "application/json" }, cache: "no-store",
+      signal: AbortSignal.any([active.signal, AbortSignal.timeout(15000)]),
+    });
     if (!response.ok && !(params.recheck && response.status === 409)) {
       throw new Error(response.status === 409 ? "changed" : "unavailable");
     }
@@ -326,7 +329,12 @@ window.addEventListener("load", () => {
     let distanceToArrow = arrowSpacing / 2;
     const bounds = L.latLngBounds([]);
     section.dataset.tripComplete = "false";
-    if (!renderedRevision) showLoading();
+    let loadingTimer;
+    if (renderedRevision) {
+      loadingTimer = setTimeout(() => {
+        if (!active.signal.aborted) showLoading();
+      }, 300);
+    } else showLoading();
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const size = map.getSize();
     const viewport = L.bounds([0, 0], size);
@@ -513,6 +521,7 @@ window.addEventListener("load", () => {
       tripStatus.textContent = error.message === "changed" ? "Trip positions changed during loading. Reload the page to see the current path." : "The complete trip path could not load. Reload the page to try again. Trip summaries and sources remain available.";
       tripStatus.classList.remove("sr-only");
     } finally {
+      clearTimeout(loadingTimer);
       if (controller === active) controller = null;
     }
   };

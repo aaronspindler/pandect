@@ -2,7 +2,7 @@
   <h2{% if heading_id %} id="{{ heading_id }}"{% endif %}>{{ section.title }}</h2>
   <div class="bodycopy">
     {% for paragraph in section.paras %}<p>{{ paragraph }}</p>{% endfor %}
-    {% include 'marketing/rows.html' with rows=section.rows only %}
+    {% include 'marketing/rows.html' with rows=section.rows source_rows=source_rows only %}
     {% include 'marketing/links.html' with links=section.links only %}
   </div>
 </section>

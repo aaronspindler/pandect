@@ -42,7 +42,7 @@ def require_fresh_image_review(preview):
         raise AnalysisError("message_images_expired")
 
 
-@task
+@task(log_target=("AnalysisRun", "preview_id"))
 def expire_review_images(case_id, preview_id):
     """Remove only unpublished copies under this case and review."""
     with transaction.atomic():

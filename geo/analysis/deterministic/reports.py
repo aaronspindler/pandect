@@ -21,6 +21,7 @@ from core.analysis.reporting import (
 from core.evidence.queries import scoped_evidence
 
 GAP_SECONDS = 30 * 60
+MAX_REPORT_ROWS = 10_000
 HEADINGS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
 
 
@@ -49,6 +50,14 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
             raise Http404("Source row not found.") from None
         queryset = queryset.filter(
             vehicle_id=duplicate.vehicle_id, raw_row=duplicate.raw_row
+        )
+    if (
+        queryset.order_by().values("pk")[: MAX_REPORT_ROWS + 1].count()
+        > MAX_REPORT_ROWS
+    ):
+        raise ValidationError(
+            "Reports support up to 10,000 observations. Choose a vehicle or a "
+            "shorter date range."
         )
     page_obj, rows = _record_page(
         [("vehicle-location", queryset)], page, page_size, time_field="observed_at"

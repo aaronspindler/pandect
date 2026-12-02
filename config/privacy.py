@@ -1,4 +1,4 @@
-"""Keep private pages out of caches and search, and redact sensitive URLs."""
+"""Keep private pages, request details, and exceptions out of shared outputs."""
 
 import logging
 import re
@@ -10,6 +10,8 @@ from gunicorn.glogging import Logger
 
 from request_activity import capture_enabled
 from request_activity.capture import RequestCapture
+
+from .request_logging import active_request, resolved_route
 
 TOKEN_PATH = re.compile(
     r"(/(?:invitations|accounts/(?:confirm-email|password/reset/key))/)[^/?\s\"'<>]+"
@@ -98,27 +100,53 @@ class PrivatePageMiddleware:
         return response
 
 
-class RedactPrivateURLs(logging.Filter):
+class PrivateLogFilter(logging.Filter):
     def filter(self, record):
-        record.msg = redact_url(record.getMessage())
-        record.args = ()
-        if 400 <= getattr(record, "status_code", 0) < 500 or record.name.startswith(
-            ("celery", "kombu")
+        trace = active_request.get()
+        record.request_id = trace.id if trace else "-"
+        status = getattr(record, "status_code", None)
+        if record.name == "django.request" and not record.exc_info:
+            # Pandect's HTTP summary already reports the status.
+            return False
+        if record.name == "django.request" or record.name.startswith(
+            "django.security."
         ):
-            # Routine worker logs expose only operational metadata.
-            # Expected permission/validation failures also need no traceback.
-            record.exc_info = None
-            record.exc_text = None
-        elif record.name == "gunicorn.error" and record.exc_info:
-            # Protocol exceptions can repeat the request target in the traceback.
-            record.exc_text = redact_url(
-                logging.Formatter().formatException(record.exc_info)
+            route = resolved_route(getattr(record, "request", None))
+            route = route or (trace.route if trace else "unresolved")
+            event = (
+                "http_exception" if record.name == "django.request" else "http_security"
             )
+            record.msg = f"event={event} route={route} status={status or '-'}"
+        elif record.name == "django.server":
+            record.msg = f"event=development_server status={status or '-'}"
+        elif record.name == "gunicorn.error" and (
+            record.exc_info or str(record.msg).startswith("Invalid request from ip=")
+        ):
+            record.msg = "event=web_server_error"
+        elif record.name == "django.db.backends.base" and record.exc_info:
+            record.msg = "event=database_callback_error"
+        else:
+            record.msg = redact_url(record.getMessage())
+        record.args = ()
+        if record.exc_info and record.exc_info[0]:
+            error_type, _, frame = record.exc_info
+            name = error_type.__name__
+            record.msg += (
+                f" exception_type={name[:80] if name.isidentifier() else 'Exception'}"
+            )
+            if frame:
+                while frame.tb_next:
+                    frame = frame.tb_next
+                module = frame.tb_frame.f_globals.get("__name__", "")
+                if all(part.isidentifier() for part in module.split(".")):
+                    record.msg += f" location={module[:160]}:{frame.tb_lineno}"
+        record.exc_info = None
+        record.exc_text = None
         return True
 
 
 class PrivateAccessLogger(Logger):
-    _redact_errors = RedactPrivateURLs()
+    _redact_errors = PrivateLogFilter()
 
     def setup(self, cfg):
         super().setup(cfg)
@@ -142,33 +170,12 @@ class PrivateAccessLogger(Logger):
         if self._request_capture is not None:
             self._request_capture.stop()
 
-    def access(self, resp, req, environ, request_time):
-        if self._capture_enabled:
-            # Keep private per-request fields out of stdout, and avoid waiting
-            # for a synchronous stdout handler on the ASGI worker loop.
-            if self._request_capture is not None:
-                self._request_capture.enqueue(resp, req, environ, request_time)
-            return
-        super().access(resp, req, environ, request_time)
+    @property
+    def access_log_enabled(self):
+        return self._request_capture is not None
 
-    def atoms(self, resp, req, environ, request_time):
-        atoms = super().atoms(resp, req, environ, request_time)
-        for key in (
-            "r",
-            "U",
-            "f",
-            "{raw_uri}e",
-            "{path_info}e",
-            "{http_referer}e",
-            "{referer}i",
-            "{location}o",
-        ):
-            if key in atoms:
-                atoms[key] = redact_url(atoms[key])
-        atoms["q"] = ""
-        if "{query_string}e" in atoms:
-            atoms["{query_string}e"] = ""
-        if "/map/tiles/" in environ.get("PATH_INFO", ""):
-            # A tile redirect encodes the viewed coordinates in its target path.
-            atoms["{location}o"] = "-"
-        return atoms
+    def access(self, resp, req, environ, request_time):
+        # The ASGI entry point emits the operational request summary. This hook
+        # only feeds the optional private request activity store.
+        if self._request_capture is not None:
+            self._request_capture.enqueue(resp, req, environ, request_time)

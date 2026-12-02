@@ -1,6 +1,8 @@
 """Retain investigator submissions and manage the active evidence boundary."""
 
+import logging
 from dataclasses import dataclass
+from functools import partial
 from uuid import UUID
 
 from django.conf import settings
@@ -12,6 +14,7 @@ from django.utils import timezone
 from cases.permissions import get_case
 from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.errors import AnalysisError
+from core.evidence.capacity import EvidenceCapacityError
 from core.evidence.form_registry import evidence_form
 from core.evidence.forms import EvidenceForm
 from core.evidence.queries import duplicate_matches, get_evidence
@@ -21,6 +24,20 @@ from core.storage import retain_uploaded_originals, staged_file_upload
 from phone.call_attachments import call_content_matches, save_call_content
 
 DUPLICATE_SALT = "core.evidence.duplicate"
+logger = logging.getLogger("pandect.evidence")
+
+
+def _log_evidence_change(event, item):
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "event=%s case_id=%s target=%s/%s",
+            event,
+            item.case_id,
+            item._meta.object_name,
+            item.pk,
+        )
+    )
 
 
 class SubmissionConflict(Exception):
@@ -142,12 +159,15 @@ def submit_evidence(actor, case_id, kind, data, files):
                 attachment_id=attachment.pk if attachment else None,
                 new_call=kind in CALL_KINDS,
             )
+            _log_evidence_change("evidence_retained", item)
     except OSError as exc:
         raise SubmissionUnavailable(form, storage=True) from exc
     except IntegrityError as exc:
         raise SubmissionConflict(
             "This submission could not be confirmed. Retry with the same submission ID."
         ) from exc
+    except EvidenceCapacityError:
+        raise
     except (AnalysisError, ValidationError, DatabaseError) as exc:
         raise SubmissionUnavailable(form) from exc
     return EvidenceSubmission(form, item=item, created=True)
@@ -176,6 +196,10 @@ def refresh_archive_derivatives(case, actor, kind, item):
         from geo.trip_processing import invalidate_vehicle_trips
 
         invalidate_vehicle_trips(actor, case, [item.vehicle_id])
+
+    _log_evidence_change(
+        "evidence_archived" if item.is_archived else "evidence_restored", item
+    )
 
 
 @transaction.atomic

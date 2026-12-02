@@ -79,7 +79,14 @@ class CaseReportingTimezoneForm(forms.Form):
         ],
     )
     daily_reports_enabled = forms.BooleanField(
-        required=False, label="Automatically analyze daily conversations"
+        required=False,
+        label="Automatically analyze daily conversations",
+        help_text=(
+            "When automatic analysis runs, Pandect sends message text, reported sender "
+            "identifiers, and source references from existing and future one-to-one "
+            "conversations. Turning this off stops new requests. Counts and saved "
+            "reports stay available."
+        ),
     )
     expected_enabled = forms.BooleanField(required=False, widget=forms.HiddenInput)
     expected_timezone = forms.CharField(
@@ -96,6 +103,11 @@ class CaseReportingTimezoneForm(forms.Form):
                 "expected_enabled": case.daily_reports_enabled,
             },
             **kwargs,
+        )
+        self.fields["reporting_timezone"].help_text = (
+            "Sets the day boundaries for Daily breakdown for everyone in this case."
+            if case.reporting_timezone
+            else "Daily breakdown uses UTC (default) until you save a timezone."
         )
 
 

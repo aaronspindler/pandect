@@ -955,6 +955,21 @@ def _domain(instances):
             or row.document.uploaded_by_id != row.uploaded_by_id
         ):
             raise GraphError("Invalid retained vehicle import.")
+    for row in instances["geo.vehiclelocationgpslink"].values():
+        observation = row.observation
+        if (
+            row.source_row < 2
+            or not -1440 <= row.observation_time_offset_minutes <= 1440
+            or row.observation_sha256 != observation.sha256
+            or observation.latitude is not None
+            or not observation.import_batch_id
+            or row.document_id == observation.import_batch.document_id
+        ):
+            raise GraphError("Invalid retained miTrail GPS source link.")
+        try:
+            ZoneInfo(row.timezone)
+        except ValueError, ZoneInfoNotFoundError:
+            raise GraphError("Unknown miTrail GPS export time zone.") from None
     for row in instances["phone.communicationcontext"].values():
         if row.source_sha256 != row.source_document.sha256:
             raise GraphError(

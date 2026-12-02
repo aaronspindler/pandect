@@ -148,7 +148,8 @@
         try {
           const response = await fetch(location.href, {
             cache: "no-store", redirect: "manual",
-            headers: {"X-Pandect-Live": "1"}, signal: AbortSignal.timeout(10000),
+            headers: {"X-Pandect-Live": "1"},
+            signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
           });
           const session = window.PandectPrivateSession;
           if (signal.aborted || session.clearIfAccessDenied(response)) return;
@@ -168,8 +169,12 @@
           }
           if (stage.dataset.transferProgress !== "true") return;
         } catch {
-          failures += 1;
-          if (failures >= 3) return;
+          if (signal.aborted) return;
+          if (++failures >= 3) {
+            announcement.classList.remove("visually-hidden");
+            announcement.textContent = "Automatic updates paused. Use Refresh status to check this transfer.";
+            return;
+          }
         }
       }
       if (!signal.aborted) timer = setTimeout(refresh, 2500 * 2 ** failures);

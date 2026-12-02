@@ -1,12 +1,20 @@
 """Retain records whose deletion would affect another case."""
 
+from unittest.mock import patch
+
 from django.db import DEFAULT_DB_ALIAS
 from django.test import TestCase
 from django.urls import reverse
 
-from cases.deletion import CASCADE_CONFLICT, collected_querysets, outside_case
+from cases.deletion import (
+    CASCADE_CONFLICT,
+    collected_querysets,
+    finish_case_deletion,
+    outside_case,
+)
 from cases.models import Case
 from core.models import AnalysisRun, CaseAnalysisBatch, PendingFileDeletion
+from core.models.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleTripState
@@ -16,6 +24,26 @@ from vehicle.models import Vehicle
 
 
 class CaseDeletionIsolationTests(EvidenceViewTestMixin, TestCase):
+    def test_large_case_cascade_is_queued_and_fences_interactive_access(self):
+        self.login("owner")
+        delete = reverse("cases:case_delete", args=(self.case.pk,))
+        with patch("cases.views.CASE_DELETION_WEB_ROWS", 0):
+            response = self.client.post(delete, {"confirm": "on"})
+        self.assertRedirects(response, delete)
+        self.assertContains(self.client.get(delete), "Deletion pending")
+        delivery = TaskDelivery.objects.get(task_path=finish_case_deletion.module_path)
+        self.assertEqual(delivery.queue_name, "analysis")
+
+        home = reverse("core:analysis:index", args=(self.case.pk,))
+        self.assertEqual(self.client.get(home).status_code, 404)
+        self.login("viewer")
+        self.assertEqual(self.client.get(home).status_code, 404)
+        self.assertEqual(self.client.get(delete).status_code, 404)
+        self.assertTrue(Case.objects.filter(pk=self.case.pk).exists())
+
+        finish_case_deletion.call(*delivery.args_kwargs["args"])
+        self.assertFalse(Case.objects.filter(pk=self.case.pk).exists())
+
     def test_collected_checks_bound_batches_and_keep_querysets_lazy(self):
         people = Person.objects.bulk_create(
             Person(case=self.case, first_name=f"Synthetic person {index}")

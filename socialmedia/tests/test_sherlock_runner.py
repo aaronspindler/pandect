@@ -119,7 +119,7 @@ class SherlockRunnerTests(SimpleTestCase):
         ):
             result = sherlock_runner._public_connection(("example.org", 443), 4)
 
-        resolve.assert_called_once_with("example.org.", 443, type=1)
+        resolve.assert_called_once_with("example.org.", 443, family=2, type=1)
         make_socket.assert_called_once()
         make_socket.return_value.connect.assert_called_once_with(("8.8.8.8", 443))
         self.assertIs(result, make_socket.return_value)

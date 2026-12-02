@@ -709,6 +709,10 @@ class CallEvidenceAttachment(models.Model):
         using = using or router.db_for_write(type(self), instance=self)
         self._validate_original(using)
         with new_file_save(self.file, using=using):
+            if self._state.adding and self.file:
+                from core.evidence.capacity import check_media_capacity
+
+                check_media_capacity(self, using)
             return super().save(
                 force_insert=self._state.adding,
                 force_update=not self._state.adding,

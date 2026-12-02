@@ -3,53 +3,65 @@
 {% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
 <article class="marketing-home">
-  <header class="hero" id="available">
-    <h1 id="home-heading">{{ page_copy.title }}</h1>
-    <p>{{ page_copy.intro }}</p>
+  <header class="hero home-hero" id="available">
+    <div class="home-intro">
+      <h1 id="home-heading"><span>{{ page_copy.title }}</span> <span>{{ page_copy.heading_tail }}</span></h1>
+      <p>{{ page_copy.intro }}</p>
+      <a class="home-primary" href="{% marketing_link page_copy.primary %}">{{ page_copy.primary.label }}</a>
+    </div>
+    {% include 'marketing/figure.html' with figure=figures.conversations figure_id='home-conversation-comparison' proof=page_copy.proof only %}
   </header>
-  <p class="preview-note">{{ page_copy.preview_note }}</p>
-  <div id="analysis">
+  <div class="home-audiences">
+    {% for example in page_copy.audience %}
+      <section>
+        <h2>{{ example.title }}</h2>
+        <p>{{ example.description }}</p>
+        <a class="textlink" href="{% marketing_link example.link %}">{{ example.link.label }} <span aria-hidden="true">→</span></a>
+      </section>
+    {% endfor %}
+  </div>
+  <section class="home-example-selector" id="analysis" aria-labelledby="home-examples-heading">
+    <h2 id="home-examples-heading">More evidence examples</h2>
+    <p class="preview-note">{{ page_copy.preview_note }}</p>
     <nav class="tabs demo-tabs" id="examples" aria-label="Featured tools">
       {% for demo in page_copy.sections %}
         <a href="{% url 'marketing:home' %}{% if not forloop.first %}?example={{ demo.id }}{% endif %}#examples"
            {% if demo.id == active_demo.id %}aria-current="true"{% else %}id="{{ demo.id }}"{% endif %}>{{ demo.tab_label }}</a>
       {% endfor %}
     </nav>
-  </div>
-  <section class="home-demo" id="{{ active_demo.id }}" aria-labelledby="workflow-heading">
-    <div class="demo-story">
-      <h2 id="workflow-heading">{{ active_demo.title }}</h2>
-      {% for paragraph in active_demo.paras %}<p class="demo-intro">{{ paragraph }}</p>{% endfor %}
-      <div class="demo-actions">
-        {% for link in active_demo.links %}
-          <a class="{% if forloop.first %}textlink demo-primary{% else %}demo-secondary{% endif %}" href="{% marketing_link link %}">{{ link.label }}{% if forloop.first %} <span aria-hidden="true">→</span>{% endif %}</a>
-        {% endfor %}
-        <a class="demo-secondary" href="#home-{{ active_demo.figure.anchor }}">{{ active_demo.figure.link_label }}</a>
-      </div>
-      <div class="demo-record">
-        <p class="demo-label">{{ active_demo.example_label }}</p>
-        <div class="demo-card">
-          <h3 id="analysis-heading">{{ active_demo.result_heading }}</h3>
-          <p class="demo-date">{{ active_demo.result_caption }}</p>
-          {% include 'marketing/rows.html' with rows=active_demo.rows|slice:'2:' only %}
-          <p class="demo-reading">{{ active_demo.interpretation }}</p>
-          <details class="demo-origin">
-            <summary>{{ active_demo.source_disclosure }}</summary>
-            <h4>{{ active_demo.source_heading }}</h4>
-            <p>{{ active_demo.source_caption }}</p>
-            {% include 'marketing/rows.html' with rows=active_demo.rows|slice:':2' only %}
-          </details>
+    <section class="home-demo" id="{{ active_demo.id }}" aria-labelledby="workflow-heading">
+      <div class="demo-story">
+        <h3 id="workflow-heading">{{ active_demo.title }}</h3>
+        {% for paragraph in active_demo.paras %}<p class="demo-intro">{{ paragraph }}</p>{% endfor %}
+        <div class="textlinks demo-actions">
+          {% for link in active_demo.links %}
+            <a class="textlink" href="{% marketing_link link %}">{{ link.label }} <span aria-hidden="true">→</span></a>
+          {% endfor %}
+          <a class="textlink" href="#home-{{ active_demo.figure.anchor }}">{{ active_demo.figure.link_label }}</a>
         </div>
       </div>
-    </div>
-    <div class="demo-screen">
-      {% include 'marketing/figure.html' with figure=active_demo.figure figure_id='home-'|add:active_demo.figure.anchor heading_level='h3' only %}
+      <section class="demo-record" aria-labelledby="analysis-heading">
+        <h4 id="analysis-heading">{{ active_demo.result_heading }}</h4>
+        {% if active_demo.id != 'conversations' %}
+          <p class="demo-date source-meta">{{ active_demo.result_caption }}</p>
+          {% include 'marketing/rows.html' with rows=active_demo.rows|slice:'2:' only %}
+        {% endif %}
+        <p class="demo-reading">{{ active_demo.interpretation }}</p>
+        <details class="demo-origin">
+          <summary>{{ active_demo.source_disclosure }}</summary>
+          <p class="source-meta">{{ active_demo.source_heading }}</p>
+          <p class="demo-date">{{ active_demo.source_caption }}</p>
+          {% include 'marketing/rows.html' with rows=active_demo.rows|slice:':2' source_rows=True only %}
+        </details>
+      </section>
+      {% if active_demo.id != 'conversations' %}
+        {% include 'marketing/figure.html' with figure=active_demo.figure figure_id='home-'|add:active_demo.figure.anchor heading_level='h3' only %}
+      {% endif %}
+    </section>
+    <div class="home-links">
+      {% include 'marketing/links.html' with links=page_copy.links only %}
     </div>
   </section>
-  <div class="home-links">
-    {% include 'marketing/links.html' with links=page_copy.links only %}
-  </div>
-  <div class="home-tasks">{% include 'marketing/links.html' with links=page_copy.tasks only %}</div>
   <div id="configured-services">
     <div class="textlinks" id="limits">
       <a class="textlink" href="{% url 'marketing:evidence' %}#requirements">Analysis setup requirements</a>

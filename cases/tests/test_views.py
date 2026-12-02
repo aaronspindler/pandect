@@ -27,6 +27,8 @@ from core.analysis.execution import (
 )
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.test_openai_gateway import AUTO_OPENAI, OPENAI
+from core.models.usage_budget import UsageBudget
+from core.usage_budget import reserve
 from geo.models import PersonLocationEvidence
 from geo.tests.testing import EXTERNAL_GEOCODER
 from people.models import Person
@@ -80,6 +82,15 @@ class CaseInterfaceTests(TestCase):
         invitation = CaseInvitation.objects.latest("created_at")
         token = mail.outbox[-1].body.split("/invitations/", 1)[1].split("/", 1)[0]
         return invitation, token
+
+    def expire_invitation_cooldown(self, invitation):
+        previous_window = timezone.now() - timedelta(minutes=2)
+        CaseInvitation.objects.filter(pk=invitation.pk).update(
+            last_sent_at=previous_window
+        )
+        UsageBudget.objects.filter(scope="invitation-cooldown").update(
+            window_started_at=previous_window
+        )
 
     def test_case_list_is_currently_scoped_even_for_superusers(self):
         self.login(self.viewer)
@@ -242,7 +253,7 @@ class CaseInterfaceTests(TestCase):
     def test_case_reporting_timezone_is_owner_only_and_requires_a_named_zone(self):
         self.login()
         settings = self.client.get(self.url("case_settings"))
-        self.assertContains(settings, "Conversation reporting · UTC (default)")
+        self.assertContains(settings, "UTC (default)")
         self.assertContains(settings, "existing and future one-to-one conversations")
         action = self.url("case_reporting_timezone")
         data = {"reporting_timezone": "America/Toronto", "expected_timezone": ""}
@@ -926,7 +937,8 @@ class CaseInterfaceTests(TestCase):
         self.assertContains(response, "Newer case name", status_code=409)
         self.assertNotIn("description", response.context["form"].fields)
         self.assertContains(response, "Save reviewed changes", status_code=409)
-        self.assertContains(response, 'id="rename-case" open', status_code=409)
+        self.assertContains(response, "Latest saved details", status_code=409)
+        self.assertEqual(response.context["form"]["name"].value(), "Draft case name")
         reviewed_revision = response.context["form"]["expected_updated_at"].value()
         self.case.refresh_from_db()
         self.assertEqual(self.case.name, "Newer case name")
@@ -1033,6 +1045,19 @@ class CaseInterfaceTests(TestCase):
             CaseMembership.objects.filter(case=self.case, user=self.invitee).exists()
         )
 
+    def test_pending_case_deletion_blocks_invitation_continuation_and_acceptance(self):
+        _, token = self.invite()
+        Case.objects.filter(pk=self.case.pk).update(
+            deletion_requested_at=timezone.now()
+        )
+        url = reverse("invitation_accept", args=(token,))
+        self.assertEqual(Client().get(url).status_code, 404)
+        self.login(self.invitee)
+        self.assertEqual(self.client.post(url).status_code, 404)
+        self.assertFalse(
+            CaseMembership.objects.filter(case=self.case, user=self.invitee).exists()
+        )
+
     def test_invitation_service_checks_current_account_status(self):
         invitation, token = self.invite()
         get_user_model().objects.filter(pk=self.invitee.pk).update(is_active=False)
@@ -1106,6 +1131,7 @@ class CaseInterfaceTests(TestCase):
 
     def test_resend_and_role_change_rotate_token(self):
         invitation, original_token = self.invite()
+        self.expire_invitation_cooldown(invitation)
         response = self.client.post(
             self.url("invitation_resend", self.case.pk, invitation.pk)
         )
@@ -1115,6 +1141,7 @@ class CaseInterfaceTests(TestCase):
         self.assertNotEqual(
             resent_digest, hashlib.sha256(original_token.encode()).hexdigest()
         )
+        self.expire_invitation_cooldown(invitation)
         response = self.client.post(
             self.url("invitation_edit", self.case.pk, invitation.pk), {"role": "editor"}
         )
@@ -1128,6 +1155,41 @@ class CaseInterfaceTests(TestCase):
                 reverse("invitation_accept", args=(original_token,))
             ).status_code,
             404,
+        )
+
+    def test_resend_cooldown_preserves_the_pending_token_and_role(self):
+        invitation, _ = self.invite()
+        resend = self.url("invitation_resend", self.case.pk, invitation.pk)
+        edit = self.url("invitation_edit", self.case.pk, invitation.pk)
+        self.assertEqual(self.client.post(resend).status_code, 302)
+        response = self.client.post(edit, {"role": "editor"})
+        self.assertContains(response, "Invitation delivery is temporarily limited.")
+        updated = CaseInvitation.objects.get(pk=invitation.pk)
+        self.assertEqual(updated.token_digest, invitation.token_digest)
+        self.assertEqual(updated.role, invitation.role)
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_shared_delivery_limit_leaves_no_invitation_or_partial_reservation(self):
+        self.login()
+        self.assertTrue(
+            reserve(
+                "invitation-installation",
+                "all",
+                amount=300,
+                limit=300,
+                window=timedelta(hours=1),
+            )
+        )
+        response = self.client.post(
+            self.url("invitation_create"),
+            {"email": self.invitee.email, "role": "editor"},
+        )
+        self.assertContains(response, "Invitation delivery is temporarily limited.")
+        self.assertFalse(self.case.invitations.exists())
+        self.assertEqual(len(mail.outbox), 0)
+        self.assertEqual(
+            list(UsageBudget.objects.values_list("scope", flat=True)),
+            ["invitation-installation"],
         )
 
     def test_email_failure_keeps_pending_invitation_and_can_retry(self):
@@ -1144,6 +1206,7 @@ class CaseInterfaceTests(TestCase):
         invitation = self.case.invitations.get()
         self.assertTrue(invitation.delivery_failed)
         self.assertTrue(invitation.is_pending)
+        self.expire_invitation_cooldown(invitation)
         response = self.client.post(
             self.url("invitation_resend", self.case.pk, invitation.pk)
         )
@@ -1192,6 +1255,7 @@ class CaseInterfaceTests(TestCase):
         invitation, _ = self.invite()
         invitation.expires_at = timezone.now() - timedelta(seconds=1)
         invitation.save()
+        self.expire_invitation_cooldown(invitation)
         self.login()
         response = self.client.post(
             self.url("invitation_create"),

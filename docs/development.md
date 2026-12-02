@@ -34,9 +34,10 @@ make run
 ```
 
 Use `make run` for subsequent starts and rebuilds. It builds first, then waits for
-the worker's active jobs to finish before stopping the web and publisher.
-Committed jobs survive rebuilds in the outbox and Redis. Run one rebuild at a
-time. If you interrupt the wait, let Docker finish stopping the worker before retrying.
+the worker's active jobs to finish before stopping web. PostgreSQL retains
+delivery records and Redis retains queued messages across rebuilds. Run one
+rebuild at a time. If you interrupt the wait, let Docker finish stopping the
+worker before retrying.
 Check `/events/health/` for event listener readiness.
 
 Run the [worker probes](background-tasks.md#startup-and-diagnostics) to verify
@@ -46,11 +47,13 @@ For live worker and task events, start the [optional Flower dashboard](backgroun
 
 If you customize private storage or service settings in a local Compose
 override, align them across `web` and `worker`. See the
-[upgrade steps for installations with separate workers](operations.md#switch-to-one-local-celery-worker).
+[upgrade steps for direct task dispatch](operations.md#switch-to-direct-task-dispatch)
+and [installations with separate workers](operations.md#switch-to-one-local-celery-worker).
 
 Open <http://localhost:8000/> (or `PANDECT_WEB_PORT`), create an account, and verify
-its email before opening case material. The local Compose web command applies
-pending migrations before starting Gunicorn. With
+its email before opening case material. `make run` applies migrations in a
+one-off container before starting the web and worker services. Web startup
+checks that the schema is ready. With
 `DJANGO_DEBUG=true`, private verification and invitation links appear in
 `docker compose logs web`. Keep those logs private. Production uses SMTP.
 
@@ -80,12 +83,14 @@ Compose, stop the host server and workers first. If a database already reference
 files in more than one root, include all of them in a
 [coordinated backup](operations.md#capture-a-matching-backup).
 
-With the intended database and storage configured, run:
+Configure a dedicated, persistent Redis instance reachable from the host
+before running commands that enqueue work. Use `PANDECT_CELERY_BROKER_URL`
+if the address differs from `127.0.0.1:6379`. The Compose broker is private
+to its containers. With the intended database and storage configured, run:
 
 ```sh
 docker compose stop web
 docker compose stop --timeout -1 worker
-docker compose stop task-publisher
 docker compose up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
 uv run --locked --env-file .env python manage.py queue_message_lead_scans
@@ -98,13 +103,9 @@ stack to exercise push delivery.
 
 Use `uv run --locked --env-file .env python manage.py <command>` for management
 commands. Compose loads `.env` separately and uses database hostname `db`.
-For host-only work, start a dedicated, persistent Redis instance reachable from
-the host (default `127.0.0.1:6379`) and set `PANDECT_CELERY_BROKER_URL` when it
-uses a different address. The Compose broker is private to its containers.
-Start the publisher and, in a separate terminal, a worker for both queues:
+Start a worker for both queues in a separate terminal:
 
 ```sh
-uv run --locked --env-file .env python manage.py publish_task_deliveries
 uv run --locked --env-file .env celery -A config.celery:app worker --queues default,analysis --concurrency 1
 ```
 
@@ -131,7 +132,7 @@ search, chat, or model processing.
 | `PANDECT_TRUSTED_PROXY_COUNT` | Proxy hops trusted by allauth for client IP detection. Defaults to `0`. Set only behind a [controlled proxy chain](operations.md#first-dokploy-deployment). |
 | `POSTGRES_DB`, `POSTGRES_USER` | Default to `pandect`. |
 | `POSTGRES_PASSWORD` | Required by Compose; use a generated local password. |
-| `PANDECT_CELERY_BROKER_URL` | Private Redis broker for the publisher and workers. Defaults to `redis://redis:6379/0` inside Compose and `redis://127.0.0.1:6379/0` on the host. Set explicitly for the Dokploy worker. |
+| `PANDECT_CELERY_BROKER_URL` | Private Redis broker shared by web and worker. Defaults to `redis://redis:6379/0` inside Compose and `redis://127.0.0.1:6379/0` on the host. Set explicitly for both Dokploy Applications. |
 | `PANDECT_CELERY_CONCURRENCY` | Number of child processes in the local Compose worker's Celery prefork pool. Defaults to `2`. |
 | `PANDECT_FLOWER_PORT` | Loopback port for the optional local Flower dashboard. Defaults to `5555`. |
 | `POSTGRES_HOST`, `POSTGRES_PORT` | Host commands default to `127.0.0.1:5432`; `POSTGRES_PORT` also selects Compose's loopback database port. Containers use `db:5432`. |

@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.http import Http404
@@ -15,6 +16,7 @@ from cases.models import CaseMembership
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
+from phone import call_history_jobs
 from phone.call_history import HEADERS, MAX_RECORD_CHARS, parse_call_history
 from phone.call_history_jobs import (
     confirm_call_history,
@@ -227,6 +229,26 @@ class CallHistoryJobTests(EvidenceViewTestMixin, TestCase):
         held = batch.rows.get(number=5)
         self.assertEqual(held.disposition, "held")
         self.assertEqual(held.raw["Date"], "2026-11-01 01:30:00")
+
+    def test_publication_requires_a_current_active_requester(self):
+        batch = self.upload()
+        self.assertEqual(self.work(batch), "review")
+        self.confirm(batch)
+        read_original = call_history_jobs._read_original
+
+        def deactivate_then_read(claimed_batch):
+            get_user_model().objects.filter(pk=claimed_batch.requested_by_id).update(
+                is_active=False
+            )
+            return read_original(claimed_batch)
+
+        with patch(
+            "phone.call_history_jobs._read_original", side_effect=deactivate_then_read
+        ):
+            self.assertEqual(self.work(batch), "publish_failed")
+        self.assertEqual(batch.error, "access_removed")
+        self.assertFalse(PhoneCallEvidence.objects.exists())
+        self.assertFalse(CallPersonLink.objects.exists())
 
     def test_exact_export_reused_and_line_identity_controls_overlap(self):
         first = self.upload()

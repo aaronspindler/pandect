@@ -1,4 +1,4 @@
-"""Bounded, deterministic parsing of Asset Location CSV exports; no network calls."""
+"""Bounded, deterministic parsing of vehicle location CSV exports."""
 
 import csv
 import hashlib
@@ -33,11 +33,25 @@ HEADERS = (
     "Created Time",
     "Received Time",
 )
+MITRAIL_HISTORY_HEADERS = (
+    "Asset",
+    "Serial Number",
+    "Address",
+    "Speed",
+    "Heading",
+    "Trigger",
+    "Longitude",
+    "Latitude",
+    "Created Time",
+    "Received Time",
+)
+MITRAIL_HISTORY_OPTIONAL_HEADERS = {"Gps Age", "Time Summary"}
 MAX_ROWS = 100_000
 MAX_BYTES = 100 * 1024 * 1024
 MAX_RECORD_CHARS = 64 * 1024
 MAX_GROUPS = 100
 PARSER_VERSION = "asset-location.v3"
+MITRAIL_HISTORY_PARSER_VERSION = "mitrail-detailed-history.v1"
 SUPPORTED_PARSER_VERSIONS = {"asset-location.v1", "asset-location.v2", PARSER_VERSION}
 
 
@@ -106,6 +120,69 @@ def iter_csv(
     """Yield one interpreted record at a time; verify retained bytes at EOF."""
     if parser_version not in SUPPORTED_PARSER_VERSIONS:
         raise ValidationError("This import uses an unsupported parser version.")
+    yield from _iter_csv(
+        original, timezone_name, expected_sha256, expected_size, parser_version
+    )
+
+
+def iter_mitrail_history(
+    original, timezone_name, *, expected_sha256=None, expected_size=None
+):
+    """Read Detailed History points with the original cells and row number."""
+    for row in _iter_csv(
+        original,
+        timezone_name,
+        expected_sha256,
+        expected_size,
+        MITRAIL_HISTORY_PARSER_VERSION,
+        detailed_history=True,
+    ):
+        yield {
+            "row_number": row.number,
+            "raw_cells": row.raw,
+            "asset": row.asset,
+            "serial_number": row.serial.strip(),
+            "errors": row.errors,
+            **row.values,
+        }
+
+
+def _validate_header(header, *, detailed_history):
+    fields = set(header)
+    if detailed_history:
+        required = set(MITRAIL_HISTORY_HEADERS)
+        if (
+            len(header) != len(fields)
+            or not required <= fields <= required | MITRAIL_HISTORY_OPTIONAL_HEADERS
+        ):
+            raise ValidationError(
+                "Use miTrail's Asset Location - Detailed History CSV with "
+                "Latitude and Longitude enabled."
+            )
+    elif len(header) != len(HEADERS) or fields != set(HEADERS):
+        raise ValidationError("Use the nine-column Asset Location CSV export.")
+
+
+def _parse_coordinates(row):
+    for column, limit in (("Latitude", 90), ("Longitude", 180)):
+        raw = row.raw[column].strip()
+        if re.fullmatch(r"[+-]?[0-9]{1,3}(?:\.[0-9]+)?", raw):
+            value = Decimal(raw)
+            if -limit <= value <= limit:
+                row.values[column.lower()] = value
+                continue
+        row.errors.append(f"{column} must be a decimal degree within ±{limit}.")
+
+
+def _iter_csv(
+    original,
+    timezone_name,
+    expected_sha256,
+    expected_size,
+    parser_version,
+    *,
+    detailed_history=False,
+):
     missing_speeds = ("",) if parser_version == "asset-location.v1" else ("", "-")
     bounded = BoundedCSVStream(
         original, byte_limit=min(MAX_BYTES, settings.PANDECT_MAX_FILE_BYTES)
@@ -117,8 +194,7 @@ def iter_csv(
         count = 0
         try:
             header = next(records, [])
-            if len(header) != len(HEADERS) or set(header) != set(HEADERS):
-                raise ValidationError("Use the nine-column Asset Location CSV export.")
+            _validate_header(header, detailed_history=detailed_history)
             for number, cells in enumerate(records, 2):
                 if not cells:
                     continue
@@ -133,7 +209,11 @@ def iter_csv(
                     )
                 row = ImportRow(number, dict(zip(header, cells, strict=False)))
                 if len(cells) != len(header):
-                    row.errors.append("This row must contain exactly nine columns.")
+                    row.errors.append(
+                        f"This row must contain exactly {len(header)} columns."
+                        if detailed_history
+                        else "This row must contain exactly nine columns."
+                    )
                     yield row
                     continue
                 for name, value in row.raw.items():
@@ -146,10 +226,17 @@ def iter_csv(
                     )
                     if len(value) > limit:
                         row.errors.append(f"{name} exceeds {limit:,} characters.")
-                if not row.asset.strip() and not row.serial.strip():
-                    row.errors.append("An asset label or serial number is required.")
-                if not row.raw["Address"].strip():
-                    row.errors.append("A reported address is required.")
+                if detailed_history:
+                    if not row.serial.strip():
+                        row.errors.append("A device serial number is required.")
+                    _parse_coordinates(row)
+                else:
+                    if not row.asset.strip() and not row.serial.strip():
+                        row.errors.append(
+                            "An asset label or serial number is required."
+                        )
+                    if not row.raw["Address"].strip():
+                        row.errors.append("A reported address is required.")
                 row.values["address"] = row.raw["Address"]
                 for column, name in (
                     ("Created Time", "observed_at"),
@@ -190,6 +277,8 @@ def iter_csv(
                     row.errors.append(
                         "Heading must be N, NE, E, SE, S, SW, W, NW, or blank."
                     )
+                if detailed_history:
+                    row.values["heading"] = heading
                 yield row
         except CSVByteLimitExceeded:
             raise ValidationError(

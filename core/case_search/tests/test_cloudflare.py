@@ -544,8 +544,35 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.toggle(False)
         self.login("viewer")
         url = reverse("core:search:suggestions", args=(self.case.pk,))
-        self.assertEqual(self.client.get(url, {"q": "file"}).json(), {"results": []})
+        response = self.client.get(url, {"q": "file"})
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json(), {"results": []})
         request.assert_not_called()
+
+    @patch("core.case_search.cloudflare.request")
+    def test_quick_match_empty_result_and_failed_lookup_have_different_statuses(
+        self, request
+    ):
+        self.setup_item()
+        self.login("viewer")
+        url = reverse("core:search:suggestions", args=[self.case.pk])
+        request.return_value = {"chunks": []}
+        empty = self.client.get(url, {"q": "file"})
+        self.assertEqual(empty.status_code, 200)
+        self.assertEqual(empty.json(), {"results": []})
+
+        request.side_effect = hosted.HostedSearchError("search_unavailable")
+        failed = self.client.get(url, {"q": "file"})
+        self.assertEqual(failed.status_code, 503)
+        self.assertEqual(failed.json(), {"results": []})
+
+        with patch(
+            "core.case_search.views.result_rows",
+            side_effect=hosted.HostedSearchError("search_view_budget"),
+        ):
+            limited = self.client.get(url, {"q": "file"})
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(limited["Retry-After"], "60")
 
     @patch("core.case_search.cloudflare.request")
     def test_revocation_during_search_discards_response(self, request):

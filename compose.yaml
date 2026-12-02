@@ -12,6 +12,8 @@ x-app-environment: &app_environment
   POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
   POSTGRES_HOST: db
   POSTGRES_PORT: "5432"
+  PANDECT_CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
+  PANDECT_CELERY_TASK_SEND_SENT_EVENT: "true"
   PANDECT_PUBLIC_ORIGIN: ${PANDECT_PUBLIC_ORIGIN:-http://localhost:${PANDECT_WEB_PORT:-8000}}
   PANDECT_ALLOW_SIGNUPS: ${PANDECT_ALLOW_SIGNUPS:-true}
   PANDECT_TRUSTED_PROXY_COUNT: ${PANDECT_TRUSTED_PROXY_COUNT:-0}
@@ -23,6 +25,7 @@ x-app-environment: &app_environment
   PANDECT_R2_SECRET_ACCESS_KEY: ${PANDECT_R2_SECRET_ACCESS_KEY:-}
   PANDECT_CASE_TRANSFER_ENABLED: ${PANDECT_CASE_TRANSFER_ENABLED:-false}
   PANDECT_CASE_TRANSFER_IDENTITY_KEY: ${PANDECT_CASE_TRANSFER_IDENTITY_KEY:-}
+  PANDECT_CASE_TRANSFER_TRUSTED_SHA256: ${PANDECT_CASE_TRANSFER_TRUSTED_SHA256:-}
   PANDECT_CASE_TRANSFER_MAX_BYTES: ${PANDECT_CASE_TRANSFER_MAX_BYTES:-67108864}
   PANDECT_CASE_TRANSFER_STORAGE_BYTES: ${PANDECT_CASE_TRANSFER_STORAGE_BYTES:-1073741824}
   PANDECT_AI_ACCOUNT_ID: ${PANDECT_AI_ACCOUNT_ID:-}
@@ -70,6 +73,7 @@ x-app-environment: &app_environment
 services:
   db:
     image: postgres:18.7-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
+    restart: unless-stopped
     shm_size: 512m
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-pandect}
@@ -100,15 +104,19 @@ services:
   web:
     build: .
     image: ${COMPOSE_PROJECT_NAME:-pandect}-app
+    restart: unless-stopped
     environment:
       <<: *app_environment
       PGOPTIONS: "-c jit=off"
     command:
       - sh
       - -c
-      - python manage.py migrate --noinput && python manage.py queue_message_lead_scans && exec gunicorn --config config/gunicorn.py config.asgi:application
+      - python manage.py migrate --check --noinput && exec gunicorn --config config/gunicorn.py config.asgi:application
     ports:
       - "127.0.0.1:${PANDECT_WEB_PORT:-8000}:8000"
+    networks:
+      - default
+      - broker
     volumes:
       - app_data:/app/data
     depends_on:
@@ -124,11 +132,10 @@ services:
       timeout: 5s
       retries: 30
       start_period: 10s
-  worker: &background_worker
+  worker:
     image: ${COMPOSE_PROJECT_NAME:-pandect}-app
-    environment: &background_environment
+    environment:
       <<: *app_environment
-      PANDECT_CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
     command: ["celery", "-A", "config.celery:app", "worker", "--events", "--pool", "prefork", "--queues", "default,analysis", "--concurrency", "${PANDECT_CELERY_CONCURRENCY:-2}"]
     restart: unless-stopped
     stop_grace_period: 15m
@@ -140,20 +147,6 @@ services:
     depends_on:
       web:
         condition: service_healthy
-      task-publisher:
-        condition: service_started
-  task-publisher:
-    <<: *background_worker
-    environment:
-      <<: *background_environment
-      PANDECT_CELERY_TASK_SEND_SENT_EVENT: "true"
-    command: ["python", "manage.py", "publish_task_deliveries"]
-    init: true
-    stop_grace_period: 30s
-    volumes: []
-    depends_on:
-      web:
-        condition: service_healthy
       redis:
         condition: service_healthy
   flower:
@@ -162,6 +155,7 @@ services:
     restart: unless-stopped
     environment:
       CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
+      PANDECT_FLOWER_PASSWORD: ${PANDECT_FLOWER_PASSWORD:-}
     command: ["celery", "flower", "--conf=/etc/pandect-flower.py"]
     ports:
       - "127.0.0.1:${PANDECT_FLOWER_PORT:-5555}:5555"

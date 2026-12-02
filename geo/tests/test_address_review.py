@@ -1,8 +1,10 @@
 """Trip address acknowledgement and retained details are case-scoped."""
 
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -15,12 +17,18 @@ from core.analysis.worker import process_run
 from core.case_search import lifecycle, material
 from core.case_search.tests.fixtures import indexed
 from core.evidence.deletion import CASE_CONFLICT, plan_deletion
+from core.evidence.retention import set_evidence_archive
 from core.evidence_chat.analysis_reports import read_analysis_material
 from core.models import HostedSearchIndex, HostedSearchSource
+from document.models import DocumentEvidence
 from geo.address_review_views import trip_address_review_url
 from geo.analysis.external.geocoding import Geocoder
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
-from geo.models import VehicleLocationEvidence
+from geo.models import (
+    VehicleLocationEvidence,
+    VehicleLocationGpsLink,
+    VehicleLocationImport,
+)
 from geo.tests.test_map import SavedTripFixtures
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_geometry import source_positions
@@ -111,6 +119,95 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
         self.assertEqual(self.assessment.reviewed_by, self.editor)
         self.assertEqual(self.assessment.outcome, "flagged")
         self.assertFalse(self.assessment.lookup.reviews.exists())
+
+    def test_linked_mitrail_gps_replaces_address_review_until_source_archived(self):
+        with TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):
+            original = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Original location export",
+                file=SimpleUploadedFile("original.csv", b"Address\nSynthetic road\n"),
+            )
+            batch = VehicleLocationImport.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                document=original,
+                timezone="America/Toronto",
+                status="complete",
+                completed_at=timezone.now(),
+            )
+            trip, observations = self.add_trip(
+                addresses=True, minute=70, import_batch=batch
+            )
+            self.observation = observations[0]
+            original_digest = self.observation.sha256
+            assessment = self.assess()
+            review = self.address_url("trip_address_review", assessment)
+            trip_url = reverse("geo:trip_detail", args=(self.case.pk, trip.pk))
+            observation_url = reverse(
+                "core:evidence:detail",
+                args=(self.case.pk, "vehicle-location", self.observation.pk),
+            )
+            source = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="miTrail GPS export",
+                file=SimpleUploadedFile(
+                    "history.csv", b"Latitude,Longitude\n43.66,-79.41\n"
+                ),
+            )
+            source_url = reverse(
+                "core:evidence:detail", args=(self.case.pk, "document", source.pk)
+            )
+            self.client.force_login(self.viewer)
+            self.assertContains(self.client.get(self.processing), review)
+            before = self.client.get(trip_url, HTTP_ACCEPT="application/json").json()
+            self.assertEqual(before["positions"][0]["flag_position"], [43.6, -79.4])
+
+            VehicleLocationGpsLink.objects.create(
+                case=self.case,
+                observation=self.observation,
+                observation_sha256=original_digest,
+                document=source,
+                source_row=2,
+                latitude="43.66",
+                longitude="-79.41",
+                timezone="America/Toronto",
+                observation_time_offset_minutes=60,
+            )
+            now = self.client.get(trip_url, HTTP_ACCEPT="application/json").json()
+            self.assertNotEqual(now["revision"], before["revision"])
+            self.assertEqual(now["positions"][0]["position"], [43.66, -79.41])
+            self.assertEqual(now["positions"][0]["kind"], "reported")
+            self.assertIsNone(now["positions"][0]["flag_position"])
+            self.assertContains(self.client.get(trip_url), "miTrail CSV row 2")
+            details = self.client.get(observation_url, {"info": "1"})
+            self.assertContains(details, "Reported miTrail GPS coordinates")
+            self.assertContains(details, f'href="{source_url}">miTrail CSV row 2</a>')
+            self.assertContains(
+                details,
+                "+60 minutes applied when matching Created Time and Received Time.",
+            )
+            self.assertNotContains(self.client.get(self.processing), review)
+            self.assertEqual(self.client.get(review).status_code, 200)
+            self.observation.refresh_from_db()
+            self.assertIsNone(self.observation.latitude)
+            self.assertEqual(self.observation.sha256, original_digest)
+
+            self.client.force_login(self.outsider)
+            self.assertEqual(self.client.get(observation_url).status_code, 404)
+            self.assertEqual(self.client.get(source_url).status_code, 404)
+            set_evidence_archive(
+                self.owner, self.case.pk, "document", source.pk, archived=True
+            )
+            self.client.force_login(self.viewer)
+            after = self.client.get(trip_url, HTTP_ACCEPT="application/json").json()
+            self.assertNotEqual(after["revision"], now["revision"])
+            self.assertEqual(after["positions"][0]["flag_position"], [43.6, -79.4])
+            self.assertContains(self.client.get(self.processing), review)
+            self.assertNotContains(
+                self.client.get(observation_url), "Reported miTrail GPS coordinates"
+            )
 
     def test_review_shows_register_point_provenance_and_zero_distance(self):
         self.assessment.details.update(

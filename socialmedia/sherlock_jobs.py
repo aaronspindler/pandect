@@ -1,7 +1,9 @@
 """Case-scoped requests, publication and review for Sherlock username scans."""
 
+import logging
 import re
 from datetime import timedelta
+from functools import partial
 from math import ceil
 from urllib.parse import urlsplit
 
@@ -16,6 +18,7 @@ from django.utils import timezone
 
 from cases.permissions import get_case_for_verified_user
 from core.evidence.queries import scoped_evidence
+from core.usage_budget import CapacityLock, lock_capacity, reserve
 from people.models import Person
 from socialmedia.models import (
     SherlockCandidate,
@@ -27,6 +30,7 @@ from socialmedia.models import (
     SocialAccount,
 )
 
+logger = logging.getLogger("core.background.sherlock")
 ACTIVE_SCAN_STATUSES = (SherlockScanStatus.QUEUED, SherlockScanStatus.RUNNING)
 QUEUE_LIFETIME = timedelta(minutes=30)
 MAX_SITE_RESULTS = 1000
@@ -79,14 +83,26 @@ def _authorized_person(actor_id, person, *, lock=False):
 def _new_scan(person, actor, username, now):
     from socialmedia.tasks import process_sherlock_scan
 
-    if SherlockScan.objects.filter(
-        person__case_id=person.case_id,
+    lock_capacity(CapacityLock.SHERLOCK)
+    active = SherlockScan.objects.filter(
         status__in=ACTIVE_SCAN_STATUSES,
         expires_at__gt=now,
-    ).exists():
+    )
+    if active.filter(person__case_id=person.case_id).exists():
         raise ValidationError(
             "Wait for the active Sherlock scan in this case to finish."
         )
+    if active.exists():
+        raise ValidationError("Sherlock is busy. Try again when a scan finishes.")
+    for dimension, subject, limit in (
+        ("installation", "all", 12),
+        ("account", actor.pk, 4),
+        ("case", person.case_id, 4),
+    ):
+        if not reserve(
+            f"sherlock-{dimension}", subject, limit=limit, window=timedelta(hours=1)
+        ):
+            raise ValidationError("Sherlock reached its hourly limit. Try again later.")
     scan = person.sherlock_scans.create(
         requested_by=actor, username=username, expires_at=now + QUEUE_LIFETIME
     )
@@ -126,11 +142,21 @@ def retry_scan(actor, scan):
 
 
 def _finish_scan(scan_id, status, error_code):
-    SherlockScan.objects.filter(pk=scan_id, status=status).update(
+    updated = SherlockScan.objects.filter(pk=scan_id, status=status).update(
         status=SherlockScanStatus.FAILED,
         error_code=error_code,
         finished_at=timezone.now(),
     )
+    if updated:
+        transaction.on_commit(
+            partial(
+                logger.warning,
+                "Sherlock scan event=outcome target=SherlockScan/%s "
+                "status=failed error_code=%s",
+                scan_id,
+                error_code,
+            )
+        )
 
 
 @transaction.atomic
@@ -260,6 +286,13 @@ def _publish_scan(scan, version, catalogue, outcomes):
     current.finished_at = timezone.now()
     current.save(
         update_fields=("status", "sherlock_version", "catalogue", "finished_at")
+    )
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "Sherlock scan event=outcome target=SherlockScan/%s status=complete",
+            current.pk,
+        )
     )
     return True
 

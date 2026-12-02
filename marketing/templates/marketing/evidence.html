@@ -6,26 +6,42 @@
   <h1>{{ page_copy.title }}</h1>
   <p>{{ page_copy.intro }}</p>
 </header>
-<p class="catalogue-label" id="filter-label">{{ page_copy.ui.filter_label }}</p>
-<nav class="tabs catalogue-families" id="evidence-types" aria-labelledby="filter-label">
-  {% for family in evidence_families %}
-    <a href="{% url 'marketing:evidence' %}{% if family.id %}?type={{ family.id }}{% endif %}"{% if family.id == selected_family.id %} aria-current="page"{% endif %}>{{ family.label }}</a>
-  {% endfor %}
-</nav>
-{% if unknown_family %}<p class="catalogue-notice">{{ page_copy.ui.unknown_filter }}</p>{% endif %}
-<div class="catalogue-count">
-  <strong>{{ tool_count }} tool{{ tool_count|pluralize }}</strong>
-  <a class="textlink" href="#formats">{{ page_copy.ui.formats_link }}</a>
-</div>
-<nav class="textlinks catalogue-examples" aria-label="Interface examples">
-  {% if not selected_family.id or selected_family.id == 'communications' %}
-    <a class="textlink" href="{% url 'marketing:investigation_communications' %}#conversation-comparison">{{ figures.conversations.link_label }} <span aria-hidden="true">→</span></a>
-  {% endif %}
-  {% if not selected_family.id or selected_family.id == 'locations' %}
-    <a class="textlink" href="{% url 'marketing:investigation_vehicle_location' %}#trip-map">{{ figures.vehicle_locations.link_label }} <span aria-hidden="true">→</span></a>
-  {% endif %}
-  <a class="textlink" href="#case-chat-example">{{ figures.case_chat.link_label }} <span aria-hidden="true">→</span></a>
-</nav>
+<section class="catalogue-workflow" id="workspace" aria-labelledby="workspace-heading">
+  <h2 id="workspace-heading">{{ page_copy.workflow.title }}</h2>
+  <div class="catalogue-workflow-steps">
+    {% for row in page_copy.workflow.rows %}
+      <div class="catalogue-workspace-row">
+        <h3>{{ row.label }}</h3>
+        <p>{{ row.text }}</p>
+        {% if row.source %}<p class="source-meta">{{ row.source }}</p>{% endif %}
+        {% include 'marketing/links.html' with links=row.links only %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+<section class="catalogue-filters" aria-labelledby="tool-catalogue-heading">
+  <h2 id="tool-catalogue-heading">{{ page_copy.ui.catalogue_heading }}</h2>
+  <p class="catalogue-label" id="filter-label">{{ page_copy.ui.filter_label }}</p>
+  <nav class="tabs catalogue-families" id="evidence-types" aria-labelledby="filter-label">
+    {% for family in evidence_families %}
+      <a href="{% url 'marketing:evidence' %}{% if family.id %}?type={{ family.id }}{% endif %}"{% if family.id == selected_family.id %} aria-current="page"{% endif %}>{{ family.label }}</a>
+    {% endfor %}
+  </nav>
+  {% if unknown_family %}<p class="catalogue-notice">{{ page_copy.ui.unknown_filter }}</p>{% endif %}
+  <div class="catalogue-count">
+    <strong>{{ tool_count }} tool{{ tool_count|pluralize }}</strong>
+    <a class="textlink" href="#formats">{{ page_copy.ui.formats_link }}</a>
+  </div>
+  <nav class="textlinks catalogue-examples" aria-label="Interface examples">
+    {% if not selected_family.id or selected_family.id == 'communications' %}
+      <a class="textlink" href="{% url 'marketing:investigation_communications' %}#conversation-comparison">{{ figures.conversations.link_label }} <span aria-hidden="true">→</span></a>
+    {% endif %}
+    {% if not selected_family.id or selected_family.id == 'locations' %}
+      <a class="textlink" href="{% url 'marketing:investigation_vehicle_location' %}#trip-map">{{ figures.vehicle_locations.link_label }} <span aria-hidden="true">→</span></a>
+    {% endif %}
+    <a class="textlink" href="#case-chat-example">{{ figures.case_chat.link_label }} <span aria-hidden="true">→</span></a>
+  </nav>
+</section>
 {% for section in capability_sections %}
   <section class="readsection catalogue-section" id="{{ section.id }}" aria-labelledby="{{ section.id }}-heading">
     <div>
@@ -69,16 +85,15 @@
   </section>
 {% endfor %}
 {% for section in page_copy.sections %}
-  {% if section.id == 'workspace' %}
-    <section class="catalogue-workspace" id="workspace" aria-labelledby="workspace-heading">
-      <h2 id="workspace-heading">{{ section.title }}</h2>
+  {% if section.id == 'workspace-examples' %}
+    <section class="catalogue-workspace" id="{{ section.id }}" aria-labelledby="{{ section.id }}-heading">
+      <h2 id="{{ section.id }}-heading">{{ section.title }}</h2>
       <div class="catalogue-workspace-intro">{% for text in section.paras %}<p>{{ text }}</p>{% endfor %}</div>
       {% for row in section.rows %}
         <div class="catalogue-workspace-row">
           <h3>{{ row.label }}</h3>
           <p>{{ row.text }}</p>
           {% if row.links %}{% include 'marketing/links.html' with links=row.links only %}{% endif %}
-          {% if row.id == 'chronology' %}<a class="textlink" href="{% url 'marketing:investigation_incidents' %}#chronology-day">{{ figures.chronology.link_label }} <span aria-hidden="true">→</span></a>{% endif %}
         </div>
         {% if row.id == 'case-chat' %}{% include 'marketing/figure.html' with figure=figures.case_chat only %}{% endif %}
       {% endfor %}

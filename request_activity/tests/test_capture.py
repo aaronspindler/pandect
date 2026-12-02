@@ -243,31 +243,19 @@ class RequestAccessLoggerTests(SimpleTestCase):
         ):
             return PrivateAccessLogger(Config())
 
-    def test_disabled_uses_existing_access_logger(self):
+    def test_disabled_does_not_emit_gunicorn_access_fields(self):
         logger = self.make_logger(False)
+        self.assertFalse(logger.access_log_enabled)
         with patch("gunicorn.glogging.Logger.access") as access:
             logger.access(None, None, {}, timedelta())
-        access.assert_called_once_with(None, None, {}, timedelta())
+        access.assert_not_called()
 
     def test_enabled_skips_synchronous_access_logger(self):
         logger = self.make_logger(True)
         capture = Mock()
         logger._request_capture = capture
+        self.assertTrue(logger.access_log_enabled)
         with patch("gunicorn.glogging.Logger.access") as access:
             logger.access(None, None, {}, timedelta())
         capture.enqueue.assert_called_once_with(None, None, {}, timedelta())
         access.assert_not_called()
-
-    def test_tile_redirect_logger_redacts_viewed_coordinates(self):
-        path = "/cases/example/map/tiles/grant/"
-        values = {
-            "r": f"GET {path}?z=4&x=8&y=6 HTTP/1.1",
-            "q": "z=4&x=8&y=6",
-            "{location}o": "https://tiles.example.test/4/8/6.png",
-        }
-        logger = self.make_logger(False)
-        with patch("gunicorn.glogging.Logger.atoms", return_value=values):
-            logged = logger.atoms(None, None, {"PATH_INFO": path}, timedelta())
-        self.assertEqual(logged["r"], f"GET {path} HTTP/1.1")
-        self.assertEqual(logged["q"], "")
-        self.assertEqual(logged["{location}o"], "-")

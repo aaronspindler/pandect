@@ -57,14 +57,20 @@
     timer = null;
     const controller = new AbortController();
     request = controller;
+    const timeout = setTimeout(() => controller.abort(), 8000);
+    announcement.classList.remove("visually-hidden");
+    announcement.textContent = "Finding quick matches…";
     const url = new URL(form.dataset.suggestionsUrl, location.origin);
     url.searchParams.set("q", query);
     try {
       const response = await fetch(url, {
-        signal:controller.signal, headers:{Accept:"application/json"}, cache:"no-store"
+        signal: controller.signal, headers: {Accept: "application/json"}, cache: "no-store", redirect: "manual",
       });
+      if (request !== controller || controller.signal.aborted) return;
+      const session = window.PandectPrivateSession;
+      if (session.clearIfAccessDenied(response)) return;
       if (!response.ok) throw Error("Quick matches unavailable");
-      if (!window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) return;
+      if (!session.matches(response.headers.get("X-Pandect-Session"))) return;
       const {results} = await response.json();
       if (controller.signal.aborted || input.value.trim() !== query || document.activeElement !== input) return;
       for (const {url: path, title, label} of results) {
@@ -78,15 +84,16 @@
       empty.hidden = Boolean(count);
       popup.hidden = false;
       input.setAttribute("aria-expanded", "true");
+      announcement.classList.add("visually-hidden");
       announcement.textContent = count
         ? count + " quick " + (count === 1 ? "match" : "matches") + ". Use arrow keys to choose, or submit for all results."
         : "No quick matches. Submit for full results.";
     } catch {
-      if (!controller.signal.aborted) {
-        announcement.classList.remove("visually-hidden");
+      if (request === controller) {
         announcement.textContent = "Quick matches unavailable. Submit for full results.";
       }
     } finally {
+      clearTimeout(timeout);
       if (request === controller) request = null;
     }
   }
@@ -135,5 +142,6 @@
     }
   });
   window.addEventListener("pagehide", dismiss);
+  document.addEventListener("pandect:before-navigate", dismiss);
   document.addEventListener("pandect:access-lost", dismiss);
 })();

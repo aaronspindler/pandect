@@ -2,9 +2,11 @@
 
 import hashlib
 import json
+import logging
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import timedelta
+from functools import partial
 from itertools import batched, chain
 
 from django.core import signing
@@ -56,6 +58,8 @@ from phone.models import (
 )
 from socialmedia.models import SherlockReview
 
+logger = logging.getLogger("pandect.evidence")
+
 CASE_CONFLICT = (
     "Related material has inconsistent case links. "
     "Ask an operator to correct them before deleting this evidence."
@@ -86,6 +90,7 @@ INVENTORY_LABELS = {
     "importantnote": "Important item note",
     "tripaddressassessment": "Trip address assessment",
     "tripaddressassessmentsource": "Trip address observation link",
+    "vehiclelocationgpslink": "miTrail GPS source link",
     "chatturn": "Evidence chat question and reply",
     "chatanalysisproposal": "Evidence chat analysis proposal",
     "extractionreuse": "Shared extraction request",
@@ -322,6 +327,8 @@ def _record_name(model, row):
         )
     if model in (VehicleLocationImportRow, CallHistoryRow):
         return f"CSV review row {row['number']} · import {row['batch']}"
+    if model._meta.model_name == "vehiclelocationgpslink":
+        return f"miTrail Detailed History · CSV row {row['source_row']}"
     if model is CommunicationContext:
         return (
             f"Imported message context · row {row['source_row']} · "
@@ -868,9 +875,15 @@ def execute_deletion(plan, actor):
     if plan.blocker or plan.collector is None or not actor.is_superuser:
         raise PermissionDenied
     case = get_case(actor, plan.item.case_id, lock=True)
+    selected_count = len(plan.items)
+    target = (
+        f"{plan.item._meta.object_name}/{plan.item.pk}"
+        if selected_count == 1
+        else f"Case/{case.pk}"
+    )
     DeletionReview.objects.filter(case=case).delete()
     removes_messages = KINDS["text-message"] in plan.collector.data
-    plan.collector.delete()
+    deleted_count, _ = plan.collector.delete()
     if plan.message_source_updates:
         CommunicationContext.objects.bulk_update(
             [
@@ -896,6 +909,17 @@ def execute_deletion(plan, actor):
         from phone.daily_tasks import wake_case_daily_analysis
 
         wake_case_daily_analysis(case.pk)
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "event=evidence_deleted case_id=%s target=%s "
+            "selected_count=%s deleted_count=%s",
+            case.pk,
+            target,
+            selected_count,
+            deleted_count,
+        )
+    )
 
 
 class ReviewedDeletionEntries:

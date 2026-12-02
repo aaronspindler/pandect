@@ -37,12 +37,12 @@
 <p class="result-count muted">{{ page_obj.paginator.count }} case{{ page_obj.paginator.count|pluralize }}</p>
 <div class="record-list">
 {% for item in page_obj %}
-<a class="collection-row" href="{% url 'core:analysis:index' item.pk %}">
+<a class="collection-row" href="{% if item.deletion_requested_at %}{% url 'cases:case_delete' item.pk %}{% else %}{% url 'core:analysis:index' item.pk %}{% endif %}">
 {% include 'ui/components/icon.html' with name='folder' %}<span class="collection-row-content">
   <strong class="collection-row-title">{{ item.name }}</strong>
   {% if item.description %}<span class="muted">{{ item.description|truncatechars:160 }}</span>{% endif %}
 </span>
-<span class="status">{{ item.current_role|title }}</span>
+<span class="status">{% if item.deletion_requested_at %}Deletion pending{% else %}{{ item.current_role|title }}{% endif %}</span>
 </a>
 {% endfor %}
 </div>

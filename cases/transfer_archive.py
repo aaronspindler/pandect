@@ -33,9 +33,13 @@ class TransferError(ValueError):
         "file_limit": f"The case exceeds the {MAX_FILES:,}-file package limit.",
         "staging_limit": "The installation has too little case transfer staging space.",
         "busy": "This transfer is busy. Try again shortly.",
+        "capacity": "The daily case transfer allowance is in use. Try again tomorrow.",
         "expired": "This transfer has expired. Start a new transfer.",
         "state": "The transfer has changed. Reload its status and try again.",
         "key": "The package could not be unlocked. Check the recovery code and file.",
+        "untrusted": (
+            "This package needs approval from the receiving installation's operator."
+        ),
         "format": "Unsupported package format. Pandect can read versions 1 and 2.",
         "invalid": "The package contains records or files that failed verification.",
         "source": "A source file changed or is unavailable. Prepare a new export.",

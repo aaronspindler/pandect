@@ -4,7 +4,7 @@
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header"><div><h1>Import message {{ source_label }}</h1><p>Review one conversation and confirm its participants.</p></div></header>
-  <p>Up to {{ max_bytes|filesizeformat }} · No message-row limit</p>
+  <p>Up to {{ max_bytes|filesizeformat }} and {{ max_source_rows }} source rows. Select up to {{ max_ready_rows }} messages per review.</p>
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}

@@ -3,9 +3,17 @@
 from django.contrib import admin
 from django.contrib.admin.utils import NestedObjects
 from django.db import router
-from django.db.models import Q
+from django.db.models import BinaryField, JSONField, Q, TextField
+from django.http import Http404
 
-from .deletion import CASCADE_CONFLICT, cascade_conflicts, delete_case_record
+from .deletion import (
+    CASCADE_CONFLICT,
+    CASE_DELETION_WEB_ROWS,
+    BoundedCaseCollector,
+    CaseDeletionTooLarge,
+    cascade_conflicts,
+    delete_case_record,
+)
 from .models import Case, CaseMembership
 from .permissions import accessible_cases, get_case
 
@@ -21,21 +29,81 @@ class AdminCascadeMixin:
             del request._pandect_admin_collecting_cascade
 
 
+class BoundedNestedObjects(BoundedCaseCollector, NestedObjects):
+    def related_objects(self, related_model, related_fields, objs):
+        rows = super().related_objects(related_model, related_fields, objs)
+        deferred = self._large_fields(related_model)
+        for relation in related_fields:
+            deferred.extend(
+                f"{relation.name}__{name}"
+                for name in self._large_fields(relation.related_model)
+            )
+        return rows.defer(*deferred)
+
+    @staticmethod
+    def _large_fields(model):
+        return [
+            field.attname
+            for field in model._meta.concrete_fields
+            if isinstance(field, (BinaryField, JSONField, TextField))
+        ]
+
+
 class CaseAdminCascadeMixin(AdminCascadeMixin):
     def get_deleted_objects(self, objs, request):
         obj = objs[0]
         case_id = obj.pk if isinstance(obj, Case) else obj.case_id
         if request.method == "POST":
             get_case(request.user, case_id, owner=True, lock=True)
-        collector = NestedObjects(using=router.db_for_write(type(obj)), origin=objs)
-        collector.collect(objs)
+        if isinstance(obj, Case):
+            collector = BoundedNestedObjects(
+                using=router.db_for_write(type(obj)),
+                origin=objs,
+                row_limit=CASE_DELETION_WEB_ROWS,
+            )
+        else:
+            collector = NestedObjects(using=router.db_for_write(type(obj)), origin=objs)
+        try:
+            collector.collect(objs)
+        except CaseDeletionTooLarge:
+            return (
+                [],
+                {},
+                set(),
+                ["Delete this large case from its Pandect case settings."],
+            )
         if cascade_conflicts(collector, case_id, protected=collector.protected):
             return [], {}, set(), [CASCADE_CONFLICT]
+        if isinstance(obj, Case):
+            return self._bounded_case_review(collector, obj, request)
         return super().get_deleted_objects(objs, request)
+
+    def _bounded_case_review(self, collector, case, request):
+        counts = {
+            model._meta.verbose_name_plural: len(records)
+            for model, records in collector.model_objs.items()
+        }
+        request._pandect_admin_collecting_cascade = True
+        try:
+            permissions = {
+                model._meta.verbose_name
+                for model, records in collector.model_objs.items()
+                if self.admin_site.is_registered(model)
+                and any(
+                    not self.admin_site.get_model_admin(model).has_delete_permission(
+                        request, record
+                    )
+                    for record in records
+                )
+            }
+        finally:
+            del request._pandect_admin_collecting_cascade
+        return [str(case)], counts, permissions, list(collector.protected)
 
     def delete_model(self, request, obj):
         case_id = obj.pk if isinstance(obj, Case) else obj.case_id
-        delete_case_record(obj, case_id)
+        limit = CASE_DELETION_WEB_ROWS if isinstance(obj, Case) else None
+        delete_case_record(obj, case_id, row_limit=limit)
 
 
 class CaseScopedAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
@@ -55,7 +123,8 @@ class CaseScopedAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
             | Q(
                 memberships__user=request.user,
                 memberships__role=CaseMembership.Role.EDITOR,
-            )
+            ),
+            deletion_requested_at__isnull=True,
         ).distinct()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
@@ -66,6 +135,15 @@ class CaseScopedAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
     def get_readonly_fields(self, request, obj=None):
         fields = super().get_readonly_fields(request, obj)
         return (*fields, "case") if obj is not None else fields
+
+    def save_model(self, request, obj, form, change):
+        case = get_case(request.user, obj.case_id, edit=True, lock=True)
+        if (
+            change
+            and not self.model._base_manager.filter(pk=obj.pk, case_id=case.pk).exists()
+        ):
+            raise Http404("Record no longer available.")
+        super().save_model(request, obj, form, change)
 
     def has_view_permission(self, request, obj=None):
         return super().has_view_permission(request, obj) and (

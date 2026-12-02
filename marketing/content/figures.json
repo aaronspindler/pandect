@@ -11,10 +11,10 @@
     "height": 818
   },
   "vehicle_locations": {
-    "title": "Read a possible trip on the map",
+    "title": "Glasswater Harbour trip map",
     "alt": "Map of eight selected address estimates for a fictional harbour service van. Arrows follow the observations in time order, and a break marks an unresolved address. The legend distinguishes four speed bands, including unavailable speed.",
-    "lead": "In a separate fictional case at Glasswater Harbour, a terminal manager is checking whether a service van used a closed access lane. Eight of the nine readings have selected address estimates. The arrows follow observation times and each segment takes the speed recorded at the next point.",
-    "caption": "At 09:04 UTC the log gives 42 km/h and a northeast heading. The unresolved 09:06 address breaks the line. The 09:08 reading has no speed. To check whether the van entered the closed lane, look for an access record from that entrance.",
+    "lead": "In this separate case, a terminal manager checks whether a service van used a closed access lane. Eight of the nine readings have selected address estimates. The arrows follow observation times and each segment takes the speed recorded at the next point.",
+    "caption": "Fictional Glasswater Harbour case. At 09:04 UTC the log gives 42 km/h and a northeast heading. The unresolved 09:06 address breaks the line. The 09:08 reading has no speed. To check whether this van entered the closed lane, look for an access record from that entrance.",
     "anchor": "trip-map",
     "link_label": "See how to read the trip map",
     "image": "marketing/examples/trip-map.webp",
@@ -75,7 +75,7 @@
     "caption": "Sam asked about Friday. Jo replied, “Only after Safety signs the release.” Check the incident file for the sign-off before deciding whether the crew was cleared.",
     "alt": "A fictional Case Chat answer about the Bay 4 safety hold, with numbered citations to Dispatch’s question and Safety’s reply.",
     "link_label": "See a Case Chat answer and its sources",
-    "setup": "New answers use owner-approved Cloudflare AI and search. This example uses a fictional saved reply.",
+    "setup": "New answers require configured Cloudflare AI and search and approval from the case owner. This example shows a fictional saved reply.",
     "source": {
       "anchor": "case-chat-source",
       "title": "Read the condition in Jo’s reply",

@@ -1,6 +1,7 @@
 """Transactional delivery of private search instances and versioned passage windows."""
 
 import json
+import logging
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -35,6 +36,7 @@ STATUS_FILTER_LIMIT = 10
 STATUS_FALLBACK_LIMIT = 2
 POLL_INTERVAL = timedelta(seconds=30)
 DELIVERY_ERRORS = (HostedSearchError, PermissionDenied, Http404)
+logger = logging.getLogger("core.background.search")
 
 
 def activity_changed(index):
@@ -60,7 +62,7 @@ def retire(index):
     index.error_code = ""
     # Keep only the cleanup destination when the owner withdraws consent.
     HostedSearchSource.objects.filter(index=index).delete()
-    HostedSearchRefresh.objects.filter(index=index).delete()
+    HostedSearchRefresh.objects.filter(index=index).update(superseded=True)
     enqueue(index)
 
 
@@ -546,15 +548,20 @@ def step(index, *, refresh_page=None):
     return delay == 0 or had_error
 
 
-@task
+@task(log_target=("HostedSearchIndex", "index_id"))
 def sync_index(index_id, token):
     from .archive import plan_refresh
+    from .hosted import NOTICES
 
     # Graph discovery can touch older run manifests. Do that read before taking
     # the index lock, then confirm the index and refresh rows before writing.
+    preparation_error = None
     try:
         refresh_page = plan_refresh(index_id, token)
-    except DELIVERY_ERRORS:
+    except HostedSearchError as error:
+        refresh_page = None
+        preparation_error = error
+    except PermissionDenied, Http404:
         refresh_page = None  # The ordinary step rechecks access and records retries.
     # Serialize delivery with disable and deletion. A timeout can replay only the
     # same instance or immutable item key, including after a process crash.
@@ -566,7 +573,12 @@ def sync_index(index_id, token):
         )
         if index is None:
             return "superseded"
+        index_key = index.pk
+        was_provisioned = index.provisioned
+        initial_phase = index.phase
         try:
+            if preparation_error:
+                raise preparation_error
             progress_changed = step(index, refresh_page=refresh_page)
         except DELIVERY_ERRORS as exc:
             progress_changed = True
@@ -587,4 +599,35 @@ def sync_index(index_id, token):
                     index.save()
         if progress_changed and not index.retired:
             activity_changed(index)
+    if index.pk is None:
+        event = "removed"
+    elif index.status in ("ready", "failed"):
+        event = index.status
+    elif index.error_code:
+        event = "retry_scheduled"
+    elif index.provisioned and not was_provisioned:
+        event = "provisioned"
+    elif index.phase != initial_phase:
+        event = "discovery_progress"
+    else:
         return index.status
+    code = index.error_code
+    if code not in NOTICES and code not in (
+        "",
+        "search_cleanup_pending",
+        "search_deadline",
+    ):
+        code = "search_failed"
+    logger.log(
+        logging.WARNING if event in ("failed", "retry_scheduled") else logging.INFO,
+        "Hosted search event=%s target=HostedSearchIndex/%s case_id=%s "
+        "phase=%s failures=%s retired=%s error_code=%s",
+        event,
+        index_key,
+        index.case_key,
+        index.phase,
+        index.failures,
+        index.retired,
+        code or "-",
+    )
+    return index.status

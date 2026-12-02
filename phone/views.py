@@ -14,6 +14,7 @@ from django.views.decorators.http import (
 from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.analysis.errors import AnalysisError
+from core.evidence.capacity import EvidenceCapacityError
 from core.evidence.navigation import query_suffix
 from core.evidence.queries import get_evidence
 from core.evidence.responses import (
@@ -104,6 +105,8 @@ def add_attachment(request, case_id, kind, evidence_id):
             "Retry with the same submission ID.",
             409,
         )
+    except EvidenceCapacityError as exc:
+        return error_response(request, "evidence_capacity", exc.messages[0], 409)
     except AnalysisError, ValidationError, DatabaseError:
         if wants_json(request) or form is None or not form.is_bound:
             return error_response(request, "save_unconfirmed", SAVE_UNCONFIRMED, 503)

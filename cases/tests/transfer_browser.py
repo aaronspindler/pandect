@@ -1,5 +1,6 @@
 """Walk private case packages through native and enhanced transfer pages."""
 
+import hashlib
 import re
 from datetime import timedelta
 from pathlib import Path
@@ -18,6 +19,37 @@ from cases.transfer_models import CaseTransfer
 from cases.transfer_tasks import run_case_transfer
 from config.tests.browser_base import BrowserTestCase
 from text.models import TextEvidence
+
+
+class CaseDeletionStatusBrowserTests(BrowserTestCase):
+    artifact_subdirectory = "case-deletion-status"
+
+    def test_owner_can_reopen_pending_deletion_from_case_list(self):
+        self.owner = self.make_user("case-deletion-owner")
+        for engine in self.engines:
+            case = Case.objects.create(owner=self.owner, name=f"{engine} investigation")
+            with (
+                self.subTest(engine=engine),
+                patch("cases.views.CASE_DELETION_WEB_ROWS", 0),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(self.url("cases:case_delete", case_id=case.pk))
+                page.get_by_label("I understand and want to continue.").check()
+                page.get_by_role("button", name="Permanently delete case").press(
+                    "Enter"
+                )
+                expect(page.get_by_text("Deletion pending", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Back to all cases").press("Enter")
+                case_link = page.get_by_role("link", name=re.compile(case.name))
+                expect(case_link).to_contain_text("Deletion pending")
+                case_link.press("Enter")
+                expect(
+                    page.get_by_role("heading", name=f"Delete {case.name}")
+                ).to_be_visible()
+                self.capture(page, engine, "pending-case-deletion")
+            # Keep the other engine's case outside the installation-wide slot.
+            Case.objects.filter(pk=case.pk).update(deletion_requested_at=None)
 
 
 @skipUnless(tools_available(), "Install age and age-keygen for case transfer.")
@@ -54,6 +86,13 @@ class CaseTransferBrowserTests(BrowserTestCase):
         # This test server represents the receiving installation. Its only
         # source case material is the package created for the fixture above.
         source.delete()
+        self.enterContext(
+            self.settings(
+                PANDECT_CASE_TRANSFER_TRUSTED_SHA256={
+                    hashlib.sha256(package).hexdigest()
+                }
+            )
+        )
         return source_id, code, package
 
     def run_worker(self, direction):
@@ -189,6 +228,44 @@ class CaseTransferBrowserTests(BrowserTestCase):
                     timeout=10_000
                 )
                 expect(page.locator("#transfer-announcement")).to_have_text("Ready")
+
+    def test_failed_automatic_status_updates_offer_a_manual_refresh(self):
+        self.enable_transfer()
+        self.owner = self.make_user("receiving-owner")
+        for engine in self.engines:
+            attempt = CaseTransfer.objects.create(
+                actor=self.owner,
+                direction=CaseTransfer.Direction.IMPORT,
+                status=CaseTransfer.Status.QUEUED,
+                expires_at=timezone.now() + timedelta(hours=1),
+            )
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.clock.install()
+                page.add_init_script("""(() => {
+                    const fetchStatus = window.fetch;
+                    window.fetch = (url, options) => {
+                        if (options?.headers?.["X-Pandect-Live"] === "1") {
+                            return Promise.resolve(new Response(null, {status: 503}));
+                        }
+                        return fetchStatus(url, options);
+                    };
+                })();""")
+                page.goto(self.url("cases:transfer_status", job_id=attempt.pk))
+                expect(page.get_by_text("Queued", exact=True)).to_be_visible()
+                page.clock.run_for(20_000)
+                status = page.locator("#transfer-announcement")
+                expect(status).to_contain_text("Automatic updates paused")
+                expect(status).not_to_have_class(re.compile(r"\bvisually-hidden\b"))
+
+                self.db(
+                    CaseTransfer.objects.filter(pk=attempt.pk).update,
+                    status=CaseTransfer.Status.READY,
+                    manifest={"name": "Synthetic review", "snapshot_at": ""},
+                )
+                page.get_by_role("link", name="Refresh status").press("Enter")
+                review = page.get_by_role("heading", name="Review import")
+                expect(review).to_be_visible()
 
     def test_chunked_import_recovers_when_accepted_responses_are_lost(self):
         self.enable_transfer()

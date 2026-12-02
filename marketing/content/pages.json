@@ -1,10 +1,38 @@
 {
   "home": {
     "id": "home",
-    "title": "Follow the evidence in an investigation",
-    "intro": "Read the messages, check the vehicle log, and open the document that sets the rule. See how Pandect helps you work out what happened and what still needs checking.",
-    "seo_title": "Follow the evidence in an investigation · Pandect",
-    "seo_description": "Investigate a fictional warehouse safety hold. Compare messages and vehicle readings, then open the exact page that gives the reopening condition.",
+    "title": "Put records in order.",
+    "heading_tail": "Trace each detail to its source.",
+    "intro": "Pandect is an open-source workspace for organizing evidence in private cases.",
+    "seo_title": "Open-source investigation workspace · Pandect",
+    "seo_description": "Organize evidence in private cases, compare messages and events, and trace findings to their sources. Explore how Pandect works through fictional examples.",
+    "primary": {
+      "label": "See a worked example",
+      "route": "marketing:investigation_communications"
+    },
+    "proof": {
+      "caption": "Pandect workspace · Fictional example",
+      "quote": "Only after Safety signs the release.",
+      "source": "Messages.csv · Row 9 · 19:18 EST"
+    },
+    "audience": [
+      {
+        "title": "Review a workplace incident",
+        "description": "Compare lift instructions, an operator log and a witness message to check whether a crane crew had clearance.",
+        "link": {
+          "label": "Check a workplace clearance",
+          "route": "marketing:guide_workplace_incidents"
+        }
+      },
+      {
+        "title": "Build a personal timeline",
+        "description": "Put tenant messages and a shelter email in order to check when one household received directions after a fire.",
+        "link": {
+          "label": "Follow the evacuation timeline",
+          "route": "marketing:guide_personal_timelines"
+        }
+      }
+    ],
     "sections": [
       {
         "id": "conversations",
@@ -20,14 +48,6 @@
           {
             "label": "Row 9 · 7:18 p.m.",
             "text": "Only after Safety signs the release."
-          },
-          {
-            "label": "Sam · 7:12 p.m.",
-            "text": "Can the crew use Bay 4 on Friday?"
-          },
-          {
-            "label": "Jo · 7:18 p.m.",
-            "text": "Only after Safety signs the release."
           }
         ],
         "links": [
@@ -42,11 +62,9 @@
           }
         ],
         "tab_label": "Conversations",
-        "example_label": "Fictional conversation",
         "source_heading": "Messages.csv",
         "source_caption": "Two rows from a fictional iMessage export. The reviewer confirmed the participants and the Toronto timezone at import.",
         "result_heading": "Sam and Jo",
-        "result_caption": "Thursday 5 November 2026 · Toronto time (UTC−5)",
         "interpretation": "Dispatch asked about Friday. Safety required a signed release. Check the incident file for the release and the dispatch log for when it reached the crew.",
         "source_disclosure": "Check the original messages"
       },
@@ -81,7 +99,6 @@
           }
         ],
         "tab_label": "Vehicle locations",
-        "example_label": "Fictional example",
         "source_heading": "Vehicle locations.csv",
         "source_caption": "Selected fields from two rows for the contractor’s van.",
         "result_heading": "Two readings for the contractor’s van",
@@ -122,7 +139,6 @@
           }
         ],
         "tab_label": "Documents",
-        "example_label": "Fictional example",
         "source_heading": "Original safety hold notice",
         "source_caption": "Safety hold notice.pdf · Page 2 of 3",
         "result_heading": "Passage from the safety hold notice",
@@ -141,31 +157,47 @@
         "route": "marketing:investigations"
       }
     ],
-    "preview_note": "You can read these fictional examples without signing in or uploading anything.",
-    "tasks": [
-      {
-        "label": "Find a message",
-        "route": "marketing:investigation_communications"
-      },
-      {
-        "label": "Put events in order",
-        "route": "marketing:investigation_incidents"
-      },
-      {
-        "label": "Check where a detail came from",
-        "route": "marketing:home",
-        "query": {"example": "documents"},
-        "fragment": "documents"
-      }
-    ]
+    "preview_note": "You can read these fictional examples without signing in or uploading anything."
   },
   "features": {
     "id": "features",
-    "title": "Find a tool for your records",
-    "intro": "Start with what you have, whether that’s a message, a photo, a document or a dated entry. Each tool includes an example and explains what you can learn from it.",
-    "seo_title": "Tools for messages, dates and records · Pandect",
-    "seo_description": "Explore tools for reading messages, comparing dates, opening original records and checking what a result means. See examples and setup requirements.",
+    "title": "From records to findings",
+    "intro": "Keep evidence in a private case, compare records and check what they support. Browse the tools by record type to see what each one does and what it needs.",
+    "seo_title": "Investigation workspace and evidence tools · Pandect",
+    "seo_description": "Organize evidence in a private case, put events in order and check original sources. Browse supported records, analysis tools and setup requirements.",
+    "workflow": {
+      "title": "Work in a private case",
+      "rows": [
+        {
+          "label": "Keep the original",
+          "text": "Bring documents, messages, photos and other records into a case. Pandect retains original files so you can check the page or row behind a detail."
+        },
+        {
+          "label": "Put events in order",
+          "text": "Chronology shows the 10:04 a.m. report that the barrier was still across Bay 4. The photo received at 10:20 a.m. appears as Collected because its capture time is unknown.",
+          "source": "Site messages.csv · Row 15",
+          "links": [
+            {
+              "label": "See the message and photo in time order",
+              "route": "marketing:investigation_incidents",
+              "fragment": "chronology-day"
+            }
+          ]
+        },
+        {
+          "label": "Prepare a copy to share",
+          "text": "Select the two Bay 4 messages and the safety hold notice. Cite page 2 and preview the excerpts the reviewer will receive in the offline HTML packet.",
+          "links": [
+            {
+              "label": "See what a reader receives",
+              "route": "marketing:share_records"
+            }
+          ]
+        }
+      ]
+    },
     "ui": {
+      "catalogue_heading": "Tool catalogue",
       "filter_label": "What kind of record do you have?",
       "analysis_heading": "Analysis tools",
       "reports_heading": "Reports",
@@ -183,10 +215,10 @@
     },
     "sections": [
       {
-        "id": "workspace",
-        "title": "Working with your records",
+        "id": "workspace-examples",
+        "title": "More ways to review a case",
         "paras": [
-          "A case is a private collection of records. These fictional examples show how you can use its everyday tools."
+          "These fictional examples show what you can check in a case and where to find the source."
         ],
         "rows": [
           {
@@ -200,11 +232,6 @@
           {
             "label": "See one day’s messages",
             "text": "Daily breakdown counts messages by person. The two rows imported from Messages.csv contribute one message each for Sam and Jo on 5 November. The case owner can enable automatic daily reports, set a reporting timezone, and approve the message-session summary route for AI summaries with source links."
-          },
-          {
-            "label": "Put events in order",
-            "text": "Chronology shows the 10:04 a.m. report that the barrier was still across Bay 4. The photo received at 10:20 a.m. appears as Collected because its capture time is unknown.",
-            "id": "chronology"
           },
           {
             "label": "Save a detail for later",
@@ -224,26 +251,16 @@
           },
           {
             "label": "Find a passage across records",
-            "text": "With hosted search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. Searches can also run across eligible cases you can access. Each case requires an owner-approved private Cloudflare search index."
+            "text": "With Case Search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. You can also search across eligible cases you can access. Each case needs a private Cloudflare index and approval from its owner."
           },
           {
             "label": "Ask a question about a case",
-            "text": "Ask Case Chat whether Bay 4 was cleared for Friday. Follow the numbered citations to Dispatch’s question and Safety’s conditional reply.",
+            "text": "Follow Case Chat’s numbered citations to the original wording. In this example, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
             "id": "case-chat"
           },
           {
             "label": "Revisit a saved answer",
             "text": "Open a saved question-driven analysis about the Bay 4 reopening. Check the cited wording and look for a signed release before recording a clearance time. Use Case Chat for a new question."
-          },
-          {
-            "label": "Prepare a copy to share",
-            "text": "Select the two messages and the safety hold notice. Cite page 2 and preview the text the reviewer will receive before downloading the offline HTML packet.",
-            "links": [
-              {
-                "label": "See what a reader receives",
-                "route": "marketing:share_records"
-              }
-            ]
           }
         ],
         "links": [
@@ -261,7 +278,7 @@
         "id": "requirements",
         "title": "What each tool needs",
         "paras": [
-          "The case owner chooses which outside services may receive records."
+          "Built-in tools run on the installation. For external AI or geographic lookups that share case data, the operator configures the service and the case owner reviews the destination and data for approval."
         ],
         "rows": [
           {
@@ -310,10 +327,10 @@
   },
   "trust": {
     "id": "trust",
-    "title": "Who can see what I add?",
-    "intro": "These public examples use made-up records. Your own records go into a separate case. Its owner chooses who can open it and which outside services may receive material from it.",
-    "seo_title": "Who can see your records? · Pandect",
-    "seo_description": "Find out who can open a private case, what stays with an original file and when tools can share material with outside services.",
+    "title": "Trust and privacy",
+    "intro": "Case owners control access. Pandect retains original files. External processing depends on services the operator configures and approvals granted by the case owner.",
+    "seo_title": "Case access, originals and privacy · Pandect",
+    "seo_description": "See who can open a private case, how Pandect retains original records and when configured outside services may receive case material.",
     "sections": [
       {
         "id": "access",
@@ -344,10 +361,10 @@
       },
       {
         "id": "originals",
-        "title": "Can I still check the exact words?",
+        "title": "Original files and source references",
         "paras": [
-          "Open Jo’s reply about the Bay 4 safety hold and follow it to row 9 of the original message export. A note you write or an AI suggestion stays separate from the wording you imported.",
-          "Pandect keeps original files and records a checksum when it takes them in. That value lets you check whether a file’s bytes have changed."
+          "Pandect keeps original files and records a checksum at intake. That value lets you check whether a file’s bytes have changed.",
+          "Open Jo’s reply about the Bay 4 safety hold and follow it to row 9 of the original message export. Notes and AI suggestions stay separate from the imported wording."
         ],
         "links": [
           {
@@ -366,7 +383,7 @@
         "rows": [
           {
             "label": "Search across records",
-            "text": "When the owner enables external AI, eligible text and details can go into a private Cloudflare search index for that case. These can include passages, contact details and findings. Indexing leaves the original files on the installation."
+            "text": "If the operator configures Cloudflare search and the case owner approves it, eligible text and details can go into a private search index for that case. These can include passages, contact details and findings. Indexing leaves the original files on the installation."
           },
           {
             "label": "AI questions, images and audio",
@@ -426,11 +443,24 @@
   },
   "roadmap": {
     "id": "roadmap",
-    "title": "What’s next for Pandect",
-    "intro": "We want it to be easier to check where a detail came from and spot questions the records leave open. These plans have no release dates yet.",
-    "seo_title": "What’s next for Pandect",
-    "seo_description": "See what is planned for checking answers, reading documents and working with pictures. Follow links to the tools you can use today.",
+    "title": "Pandect roadmap",
+    "intro": "Explore what you can use today, what is planned and which ideas are under consideration. Planned work has no published release dates.",
+    "seo_title": "Roadmap · Pandect",
+    "seo_description": "See available investigation tools and planned work on sources, uncertainty and managed hosting, plus ideas under consideration.",
     "sections": [
+      {
+        "id": "available",
+        "title": "Available today",
+        "paras": [
+          "Keep original records, review recorded events in Chronology and share selected evidence excerpts. Configured services can add search and AI assistance for approved cases."
+        ],
+        "links": [
+          {
+            "label": "See available tools",
+            "route": "marketing:evidence"
+          }
+        ]
+      },
       {
         "id": "next",
         "title": "Planned work",
@@ -490,66 +520,95 @@
           }
         ]
       }
-    ],
-    "links": [
-      {
-        "label": "See available tools",
-        "route": "marketing:evidence"
-      }
     ]
   },
   "examples": {
     "id": "examples",
-    "title": "Investigations you can follow",
-    "intro": "Open a case and read the records behind it. The walkthroughs use fictional exhibits to show how investigators check a claim and decide what evidence to request next.",
-    "seo_title": "Investigation examples · Pandect",
-    "seo_description": "Review a warehouse closure through messages, vehicle logs and a photo. Then follow a shared contact across two bids in a fictional procurement audit.",
-    "sections": [
+    "title": "Investigation examples",
+    "intro": "Choose a task to see how it works in Pandect. Each example starts with fictional records and shows what they support and what still needs checking.",
+    "seo_title": "Investigation examples by task · Pandect",
+    "seo_description": "Explore fictional cases by task. Put events in order, compare sources, check what was approved, or reconcile payments and income.",
+    "task_groups": [
       {
-        "title": "Was Bay 4 cleared for Friday?",
-        "paras": [
-          "A crew was booked after a forklift damaged a loading bay. Read what Dispatch asked and what Safety required before the crew could enter."
-        ],
-        "links": [
+        "id": "put-events-in-order",
+        "title": "Put events in order",
+        "entries": [
           {
-            "label": "Review the Bay 4 messages",
-            "route": "marketing:investigation_communications"
+            "title": "Bay 4 safety hold",
+            "intro": "Follow the same warehouse incident through conversations, van readings and the barrier report.",
+            "links": [
+              {"label": "Read the Dispatch and Safety messages", "route": "marketing:investigation_communications"},
+              {"label": "Check where the van was recorded", "route": "marketing:investigation_vehicle_location"},
+              {"label": "Compare the report and photo times", "route": "marketing:investigation_incidents"}
+            ]
+          },
+          {
+            "title": "Personal timelines",
+            "intro": "Use tenant messages and a shelter email to see when one household received directions after a fire.",
+            "links": [{"label": "Reconstruct the evacuation timeline", "route": "marketing:guide_personal_timelines"}]
+          },
+          {
+            "title": "Vehicle and fleet",
+            "intro": "Compare a recorded observation time with the time the fleet system received it and the time the pump was handed over.",
+            "links": [{"label": "Check the flood response delivery", "route": "marketing:guide_vehicle_and_fleet"}]
+          },
+          {
+            "title": "Property claims",
+            "intro": "Read a roof repair log, a room inspection and a photo to see which dates they establish.",
+            "links": [{"label": "Build the water damage timeline", "route": "marketing:guide_property_claims"}]
           }
         ]
       },
       {
-        "title": "Did the van enter Bay 4?",
-        "paras": [
-          "The contractor’s van was recorded at the north gate. Check the original rows before treating the reading as proof that the crew used the bay."
-        ],
-        "links": [
+        "id": "compare-records",
+        "title": "Compare details across records",
+        "entries": [
           {
-            "label": "Compare the vehicle readings",
-            "route": "marketing:investigation_vehicle_location"
+            "title": "Procurement",
+            "intro": "Trace a shared contact address to the original pages in two municipal bids and read how each bidder describes it.",
+            "links": [{"label": "Trace the shared bid contact", "route": "marketing:investigation_osint"}]
+          },
+          {
+            "title": "Infidelity",
+            "intro": "Compare messages with an original and revised conference schedule to see what the records establish about contact.",
+            "links": [{"label": "Compare the conference records", "route": "marketing:guide_infidelity"}]
           }
         ]
       },
       {
-        "title": "What time does the photo actually establish?",
-        "paras": [
-          "A message reports a barrier across Bay 4. A photo arrives later. Check which time belongs to which record before writing the incident timeline."
-        ],
-        "links": [
+        "id": "check-approval",
+        "title": "Check what was approved",
+        "entries": [
           {
-            "label": "Reconstruct the Friday timeline",
-            "route": "marketing:investigation_incidents"
+            "title": "Workplace incidents",
+            "intro": "Read lift instructions, an operator log and a witness message to see what each establishes about clearance.",
+            "links": [{"label": "Check the crane lift clearance", "route": "marketing:guide_workplace_incidents"}]
+          },
+          {
+            "title": "Public records",
+            "intro": "Compare a draft agenda and adopted minutes with the resulting purchase order.",
+            "links": [{"label": "Trace the contract to the council vote", "route": "marketing:guide_public_records"}]
           }
         ]
       },
       {
-        "title": "Why do two bidders list the same email address?",
-        "paras": [
-          "Two bids on a municipal flood-pump contract name the same contact. An auditor opens each record to see what the bidders say about that address."
-        ],
-        "links": [
+        "id": "reconcile-payments",
+        "title": "Reconcile payments and income",
+        "entries": [
           {
-            "label": "Trace the shared bid contact",
-            "route": "marketing:investigation_osint"
+            "title": "Consumer disputes",
+            "intro": "Compare an invoice, a refund approval and a card credit before asking the supplier for a missing record.",
+            "links": [{"label": "Check how much was refunded", "route": "marketing:guide_consumer_disputes"}]
+          },
+          {
+            "title": "Child support",
+            "intro": "Compare deposits with the payment tracker and the sender’s breakdown.",
+            "links": [{"label": "Trace the catch-up payment", "route": "marketing:guide_child_support"}]
+          },
+          {
+            "title": "Spousal support",
+            "intro": "Read the same pay lines on three slips to see which parts of income changed after a move to a new job.",
+            "links": [{"label": "Compare salary and variable pay", "route": "marketing:guide_spousal_support"}]
           }
         ]
       }
@@ -558,6 +617,36 @@
       {
         "label": "Browse all tools and analysis",
         "route": "marketing:evidence"
+      }
+    ]
+  },
+  "self-hosting": {
+    "id": "self-hosting",
+    "title": "Self-host Pandect",
+    "intro": "Run Pandect on infrastructure you control. The open-source workspace lets you organize evidence, retain original files and review cases with invited collaborators.",
+    "seo_title": "Self-hosting · Pandect",
+    "seo_description": "Run Pandect on your infrastructure. Read the GitHub guides for setup, operating an installation and configuring optional services.",
+    "sections": [
+      {
+        "title": "Set up and maintain your installation",
+        "paras": [
+          "The project documents setup with Docker Compose. The operator maintains the installation, manages backups and configures any services the installation uses."
+        ],
+        "links": [
+          {"label": "Get started on GitHub", "target": "https://github.com/aaronspindler/pandect/blob/main/README.md#get-started"},
+          {"label": "Read the operations guide on GitHub", "target": "https://github.com/aaronspindler/pandect/blob/main/docs/operations.md"},
+          {"label": "Read the AGPL-3.0-only license", "target": "https://github.com/aaronspindler/pandect/blob/main/README.md#license"}
+        ]
+      },
+      {
+        "title": "Choose which optional services to use",
+        "paras": [
+          "You can create cases, read records and use built-in tools such as PDF text extraction with external AI off. Case Search and Case Chat need configured Cloudflare services and case-owner approval.",
+          "Map imagery and address lookups depend on the geographic services set up by the operator. Case owners approve the services that may receive data when viewing maps or looking up locations."
+        ],
+        "links": [
+          {"label": "Read about access and external processing", "route": "marketing:trust", "fragment": "processing"}
+        ]
       }
     ]
   },
@@ -662,7 +751,8 @@
         "title": "Check which locations the log names",
         "heading_id": "workflow-heading",
         "paras": [
-          "The two fictional readings refer to the contractor’s van on Friday, 6 November 2026. The export uses Toronto time (EST, UTC−5)."
+          "The two fictional readings refer to the North Quay contractor’s van on Friday, 6 November 2026. The export uses Toronto time (EST, UTC−5).",
+          "The later reading places the van at the north gate. To establish whether the van was admitted and who entered Bay 4, check the gate register and the crew’s sign-in."
         ],
         "rows": [
           {
@@ -678,7 +768,7 @@
       {
         "title": "Follow the possible trip",
         "paras": [
-          "Open the possible trip in Trips and compare the two observations. The 12 minutes measure the gap between readings. To establish whether the van was admitted and who entered Bay 4, check the gate register and the crew’s sign-in."
+          "Open the possible trip in Trips and compare the North Quay observations. The 12 minutes measure the gap between readings."
         ],
         "links": [
           {

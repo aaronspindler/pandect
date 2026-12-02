@@ -282,6 +282,9 @@ in web and worker. For the host development server and worker, set the absolute
 path on the host. Both processes must see the same index release.
 After rebuilding the index, open **Trips** with all vehicles selected as a case
 owner or editor to start reassessment of eligible saved addresses in that case.
+A new address assessment configuration starts a fresh pass even if address
+preparation failed under the previous configuration. The pass reuses eligible
+saved lookups and keeps its own three-attempt limit.
 Use **Prepare trips** if automatic preparation is unavailable. The
 [trip map](maps.md#local-address-lookup) also offers a targeted recheck when a
 saved result still awaits a check.

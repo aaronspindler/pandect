@@ -15,6 +15,7 @@ from accounts.verification import has_verified_email
 from cases.permissions import get_case
 from core.evidence.queries import scoped_evidence
 from geo.analysis.deterministic.trips import CHUNK_SIZE, Segmenter, _snapshot
+from geo.models import active_mitrail_gps_links
 from geo.trip_models import (
     VehicleTripGeneration,
     VehicleTripInput,
@@ -279,8 +280,18 @@ def prepare_addresses(generation_id, token):
             )
             if len(sources) != len(source_ids):
                 raise ValueError("invalid_trip_sources")
+            linked_gps = set(
+                active_mitrail_gps_links(case)
+                .filter(
+                    observation_id__in=[source.observation_id for source in sources]
+                )
+                .values_list("observation_id", flat=True)
+            )
             rows, addresses, handled = [], set(), []
             for source in sources:
+                if source.observation_id in linked_gps:
+                    handled.append(source)
+                    continue
                 value = _snapshot(source.observation)
                 if value["latitude"] is None and supported_lookup_address(
                     value["address"]

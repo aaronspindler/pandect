@@ -389,16 +389,12 @@ def current_task(application, image):
     return task_id
 
 
-def public_health_ready(path, sha):
+def public_health_ready(path):
     try:
         health = api(f"https://openpandect.com{path}")
     except DeploymentError:
         return False
-    return (
-        isinstance(health, dict)
-        and health.get("status") == "ok"
-        and health.get("commit") == sha
-    )
+    return isinstance(health, dict) and health.get("status") == "ok"
 
 
 def wait_ready(application_id, image, sha, title, previous_ids, started_at, service):
@@ -450,8 +446,8 @@ def wait_ready(application_id, image, sha, title, previous_ids, started_at, serv
             )
         elif task:
             for path in ("/health/", "/events/health/"):
-                waiting_for = f"public web health at {path} on the expected commit"
-                if not public_health_ready(path, sha):
+                waiting_for = f"public web health at {path}"
+                if not public_health_ready(path):
                     break
             else:
                 ready = True
@@ -536,7 +532,7 @@ def main():
     if os.environ.get("PANDECT_PRODUCTION_DATABASE_BASELINE") != CELERY_BASELINE:
         raise DeploymentError(
             "Before the first Celery release, verify the domain-app database "
-            "baseline, configure private Redis for the Dokploy worker, and "
+            "baseline, configure private Redis for Dokploy web and worker, and "
             "quiesce older writers and workers. Set the GitHub production environment "
             f"variable PANDECT_PRODUCTION_DATABASE_BASELINE={CELERY_BASELINE}. "
             "See docs/operations.md."

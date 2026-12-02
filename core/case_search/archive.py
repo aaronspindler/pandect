@@ -3,14 +3,16 @@
 from dataclasses import dataclass
 from uuid import UUID
 
-from django.db import transaction
+from django.db import IntegrityError, connection, transaction
 from django.db.models import CharField, F, Q, Subquery
 from django.db.models.expressions import RawSQL
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast
 
+from core.analysis.errors import AnalysisError
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS
+from core.evidence_chat.search_budget import timed_query
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
@@ -19,12 +21,13 @@ from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
     HostedSearchRefresh,
+    HostedSearchRefreshResult,
     HostedSearchSource,
 )
 from geo.models import VehicleTrip
 from phone.models import CallEvidenceAttachment, ConversationSessionMember
 
-from . import material
+from . import cloudflare, material
 from .lifecycle import active, enqueue, insert_sources, sources_with_receipts
 
 REFRESH_LIMIT = 128
@@ -140,8 +143,44 @@ def _affected_results(case, kind, item_id, trips):
     )
 
 
-def _affected_analysis(case, kind, item_id, trips):
-    results = _affected_results(case, kind, item_id, trips)
+def _prepare_analysis(case, refresh, trips):
+    # Keep graph discovery out of the index transaction. Persist its output
+    # once so report, finding, and passage pages can share the same result IDs.
+    current = HostedSearchRefresh.objects.filter(pk=refresh.pk, superseded=False)
+    try:
+        with timed_query(seconds=10, error_code="search_refresh_timeout"):
+            if not current.filter(analysis_prepared=False).exists():
+                return
+            affected = _affected_results(case, refresh.kind, refresh.source_key, trips)
+            sql, params = affected.order_by().values("pk").query.sql_with_params()
+            table = connection.ops.quote_name(HostedSearchRefreshResult._meta.db_table)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    f"""
+                    INSERT INTO {table} (id, refresh_id, result_id)
+                    SELECT gen_random_uuid(), %s, result_id
+                    FROM ({sql}) AS affected(result_id)
+                    ON CONFLICT (refresh_id, result_id) DO NOTHING
+                    """,
+                    (refresh.pk, *params),
+                )
+            current.update(analysis_prepared=True)
+    except AnalysisError as error:
+        raise cloudflare.HostedSearchError(error.code) from None
+    except IntegrityError:
+        if current.exists():
+            raise
+
+
+def _affected_analysis(case, refresh, trips):
+    if not refresh.analysis_prepared:
+        _prepare_analysis(case, refresh, trips)
+    kind, item_id = refresh.kind, refresh.source_key
+    results = AnalysisResult.objects.filter(
+        case=case,
+        run__case=case,
+        pk__in=refresh.analysis_results.values("result_id"),
+    )
     # Old projections can still record an original link separately from the
     # run's manifest. An archived link withdraws findings and passages from that result.
     finding_results = AnalysisFindingSource.objects.filter(
@@ -166,7 +205,8 @@ def _affected_analysis(case, kind, item_id, trips):
     yield "passage", "", passages
 
 
-def _affected_derivatives(case, kind, item_id):
+def _affected_derivatives(case, refresh):
+    kind, item_id = refresh.kind, refresh.source_key
     yield "original", "text-message", _linked_messages(case, kind, item_id)
     trips = VehicleTrip.objects.none()
     if kind in {"document", "vehicle-location"}:
@@ -197,7 +237,7 @@ def _affected_derivatives(case, kind, item_id):
             kind,
             CallEvidenceAttachment.objects.filter(case=case, **{parent: item_id}),
         )
-    yield from _affected_analysis(case, kind, item_id, trips)
+    yield from _affected_analysis(case, refresh, trips)
 
 
 def plan_refresh(index_id, token):
@@ -208,6 +248,7 @@ def plan_refresh(index_id, token):
             index__token=token,
             index__provisioned=True,
             index__retired=False,
+            superseded=False,
         )
         .select_related("index")
         .order_by("pk")
@@ -233,7 +274,7 @@ def _refresh_page(refresh, case):
     )
     if is_archived is not None:
         for phase, (surface, kind, records) in enumerate(
-            _affected_derivatives(case, refresh.kind, refresh.source_key)
+            _affected_derivatives(case, refresh)
         ):
             if phase != refresh.phase:
                 continue
@@ -270,16 +311,36 @@ def _page_keys(refresh, surface, kind, records, *, archived):
     )
 
 
+def _discard_superseded(index):
+    refresh = (
+        HostedSearchRefresh.objects.filter(index=index, superseded=True)
+        .order_by("pk")
+        .first()
+    )
+    if refresh is None:
+        return False
+    expired = list(
+        refresh.analysis_results.order_by("pk").values_list("pk", flat=True)[
+            :REFRESH_LIMIT
+        ]
+    )
+    if expired:
+        refresh.analysis_results.filter(pk__in=expired).delete()
+    else:
+        refresh.delete()
+    return True
+
+
 def apply_refresh(index, case, page):
     """Commit a bounded page under the index lock after token verification."""
-    pending = HostedSearchRefresh.objects.filter(index=index)
+    pending = HostedSearchRefresh.objects.filter(index=index, superseded=False)
     if page is None:
-        return pending.exists()
-    # An archive or restore replaces the row and invalidates its in-flight page.
+        return pending.exists() or _discard_superseded(index)
+    # An archive or restore supersedes the row and invalidates its in-flight page.
     if not pending.filter(pk=page.refresh.pk).exists():
         return True
     if not page.ids:
-        page.refresh.delete()
+        pending.filter(pk=page.refresh.pk).update(superseded=True)
         return True
     if page.archived:
         HostedSearchSource.objects.filter(
@@ -323,8 +384,8 @@ def refresh_evidence(case, kind, item_id, *, archived):
     else:
         insert_sources(index, "original", kind, [item_id], refresh=True)
     HostedSearchRefresh.objects.filter(
-        index=index, kind=kind, source_key=item_id
-    ).delete()
+        index=index, kind=kind, source_key=item_id, superseded=False
+    ).update(superseded=True)
     HostedSearchRefresh.objects.create(index=index, kind=kind, source_key=item_id)
     if (
         index.status == "ready"

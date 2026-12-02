@@ -310,6 +310,7 @@ def _queue(batch, operation, choices, parameters=None, *, marker="", previous_ru
             submission_id=submission_id,
             batch=batch,
             previous_run=previous_run,
+            prepared=True,
             approved_execution=route,
             external_grant_revision=batch_grant_revision(batch.scope, operation),
         )

@@ -873,9 +873,9 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Daily timeline")
                 ).to_be_visible()
-                page.get_by_role("link", name="Processing", exact=True).click()
+                page.get_by_role("link", name="Evidence", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True, level=1)
+                    page.get_by_role("heading", name="Evidence", exact=True, level=1)
                 ).to_be_visible()
                 page.go_back()
                 expect(
@@ -909,11 +909,11 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(heading).to_be_focused()
 
                 timeline = self.url("core:evidence:chronology", case_id=self.case.pk)
-                processing = self.url("core:analysis:processing", case_id=self.case.pk)
+                evidence = self.url("core:evidence:list", case_id=self.case.pk)
                 page.goto(f"{timeline}?view=day&day=2026-11-10")
-                page.route(processing, hold)
-                rail_link = page.get_by_role("link", name="Processing", exact=True)
-                with page.expect_request(processing):
+                page.route(evidence, hold)
+                rail_link = page.get_by_role("link", name="Evidence", exact=True)
+                with page.expect_request(evidence):
                     rail_link.click()
 
                 dates = []
@@ -936,12 +936,12 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.route(f"{timeline}?**day=2026-11-13*", hold_date, times=1)
                 with page.expect_request(lambda req: "day=2026-11-13" in req.url):
                     date.fill("2026-11-13")
-                with page.expect_request(processing):
+                with page.expect_request(evidence):
                     rail_link.click()
                 dates.pop().continue_()
                 pending.pop().continue_()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True, level=1)
+                    page.get_by_role("heading", name="Evidence", exact=True, level=1)
                 ).to_be_visible()
                 page.go_back()
                 expect(page.locator('[data-timeline-day="2026-11-12"]')).to_be_visible()

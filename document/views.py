@@ -18,7 +18,9 @@ def page(request, case_id, evidence_id, page):
     case = get_case(request.user, case_id)
     item = get_evidence(case, "document", evidence_id)
     try:
-        parsed = inspect_document(item, page=page, render=True)
+        parsed = inspect_document(
+            item, actor_id=request.user.pk, page=page, render=True
+        )
         if parsed["format"] != "PDF":
             raise AnalysisError("unsupported_document_format")
         content = base64.b64decode(parsed["image"], validate=True)

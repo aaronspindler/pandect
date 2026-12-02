@@ -56,7 +56,16 @@ class SavedTripFixtures(MapCaseFixtures):
         cls.detail_url = reverse("geo:trip_detail", args=(cls.case.pk, cls.trip.pk))
 
     @classmethod
-    def add_trip(cls, count=3, *, minute=0, addresses=False, state="active", speeds=()):
+    def add_trip(
+        cls,
+        count=3,
+        *,
+        minute=0,
+        addresses=False,
+        state="active",
+        speeds=(),
+        import_batch=None,
+    ):
         records = []
         for index in range(count):
             item = VehicleLocationEvidence(
@@ -70,6 +79,8 @@ class SavedTripFixtures(MapCaseFixtures):
                 if addresses
                 else str(Decimal("-79.38") + Decimal(index) / 100000),
                 observed_at=INSTANT + timedelta(minutes=minute, seconds=index),
+                import_batch=import_batch,
+                source_row=index + 2 if import_batch else None,
                 speed_kmh=speeds[index] if speeds else None,
                 is_archived=state == "archived",
                 archive_changed_by=cls.owner if state == "archived" else None,

@@ -37,6 +37,7 @@ from geo.address_register import (
 from geo.analysis.external.geocoding import Geocoder, GeocodingError
 from geo.assessment_models import TripAddressAssessment, TripAddressAssessmentSource
 from geo.coordinates import WEB_MERCATOR_MAX_LATITUDE, coordinate, distance_m
+from geo.models import active_mitrail_gps_links
 from geo.trip_models import VehicleTripSource
 from geo.trip_processing import _current_generation_states, _trips
 
@@ -73,7 +74,8 @@ def _active_observations(case):
         trip__in=trips,
         trip__vehicle_id=OuterRef("vehicle_id"),
     )
-    return _case_observations(case).filter(Exists(current_trip))
+    gps_link = active_mitrail_gps_links(case).filter(observation_id=OuterRef("pk"))
+    return _case_observations(case).filter(Exists(current_trip), ~Exists(gps_link))
 
 
 def _assessment_sources(case):

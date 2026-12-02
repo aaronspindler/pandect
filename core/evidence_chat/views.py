@@ -263,40 +263,34 @@ def _get_turn(case, chat_id, turn_id):
 @product_login_required
 @require_safe
 def selection(request, case_id, chat_id, turn_id):
-    from django.db import transaction
-
     from . import selections
 
-    with transaction.atomic():
-        case = get_case(request.user, case_id, lock=True)
-        turn = _get_turn(case, chat_id, turn_id)
-        if (
-            not turn.plan.get("recorded_selection")
-            or services.inspect_turn(turn) is None
-        ):
-            raise Http404("Matching records unavailable.")
-        group = request.GET.get("group", "")
-        groupings = selections.grouping_choices(turn.plan["recorded_selection"])
-        if group and group not in groupings:
-            raise Http404("Unknown selection grouping.")
-        page = selections.page(turn, request.GET.get("page", 1), group)
-        if page is None:
-            raise Http404("Matching records unavailable.")
-        return render(
-            request,
-            "core/evidence_chat/selection.html",
-            case_context(case, request.user)
-            | {
-                "thread": turn.chat,
-                "turn": turn,
-                "page": page,
-                "selection": turn.plan["recorded_selection"],
-                "group": group,
-                "groupings": groupings,
-                "group_label": groupings.get(group, ""),
-                "filters": selections.filter_labels(turn),
-            },
-        )
+    case = get_case(request.user, case_id)
+    turn = _get_turn(case, chat_id, turn_id)
+    if not turn.plan.get("recorded_selection") or services.inspect_turn(turn) is None:
+        raise Http404("Matching records unavailable.")
+    group = request.GET.get("group", "")
+    groupings = selections.grouping_choices(turn.plan["recorded_selection"])
+    if group and group not in groupings:
+        raise Http404("Unknown selection grouping.")
+    page = selections.page(turn, request.GET.get("page", 1), group)
+    if page is None:
+        raise Http404("Matching records unavailable.")
+    return render(
+        request,
+        "core/evidence_chat/selection.html",
+        case_context(case, request.user)
+        | {
+            "thread": turn.chat,
+            "turn": turn,
+            "page": page,
+            "selection": turn.plan["recorded_selection"],
+            "group": group,
+            "groupings": groupings,
+            "group_label": groupings.get(group, ""),
+            "filters": selections.filter_labels(turn),
+        },
+    )
 
 
 @product_login_required

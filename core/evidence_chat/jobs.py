@@ -1,6 +1,7 @@
 """Claim Evidence Chat deliveries, dispatch their saved stage and record failures."""
 
 import logging
+from functools import partial
 from uuid import uuid4
 
 from django.core.exceptions import PermissionDenied
@@ -8,12 +9,12 @@ from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
 
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import ERROR_MESSAGES, AnalysisError
 from core.models import ChatTurn
 
 from .hosted_agent import dispatch
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("core.background.chat")
 
 
 @transaction.atomic
@@ -38,6 +39,15 @@ def process_turn(turn_id, token):
     if turn is None:
         return
     active_token = turn.delivery_token
+    stage = turn.plan.get("stage", "start")
+    if stage not in ("start", "decide", "review", "verify", "approved_extraction"):
+        stage = "unknown"
+    logger.info(
+        "Case Chat event=dispatching target=ChatTurn/%s case_id=%s stage=%s",
+        turn.pk,
+        turn.case_id,
+        stage,
+    )
     try:
         dispatch(turn)
     except Http404, PermissionDenied:
@@ -47,16 +57,16 @@ def process_turn(turn_id, token):
     except Exception as error:
         # Preserve a retryable domain record without retaining provider output
         # or exception text that could contain case evidence.
-        _fail(turn, active_token, "processing_failed")
-        logger.error(
-            "Chat review failed turn=%s exception_type=%s",
-            turn.pk,
-            type(error).__name__,
+        exception_type = type(error).__name__
+        if not exception_type.isidentifier():
+            exception_type = "Exception"
+        _fail(
+            turn, active_token, "processing_failed", exception_type=exception_type[:80]
         )
 
 
 @transaction.atomic
-def _fail(turn, active_token, code):
+def _fail(turn, active_token, code, *, exception_type=None):
     from cases.models import Case
 
     from .proposals import resume_idle_chat
@@ -74,3 +84,19 @@ def _fail(turn, active_token, code):
     )
     if updated:
         resume_idle_chat(turn.case_id, turn.chat_id)
+        safe_code = (
+            code
+            if isinstance(code, str) and code in ERROR_MESSAGES
+            else "processing_failed"
+        )
+        transaction.on_commit(
+            partial(
+                logger.error if exception_type else logger.warning,
+                "Case Chat event=failed target=ChatTurn/%s case_id=%s "
+                "error_code=%s exception_type=%s",
+                turn.pk,
+                turn.case_id,
+                safe_code,
+                exception_type or "-",
+            )
+        )

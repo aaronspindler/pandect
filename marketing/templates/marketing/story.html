@@ -2,23 +2,23 @@
 {% load static %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'marketing/stories.css' %}">{% endblock %}
 {% block content %}
-{% with route=request.resolver_match.url_name %}
-<article class="marketing-story{% if page_copy.nav_label %} case-guide{% elif 'investigation_' in route %} walkthrough{% endif %}">
+<article class="marketing-story{% if page_copy.nav_label %} case-guide{% elif example_detail %} walkthrough{% endif %}">
   <header class="hero">
-    {% if page_copy.nav_label %}<span class="guide-category">{{ page_copy.nav_label }} · Fictional case</span>{% endif %}
-    {% if 'investigation_' in route %}
+    {% if example_detail %}
       <a class="textlink story-back" href="{% url 'marketing:investigations' %}"><span aria-hidden="true">←</span> Examples</a>
     {% endif %}
-    <h1{% if route == 'investigations' %} id="investigations-heading"{% elif 'investigation_' in route %} id="investigation-heading"{% endif %}>{{ page_copy.title }}</h1>
+    {% if page_copy.nav_label %}<span class="guide-category">{{ page_copy.nav_label }} · Fictional case</span>{% endif %}
+    <h1{% if example_detail %} id="investigation-heading"{% endif %}>{{ page_copy.title }}</h1>
     <p>{{ page_copy.intro }}</p>
   </header>
   {% for section in page_copy.sections %}
-    {% include 'marketing/section.html' with section=section heading_id=section.heading_id only %}
+    {% include 'marketing/section.html' with section=section heading_id=section.heading_id source_rows=source_rows only %}
     {% if forloop.first %}
       {% for figure in walk_figures %}{% include 'marketing/figure.html' with figure=figure only %}{% endfor %}
     {% endif %}
   {% endfor %}
-  <div class="bottom-links">{% include 'marketing/links.html' with links=page_copy.links only %}</div>
+  {% if page_copy.links %}
+    <div class="bottom-links">{% include 'marketing/links.html' with links=page_copy.links only %}</div>
+  {% endif %}
 </article>
-{% endwith %}
 {% endblock %}

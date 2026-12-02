@@ -10,10 +10,23 @@ from unittest.mock import Mock, patch
 from django.test import SimpleTestCase
 
 from core.analysis.errors import AnalysisError
-from core.parsers import run_parser
+from core.parsers import preview_slot, run_parser
 
 
 class IsolatedDomainParserTests(SimpleTestCase):
+    def test_preview_capacity_reserves_second_slot_for_another_actor_and_case(self):
+        with preview_slot("owner", "first"):
+            with preview_slot("viewer", "second"):
+                pass
+            for actor, case in (("owner", "third"), ("other", "first")):
+                with (
+                    self.subTest(actor=actor, case=case),
+                    patch("core.parsers.PREVIEW_WAIT_SECONDS", 0),
+                    self.assertRaisesMessage(AnalysisError, "preview_busy"),
+                    preview_slot(actor, case),
+                ):
+                    self.fail("The request should have been rejected.")
+
     def test_domain_parsers_import_without_django_or_environment_configuration(self):
         project_root = str(Path(__file__).resolve().parents[3])
         script = """

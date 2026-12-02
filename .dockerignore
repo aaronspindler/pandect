@@ -39,7 +39,6 @@
 !ui/**
 !scripts/
 !scripts/docker-entrypoint-worker.sh
-!scripts/run-hosted-task-worker.py
 **/__pycache__/
 **/*.py[cod]
 **/tests/

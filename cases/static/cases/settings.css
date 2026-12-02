@@ -6,30 +6,103 @@
   min-width: 0;
 }
 
+.case-settings {
+  max-width: 72rem;
+}
+
 .case-settings > .page-header {
-  border-block-end: 0;
-  margin-block-end: 0;
-  padding-block-end: .25rem;
+  margin-block-end: .75rem;
+}
+
+.case-settings-layout {
+  display: grid;
+  gap: 1rem;
+}
+
+.case-settings-sections {
+  min-width: 0;
+}
+
+.case-settings-sections > section > h2 {
+  margin: 0 0 1rem;
+  font-size: 1.5rem;
 }
 
 .case-settings-links {
+  border-block-end: 1px solid var(--divider);
+}
+
+.case-settings-links p {
+  display: none;
+  margin: 0;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.case-settings-links ul {
   display: flex;
   flex-wrap: wrap;
   gap: 0 1rem;
-  border-block-end: 1px solid var(--divider);
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 
 .case-settings-links a {
   display: inline-flex;
-  min-height: 44px;
   align-items: center;
+  min-height: 44px;
   font-size: .875rem;
 }
 
-.case-settings #case-collaborators {
+.case-settings-reporting-form {
+  padding: clamp(1rem, 2vw, 1.5rem);
+  background: color-mix(in srgb, var(--surface) 86%, var(--selected));
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+}
+
+.case-settings-reporting-form .field {
+  margin-block-end: 0;
+}
+
+.case-settings-reporting-form select {
+  max-width: 28rem;
+}
+
+.case-settings-reporting-form .field-checkbox {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 0 .75rem;
   margin-block-start: 1rem;
-  padding-block-start: 0;
-  border-block-start: 0;
+  padding-block-start: .25rem;
+  border-block-start: 1px solid var(--divider);
+}
+
+.case-settings-reporting-form .field-checkbox :is(.help-text, .errorlist) {
+  grid-column: 1 / -1;
+}
+
+.case-settings-reporting-form :is(.help-text, .case-settings-reporting-approval) {
+  max-width: 68ch;
+}
+
+.case-settings-reporting-form .help-text {
+  margin-block-start: .25rem;
+}
+
+.case-settings-reporting-approval {
+  margin-block: .5rem 0;
+  font-size: .875rem;
+  color: var(--secondary);
+}
+
+.case-settings-reporting-form .form-actions {
+  margin-block-start: 1rem;
+}
+
+.case-settings :is(.section-header h3, .record-list) {
+  margin: 0;
 }
 
 .case-settings #case-invitations {
@@ -37,12 +110,7 @@
 }
 
 .case-settings-empty {
-  padding-block: .5rem;
-}
-
-.case-settings .record-row > div:first-child {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  margin: .75rem 0 0;
 }
 
 .case-settings .disclosure {
@@ -51,6 +119,44 @@
 
 .case-settings :is(section, details, .record-row)[id] {
   scroll-margin-block-start: 1rem;
+}
+
+.case-settings #case-retention {
+  align-items: start;
+}
+
+.case-settings #case-export + #case-retention {
+  border-block-start: 1px solid var(--divider);
+  padding-block-start: 1rem;
+}
+
+@media (min-width: 76rem) {
+  .case-settings > .page-header {
+    margin-block-end: 1.5rem;
+  }
+
+  .case-settings-layout {
+    grid-template-columns: minmax(0, 1fr) 13rem;
+    gap: 2rem;
+  }
+
+  .case-settings-links {
+    grid-area: 1 / 2;
+    position: sticky;
+    inset-block-start: 1rem;
+    align-self: start;
+    padding-inline-start: 1rem;
+    border-block-end: 0;
+    border-inline-start: 1px solid var(--divider);
+  }
+
+  .case-settings-links :is(p, ul) {
+    display: block;
+  }
+
+  .case-settings-sections {
+    grid-area: 1 / 1;
+  }
 }
 
 @media (max-width: 30rem) {

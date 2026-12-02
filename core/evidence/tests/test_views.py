@@ -943,6 +943,54 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(DocumentEvidence.objects.exists())
         self.assertFalse(list(self.media_root.rglob("*")))
 
+    def test_retained_file_budget_covers_multiple_types_and_denies_before_save(self):
+        self.login("owner")
+        self.assertEqual(
+            self.client.post(self.url("create"), self.payload("document")).status_code,
+            302,
+        )
+        before = tuple(self.media_root.rglob("*"))
+        payload = self.payload("audio") | {
+            "file": SimpleUploadedFile("different.bin", b"more bytes")
+        }
+        with patch(
+            "core.evidence.capacity.MEDIA_LIMITS", ((500, 1), (500, 10), (500, 10))
+        ):
+            response = self.client.post(
+                self.url("create"), payload, HTTP_ACCEPT="application/json"
+            )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["code"], "evidence_capacity")
+        self.assertEqual(tuple(self.media_root.rglob("*")), before)
+
+    def test_retained_text_budget_counts_archived_utf8_bytes_and_releases_on_delete(
+        self,
+    ):
+        self.login("owner")
+        earlier = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Archived source",
+            body="éé",
+            is_archived=True,
+            archive_changed_at=datetime.now(UTC),
+            archive_changed_by=self.users["owner"],
+        )
+        payload = self.payload("text", body="ééé")
+        with patch(
+            "core.evidence.capacity.TEXT_LIMITS", ((8, 10), (100, 10), (100, 10))
+        ):
+            response = self.client.post(
+                self.url("create"), payload, HTTP_ACCEPT="application/json"
+            )
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["code"], "evidence_capacity")
+            earlier.delete()
+            response = self.client.post(
+                self.url("create"), payload, HTTP_ACCEPT="application/json"
+            )
+        self.assertEqual(response.status_code, 201)
+
     def test_unavailable_storage_returns_safe_error_and_retains_record(self):
         self.login("owner")
         with patch.object(

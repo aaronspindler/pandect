@@ -1,4 +1,5 @@
-from django.conf import settings
+import logging
+
 from django.db import DatabaseError, connection
 from django.http import JsonResponse
 from django.shortcuts import render
@@ -6,6 +7,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from .access import wants_json
+
+logger = logging.getLogger("pandect.runtime")
 
 
 def permission_denied(request, exception=None):
@@ -37,12 +40,10 @@ def health(request):
     try:
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1")
-    except DatabaseError:
+    except DatabaseError as error:
+        logger.warning(
+            "event=readiness_check_failed dependency=postgresql exception_type=%s",
+            type(error).__name__,
+        )
         return JsonResponse({"status": "unavailable"}, status=503)
-    return JsonResponse(
-        {
-            "status": "ok",
-            "version": settings.APP_VERSION,
-            "commit": settings.APP_COMMIT_SHA,
-        }
-    )
+    return JsonResponse({"status": "ok"})

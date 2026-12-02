@@ -4,141 +4,152 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'cases/ai-settings.css' %}"><link rel="stylesheet" href="{% static 'cases/settings.css' %}">{% endblock %}
 {% block extra_js %}<script src="{% static 'cases/ai-settings.js' %}" defer></script>{% endblock %}
 {% block content %}
-<div class="detail-layout case-settings">
-<div class="page-header">
-<div>
-<h1>Case settings</h1>
-</div>
-</div>
-<nav class="case-settings-links" aria-label="Settings sections">
-  <a href="#rename-case">Rename case</a>
-  <a href="#conversation-reporting">Reporting</a>
-  <a href="#ai-processing">AI processing</a>
-  {% if can_export_case %}<a href="#case-export">Export</a>{% endif %}
-</nav>
-<section class="content-section" id="case-collaborators" aria-labelledby="collaborators-heading">
-<div class="section-header">
-<div>
-<h2 id="collaborators-heading">Collaborators</h2>
-</div>
-<a class="button" href="{% url 'cases:invitation_create' case.pk %}">Invite collaborator</a>
-</div>
-<div class="record-list">
-<div class="record-row">
-<div>
-<strong>{{ case.owner.get_username }}</strong>
-<p class="muted">{{ case.owner.email }}</p>
-</div>
-<span class="status">Owner</span>
-</div>
-{% for membership in memberships %}
-<div class="record-row" id="collaborator-{{ membership.pk }}">
-<div>
-<strong>{{ membership.user.get_username }}</strong>
-<p class="muted">{{ membership.user.email }} · {{ membership.get_role_display }}</p>
-</div>
-<div class="row-actions">
-<a class="button" aria-label="Edit role for {{ membership.user.get_username }}" href="{% url 'cases:membership_edit' case.pk membership.pk %}">Edit role</a>
-<a class="button" aria-label="Remove {{ membership.user.get_username }} from this case" href="{% url 'cases:membership_remove' case.pk membership.pk %}">Remove</a>
-</div>
-</div>
-{% empty %}
-<p class="muted case-settings-empty">No collaborators yet.</p>
-{% endfor %}
-</div>
-</section>
-<section class="content-section" id="case-invitations" aria-labelledby="invitations-heading">
-<h2 id="invitations-heading">Invitations</h2>
-<div class="record-list">
-{% for invitation in pending_invitations %}
-<div class="record-row" id="invitation-{{ invitation.pk }}">
-<div>
-<strong>{{ invitation.email }}</strong>
-<p class="muted">{{ invitation.get_role_display }} · {% with status=invitation.status %}{{ status }}{% if status == 'Expired' %} on {% else %} · expires {% endif %}<time datetime="{{ invitation.expires_at|date:'c' }}">{{ invitation.expires_at|date:"j M Y, H:i T" }}</time>{% endwith %}
-</p>
-</div>
-{% if invitation.is_pending %}
-<div class="row-actions">
-<a class="button" aria-label="Change role and resend invitation to {{ invitation.email }}" href="{% url 'cases:invitation_edit' case.pk invitation.pk %}">Change role and resend</a>
-<form method="post" action="{% url 'cases:invitation_resend' case.pk invitation.pk %}">
-{% csrf_token %}
-<button class="button" type="submit" aria-label="Resend invitation to {{ invitation.email }}">Resend invitation</button>
-</form>
-<a class="button" aria-label="Revoke invitation for {{ invitation.email }}" href="{% url 'cases:invitation_revoke' case.pk invitation.pk %}">Revoke</a>
-</div>
-{% endif %}
-</div>
-{% empty %}
-<p class="muted case-settings-empty">No pending invitations.</p>
-{% endfor %}
-</div>
-{% if invitation_history %}
-<details class="disclosure">
-<summary>Invitation history ({{ invitation_history|length }})</summary>
-<div class="disclosure-body record-list">
-{% for invitation in invitation_history %}
-<div class="record-row"><div><strong>{{ invitation.email }}</strong><p class="muted">{{ invitation.get_role_display }} · {{ invitation.status }}</p></div></div>
-{% endfor %}
-</div>
-</details>
-{% endif %}
-</section>
-<details class="disclosure" id="rename-case"{% if form.errors %} open{% endif %}>
-<summary>Rename case</summary>
-<div class="disclosure-body">
-{% if latest_details %}
-<section class="notice" aria-labelledby="latest-details-heading">
-<h3 id="latest-details-heading">Latest saved details</h3>
-<p>Compare these saved details with your changes below.</p>
-<dl class="metadata-grid">
-<div><dt>Case name</dt><dd>{{ latest_details.name }}</dd></div>
-</dl>
-</section>
-{% endif %}
-<form method="post" class="form-panel" data-unsaved-form>
-{% csrf_token %}{% include "ui/components/form_fields.html" %}
-<div class="form-actions">
-<button class="button button-primary" type="submit">{% if latest_details %}Save reviewed changes{% else %}Save changes{% endif %}</button>
-<a class="button" href="{% url 'cases:case_settings' case.pk %}#rename-case">Cancel</a>
-{% if form.errors %}
-<a class="button" href="{% url 'cases:case_settings' case.pk %}">Reload saved details</a>
-{% endif %}
-</div>
-</form>
-</div>
-</details>
-<details class="disclosure" id="conversation-reporting"{% if reporting_timezone_form.errors %} open{% endif %}>
-<summary>Conversation reporting · {{ case.reporting_timezone|default:"UTC (default)" }}</summary>
-<div class="disclosure-body">
-<form method="post" action="{% url 'cases:case_reporting_timezone' case.pk %}" class="form-panel" data-unsaved-form>
-{% csrf_token %}
-{% include "ui/components/form_fields.html" with form=reporting_timezone_form %}
-<p>Everyone in this case uses this timezone for daily conversation counts and summaries.</p>
-<p>When automatic reports are on, Pandect sends message text, reported sender identifiers and source references from existing and future one-to-one conversations to the approved message-session summary destination. Turn off automatic reports to stop new requests. Counts and saved reports stay available.</p>
-<div class="form-actions">
-<button class="button button-primary" type="submit">Save conversation reporting</button>
-</div>
-</form>
-</div>
-</details>
-{% include 'cases/ai_settings.html' %}
-{% if can_export_case %}
-<section class="content-section" id="case-export" aria-labelledby="case-export-heading">
-  <div class="section-header">
-    <div>
-      <h2 id="case-export-heading">Export case</h2>
-      <p class="muted">Prepare an encrypted package for another Pandect installation.</p>
+<div class="case-settings">
+  <header class="page-header">
+    <h1>Case settings</h1>
+  </header>
+  <div class="case-settings-layout">
+    <nav class="case-settings-links" aria-label="Settings sections">
+      <p>On this page</p>
+      <ul>
+        <li><a href="#conversation-reporting">Conversation reporting</a></li>
+        <li><a href="#rename-case">Case details</a></li>
+        <li><a href="#case-access">Case access</a></li>
+        <li><a href="#ai-processing">AI processing</a></li>
+        <li><a href="#case-data">Case data</a></li>
+      </ul>
+    </nav>
+
+    <div class="case-settings-sections">
+      <section id="conversation-reporting" aria-labelledby="conversation-reporting-heading" tabindex="-1">
+        <h2 id="conversation-reporting-heading">Conversation reporting</h2>
+        <form method="post" action="{% url 'cases:case_reporting_timezone' case.pk %}#conversation-reporting" class="case-settings-reporting-form" data-unsaved-form>
+          {% csrf_token %}
+          {% include 'ui/components/form_fields.html' with form=reporting_timezone_form %}
+          <p class="case-settings-reporting-approval">
+            Automatic analysis requires external AI and an approved message-session summary destination.
+            <a href="{% url 'cases:case_settings' case.pk %}?destinations=1#external-analysis">Review AI destinations</a>
+          </p>
+          <div class="form-actions">
+            <button class="button button-primary" type="submit">Save conversation reporting</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="content-section" id="rename-case" aria-labelledby="case-details-heading" tabindex="-1">
+        <h2 id="case-details-heading">Case details</h2>
+        {% if latest_details %}
+          <section class="notice" aria-labelledby="latest-details-heading">
+            <h3 id="latest-details-heading">Latest saved details</h3>
+            <p>Compare these saved details with your changes below.</p>
+            <dl class="metadata-grid">
+              <div><dt>Case name</dt><dd>{{ latest_details.name }}</dd></div>
+            </dl>
+          </section>
+        {% endif %}
+        <form method="post" action="{% url 'cases:case_settings' case.pk %}#rename-case" class="form-panel" data-unsaved-form>
+          {% csrf_token %}
+          {% include 'ui/components/form_fields.html' %}
+          <div class="actions">
+            <button class="button" type="submit">{% if latest_details %}Save reviewed changes{% else %}Save case name{% endif %}</button>
+            {% if form.errors %}
+              <a class="button" href="{% url 'cases:case_settings' case.pk %}#rename-case">Reload saved details</a>
+            {% endif %}
+          </div>
+        </form>
+      </section>
+
+      <section class="content-section" id="case-access" aria-labelledby="case-access-heading" tabindex="-1">
+        <h2 id="case-access-heading">Case access</h2>
+        <section id="case-collaborators" aria-labelledby="collaborators-heading">
+          <div class="section-header">
+            <h3 id="collaborators-heading">Collaborators</h3>
+            <a class="button" href="{% url 'cases:invitation_create' case.pk %}">Invite collaborator</a>
+          </div>
+          <div class="record-list">
+            <div class="record-row">
+              <div>
+                <strong>{{ case.owner.get_username }}</strong>
+                <p class="muted">{{ case.owner.email }}</p>
+              </div>
+              <span class="status">Owner</span>
+            </div>
+            {% for membership in memberships %}
+              <div class="record-row" id="collaborator-{{ membership.pk }}">
+                <div>
+                  <strong>{{ membership.user.get_username }}</strong>
+                  <p class="muted">{{ membership.user.email }} · {{ membership.get_role_display }}</p>
+                </div>
+                <div class="row-actions">
+                  <a class="button" aria-label="Edit role for {{ membership.user.get_username }}" href="{% url 'cases:membership_edit' case.pk membership.pk %}">Edit role</a>
+                  <a class="button" aria-label="Remove {{ membership.user.get_username }} from this case" href="{% url 'cases:membership_remove' case.pk membership.pk %}">Remove</a>
+                </div>
+              </div>
+            {% empty %}
+              <p class="muted case-settings-empty">No collaborators yet.</p>
+            {% endfor %}
+          </div>
+        </section>
+
+        <section id="case-invitations" aria-labelledby="invitations-heading">
+          <h3 id="invitations-heading">Invitations</h3>
+          <div class="record-list">
+            {% for invitation in pending_invitations %}
+              <div class="record-row" id="invitation-{{ invitation.pk }}">
+                <div>
+                  <strong>{{ invitation.email }}</strong>
+                  <p class="muted">{{ invitation.get_role_display }} · {% with status=invitation.status %}{{ status }}{% if status == 'Expired' %} on {% else %} · expires {% endif %}<time datetime="{{ invitation.expires_at|date:'c' }}">{{ invitation.expires_at|date:"j M Y, H:i T" }}</time>{% endwith %}</p>
+                </div>
+                {% if invitation.is_pending %}
+                  <div class="row-actions">
+                    <a class="button" aria-label="Change role and resend invitation to {{ invitation.email }}" href="{% url 'cases:invitation_edit' case.pk invitation.pk %}">Change role and resend</a>
+                    <form method="post" action="{% url 'cases:invitation_resend' case.pk invitation.pk %}">
+                      {% csrf_token %}
+                      <button class="button" type="submit" aria-label="Resend invitation to {{ invitation.email }}">Resend invitation</button>
+                    </form>
+                    <a class="button" aria-label="Revoke invitation for {{ invitation.email }}" href="{% url 'cases:invitation_revoke' case.pk invitation.pk %}">Revoke</a>
+                  </div>
+                {% endif %}
+              </div>
+            {% empty %}
+              <p class="muted case-settings-empty">No pending invitations.</p>
+            {% endfor %}
+          </div>
+          {% if invitation_history %}
+            <details class="disclosure">
+              <summary>Invitation history ({{ invitation_history|length }})</summary>
+              <div class="disclosure-body record-list">
+                {% for invitation in invitation_history %}
+                  <div class="record-row"><div><strong>{{ invitation.email }}</strong><p class="muted">{{ invitation.get_role_display }} · {{ invitation.status }}</p></div></div>
+                {% endfor %}
+              </div>
+            </details>
+          {% endif %}
+        </section>
+      </section>
+
+      {% include 'cases/ai_settings.html' %}
+
+      <section class="content-section" id="case-data" aria-labelledby="case-data-heading" tabindex="-1">
+        <h2 id="case-data-heading">Case data</h2>
+        {% if can_export_case %}
+          <section class="section-header" id="case-export" aria-labelledby="case-export-heading">
+            <div>
+              <h3 id="case-export-heading">Export case</h3>
+              <p class="muted">Prepare an encrypted package for another Pandect installation.</p>
+            </div>
+            <a class="button" href="{% url 'cases:transfer_export' case.pk %}">Export case</a>
+          </section>
+        {% endif %}
+        <section class="section-header" id="case-retention" aria-labelledby="case-retention-heading">
+          <div>
+            <h3 id="case-retention-heading">Delete this case</h3>
+            <p class="muted">Permanently remove the case, its people, vehicles, and all retained evidence, including archived originals. There is no in-app undo.</p>
+          </div>
+          <a class="button button-danger" href="{% url 'cases:case_delete' case.pk %}">Delete case…</a>
+        </section>
+      </section>
     </div>
-    <a class="button" href="{% url 'cases:transfer_export' case.pk %}">Export case</a>
   </div>
-</section>
-{% endif %}
-<details class="disclosure" id="case-retention">
-<summary>Delete this case</summary>
-<div class="disclosure-body">
-<p class="prose">Permanently remove this case, its people, vehicles, and all retained evidence, including archived originals. There is no in-app undo.</p>
-<a class="button button-danger" href="{% url 'cases:case_delete' case.pk %}">Delete case…</a>
-</div>
-</details>
 </div>
 {% endblock %}

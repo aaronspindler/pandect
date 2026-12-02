@@ -1,5 +1,6 @@
 """Private media storage with server-side presigned R2 reads."""
 
+import logging
 from contextlib import ExitStack
 from http.client import HTTPException
 from tempfile import SpooledTemporaryFile
@@ -21,6 +22,7 @@ SOCKET_TIMEOUT = 30
 DOWNLOAD_DEADLINE = 150
 CHUNK_BYTES = 64 * 1024
 SPOOL_MEMORY_BYTES = 8 * 1024 * 1024
+logger = logging.getLogger("pandect.storage")
 
 
 class _RejectRedirects(HTTPRedirectHandler):
@@ -69,46 +71,117 @@ class PrivateR2Storage(S3Storage):
         try:
             return super().exists(name)
         except BotoCoreError, ClientError:
+            logger.warning("event=storage_failed backend=r2 operation=exists")
             raise OSError("Could not check private media in R2.") from None
 
     @sensitive_variables("self", "content")
     def _save(self, name, content):
+        started = monotonic()
         try:
-            return super()._save(name, content)
+            saved_name = super()._save(name, content)
         except BotoCoreError, ClientError, S3UploadFailedError:
+            logger.warning(
+                "event=storage_failed backend=r2 operation=write elapsed_ms=%d",
+                (monotonic() - started) * 1000,
+            )
             raise OSError("Could not save private media in R2.") from None
+        logger.info(
+            "event=storage_completed backend=r2 operation=write elapsed_ms=%d",
+            (monotonic() - started) * 1000,
+        )
+        return saved_name
 
     @sensitive_variables("self", "signed_url")
+    def _open_signed_response(self, name):
+        name = self._normalize_name(clean_name(name))
+        started = monotonic()
+        try:
+            signed_url = self.connection.meta.client.generate_presigned_url(
+                "get_object",
+                Params={"Bucket": self.bucket_name, "Key": name},
+                ExpiresIn=SIGNED_URL_LIFETIME,
+            )
+            response = _read_opener.open(signed_url, timeout=SOCKET_TIMEOUT)
+        except HTTPError as error:
+            error.close()
+            logger.warning(
+                "event=storage_failed backend=r2 operation=open status=%d",
+                error.code,
+            )
+            if error.code == 404:
+                raise FileNotFoundError("The retained file is unavailable.") from None
+            raise OSError("Could not read private media from R2.") from None
+        except BotoCoreError, ClientError, HTTPException, OSError, ValueError:
+            logger.warning("event=storage_failed backend=r2 operation=open")
+            raise OSError("Could not read private media from R2.") from None
+        logger.info(
+            "event=storage_opened backend=r2 elapsed_ms=%d",
+            (monotonic() - started) * 1000,
+        )
+        return response
+
     def _open(self, name, mode="rb"):
         if mode not in {"r", "rb"}:
             raise ValueError("Use storage.save() to store new media.")
-        name = self._normalize_name(clean_name(name))
-        limit = settings.PANDECT_MAX_FILE_BYTES
         deadline = monotonic() + DOWNLOAD_DEADLINE
         with ExitStack() as cleanup:
             spool = cleanup.enter_context(
                 SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES, mode="w+b")
             )
-            try:
-                signed_url = self.connection.meta.client.generate_presigned_url(
-                    "get_object",
-                    Params={"Bucket": self.bucket_name, "Key": name},
-                    ExpiresIn=SIGNED_URL_LIFETIME,
-                )
-                with _read_opener.open(signed_url, timeout=SOCKET_TIMEOUT) as response:
-                    _copy_response(response, spool, limit, deadline)
-            except HTTPError as error:
-                error.close()
-                if error.code == 404:
-                    raise FileNotFoundError(
-                        "The retained file is unavailable."
-                    ) from None
-                raise OSError("Could not read private media from R2.") from None
-            except BotoCoreError, ClientError, HTTPException, OSError, ValueError:
-                raise OSError("Could not read private media from R2.") from None
+            with self._open_signed_response(name) as response:
+                try:
+                    _copy_response(
+                        response, spool, settings.PANDECT_MAX_FILE_BYTES, deadline
+                    )
+                except HTTPException, OSError, ValueError:
+                    logger.warning("event=storage_failed backend=r2 operation=read")
+                    raise OSError("Could not read private media from R2.") from None
             spool.seek(0)
             cleanup.pop_all()
         return File(spool, name)
+
+    def open_download(self, name, expected_size, cleanup):
+        """Open a bounded nonseekable read tied to the response lifetime."""
+        deadline = monotonic() + DOWNLOAD_DEADLINE
+        response = cleanup.enter_context(self._open_signed_response(name))
+        try:
+            size = int(response.headers["Content-Length"])
+        except KeyError, TypeError, ValueError:
+            logger.warning(
+                "event=storage_failed backend=r2 operation=download "
+                "outcome=unknown_size"
+            )
+            raise OSError("Private media size is unavailable.") from None
+        if response.status != 200 or size != expected_size:
+            logger.warning(
+                "event=storage_failed backend=r2 operation=download "
+                "outcome=unexpected_response status=%d",
+                response.status,
+            )
+            raise OSError("Private media size does not match the retained original.")
+        return R2Download(response, size, deadline)
+
+
+class R2Download:
+    def __init__(self, response, size, deadline):
+        self.response = response
+        self.remaining = size
+        self.deadline = deadline
+
+    def read_chunk(self):
+        if not self.remaining:
+            return b""
+        try:
+            if monotonic() >= self.deadline:
+                raise OSError
+            chunk = self.response.read1(min(CHUNK_BYTES, self.remaining))
+            if not chunk or len(chunk) > self.remaining:
+                raise OSError
+        except HTTPException, OSError:
+            logger.warning("event=storage_failed backend=r2 operation=download")
+            raise OSError("Could not finish reading private media from R2.") from None
+        self.remaining -= len(chunk)
+        return chunk
 
 
 def _copy_response(response, spool, limit, deadline):

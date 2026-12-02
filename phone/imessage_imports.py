@@ -1,5 +1,6 @@
 """Transactional intake and confirmed background publication requests."""
 
+from datetime import timedelta
 from uuid import uuid5
 
 from django.core.exceptions import ValidationError
@@ -18,9 +19,12 @@ from core.storage import (
     staged_file_upload,
     verify_file_contents,
 )
+from core.usage_budget import reserve
 from document.models import DocumentEvidence
 from phone.analysis.deterministic.imessage import (
     DATE_BOUND_FIELDS,
+    MAX_READY_ROWS,
+    MAX_SOURCE_ROWS,
     import_file_limit,
     message_import_roles,
 )
@@ -147,7 +151,9 @@ def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None
             "Wait for the message review to finish before importing."
         ) from None
     document = preview_source(preview, case).item
-    if not preview.result.data.get("metrics", {}).get("ready_rows"):
+    metrics = preview.result.data.get("metrics", {})
+    ready_rows = metrics.get("ready_rows", 0)
+    if not ready_rows:
         raise ValidationError("This review has no ready messages to import.")
     summary = preview.result.data.get("imessage", {})
     if not isinstance(people, dict) or set(people) != set(
@@ -181,6 +187,10 @@ def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None
             raise ValidationError("This review already has a confirmed import.")
         if "analysis" in previous.parameters:
             parameters["analysis"] = previous.parameters["analysis"]
+    elif ready_rows > MAX_READY_ROWS or metrics.get("source_rows", 0) > MAX_SOURCE_ROWS:
+        raise ValidationError(
+            "Review a shorter export or a shorter date range before importing."
+        )
     if preview.parameters.get("source_format") == "html":
         if previous is None and summary.get("image_paths"):
             require_fresh_image_review(preview)
@@ -196,6 +206,19 @@ def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None
         parameters.update(
             source_format="html", attachment_manifest_sha256=current_manifest
         )
+    if previous is None:
+        for scope, subject, limit in (
+            ("message_import_actor", actor.pk, 100_000),
+            ("message_import_case", case.pk, 150_000),
+            ("message_import_installation", "all", 500_000),
+        ):
+            if not reserve(
+                scope, subject, amount=ready_rows, limit=limit, window=timedelta(days=1)
+            ):
+                raise ValidationError(
+                    "The daily message import budget is full. "
+                    "Try again after midnight UTC."
+                )
     return start_run(
         actor,
         case.pk,

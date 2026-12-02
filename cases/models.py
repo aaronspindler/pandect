@@ -43,6 +43,10 @@ class Case(models.Model):
         default=False, db_default=False, editable=False
     )
     external_ai_revision = models.UUIDField(default=uuid4, editable=False)
+    deletion_requested_at = models.DateTimeField(null=True, editable=False)
+    deletion_error = models.CharField(
+        max_length=16, blank=True, default="", db_default="", editable=False
+    )
     additional_users = models.ManyToManyField(
         settings.AUTH_USER_MODEL,
         through="CaseMembership",

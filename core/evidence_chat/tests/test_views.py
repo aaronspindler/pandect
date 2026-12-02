@@ -71,6 +71,21 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.post(self.index, self.form_data).status_code, 404)
 
+    def test_viewer_reads_saved_selection_without_locking_the_case(self):
+        turn = self._ask()
+        ChatTurn.objects.filter(pk=turn.pk).update(
+            status=ChatTurn.Status.COMPLETE,
+            plan={"recorded_selection": {"snapshot": str(turn.pk)}},
+        )
+        self.login("viewer")
+        url = reverse("core:chat:selection", args=(self.case.pk, turn.chat_id, turn.pk))
+        with (
+            patch("core.evidence_chat.services.inspect_turn", return_value={}),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertFalse(any("FOR UPDATE" in query["sql"] for query in queries))
+
     def test_starters_prefill_an_editable_draft_only_in_their_context(self):
         start = self.client.get(self.index, {"starter": "find"}).context
         self.assertEqual(

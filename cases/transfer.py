@@ -15,7 +15,9 @@ from django.views.decorators.debug import sensitive_variables
 
 from accounts.verification import has_verified_email
 from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD, transfer_chunk_limit
+from core.usage_budget import CapacityLock, lock_capacity, reserve
 
+from .deletion import pending_case_deletions
 from .models import CaseTransfer, CaseTransferDeletion, CaseTransferReceipt
 from .permissions import get_case
 from .transfer_archive import (
@@ -25,6 +27,8 @@ from .transfer_archive import (
     tools_available,
     wrap_identity,
 )
+from .transfer_large_archive import MAX_LARGE_RECORDS
+from .transfer_large_records import MAX_INDEX_BYTES
 from .transfer_storage import (
     append_upload,
     clear_workspace,
@@ -39,6 +43,48 @@ Status = CaseTransfer.Status
 LIFETIME = timedelta(hours=24)
 UPLOAD_LEASE = timedelta(minutes=10)
 IMPORT_RESERVATION_FACTOR = 4
+
+
+def _transfer_budget(actor_id, name, amount, account, installation):
+    scope = f"case-transfer-{name}"
+    if not reserve(
+        scope, "installation", amount=amount, limit=installation, window=LIFETIME
+    ) or not reserve(scope, actor_id, amount=amount, limit=account, window=LIFETIME):
+        raise TransferError("capacity")
+
+
+def pending_import_work():
+    return CaseTransfer.objects.filter(
+        direction=Direction.IMPORT,
+        status__in=(Status.QUEUED, Status.RUNNING, Status.PUBLISHING),
+        expires_at__gt=timezone.now(),
+    )
+
+
+def _reserve_import_work(job, *, publish=False):
+    lock_capacity(CapacityLock.CASE_MAINTENANCE)
+    if (
+        pending_import_work().exclude(pk=job.pk).exists()
+        or pending_case_deletions().exists()
+    ):
+        raise TransferError("busy")
+    if publish:
+        _transfer_budget(job.actor_id, "publication", 1, 4, 16)
+        records = job.manifest.get("summary", {}).get("records")
+        if type(records) is not int or not 1 <= records <= MAX_LARGE_RECORDS:
+            raise TransferError("invalid")
+        _transfer_budget(
+            job.actor_id,
+            "records",
+            records,
+            2 * MAX_LARGE_RECORDS,
+            8 * MAX_LARGE_RECORDS,
+        )
+    else:
+        _transfer_budget(job.actor_id, "verification", 1, 8, 32)
+        _transfer_budget(
+            job.actor_id, "bytes", job.bytes, 2 * upload_limit(), 8 * upload_limit()
+        )
 
 
 def enabled():
@@ -141,20 +187,44 @@ def export_preview(case):
 
 
 def _reserve(actor, direction, **fields):
+    from .transfer_tasks import clean_case_transfer
+
     reservation = upload_limit() * (
         IMPORT_RESERVATION_FACTOR if direction == Direction.IMPORT else 2
     )
+    _transfer_budget(actor.pk, f"{direction}-attempt", 1, 8, 32)
     jobs = _lock_reservations()
-    if jobs.filter(actor=actor, direction=direction).count() >= 2:
+    now = timezone.now()
+    # Expired attempts with no staged files cannot keep capacity reserved.
+    expired = jobs.filter(
+        direction=Direction.IMPORT,
+        status=Status.AWAITING_UPLOAD,
+        expires_at__lte=now,
+        bytes=0,
+        upload_token__isnull=True,
+        input_generation__isnull=True,
+        expected_upload_bytes__isnull=True,
+    ).order_by("expires_at", "pk")
+    for job_id in expired.values_list("pk", flat=True)[:8]:
+        try:
+            with exclusive_writer(job_id):
+                if not workspace(job_id).exists():
+                    expired.filter(pk=job_id).update(reservation=0)
+        except TransferError as error:
+            if error.code != "busy":
+                raise
+    if jobs.filter(actor=actor, direction=direction, expires_at__gt=now).count() >= 2:
         raise TransferError("busy")
     _check_reservation(jobs, reservation)
-    return CaseTransfer.objects.create(
+    job = CaseTransfer.objects.create(
         actor=actor,
         direction=direction,
-        expires_at=timezone.now() + LIFETIME,
+        expires_at=now + LIFETIME,
         reservation=reservation,
         **fields,
     )
+    clean_case_transfer.using(run_after=job.expires_at).enqueue(str(job.pk))
+    return job
 
 
 def _lock_reservations():
@@ -182,7 +252,7 @@ def reserve_large_transfer(job, metadata_limit):
     reservation = upload_limit() * (
         IMPORT_RESERVATION_FACTOR if job.direction == Direction.IMPORT else 2
     )
-    reservation += metadata_limit
+    reservation += metadata_limit + MAX_INDEX_BYTES
     if reservation > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
         raise TransferError("staging_limit")
     if reservation > current.reservation:
@@ -430,6 +500,7 @@ def unlock(actor, job_id, code):
         job = _get(actor, job_id, Direction.IMPORT, lock=True, current=True)
         if job.status != Status.AWAITING_CODE:
             raise TransferError("state")
+        _reserve_import_work(job)
         job.wrapped_code = wrapped
         job.status = Status.QUEUED
         job.error = ""
@@ -450,6 +521,7 @@ def confirm_import(actor, job_id, digest, name):
     name = name.strip()
     if not name or len(name) > 255 or "\x00" in name:
         raise TransferError("invalid")
+    _reserve_import_work(job, publish=True)
     job.name = name
     job.status = Status.PUBLISHING
     job.generation = None
@@ -499,6 +571,8 @@ def retry_transfer(actor, job_id):
         job = _get(actor, job_id, lock=True, current=True)
         if not job.generation or job.status not in (Status.RUNNING, Status.PUBLISHING):
             raise TransferError("state")
+        if job.direction == Direction.IMPORT:
+            _reserve_import_work(job, publish=job.status == Status.PUBLISHING)
         job.status = Status.PUBLISHING if job.name else Status.QUEUED
         job.generation = None
         job.save(update_fields=("status", "generation"))

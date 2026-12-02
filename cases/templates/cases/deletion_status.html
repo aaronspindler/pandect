@@ -1,0 +1,22 @@
+{% extends "ui/base.html" %}
+{% block title %}Case deletion{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <p class="breadcrumb"><a class="back-link" href="{% url 'cases:case_list' %}">Back to all cases</a></p>
+  <div class="page-header">
+    <div><h1>Delete {{ case.name }}</h1><p role="status">Deletion pending</p></div>
+    <a class="button button-secondary" href="{% url 'cases:case_delete' case.pk %}">Refresh status</a>
+  </div>
+  {% if can_retry %}
+    <div class="form-panel">
+      <p>The worker has not confirmed deletion. Check that the prior worker has stopped before retrying.</p>
+      <form method="post">
+        {% csrf_token %}{% include "ui/components/form_fields.html" %}
+        <button class="button button-danger" type="submit">Retry deletion</button>
+      </form>
+    </div>
+  {% else %}
+    <p>The worker will remove the case and its records. The case is unavailable while deletion is pending.</p>
+  {% endif %}
+</div>
+{% endblock %}

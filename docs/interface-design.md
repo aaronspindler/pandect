@@ -23,8 +23,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 - The case header identifies the active case, current role and owner settings.
   **Search this case** sits beside the case name and wraps below it at narrow
   widths. Ctrl/Cmd+K focuses it. Queries of two or more characters offer up to
-  six quick matches. Arrow keys and Enter select a result, and Escape closes
-  suggestions. **Search all results** submits the typed query. **Filter
+  six quick matches with feedback while they load or when they are unavailable.
+  Arrow keys and Enter select a result, and Escape closes suggestions.
+  **Search all results** submits the typed query. **Filter
   passages** narrows the ranked results by record type or date. See
   [Cloudflare search](cloudflare-search.md) for index coverage and availability.
 - Evidence, Images, Findings, People, Vehicles, and POIs use hosted search
@@ -36,11 +37,12 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   Filtering in a split Evidence workspace keeps the original open. Distinguish
   an empty collection, no matches, invalid filters, and unavailable search.
   Preserve the criteria and offer a clear or recovery action.
-- Compatible links keep the shell mounted. Paging updates the affected list or
-  report. Back restores the selection, filters, and scroll position. Short
-  evidence metadata edits, people and vehicle forms, and new Important notes
-  use dialogs with full-page fallbacks. Keep imports, approvals, and deletion
-  on dedicated pages.
+- Compatible links keep the shell mounted. Entry to **Processing** uses the
+  browser's page navigation. Slow in-place navigation and paging display a
+  loading message. Paging updates the affected list or report. Back restores
+  the selection, filters, and scroll position. Short evidence metadata edits,
+  people and vehicle forms, and new Important notes use dialogs with full-page
+  fallbacks. Keep imports, approvals, and deletion on dedicated pages.
 
 Chronology shows newer days above older ones. Keep date and clock controls
 outside the day sections and offer ordinary links when scroll loading is
@@ -60,11 +62,14 @@ text. Let titles and larger text expand rows.
 
 ## Cases and investigative records
 
-Creation asks for a name. **Case settings** leads with collaborators and
-invitations, followed by **Rename case** and AI controls. Keep the destination,
-transfer scope, approval requirements, and current decision visible. **Models
-by task** shows the resolved defaults and supported effort choices. Stack
-model fields at narrow widths and present indexing status in Processing.
+Creation asks for a name. **Case settings** leads with **Conversation reporting**
+and shows its timezone and automatic daily analysis controls on the page.
+**Case details** provides a separate form for the name. Section links jump to
+those settings and to **Case access**, **AI processing**, and **Case data**.
+Keep the destination, transfer scope, approval requirements, and current
+decision visible. **Models by task** shows the resolved defaults and supported
+effort choices. Stack model fields at narrow widths and present indexing
+status in Processing.
 Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
 
 People and Vehicles use whole-row links. Their forms pair short fields when

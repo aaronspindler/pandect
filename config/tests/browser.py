@@ -698,6 +698,70 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     )
                     self.capture(page, engine, f"refined-create-{kind}-320x844")
 
+    def test_conversation_reporting_is_visible_and_saves_without_javascript(self):
+        for engine in self.engines:
+            case = self.db(
+                Case.objects.create, owner=self.owner, name="Synthetic reporting case"
+            )
+            settings_url = self.url("cases:case_settings", case_id=case.pk)
+            reporting_url = settings_url + "#conversation-reporting"
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(settings_url)
+                expect(
+                    page.get_by_role(
+                        "heading",
+                        name=re.compile(r"^(Conversation reporting|Case details)$"),
+                    )
+                ).to_have_text(["Conversation reporting", "Case details"])
+                reporting = page.get_by_role("region", name="Conversation reporting")
+                timezone_picker = reporting.get_by_label(
+                    "Reporting timezone", exact=True
+                )
+                save = reporting.get_by_role(
+                    "button", name="Save conversation reporting"
+                )
+                expect(reporting).to_contain_text("UTC (default)")
+                expect(timezone_picker).to_be_visible()
+                expect(
+                    reporting.get_by_role(
+                        "checkbox", name="Automatically analyze daily conversations"
+                    )
+                ).to_be_visible()
+                expect(save).to_be_visible()
+
+                section_link = page.locator('a[href="#conversation-reporting"]')
+                section_link.focus()
+                expect(section_link).to_be_focused()
+                section_link.press("Enter")
+                expect(page).to_have_url(reporting_url)
+                expect(reporting.get_by_role("heading", level=2)).to_be_in_viewport()
+
+                if engine == "chromium":
+                    page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                    self.capture(page, engine, "conversation-reporting-dark")
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "conversation-reporting-forced-colors")
+                    page.emulate_media(
+                        color_scheme="light",
+                        forced_colors="none",
+                    )
+
+                timezone_picker.select_option("America/Toronto")
+                save.press("Enter")
+                expect(
+                    page.get_by_text(
+                        "Conversation reporting settings saved.", exact=True
+                    )
+                ).to_be_visible()
+                expect(page).to_have_url(reporting_url)
+                expect(timezone_picker).to_have_value("America/Toronto")
+                self.db(case.refresh_from_db)
+                self.assertEqual(case.reporting_timezone, "America/Toronto")
+
     def test_location_forms_explain_missing_case_records(self):
         other = Case.objects.create(owner=self.owner, name="Separate synthetic case")
         Person.objects.create(case=other, first_name="Foreign person")

@@ -1,6 +1,7 @@
 """Bounded Cloudflare AI Search REST calls. URLs and item keys are server-owned."""
 
 import json
+import logging
 import re
 from concurrent.futures import Future
 from contextlib import nullcontext
@@ -26,6 +27,26 @@ from . import rate_limit
 MAX_RESPONSE = 1024 * 1024
 MATCH_THRESHOLD = 0.4
 _deadline_slots = BoundedSemaphore(8)
+logger = logging.getLogger("pandect.providers")
+
+
+def _request_operation(method, path, *, namespace, collection):
+    if method == "POST" and path == "/search":
+        return "search_query"
+    if method == "POST" and path == "/items":
+        return "search_index"
+    action = {"GET": "read", "POST": "create", "DELETE": "delete"}.get(
+        method, "request"
+    )
+    if namespace:
+        resource = "namespace"
+    elif collection:
+        resource = "instances"
+    elif path.startswith("/items"):
+        resource = "items"
+    else:
+        resource = "index"
+    return f"{action}_{resource}"
 
 
 def instance_settings(keyword_match_mode):
@@ -155,6 +176,7 @@ def request(
 
         outcome = "unavailable"
         response_bytes = 0
+        started = monotonic()
         try:
             result, response_bytes = exchange(
                 Request(url + path, data=body, method=method, headers=headers),
@@ -170,8 +192,34 @@ def request(
                 exc.retry_at = budget.throttle(exc.retry_at)
             raise
         finally:
+            operation = _request_operation(
+                method, path, namespace=namespace, collection=collection
+            )
+            if outcome != "complete" or track or method != "GET":
+                log_outcome = (
+                    outcome
+                    if outcome
+                    in {
+                        "complete",
+                        "search_rate_limit",
+                        "search_unavailable",
+                        "search_response_invalid",
+                        "search_deadline",
+                    }
+                    else "unavailable"
+                )
+                logger.log(
+                    logging.INFO if outcome == "complete" else logging.WARNING,
+                    "event=provider_attempt_finished provider=cloudflare_search "
+                    "operation=%s target=HostedSearchIndex/%s case_id=%s "
+                    "outcome=%s elapsed_ms=%d",
+                    operation,
+                    index.pk,
+                    index.case_key,
+                    log_outcome,
+                    (monotonic() - started) * 1000,
+                )
             if track:
-                operation = "search_query" if path == "/search" else "search_index"
                 register_usage = usage_callback or transaction.on_commit
                 register_usage(
                     partial(

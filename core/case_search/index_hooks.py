@@ -5,6 +5,7 @@ from itertools import batched
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
+from cases.models import Case
 from core.evidence.types import KINDS
 from core.models import ExtractedPassage, HostedSearchIndex
 from phone.models import CallEvidenceAttachment
@@ -127,7 +128,9 @@ def source_changed(sender, instance, raw=False, created=False, **kwargs):
             refresh_dependencies(case_id, "attachment", kind, attachments)
 
 
-def original_removed(sender, instance, **kwargs):
+def original_removed(sender, instance, origin=None, **kwargs):
+    if isinstance(origin, Case):
+        return
     case_id, surface, kind = source_identity(sender, instance)
     remove_source(case_id, surface, kind, instance.pk)
 
@@ -156,7 +159,9 @@ for model in (
 @receiver(post_delete, sender="geo.VehicleTrip")
 @receiver(post_delete, sender="core.AnalysisFinding")
 @receiver(post_delete, sender="core.ExtractedPassage")
-def derived_removed(sender, instance, **kwargs):
+def derived_removed(sender, instance, origin=None, **kwargs):
+    if isinstance(origin, Case):
+        return
     surface = {
         "extractedpassage": "passage",
         "analysisfinding": "finding",

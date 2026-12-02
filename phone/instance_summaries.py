@@ -305,6 +305,7 @@ def queue_summary(
         execution,
         submission_id=submission_id,
         batch=batch,
+        prepared=batch is not None,
         external_grant_revision=batch.scope.get("external_grant_revision")
         if batch
         else None,

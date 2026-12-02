@@ -23,14 +23,16 @@ from phone.models import CallEvidenceAttachment
 class SourceResolutionCache:
     """Request-local source lookups; display readers need no complete text bodies."""
 
-    def __init__(self, case, *, with_content=True, active_only=False):
+    def __init__(self, case, *, with_content=True, active_only=False, check_files=True):
         self.case = case
         self.with_content = with_content
         self.active_only = active_only
+        self.check_files = check_files
         self.originals = {}
         self.attachments = {}
         self.prior_results = {}
         self.validated_originals = set()
+        self.file_availability = {}
         self.finding_results = {}
         self.finding_dependency_heights = {}
         self.finding_dependency_stack = set()
@@ -92,6 +94,21 @@ class SourceResolutionCache:
         if not parent or attachment is None or getattr(attachment, parent) != item.pk:
             raise Http404("Source not found.")
         return item, attachment
+
+    def require_file(self, record, *, check_storage=True):
+        if not getattr(record, "file", None):
+            return
+        try:
+            original = private_file(record, self.case.pk)
+            if not check_storage:
+                return
+            key = (id(original.storage), original.name)
+            if key not in self.file_availability:
+                self.file_availability[key] = original.storage.exists(original.name)
+        except OSError, Http404:
+            raise AnalysisError("source_unavailable") from None
+        if not self.file_availability[key]:
+            raise AnalysisError("source_unavailable")
 
 
 def resolve_inputs(
@@ -245,14 +262,8 @@ def resolve_snapshots(
         )
         if identity not in validated_originals:
             record = attachment or item
-            if getattr(record, "file", None):
-                try:
-                    original_file = private_file(record, case.pk)
-                    available = original_file.storage.exists(original_file.name)
-                except OSError:
-                    available = False
-                if not available:
-                    raise AnalysisError("source_unavailable")
+            if cache.check_files:
+                cache.require_file(record)
             if (
                 selected["kind"] == "text"
                 and (

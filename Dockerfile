@@ -1,17 +1,18 @@
-FROM ghcr.io/astral-sh/uv:0.13.11 AS uv
-FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie AS age-amd64
+FROM ghcr.io/astral-sh/uv:0.13.11@sha256:1ea230654c80de5037be1cee4885211349a1cbae3606d4d69c9bd975783759e1 AS uv
+FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS age-amd64
 ADD --checksum=sha256:cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz /tmp/age.tar.gz
 RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
 
-FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie AS age-arm64
+FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS age-arm64
 ADD --checksum=sha256:6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-arm64.tar.gz /tmp/age.tar.gz
 RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
 
 FROM age-${TARGETARCH} AS age
-FROM python:3.14.9-slim-trixie AS runtime
+FROM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
+    PANDECT_REQUIRE_PARSER_SANDBOX=true \
     UV_PYTHON_DOWNLOADS=never \
     UV_PROJECT_ENVIRONMENT=/opt/pandect-venv \
     UV_LINK_MODE=copy \
@@ -44,7 +45,6 @@ COPY marketing/ marketing/
 COPY request_activity/ request_activity/
 COPY ui/ ui/
 COPY scripts/docker-entrypoint-worker.sh scripts/docker-entrypoint-worker.sh
-COPY scripts/run-hosted-task-worker.py scripts/run-hosted-task-worker.py
 # Normalize copied source permissions before running the image as pandect.
 RUN chmod -R u=rwX,go=rX /app \
     && groupadd --system pandect && useradd --system --create-home --gid pandect pandect \

@@ -5,8 +5,8 @@ Check availability and configuration claims against the
 
 ## One line
 
-Pandect is open-source investigation software for organizing evidence in private
-cases and tracing findings to their sources.
+Pandect is an open-source workspace for organizing evidence in private cases
+and tracing findings to their sources.
 
 ## Short description
 
@@ -17,15 +17,16 @@ self-hostable and in active development.
 
 ## Project introduction
 
-Pandect is a self-hostable investigation workspace built with Django and
+Pandect is an open-source investigation workspace built with Django and
 PostgreSQL. Organize collected material in private cases with their own people,
 vehicles, evidence, and permissions. Inspect the originals behind findings,
 repeated identifiers, and recorded chronology.
 
 Pandect performs built-in checks such as native document text extraction on the
-installation. Case owners can enable configured Cloudflare services for search,
-cited Evidence chat, and model-assisted analysis such as OCR and transcription.
-Findings remain linked to their sources. Managed hosting is planned.
+installation. Operators can configure optional Cloudflare services for search,
+cited Case Chat answers, and model-assisted analysis such as OCR and
+transcription. Case owners approve external processing where required. Findings
+remain linked to their sources. Managed hosting is planned.
 
 ## Announcement copy
 
@@ -48,5 +49,6 @@ and vehicle/location copy. [Investigation workflows](marketing.md#investigation-
 
 Use **Case Tools** for the case landing screen and **Findings** for its findings
 view. Label fictional examples, keep setup requirements beside feature claims,
-and link to setup and the AGPL-3.0-only license when describing self-hosting.
-[License](../README.md#license)
+and distinguish observations from what they support. Direct public visitors to
+the self-hosting page from the footer and link to the GitHub documentation there.
+Include the AGPL-3.0-only license when describing the source. [License](../README.md#license)

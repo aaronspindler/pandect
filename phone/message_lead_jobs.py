@@ -163,7 +163,7 @@ def monitor_message_lead_batch(batch_id):
     )
 
 
-@task(atomic_dispatch=True)
+@task(atomic_dispatch=True, log_target=("CaseAnalysisBatch", "batch_id"))
 @transaction.atomic
 def check_message_lead_progress(batch_id):
     """Wake interrupted preparation and fence stalled model attempts before retry."""
@@ -251,7 +251,7 @@ def check_message_lead_progress(batch_id):
         monitor_message_lead_batch(batch.pk)
 
 
-@task(atomic_dispatch=True)
+@task(atomic_dispatch=True, log_target=("Case", "case_id"))
 def start_message_lead_case(case_id):
     wake_message_lead_scan(case_id)
 
@@ -370,6 +370,7 @@ def _queue_focus(batch, case, message):
             previous_run=previous,
             batch=batch,
             approved_execution=batch.scope["executions"][OPERATION],
+            prepared=True,
             external_grant_revision=batch.scope["external_grants"][OPERATION],
             require_configured_inference=True,
         )

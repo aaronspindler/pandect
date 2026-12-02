@@ -37,6 +37,7 @@ PUBLIC_PAGES = {
     "/sharing-records/": "share-records",
     "/roadmap/": "roadmap",
     "/trust/": "trust",
+    "/self-hosting/": "self-hosting",
 }
 PRIVATE_AREAS = {
     "accounts",

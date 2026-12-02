@@ -183,10 +183,20 @@ class AnalysisBrowserTests(BrowserTestCase):
                 )
                 next_button = page.get_by_role("button", name="Next sources")
                 expect(next_button).to_be_visible()
+                start = page.get_by_role("button", name="Start analysis")
+                expect(start).to_be_enabled()
+                status = page.locator("[data-workspace-loading]")
                 path = page.locator("#analysis-selection").evaluate(
                     "form => new URL(form.action).pathname"
                 )
                 browse_url = re.compile(re.escape(path) + r"(?:\?|$)")
+                posts = []
+
+                def record_post(request, posts=posts, path=path):
+                    if request.method == "POST" and urlsplit(request.url).path == path:
+                        posts.append(request.headers.get("x-pandect-analysis-browse"))
+
+                page.on("request", record_post)
                 page.route(browse_url, lambda _route: None, times=1)
                 with page.expect_request(
                     lambda request: (
@@ -194,20 +204,35 @@ class AnalysisBrowserTests(BrowserTestCase):
                     )
                 ):
                     next_button.press("Enter")
+                expect(status).to_be_in_viewport()
+                expect(status).to_have_text("Updating sources…")
+                expect(next_button).to_be_focused()
+                expect(start).to_be_disabled()
+                start.evaluate("button => button.form.requestSubmit()")
                 # Editing the draft cancels the pending browse and allows a fresh one.
                 first_choice.uncheck()
-                expect(page.locator("[data-workspace-status]")).to_contain_text(
-                    "Source choices stayed on this page."
-                )
+                expect(status).to_contain_text("Source choices stayed on this page.")
                 expect(page.get_by_label("Source choice pages")).to_contain_text(
                     "Page 1"
                 )
                 expect(first_choice).not_to_be_checked()
+                expect(start).to_be_enabled()
+                self.assertEqual(posts, ["1"])
+
                 first_choice.check()
+                page.route(browse_url, lambda route: route.fulfill(status=503), times=1)
+                next_button.press("Enter")
+                expect(status).to_be_in_viewport()
+                expect(status).to_contain_text("Could not update sources.")
+                expect(start).to_be_enabled()
+                expect(first_choice).to_be_checked()
+                self.assertEqual(posts, ["1", "1"])
+
                 next_button.press("Enter")
                 expect(page.get_by_label("Source choice pages")).to_contain_text(
                     "Page 2"
                 )
+                expect(status).to_be_empty()
                 expect(page.locator("#case-search")).to_have_attribute(
                     "data-test-marker", "kept"
                 )

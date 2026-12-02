@@ -86,7 +86,14 @@ def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
     rows = []
     timing = {"deadline": deadline} if deadline is not None else {}
     for found, start, text in hits(
-        case, actor, query, limit=limit, filters=filters, records=True, **timing
+        case,
+        actor,
+        query,
+        limit=limit,
+        filters=filters,
+        records=True,
+        interactive=True,
+        **timing,
     ):
         url = found.url
         loc = found.locator
@@ -134,6 +141,7 @@ def results(request, case_id):
         "result_limit": CASE_RESULT_LIMIT,
     }
     valid = form.is_valid()
+    limited = False
     if valid:
         context["filters_applied"] = any(
             form.cleaned_data[key] for key in SEARCH_FILTER_FIELDS
@@ -153,12 +161,16 @@ def results(request, case_id):
             )
         except HostedSearchError as exc:
             context["notice"] = NOTICES.get(exc.code, NOTICES["search_unavailable"])
-    return render(
+            limited = exc.code == "search_view_budget"
+    response = render(
         request,
         "core/case_search/results.html",
         context,
-        status=400 if form.errors else 200,
+        status=429 if limited else (400 if form.errors else 200),
     )
+    if limited:
+        response["Retry-After"] = "60"
+    return response
 
 
 @product_login_required
@@ -172,8 +184,12 @@ def suggestions(request, case_id):
             results = _with_case_search_return(
                 case, result_rows(case, request.user, query, 6), {"q": query}
             )
-        except HostedSearchError:
-            pass
+        except HostedSearchError as exc:
+            if exc.code == "search_view_budget":
+                return JsonResponse(
+                    {"results": []}, status=429, headers={"Retry-After": "60"}
+                )
+            return JsonResponse({"results": []}, status=503)
     return JsonResponse(
         {"results": [{k: r[k] for k in ("title", "label", "url")} for r in results]}
     )
@@ -191,6 +207,7 @@ def all_cases(request):
             status=400,
         )
     groups = []
+    limited = False
     enabled = (
         accessible_cases(request.user)
         .filter(external_ai_enabled=True)
@@ -213,6 +230,7 @@ def all_cases(request):
             except Http404, PermissionDenied:
                 continue
             except HostedSearchError as exc:
+                limited |= exc.code == "search_view_budget"
                 groups.append(
                     {
                         "case": case,
@@ -234,7 +252,7 @@ def all_cases(request):
             for g in groups
             if (g["case"].pk, g["case"].external_ai_revision) in current
         ]
-    return render(
+    response = render(
         request,
         "core/case_search/all_cases.html",
         {
@@ -243,7 +261,11 @@ def all_cases(request):
             "page": page,
             "result_limit": CROSS_CASE_RESULT_LIMIT,
         },
+        status=429 if limited else 200,
     )
+    if limited:
+        response["Retry-After"] = "60"
+    return response
 
 
 @product_login_required

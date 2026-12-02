@@ -279,16 +279,19 @@ def _queue_geocoding(
         generation.geocode_status = "disabled"
         return
     assessment_version = assessment_configuration()
-    if generation.geocode_status == "complete":
-        if not recheck and generation.geocode_assessment_revision == assessment_version:
-            return
+    status = generation.geocode_status
+    if status in ("complete", "failed") and (
+        generation.geocode_assessment_revision != assessment_version
+        or (status == "complete" and recheck)
+    ):
+        # A fresh pass includes sources covered by earlier chunks.
         generation.geocode_cursor = 0
         generation.geocode_attempts = 0
-    if generation.geocode_status == "queued" and not retry:
+    elif status == "complete" or (
+        status in ("queued", "running", "failed") and not retry
+    ):
         return
-    if generation.geocode_status in ("failed", "running") and not retry:
-        return
-    if generation.geocode_status == "running" and not worker_stopped:
+    if status == "running" and not worker_stopped:
         raise ValidationError(
             "Confirm the old worker stopped before recovering address preparation."
         )
@@ -383,7 +386,7 @@ def latest_generations(case, *, vehicle_id=None):
 
 
 def trip_readiness(case, *, vehicle_id=None):
-    """Shared preparation/status decisions without writes or automatic retries."""
+    """Report preparation needs for the current trip and address configuration."""
     sources = scoped_evidence(case, "vehicle-location").filter(is_archived=False)
     if vehicle_id:
         sources = sources.filter(vehicle_id=vehicle_id)
@@ -404,7 +407,7 @@ def trip_readiness(case, *, vehicle_id=None):
             or complete.filter(
                 Q(geocode_status__in=("disabled", "pending"))
                 | (
-                    Q(geocode_status="complete")
+                    Q(geocode_status__in=("complete", "failed"))
                     & ~Q(geocode_assessment_revision=assessment_configuration())
                 )
             ).exists()

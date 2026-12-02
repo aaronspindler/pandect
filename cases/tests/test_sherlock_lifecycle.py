@@ -1,6 +1,5 @@
 from copy import deepcopy
 from datetime import timedelta
-from tempfile import TemporaryFile
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
@@ -139,8 +138,8 @@ class SherlockLifecycleTests(TestCase):
             evidence_sha256=other_evidence.sha256,
         )
         other_evidence.delete()
-        with TemporaryFile() as spool:
-            graph, files = capture(self.case, records=DiskRecords(spool, 1024**2))
+        with DiskRecords.open(1024**2) as records:
+            graph, files = capture(self.case, records=records)
             self.assertFalse(files)
             self.case.delete()
             with transaction.atomic():

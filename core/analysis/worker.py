@@ -1,6 +1,7 @@
 """Execute authorized analysis and atomically publish results and follow-ups."""
 
 import hashlib
+import logging
 from itertools import batched
 
 from django.contrib.auth import get_user_model
@@ -37,6 +38,21 @@ from text.analysis.attributed_sources import (
     verify_membership,
     writing_scope,
 )
+
+logger = logging.getLogger("core.background.analysis")
+
+
+def _log_run_state(run, stage, status):
+    logger.info(
+        "Analysis run event=state_changed target=AnalysisRun/%s case_id=%s "
+        "operation=%s stage=%s status=%s attempt=%s",
+        run.pk,
+        run.case_id,
+        run.operation if run.operation in OPERATIONS else "unknown",
+        stage,
+        status,
+        run.attempts,
+    )
 
 
 def _authorize_run(run, *, lock=False):
@@ -107,6 +123,7 @@ def process_run(run_id):
         run.started_at = timezone.now()
         run.stage = AnalysisRun.Stage.SOURCES
         run.save(update_fields=["status", "attempts", "started_at", "stage"])
+    _log_run_state(run, AnalysisRun.Stage.SOURCES, AnalysisRun.Status.RUNNING)
     stored_files = []
     import_rows = import_source_marker = None
     publication_finished = False
@@ -149,6 +166,7 @@ def process_run(run_id):
         )
         if not running.update(stage=AnalysisRun.Stage.ANALYSIS):
             raise AnalysisError("processing_cancelled")
+        _log_run_state(run, AnalysisRun.Stage.ANALYSIS, AnalysisRun.Status.RUNNING)
 
         def report_progress(progress):
             _authorize_run(run)
@@ -203,6 +221,7 @@ def process_run(run_id):
         stage = "publication"
         if not running.update(stage=AnalysisRun.Stage.PUBLICATION):
             raise AnalysisError("processing_cancelled")
+        _log_run_state(run, AnalysisRun.Stage.PUBLICATION, AnalysisRun.Status.RUNNING)
         if writing:
             case = _authorize_run(run)
             activity = CaseActivity.objects.filter(case_id=run.case_id)
@@ -342,7 +361,8 @@ def process_run(run_id):
                 follow_reused_extractions(run, result)
                 run_finished(current)
             publication_finished = True
-            return str(result.pk)
+        _log_run_state(run, AnalysisRun.Stage.PUBLICATION, current.status)
+        return str(result.pk)
     except (PermissionDenied, Http404) as error:
         code = "access_removed"
         log_analysis_failure(run, error, code, stage)
@@ -366,13 +386,16 @@ def process_run(run_id):
     with transaction.atomic():
         if transcript_group(run) or run.operation == "native_text":
             Case.objects.select_for_update().filter(pk=run.case_id).first()
-        if AnalysisRun.objects.filter(pk=run_id, status="running").update(
+        failed = AnalysisRun.objects.filter(pk=run_id, status="running").update(
             status="failed", error_code=code, finished_at=timezone.now()
-        ):
+        )
+        if failed:
             follow_up_transcription(run)
             if run.operation == "native_text":
                 from core.evidence_chat.proposals import run_finished
 
                 run.refresh_from_db(fields=["status", "error_code"])
                 run_finished(run)
+    if failed:
+        _log_run_state(run, stage, AnalysisRun.Status.FAILED)
     return code

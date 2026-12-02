@@ -12,6 +12,7 @@ from django.urls import reverse
 
 from cases.events import CaseEvents
 from cases.models import CaseMembership
+from config.request_capacity import RequestCapacity
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 
@@ -43,8 +44,8 @@ class CaseEventTests(EvidenceViewTestMixin, TransactionTestCase):
             },
         )
 
-    async def open_stream(self, role="viewer"):
-        stream = self.request(role)
+    async def open_stream(self, role="viewer", *, case=None):
+        stream = self.request(role, case=case)
         response = await stream.receive_output()
         self.assertEqual(response["status"], 200)
         headers = dict(response["headers"])
@@ -64,14 +65,7 @@ class CaseEventTests(EvidenceViewTestMixin, TransactionTestCase):
             health = self.request(path="/events/health/")
             self.assertEqual((await health.receive_output())["status"], 200)
             body = json.loads((await health.receive_output())["body"])
-            self.assertEqual(
-                body,
-                {
-                    "status": "ok",
-                    "version": settings.APP_VERSION,
-                    "commit": settings.APP_COMMIT_SHA,
-                },
-            )
+            self.assertEqual(body, {"status": "ok"})
             stream = await self.open_stream()
 
             @sync_to_async
@@ -128,7 +122,7 @@ class CaseEventTests(EvidenceViewTestMixin, TransactionTestCase):
 
     async def test_stream_capacity_released_on_disconnect(self):
         self.service.listening = True
-        self.service.slots = asyncio.Semaphore(1)
+        self.service.capacity = RequestCapacity(1, user=4, case=16)
         stream = await self.open_stream()
         self.assertEqual((await self.request().receive_output())["status"], 503)
         await stream.send_input({"type": "http.disconnect"})
@@ -136,6 +130,20 @@ class CaseEventTests(EvidenceViewTestMixin, TransactionTestCase):
         another = await self.open_stream()
         await another.send_input({"type": "http.disconnect"})
         await another.wait()
+
+    async def test_user_and_case_limits_preserve_unrelated_stream_capacity(self):
+        self.service.listening = True
+        self.service.capacity = RequestCapacity(4, user=1, case=2)
+        viewer = await self.open_stream()
+        self.assertEqual((await self.request().receive_output())["status"], 429)
+        editor = await self.open_stream("editor")
+        self.assertEqual((await self.request("owner").receive_output())["status"], 429)
+        unrelated = await self.open_stream("outsider", case=self.other_case)
+        for stream in (viewer, editor, unrelated):
+            await stream.send_input({"type": "http.disconnect"})
+            await stream.wait()
+        self.assertEqual(self.service.capacity.active, 0)
+        self.assertFalse(self.service.capacity.counts)
 
     async def test_role_change_closes_an_authorized_stream(self):
         self.service.listening = True

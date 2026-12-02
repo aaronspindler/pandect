@@ -465,6 +465,7 @@ def _publish(batch, started):
                 current.requested_by,
                 case.pk,
                 submission_id=uuid5(current.pk, "vehicle-import-analysis"),
+                automatic=True,
                 scope={"type": "vehicle", "id": str(current.pk)}
                 | analysis_scope(case, ["vehicle-location"]),
             )

@@ -13,7 +13,7 @@ def worker_probe(nonce):
     return nonce
 
 
-@task
+@task(log_target=("DeletionReview", "review_id"))
 def expire_deletion_review(review_id):
     from core.models import DeletionReview
 

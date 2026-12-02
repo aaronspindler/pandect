@@ -20,6 +20,7 @@ NAVIGATION_PAGES = {
     "trust": "/trust/",
     "roadmap": "/roadmap/",
     "investigations": "/investigations/",
+    "self_hosting": "/self-hosting/",
 }
 PRACTICAL_PAGES = {
     "first_case": "/getting-started/",
@@ -36,15 +37,14 @@ INVESTIGATION_GUIDES = {
     "guide_child_support": "/investigations/child-support/",
     "guide_spousal_support": "/investigations/spousal-support/",
 }
-PUBLIC_PAGES = {
-    **NAVIGATION_PAGES,
+EXAMPLE_PAGES = {
     "investigation_incidents": "/investigations/incidents/",
     "investigation_osint": "/investigations/osint/",
     "investigation_communications": "/investigations/communications/",
     "investigation_vehicle_location": "/investigations/vehicle-location/",
-    **PRACTICAL_PAGES,
     **INVESTIGATION_GUIDES,
 }
+PUBLIC_PAGES = {**NAVIGATION_PAGES, **EXAMPLE_PAGES, **PRACTICAL_PAGES}
 PUBLIC_ORIGIN = "https://public.example.test"
 PACKET_PATH = "/examples/bay-4-packet.html"
 
@@ -113,6 +113,32 @@ class MarketingSearchTests(SimpleTestCase):
 
     def test_unknown_investigation_returns_not_found(self):
         self.assertEqual(self.client.get("/investigations/unknown/").status_code, 404)
+
+    def test_examples_directory_lists_each_case_and_links_back_from_details(self):
+        directory = reverse("marketing:investigations")
+        response = self.client.get(directory)
+        self.assertContains(response, 'id="investigations-heading"')
+        main = response.content.decode().split("<main", 1)[1].split("</main>", 1)[0]
+        markup = SearchMarkup(main)
+        for path in EXAMPLE_PAGES.values():
+            with self.subTest(path=path):
+                self.assertEqual(len(markup.attributes("a", "href", path)), 1)
+                detail = self.client.get(path)
+                self.assertContains(
+                    detail,
+                    f'<a class="textlink story-back" href="{directory}">'
+                    '<span aria-hidden="true">←</span> Examples</a>',
+                    html=True,
+                )
+
+    def test_self_hosting_links_to_setup_and_operations(self):
+        response = self.client.get(reverse("marketing:self_hosting"))
+        for url in (
+            "https://github.com/aaronspindler/pandect/blob/main/README.md#get-started",
+            "https://github.com/aaronspindler/pandect/blob/main/docs/operations.md",
+        ):
+            with self.subTest(url=url):
+                self.assertContains(response, f'href="{url}"')
 
     def test_robots_allows_search_bots_to_fetch_public_pages_and_login(self):
         response = self.client.get(reverse("marketing:robots"))
@@ -340,6 +366,7 @@ class MarketingPageTests(TestCase):
         )
 
     def test_public_pages_and_navigation_work_without_an_account(self):
+        self_hosting = reverse("marketing:self_hosting")
         for name in self.pages:
             with self.subTest(page=name):
                 response = self.client.get(reverse(f"marketing:{name}"))
@@ -350,13 +377,24 @@ class MarketingPageTests(TestCase):
                 html = response.content.decode()
                 header = html.split("<header", 1)[1].split("</header>", 1)[0]
                 footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
-                for nav in ("home", "evidence", "investigations"):
+                for nav in ("home", "evidence", "investigations", "trust"):
                     self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', header)
-                for nav in ("trust", "roadmap"):
+                for nav in ("trust", "roadmap", "self_hosting"):
                     self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', footer)
-                for path in (*PRACTICAL_PAGES.values(), *INVESTIGATION_GUIDES.values()):
+                directory = f'href="{NAVIGATION_PAGES["investigations"]}"'
+                self.assertEqual(footer.count(directory), 1)
+                for path in PRACTICAL_PAGES.values():
                     self.assertIn(f'href="{path}"', footer)
                     self.assertNotIn(f'href="{path}"', header)
+                for path in EXAMPLE_PAGES.values():
+                    self.assertNotIn(f'href="{path}"', footer)
+                    self.assertNotIn(f'href="{path}"', header)
+                self.assertEqual(html.count(f'href="{self_hosting}"'), 1)
+                self.assertIn(
+                    'id="self-hosting" href="https://github.com/aaronspindler/pandect"',
+                    footer,
+                )
+                self.assertContains(response, 'id="self-hosting-heading"')
                 self.assertNotIn(reverse("marketing:roadmap"), header)
                 self.assertNotIn(reverse("marketing:product"), html)
                 self.assertNotIn('href="/hosting/"', html)

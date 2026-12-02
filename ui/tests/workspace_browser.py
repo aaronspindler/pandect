@@ -58,16 +58,19 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 page.go_back()
                 expect(page).to_have_url(reader)
                 expect(records.locator(".evidence-row")).to_have_count(25)
-                page.get_by_role("link", name="Processing", exact=True).click()
+                processing = self.url("core:analysis:processing", case_id=self.case.pk)
+                with page.expect_request(processing) as request:
+                    page.get_by_role("link", name="Processing", exact=True).click()
+                self.assertTrue(request.value.is_navigation_request())
+                self.assertNotIn("hx-request", request.value.headers)
                 expect(
                     page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
-                self.assertTrue(
-                    page.evaluate(
-                        "window.savedRail === document.querySelector('.app-navigation')"
-                    )
-                )
+                expect(
+                    page.get_by_role("link", name="Processing", exact=True)
+                ).to_have_attribute("aria-current", "page")
                 page.go_back()
+                expect(page).to_have_url(reader)
                 expect(page.locator(".evidence-reader")).to_be_visible()
                 self.assertFalse(
                     page.evaluate(
@@ -308,6 +311,39 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 self.assertIn("batches_page=2", page.url)
                 self.assertTrue(history.evaluate("el => el === window.originalHistory"))
 
+    def test_processing_pagers_keep_pending_and_running_pages_independent(self):
+        AnalysisRun.objects.bulk_create(
+            [
+                AnalysisRun(
+                    case=self.case,
+                    requested_by=self.owner,
+                    operation="entities",
+                    method_version="1",
+                    status=status,
+                )
+                for status in ("queued", "running")
+                for _ in range(11)
+            ]
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
+                pending = page.locator("#pending-heading-checks")
+                running = page.locator("#in-progress-heading-checks")
+                running.get_by_role("link", name="Next", exact=True).click()
+                expect(running.locator(".pagination")).to_contain_text("Page 2 of 2")
+                expect(pending.locator(".pagination")).to_contain_text("Page 1 of 2")
+                expect(pending.locator(".analysis-history-row")).to_have_count(10)
+                with page.expect_response(
+                    lambda response: response.ok and "active_page=2" in response.url
+                ):
+                    pending.get_by_role("link", name="Next", exact=True).click()
+                expect(pending.locator(".analysis-history-row")).to_have_count(1)
+                expect(running.locator(".analysis-history-row")).to_have_count(1)
+                self.assertIn("active_page=2", page.url)
+                self.assertIn("running_page=2", page.url)
+
     def test_latest_shell_or_collection_navigation_wins(self):
         match = TextEvidence.objects.get(case=self.case, title="Record 04")
         self.enterContext(indexed(self.case, [("original", "text", match.pk)]))
@@ -321,16 +357,26 @@ class WorkspaceBrowserTests(BrowserTestCase):
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
                 evidence = self.url("core:evidence:list", case_id=self.case.pk)
-                processing = self.url("core:analysis:processing", case_id=self.case.pk)
+                tools = self.url("core:analysis:index", case_id=self.case.pk)
                 page.goto(evidence)
-                rail_requests = hold_requests(page, processing)
-                rail = page.get_by_role("link", name="Processing", exact=True)
+                rail_requests = hold_requests(page, tools)
+                rail = page.get_by_role("link", name="Case Tools", exact=True)
                 next_link = page.get_by_role("link", name="Next page", exact=True)
                 rows = page.locator("#evidence-records .evidence-row")
                 driver = page.locator("[data-workspace-status]")
-                with page.expect_request(processing):
-                    rail.click()
+                loading = page.get_by_role("status").filter(has_text="Loading page…")
+                with page.expect_request(tools):
+                    rail.press("Enter")
+                expect(loading).to_be_in_viewport()
+                self.capture(page, engine, "loading-page-desktop")
+                page.emulate_media(color_scheme="dark")
+                page.set_viewport_size({"width": 390, "height": 844})
+                expect(loading).to_be_in_viewport()
+                self.capture(page, engine, "loading-page-mobile")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.emulate_media(color_scheme="light")
                 next_link.click()
+                expect(loading).to_have_count(0)
                 expect(rows).to_have_count(2)
                 page_two = page.url
                 rail_requests.pop().continue_()
@@ -342,8 +388,9 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 page_requests = hold_requests(page, page_two)
                 with page.expect_request(page_two):
                     next_link.click()
-                with page.expect_request(processing):
+                with page.expect_request(tools):
                     rail.click()
+                expect(loading).to_be_visible()
                 page_requests.pop().continue_()
                 expect(page.locator("#evidence-records")).not_to_have_attribute(
                     "aria-busy", "true"
@@ -351,14 +398,19 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(rows).to_have_count(25)
                 expect(page).to_have_url(evidence)
                 rail_requests.pop().continue_()
-                expect(page).to_have_url(processing)
+                expect(page).to_have_url(tools)
+                expect(loading).to_have_count(0)
                 page.go_back()
                 expect(rows).to_have_count(25)
-                with page.expect_request(processing):
+                with page.expect_request(tools):
                     rail.click()
-                page.get_by_role("searchbox", name="Filter evidence").fill("Record 04")
-                expect(driver).not_to_have_attribute("aria-busy", "true")
-                rail_requests.pop().continue_()
+                evidence_filter = page.get_by_role("searchbox", name="Filter evidence")
+                with page.expect_response(
+                    lambda response: response.ok and "q=Record+04" in response.url
+                ):
+                    evidence_filter.fill("Record 04")
+                    expect(driver).not_to_have_attribute("aria-busy", "true")
+                    rail_requests.pop().continue_()
                 expect(rows).to_have_count(1)
                 expect(rows).to_contain_text("Record 04")
 

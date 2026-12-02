@@ -1,7 +1,9 @@
 """Dispatch an opaque work item and authorize the Agent's single-delivery callbacks."""
 
 import json
+import logging
 from http.client import HTTPException
+from time import monotonic
 from urllib.error import URLError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener
@@ -14,6 +16,7 @@ from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from core.analysis.capacity import reserve_inference
 from core.analysis.errors import AnalysisError
 from core.analysis.http import NoRedirect
 from core.models import ChatTurn
@@ -22,6 +25,7 @@ from .checkpoints import authorize_turn
 
 SALT = "pandect.investigation.delivery.v1"
 MAX_BODY = 96 * 1024
+logger = logging.getLogger("pandect.providers")
 
 
 def agent_config():
@@ -68,6 +72,10 @@ def dispatch(turn):
             "capability": capability(turn),
         }
     ).encode()
+    with transaction.atomic():
+        authorize_turn(turn, lock=True)
+        reserve_inference(turn.asked_by_id, case.pk, len(body))
+    authorize_turn(turn)
     request = Request(
         config["url"],
         data=body,
@@ -77,12 +85,25 @@ def dispatch(turn):
             "User-Agent": "Pandect/0.1",
         },
     )
+    started = monotonic()
+    outcome = "unavailable"
     try:
         with build_opener(NoRedirect()).open(request, timeout=360) as response:
             if response.status != 204:
                 raise AnalysisError("chat_agent_unavailable")
+            outcome = "acknowledged"
     except URLError, OSError, HTTPException:
         raise AnalysisError("chat_agent_unavailable") from None
+    finally:
+        logger.log(
+            logging.INFO if outcome == "acknowledged" else logging.WARNING,
+            "event=provider_attempt_finished provider=cloudflare_agent "
+            "operation=dispatch target=ChatTurn/%s case_id=%s outcome=%s elapsed_ms=%d",
+            turn.pk,
+            case.pk,
+            outcome,
+            (monotonic() - started) * 1000,
+        )
     # An acknowledgement alone never completes a question.
     if ChatTurn.objects.filter(
         pk=turn.pk, delivery_token=turn.delivery_token, status="running"

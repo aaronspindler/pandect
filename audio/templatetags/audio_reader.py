@@ -22,7 +22,9 @@ def audio_reader(context, item, attachment=None):
         "standalone": attachment is None,
     }
     try:
-        _, _, parsed = inspect_recording(item, kind=kind, attachment=attachment)
+        _, _, parsed = inspect_recording(
+            item, actor_id=context["request"].user.pk, kind=kind, attachment=attachment
+        )
     except AnalysisError as error:
         return result | {"error": playback_message(error)}
     kwargs = {"case_id": item.case_id, "evidence_id": item.pk}

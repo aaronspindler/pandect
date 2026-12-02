@@ -10,6 +10,7 @@ from django.http import Http404
 from django.utils import timezone
 
 from cases.permissions import get_case
+from core.analysis.capacity import check_submission_capacity
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     inference_configured,
@@ -61,6 +62,7 @@ def start_run(
     require_configured_inference=False,
     require_retained_inputs=False,
     reuse_published_extraction=False,
+    prepared=False,
 ):
     case = get_case(actor, case_id, edit=True, lock=True)
     if previous_run and previous_run.case_id != case.pk:
@@ -212,6 +214,8 @@ def start_run(
             records_for_selection(resolved, run.parameters)
     try:
         with transaction.atomic():
+            if not prepared:
+                check_submission_capacity(actor, case)
             run.save()
     except IntegrityError:
         if submissions.exists():

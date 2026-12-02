@@ -33,6 +33,18 @@ MODEL_VALIDATION_MESSAGES = {
 
 
 ERROR_MESSAGES = {
+    "analysis_capacity": (
+        "Analysis has reached its submission limit. Wait for queued work to finish "
+        "or try again tomorrow."
+    ),
+    "gateway_usage_limit": (
+        "External AI has reached its daily usage limit. Try again after the next "
+        "UTC day begins."
+    ),
+    "report_budget_exhausted": (
+        "This report took too long. Choose a vehicle or a shorter date range."
+    ),
+    "report_request_limit": "Reports are busy. Try again shortly.",
     "message_lead_interrupted": (
         "The message lead check stopped before it saved a result. "
         "Review its latest attempt in Processing."
@@ -58,9 +70,16 @@ ERROR_MESSAGES = {
         "Review a shorter date range."
     ),
     "imessage_import_limit": (
-        "This CSV exceeds the CSV import size limit or the limit of "
-        "131,072 characters per field. There is no message-row limit. "
+        "This file exceeds the import size or field length limits. "
         "Review the file size and individual fields before trying again."
+    ),
+    "imessage_source_row_limit": (
+        "This export has more than 250,000 source rows. "
+        "Export a shorter conversation span."
+    ),
+    "imessage_publication_limit": (
+        "The selected dates exceed the message import limits. "
+        "Review a shorter date range."
     ),
     "grouping_scope_changed": (
         "The conversation changed while its sessions were being grouped. "

@@ -41,7 +41,9 @@ def retry_route(case, run):
     return parameters, available[backend]
 
 
-def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=False):
+def retry_run(
+    actor, case, prior, *, submission_id, require_retained_inputs=False, prepared=False
+):
     if prior.operation == "message_leads":
         from phone.message_lead_jobs import current_message_lead
 
@@ -85,6 +87,7 @@ def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=Fals
         previous_run=prior,
         submission_id=submission_id,
         require_retained_inputs=require_retained_inputs,
+        prepared=prepared,
     )
     if created and prior.operation == "message_leads" and run.batch_id:
         from phone.message_lead_jobs import monitor_message_lead_batch
@@ -220,6 +223,7 @@ def prepare_failed_retries(batch, case):
                 prior,
                 submission_id=uuid5(batch.pk, str(prior.pk)),
                 require_retained_inputs=True,
+                prepared=True,
             )
         except (AnalysisError, Http404, ValidationError) as error:
             code = (

@@ -79,17 +79,40 @@ class HostedSearchRefresh(models.Model):
     source_key = models.UUIDField()
     phase = models.PositiveSmallIntegerField(default=0)
     cursor = models.UUIDField(null=True)
+    analysis_prepared = models.BooleanField(default=False, db_default=False)
+    superseded = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         constraints = [
             models.UniqueConstraint(
                 fields=["index", "kind", "source_key"],
+                condition=models.Q(superseded=False),
                 name="hosted_refresh_identity",
             ),
         ]
 
     def __str__(self):
         return f"Search refresh {self.id}"
+
+
+class HostedSearchRefreshResult(models.Model):
+    """An affected analysis result materialized for one reconciliation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    refresh = models.ForeignKey(
+        HostedSearchRefresh, on_delete=models.CASCADE, related_name="analysis_results"
+    )
+    result = models.ForeignKey("core.AnalysisResult", on_delete=models.CASCADE)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("refresh", "result"), name="hosted_refresh_result_once"
+            )
+        ]
+
+    def __str__(self):
+        return f"Search refresh result {self.pk}"
 
 
 class HostedSearchItem(models.Model):

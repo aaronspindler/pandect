@@ -1,4 +1,4 @@
-<section class="content-section ai-settings" id="ai-processing" aria-labelledby="ai-processing-heading" data-workspace-document>
+<section class="content-section ai-settings" id="ai-processing" aria-labelledby="ai-processing-heading" tabindex="-1" data-workspace-document>
   <h2 id="ai-processing-heading">AI processing</h2>
   <form method="post" action="{% url 'cases:case_ai_settings' case.pk %}" data-unsaved-form>
     {% csrf_token %}

@@ -3,7 +3,7 @@ from csv import DictWriter
 from datetime import UTC, date, datetime, timedelta
 from io import StringIO
 from pathlib import Path
-from tempfile import TemporaryDirectory, TemporaryFile
+from tempfile import TemporaryDirectory
 from uuid import uuid4, uuid5
 
 from allauth.account.models import EmailAddress
@@ -19,6 +19,7 @@ from cases.transfer_graph import GraphError, capture, insert, inventory, validat
 from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
 from cases.transfer_large_records import DiskRecords
 from core.analysis.worker import process_run
+from core.evidence.deletion import plan_deletion
 from core.evidence_chat import corpus, services
 from core.evidence_chat.checkpoints import source_row
 from core.evidence_chat.trips import trip_materials
@@ -32,7 +33,12 @@ from core.models import (
     ImportantNote,
 )
 from document.models import DocumentEvidence
-from geo.models import VehicleLocationEvidence
+from geo.models import (
+    VehicleLocationEvidence,
+    VehicleLocationGpsLink,
+    VehicleLocationImport,
+    active_mitrail_gps_links,
+)
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from people.models import Person
@@ -323,8 +329,8 @@ class TransferGraphTests(TestCase):
                 ):
                     validate(modified)
 
-        with TemporaryFile() as spool:
-            disk_graph, _ = capture(self.case, records=DiskRecords(spool, 1024**2))
+        with DiskRecords.open(1024**2) as records:
+            disk_graph, _ = capture(self.case, records=records)
             self.case.delete()
             with transaction.atomic():
                 insert(disk_graph, self.importer, "Destination case", {})
@@ -551,3 +557,77 @@ class TransferGraphTests(TestCase):
             self.assertEqual(restored_audio.original_bytes(), audio.original_bytes())
             with DocumentEvidence.objects.get(pk=doc.pk).file.open("rb") as original:
                 self.assertEqual(original.read(), b"original bytes")
+
+    def test_mitrail_gps_link_preserves_both_originals_in_transfer(self):
+        with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):
+            files = {
+                purpose: DocumentEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    title=f"Synthetic {purpose}",
+                    file=ContentFile(purpose.encode(), name=f"{purpose}.csv"),
+                )
+                for purpose in ("observations", "gps")
+            }
+            batch = VehicleLocationImport.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                document=files["observations"],
+                timezone="America/Toronto",
+                completed_at=timezone.now(),
+                status="complete",
+            )
+            observation = VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=Vehicle.objects.create(case=self.case, make="Synthetic"),
+                title="Address observation",
+                address="1 Test Street",
+                import_batch=batch,
+                source_row=2,
+            )
+            link = VehicleLocationGpsLink.objects.create(
+                case=self.case,
+                observation=observation,
+                document=files["gps"],
+                source_row=2,
+                observation_sha256=observation.sha256,
+                latitude="44.012345",
+                longitude="-78.012345",
+                timezone="UTC",
+                observation_time_offset_minutes=-60,
+            )
+            deletion = plan_deletion(files["gps"], "document")
+            self.assertFalse(deletion.blocker)
+            affected = {entry["id"] for entry in deletion.entries}
+            self.assertIn(str(link.pk), affected)
+            self.assertNotIn(str(observation.pk), affected)
+            graph, descriptors = capture(self.case)
+            bad = deepcopy(graph)
+            bad_link = bad["records"]["geo.vehiclelocationgpslink"][0]
+            bad_link["observation_sha256"] = "0" * 64
+            with self.assertRaisesMessage(GraphError, "Invalid retained miTrail GPS"):
+                validate(bad)
+            bad_link["observation_sha256"] = observation.sha256
+            bad_link["observation_time_offset_minutes"] = -1441
+            with self.assertRaisesMessage(GraphError, "Invalid retained miTrail GPS"):
+                validate(bad)
+
+            destination = {}
+            for row in descriptors:
+                key = f"evidence/cases/{self.case.pk}/{row['model']}/{uuid4().hex}"
+                path = Path(directory) / key
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes((Path(directory) / row["key"]).read_bytes())
+                destination[row["id"]] = key
+            self.case.delete()
+            with transaction.atomic():
+                restored = insert(graph, self.importer, "Destination", destination)
+            restored_link = active_mitrail_gps_links(restored).get()
+            self.assertEqual(restored_link.pk, link.pk)
+            self.assertEqual(restored_link.document_id, files["gps"].pk)
+            self.assertEqual(restored_link.observation_time_offset_minutes, -60)
+            self.assertEqual(
+                restored_link.observation.original_bytes(), observation.original_bytes()
+            )
+            self.assertIsNone(restored_link.observation.latitude)

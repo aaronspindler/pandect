@@ -32,6 +32,7 @@ urlpatterns = [
     path("product/", views.product, name="product"),
     path("roadmap/", views.page, name="roadmap"),
     path("trust/", views.page, name="trust"),
+    path("self-hosting/", views.page, name="self_hosting"),
     path("robots.txt", views.robots, name="robots"),
     path("sitemap.xml", views.sitemap, name="sitemap"),
 ]

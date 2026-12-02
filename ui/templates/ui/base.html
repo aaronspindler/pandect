@@ -58,6 +58,7 @@
     {% block content %}{% endblock %}
   </main>
   {% if case %}{% include 'ui/components/quick_dialog.html' %}
+  <div data-workspace-loading class="workspace-loading" role="status"></div>
   <div data-workspace-status class="visually-hidden" role="status"></div>{% endif %}
   {% block extra_js %}{% endblock %}
 </body>

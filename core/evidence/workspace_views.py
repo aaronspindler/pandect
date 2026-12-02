@@ -257,9 +257,14 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 .first()
             )
     elif kind == "vehicle-location":
+        from geo.models import active_mitrail_gps_links
         from geo.trip_processing import observation_trip_url
 
         context["observation_trip_url"] = observation_trip_url(case, item)
+        if item.import_batch_id and item.latitude is None and not item.is_archived:
+            context["mitrail_gps_link"] = (
+                active_mitrail_gps_links(case).filter(observation=item).first()
+            )
     return render_live(request, "core/evidence/workspace.html", context, status=status)
 
 
@@ -271,7 +276,11 @@ def preview(request, case_id, kind, evidence_id):
         raise Http404
     item = get_evidence(case, kind, evidence_id)
     try:
-        content = image_preview(item, thumbnail=request.GET.get("size") == "thumbnail")
+        content = image_preview(
+            item,
+            actor_id=request.user.pk,
+            thumbnail=request.GET.get("size") == "thumbnail",
+        )
     except (AnalysisError, OSError, ValueError) as error:
         busy = getattr(error, "code", None) == "preview_busy"
         response = HttpResponse(

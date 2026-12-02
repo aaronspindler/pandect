@@ -82,9 +82,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 )
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.evaluate("window.initialStream = window.caseStreams[0]")
-                page.get_by_role("link", name="Processing", exact=True).click()
+                page.get_by_role("link", name="Evidence", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Processing", exact=True, level=1)
+                    page.get_by_role("heading", name="Evidence", exact=True, level=1)
                 ).to_be_visible()
                 self.assertTrue(
                     page.evaluate(

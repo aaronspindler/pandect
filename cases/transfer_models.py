@@ -47,6 +47,9 @@ class CaseTransfer(models.Model):
     manifest = models.JSONField(default=dict)
     reviewed_omissions = models.JSONField(default=dict)
     digest = models.CharField(max_length=64, blank=True)
+    package_sha256 = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
     name = models.CharField(max_length=255, blank=True)
     final_keys = models.JSONField(default=list)
     result_case_id = models.UUIDField(null=True, blank=True)

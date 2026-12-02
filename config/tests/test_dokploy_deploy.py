@@ -1060,9 +1060,7 @@ class ReleaseReadinessTests(TestCase):
         with (
             patch.object(deploy, "dokploy", side_effect=self.request),
             patch.object(deploy, "current_task", return_value="task") as task,
-            patch.object(
-                deploy, "api", return_value={"status": "ok", "commit": SHA}
-            ) as health,
+            patch.object(deploy, "api", return_value={"status": "ok"}) as health,
         ):
             self.wait()
         self.assertGreaterEqual(task.call_count, 2)
@@ -1078,8 +1076,8 @@ class ReleaseReadinessTests(TestCase):
     def test_healthy_pages_cannot_mask_an_unready_listener(self):
         def health(url):
             if url.endswith("/events/health/"):
-                return {"status": "unavailable", "commit": SHA}
-            return {"status": "ok", "commit": SHA}
+                return {"status": "unavailable"}
+            return {"status": "ok"}
 
         with (
             patch.object(deploy, "dokploy", side_effect=self.request),
@@ -1103,26 +1101,25 @@ class ReleaseReadinessTests(TestCase):
         with (
             patch.object(deploy, "dokploy", side_effect=self.request),
             patch.object(deploy, "current_task", side_effect=["first", "second"]),
-            patch.object(deploy, "api", return_value={"status": "ok", "commit": SHA}),
+            patch.object(deploy, "api", return_value={"status": "ok"}),
             self.assertRaisesRegex(deploy.DeploymentError, "replaced"),
         ):
             self.wait()
 
-    def test_healthy_old_web_commit_cannot_pass_readiness(self):
+    def test_healthy_public_route_cannot_mask_a_missing_expected_image(self):
         with (
             patch.object(deploy, "dokploy", side_effect=self.request),
-            patch.object(deploy, "current_task", return_value="task"),
-            patch.object(
-                deploy, "api", return_value={"status": "ok", "commit": "older"}
-            ),
-            self.assertRaisesRegex(deploy.DeploymentError, "public web health"),
+            patch.object(deploy, "current_task", return_value=None),
+            patch.object(deploy, "api") as public,
+            self.assertRaisesRegex(deploy.DeploymentError, "expected image"),
         ):
             self.wait()
+        public.assert_not_called()
 
     def test_public_ingress_can_become_ready_after_initial_failure(self):
         responses = itertools.chain(
             [deploy.DeploymentError("not ready"), None, ["unexpected response"]],
-            itertools.repeat({"status": "ok", "commit": SHA}),
+            itertools.repeat({"status": "ok"}),
         )
         with (
             patch.object(deploy, "dokploy", side_effect=self.request),

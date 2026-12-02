@@ -4,7 +4,6 @@ import asyncio
 import json
 from datetime import timedelta
 from hashlib import sha256
-from threading import BoundedSemaphore
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -28,6 +27,7 @@ from cases.transfer_storage import workspace
 from config.access import FORM_BODY_LIMIT
 from config.asgi import application
 from config.http_body import PandectASGIHandler, RequestBody
+from config.request_capacity import RequestCapacity
 from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD
 from core.evidence_chat.hosted_agent import MAX_BODY, SALT
 from core.tests.testing import EvidenceViewTestMixin
@@ -50,6 +50,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         method="POST",
         content_type=MULTIPART_CONTENT,
         disconnect=False,
+        source="192.0.2.10",
     ):
         cookies = {settings.CSRF_COOKIE_NAME: "a" * 32}
         if role:
@@ -59,6 +60,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             "type": "http",
             "path": path,
             "method": method,
+            "client": (source, 1234),
             "headers": [
                 (b"host", b"testserver"),
                 (b"content-type", content_type.encode()),
@@ -397,7 +399,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(received, [len(payload)])
 
     def test_public_body_capacity_keeps_private_form_capacity_available(self):
-        with patch("config.http_body.PUBLIC_BODY_SLOTS", BoundedSemaphore(0)):
+        with patch("config.http_body.PUBLIC_BODY_SLOTS", RequestCapacity(0, source=2)):
             sent, received = self.request(reverse("account_login"))
             self.assertEqual(sent[0]["status"], 503)
             self.assertFalse(received)
@@ -413,6 +415,46 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
                 self.upload, role="editor", chunks=[encode_multipart(BOUNDARY, fields)]
             )
             self.assertEqual(sent[0]["status"], 201)
+
+    @override_settings(ALLAUTH_TRUSTED_PROXY_COUNT=0)
+    def test_public_capacity_uses_the_connected_source_without_trusted_proxies(self):
+        slots = RequestCapacity(4, source=1)
+        self.assertIsNone(slots.acquire(source="192.0.2.10"))
+        url = reverse("account_login")
+        with patch("config.http_body.PUBLIC_BODY_SLOTS", slots):
+            sent, received = self.request(
+                url, headers=[(b"x-forwarded-for", b"192.0.2.30")]
+            )
+            self.assertEqual(sent[0]["status"], 429)
+            self.assertFalse(received)
+            data = b"csrfmiddlewaretoken=" + b"a" * 32
+            sent, received = self.request(
+                url,
+                chunks=[data],
+                content_type="application/x-www-form-urlencoded",
+                source="192.0.2.20",
+            )
+            self.assertEqual(sent[0]["status"], 400)  # Empty credentials reach allauth.
+            self.assertEqual(received, [len(data)])
+        slots.release(source="192.0.2.10")
+
+    def test_ordinary_cross_case_form_is_rejected_before_body_receipt(self):
+        url = reverse("cases:case_settings", args=[self.case.pk])
+        sent, received = self.request(
+            url, role="outsider", content_type="application/x-www-form-urlencoded"
+        )
+        self.assertEqual(sent[0]["status"], 404)
+        self.assertFalse(received)
+
+    async def test_idle_body_deadline_does_not_extend_for_empty_chunks(self):
+        async def stalled_receive():
+            await asyncio.sleep(0.01)
+            return {"type": "http.request", "body": b"", "more_body": True}
+
+        body = RequestBody(stalled_receive)
+        self.addCleanup(body.file.close)
+        with self.assertRaises(TimeoutError):
+            await body.load(100, allow_files=False, idle_seconds=0.05)
 
     @override_settings(DATA_UPLOAD_MAX_MEMORY_SIZE=4096, FILE_UPLOAD_MAX_MEMORY_SIZE=64)
     def test_only_permitted_admin_original_additions_accept_large_bodies(self):

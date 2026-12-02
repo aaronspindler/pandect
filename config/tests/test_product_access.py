@@ -1,10 +1,10 @@
 import hashlib
 import logging
 from datetime import timedelta
-from types import SimpleNamespace
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.http import HttpResponse
 from django.test import RequestFactory, SimpleTestCase, TestCase
@@ -12,12 +12,12 @@ from django.urls import reverse
 from django.utils import timezone
 from gunicorn.config import Config
 
-from accounts.adapter import PandectAccountAdapter
+from accounts.adapter import INVITATION_COOKIE, PandectAccountAdapter
 from cases.models import Case, CaseInvitation, CaseMembership
 from config.privacy import (
     PrivateAccessLogger,
+    PrivateLogFilter,
     PrivatePageMiddleware,
-    RedactPrivateURLs,
     redact_url,
 )
 
@@ -27,6 +27,19 @@ class ProductAccessTests(TestCase):
         self.user = get_user_model().objects.create_user(
             username="product-access", email="access@example.com", password="synthetic"
         )
+
+    def invitation_path(self):
+        owner = get_user_model().objects.create_user(username="inviting-owner")
+        case = Case.objects.create(owner=owner, name="Private synthetic case")
+        token = "synthetic-invitation-token"
+        CaseInvitation.objects.create(
+            case=case,
+            email=self.user.email,
+            invited_by=owner,
+            token_digest=hashlib.sha256(token.encode()).hexdigest(),
+            expires_at=timezone.now() + timedelta(days=1),
+        )
+        return reverse("invitation_accept", args=(token,))
 
     def test_anonymous_html_and_enhanced_requests_require_authentication(self):
         self.assertRedirects(
@@ -75,7 +88,7 @@ class ProductAccessTests(TestCase):
         for path, status in (
             (reverse("account_login"), 200),
             (reverse("cases:case_list"), 302),
-            (reverse("invitation_accept", args=("synthetic-token",)), 302),
+            (reverse("invitation_accept", args=("synthetic-token",)), 404),
             (reverse("admin:index"), 302),
         ):
             with self.subTest(path=path):
@@ -85,7 +98,7 @@ class ProductAccessTests(TestCase):
 
     def test_unverified_session_keeps_invitation_through_confirmation(self):
         self.client.force_login(self.user)
-        invitation_path = "/invitations/synthetic-token/"
+        invitation_path = self.invitation_path()
         self.assertRedirects(self.client.get(invitation_path), reverse("account_email"))
         self.assertEqual(
             self.client.session["pending_invitation_path"], invitation_path
@@ -102,10 +115,11 @@ class ProductAccessTests(TestCase):
         self.assertIsNone(adapter.pending_invitation(request))
 
     def test_anonymous_invitation_survives_the_sign_in_flow(self):
-        path = "/invitations/synthetic-token/"
+        path = self.invitation_path()
         response = self.client.get(path)
         self.assertRedirects(response, reverse("account_login"))
-        self.assertEqual(self.client.session["pending_invitation_path"], path)
+        self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+        self.assertTrue(response.cookies[INVITATION_COOKIE]["httponly"])
         EmailAddress.objects.create(
             user=self.user, email=self.user.email, verified=True, primary=True
         )
@@ -191,7 +205,7 @@ class ProductAccessTests(TestCase):
 
 
 class PrivateLoggingTests(SimpleTestCase):
-    def test_gunicorn_protocol_errors_redact_targets_and_tracebacks(self):
+    def test_gunicorn_protocol_errors_log_safe_exception_metadata(self):
         with patch("gunicorn.glogging.logging.getLogger", side_effect=logging.Logger):
             logger = PrivateAccessLogger(Config())
         target = "/invitations/synthetic-key/?q=synthetic-search"
@@ -200,11 +214,14 @@ class PrivateLoggingTests(SimpleTestCase):
                 raise ValueError(target)
             except ValueError:
                 logger.exception("Error handling request %s", target)
-        self.assertIn("ValueError: /invitations/[redacted]/", captured.output[0])
+        self.assertIn(
+            "event=web_server_error exception_type=ValueError", captured.output[0]
+        )
+        self.assertNotIn("/invitations/", captured.output[0])
         self.assertNotIn("synthetic-key", captured.output[0])
         self.assertNotIn("synthetic-search", captured.output[0])
 
-    def test_log_filter_removes_tokens_queries_and_expected_error_tracebacks(self):
+    def test_development_server_logs_only_status(self):
         record = logging.LogRecord(
             "django.server",
             logging.WARNING,
@@ -215,10 +232,10 @@ class PrivateLoggingTests(SimpleTestCase):
             None,
         )
         record.status_code = 403
-        self.assertTrue(RedactPrivateURLs().filter(record))
+        self.assertTrue(PrivateLogFilter().filter(record))
         self.assertNotIn("synthetic-secret", record.getMessage())
         self.assertNotIn("sensitive-source", record.getMessage())
-        self.assertIn("[redacted]", record.getMessage())
+        self.assertEqual(record.getMessage(), "event=development_server status=403")
         self.assertEqual(redact_url("/cases/?q=source%20claim&page=2"), "/cases/")
 
     def test_account_credential_paths_are_redacted(self):
@@ -228,49 +245,6 @@ class PrivateLoggingTests(SimpleTestCase):
                     redact_url(f"GET {route}synthetic-key/ HTTP/1.1"),
                     f"GET {route}[redacted]/ HTTP/1.1",
                 )
-
-    def test_gunicorn_access_atoms_do_not_contain_tokens_or_queries(self):
-        paths = (
-            reverse("invitation_accept", args=("synthetic-invitation",)),
-            reverse("account_confirm_email", args=("synthetic-confirm:email",)),
-            reverse(
-                "account_reset_password_from_key", args=("fakeuid", "synthetic-reset")
-            ),
-        )
-        logger = object.__new__(PrivateAccessLogger)
-        for path in paths:
-            with self.subTest(path=path):
-                target = f"{path}?q=source"
-                referrer = f"https://example.test{path}?q=private"
-                result = logger.atoms(
-                    SimpleNamespace(status="302 Found", headers={"Location": target}),
-                    {"Referer": referrer},
-                    {
-                        "REQUEST_METHOD": "GET",
-                        "RAW_URI": target,
-                        "PATH_INFO": path,
-                        "QUERY_STRING": "q=source",
-                        "SERVER_PROTOCOL": "HTTP/1.1",
-                        "HTTP_REFERER": referrer,
-                    },
-                    timedelta(),
-                )
-                for key in (
-                    "r",
-                    "U",
-                    "f",
-                    "{raw_uri}e",
-                    "{path_info}e",
-                    "{http_referer}e",
-                    "{referer}i",
-                    "{location}o",
-                ):
-                    self.assertIn("[redacted]", result[key])
-                    self.assertNotIn("synthetic", result[key])
-                    self.assertNotIn("?q=", result[key])
-                self.assertEqual(result["q"], "")
-                self.assertEqual(result["{query_string}e"], "")
-                self.assertEqual(result["s"], "302")
 
     def test_encoded_private_path_is_redacted_without_decoding_log_content(self):
         self.assertEqual(

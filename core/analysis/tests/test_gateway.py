@@ -2,6 +2,7 @@
 
 import json
 from copy import deepcopy
+from datetime import timedelta
 from http.client import IncompleteRead
 from io import BytesIO
 from unittest.mock import MagicMock, Mock, patch
@@ -20,6 +21,7 @@ from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import authorize_run
 from core.models import GatewayRequest
 from core.tests.testing import EvidenceViewTestMixin
+from core.usage_budget import reserve
 from text.models import TextEvidence
 
 CONFIG = {
@@ -80,6 +82,24 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
             **external_grant_kwargs(case, "content_events"),
         )
         return run
+
+    def test_exhausted_account_budget_stops_before_provider_transport(self):
+        self.assertTrue(
+            reserve(
+                "inference-account-attempts",
+                self.run.requested_by_id,
+                amount=256,
+                limit=256,
+                window=timedelta(days=1),
+            )
+        )
+        with (
+            patch("core.analysis.gateway.build_opener") as transport,
+            self.assertRaisesMessage(AnalysisError, "gateway_usage_limit"),
+        ):
+            self.client.request("text", {"text": "Synthetic"})
+        transport.assert_not_called()
+        self.assertFalse(GatewayRequest.objects.filter(run=self.run).exists())
 
     def test_only_configured_cloudflare_endpoint_and_two_distinct_auth_headers_are_used(
         self,
@@ -337,6 +357,7 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
             with (
                 self.subTest(failure=type(failure)),
                 patch("core.analysis.gateway.build_opener") as build,
+                self.assertLogs("pandect.providers", level="WARNING") as logs,
             ):
                 build.return_value.open.side_effect = failure
                 with self.assertRaisesMessage(
@@ -345,9 +366,12 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
                     self.client.request("text", {})
                 self.assertNotIn("private", str(caught.exception))
                 self.assertEqual(build.return_value.open.call_count, 1)
-                self.assertEqual(
-                    GatewayRequest.objects.latest("created_at").status, "unavailable"
-                )
+                request = GatewayRequest.objects.latest("created_at")
+                self.assertEqual(request.status, "unavailable")
+                self.assertIn(f"target=AnalysisRun/{self.run.pk}", logs.output[0])
+                self.assertIn(f"gateway_request_id={request.pk}", logs.output[0])
+                self.assertIn("outcome=unavailable", logs.output[0])
+                self.assertNotIn("Synthetic", logs.output[0])
 
     def test_oversized_malformed_and_structurally_invalid_responses_are_rejected(self):
         for value, code in (

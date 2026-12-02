@@ -102,6 +102,7 @@ def start_added_evidence_analysis(
         actor,
         case.pk,
         submission_id=submission_id,
+        automatic=True,
         scope={
             "type": "added",
             "kind": kind,
@@ -123,6 +124,7 @@ def start_call_history_analysis(actor, batch):
         actor,
         batch.case_id,
         submission_id=uuid5(NAMESPACE_URL, f"pandect:call-history-analysis:{batch.pk}"),
+        automatic=True,
         scope={"type": "call-history", "id": str(batch.pk), "kinds": kinds}
         | analysis_scope(batch.case, kinds),
     )
@@ -207,6 +209,7 @@ def start_evidence_analysis(
             parameters=parameters | {"automatic_batch": str(batch_id)},
             submission_id=batch_id if index == 0 else uuid5(batch_id, operation),
             batch=batch,
+            prepared=True,
         )
         runs.append(run)
         created_any |= created
@@ -261,4 +264,5 @@ def follow_up_extraction(run, result, *, reuse=None):
             submission_id=uuid5(reuse.submission_id if reuse else run.pk, name),
             previous_run=run,
             batch=request.batch,
+            prepared=True,
         )

@@ -71,7 +71,7 @@
     {% if address_pending_count %}
     <p class="processing-meta">{{ address_pending_count }} trip address check{{ address_pending_count|pluralize }} in progress.</p>
     {% endif %}
-    {% with work=pending_work heading="pending-heading" row_action="View details" %}
+    {% with work=pending_work heading="pending-heading" pager_prefix="Pending" row_action="View details" %}
       {% partial active_work %}
     {% endwith %}
     {% if active_batches %}
@@ -94,7 +94,7 @@
 
   <section class="processing-panel" aria-labelledby="in-progress-heading">
     <h2 id="in-progress-heading" tabindex="-1">Processing</h2>
-    {% with work=running_work heading="in-progress-heading" row_action="View progress" %}
+    {% with work=running_work heading="in-progress-heading" pager_prefix="Running" row_action="View progress" %}
       {% partial active_work %}
     {% endwith %}
     {% if not running_work.present %}
@@ -433,7 +433,7 @@
   <div class="processing-group" data-workspace-region id="{{ heading }}-sherlock">
     <h3>Sherlock scans</h3>
     {% for scan in work.sherlock.page %}{% partial sherlock_row %}{% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.sherlock.page label='Sherlock scan pages' query=request.GET parameter=work.sherlock.parameter anchor=heading|add:'-sherlock' only %}
+    {% include 'ui/components/pagination.html' with page=work.sherlock.page label=pager_prefix|add:' Sherlock scan pages' query=request.GET parameter=work.sherlock.parameter anchor=heading|add:'-sherlock' only %}
   </div>
   {% endif %}
   {% if work.checks.page %}
@@ -442,14 +442,14 @@
     {% for run in work.checks.page %}
       {% include 'core/analysis/processing_run.html' with history_suffix='' %}
     {% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.checks.page label='Check pages' query=request.GET parameter=work.checks.parameter anchor=heading|add:'-checks' only %}
+    {% include 'ui/components/pagination.html' with page=work.checks.page label=pager_prefix|add:' check pages' query=request.GET parameter=work.checks.parameter anchor=heading|add:'-checks' only %}
   </div>
   {% endif %}
   {% if work.daily.page %}
   <div class="processing-group" data-workspace-region id="{{ heading }}-daily">
     <h3>Daily conversation reports</h3>
     {% for report in work.daily.page %}{% partial daily_report %}{% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.daily.page label='Daily report pages' query=request.GET parameter=work.daily.parameter anchor=heading|add:'-daily' only %}
+    {% include 'ui/components/pagination.html' with page=work.daily.page label=pager_prefix|add:' daily report pages' query=request.GET parameter=work.daily.parameter anchor=heading|add:'-daily' only %}
   </div>
   {% endif %}
   {% if work.chat %}
@@ -465,21 +465,21 @@
     {% for item in work.imports.page %}
       {% include 'core/analysis/processing_import.html' %}
     {% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.imports.page label='Vehicle import pages' query=request.GET parameter=work.imports.parameter anchor=heading|add:'-imports' only %}
+    {% include 'ui/components/pagination.html' with page=work.imports.page label=pager_prefix|add:' vehicle import pages' query=request.GET parameter=work.imports.parameter anchor=heading|add:'-imports' only %}
   </div>
   {% endif %}
   {% if work.calls.page %}
   <div class="processing-group" data-workspace-region id="{{ heading }}-calls">
     <h3>Call history imports</h3>
     {% for item in work.calls.page %}{% include 'phone/call_history_processing_row.html' %}{% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.calls.page label='Call import pages' query=request.GET parameter=work.calls.parameter anchor=heading|add:'-calls' only %}
+    {% include 'ui/components/pagination.html' with page=work.calls.page label=pager_prefix|add:' call import pages' query=request.GET parameter=work.calls.parameter anchor=heading|add:'-calls' only %}
   </div>
   {% endif %}
   {% if work.trips.page %}
   <div class="processing-group" data-workspace-region id="{{ heading }}-trips">
     <h3>Vehicle trips and addresses</h3>
     {% for item in work.trips.page %}{% include 'geo/processing_trip.html' %}{% endfor %}
-    {% include 'ui/components/pagination.html' with page=work.trips.page label='Trip pages' query=request.GET parameter=work.trips.parameter anchor=heading|add:'-trips' only %}
+    {% include 'ui/components/pagination.html' with page=work.trips.page label=pager_prefix|add:' trip pages' query=request.GET parameter=work.trips.parameter anchor=heading|add:'-trips' only %}
   </div>
   {% endif %}
 {% endpartialdef %}

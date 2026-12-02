@@ -18,7 +18,9 @@ or case IDs.
 With capture enabled, active staff in **Request activity operators** can open
 the read-only **Request activity** view in administration. Search retained
 history by IP or complete versioned fingerprint, optionally with UTC dates.
-Retention has no scheduled expiry.
+The retention job expires records older than 90 days by default.
+PostgreSQL caps retained request records at one million. At capacity, ingestion
+pauses and the bounded spool can report gaps until expired records are cleared.
 
 The 30-day summary estimates returning browser configurations using eligible
 public HTML requests on at least two UTC dates. The eligible pages include
@@ -39,13 +41,17 @@ the collection in the public notice before enabling it.
 Run the standalone management commands with a nonempty `DJANGO_SECRET_KEY`.
 They can use their own value and run independently of the case database.
 
-1. Provision a separate private PostgreSQL database for request activity. Use
-   separate schema owner, writer, and read-only reader credentials. Initialize
-   its schema with `python manage.py request_activity init` using
+1. Provision a separate private PostgreSQL database for request activity. Keep
+   its database, indexes, and backups on storage quotas independent of Pandect's
+   evidence, case database, and broker. Use separate schema owner, writer, reader,
+   and retention credentials. Initialize or upgrade its schema with
+   `python manage.py request_activity init` before starting ingestion, using
    `PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN`. Keep this credential out of the
    running web and ingestion services. Grant the runtime roles `CONNECT` on
    this database and `USAGE` on the `request_activity` schema. Grant the writer
-   `INSERT` and the reader `SELECT` on `request_activity.events`. The runtime
+   `INSERT` and the reader `SELECT` on `request_activity.events`. Grant the
+   retention role `SELECT (event_id, occurred_at)` and `DELETE` on that table.
+   Keep the retention credential out of the web and ingestion processes. The runtime
    roles need no access to the case database or schema ownership. Keep the
    telemetry database's statement and error logs private and verify their
    parameter handling with synthetic requests.
@@ -61,7 +67,14 @@ They can use their own value and run independently of the case database.
    `PANDECT_REQUEST_ACTIVITY_WRITER_DSN`. The `--once` option drains a single
    batch for diagnostics. The ingester can drain already captured records while
    web capture is disabled.
-4. On the web service, configure `PANDECT_REQUEST_ACTIVITY_READER_DSN`,
+4. Schedule `python manage.py request_activity prune` every five minutes with
+   `PANDECT_REQUEST_ACTIVITY_RETENTION_DSN` and the same private spool volume
+   and path. Set `PANDECT_REQUEST_ACTIVITY_RETENTION_DAYS` to a whole number
+   from 1 to 365 when the deployment needs a different retention period.
+   The command expires up to 50,000 rows per invocation. On initial setup
+   or after a backlog, run it until all expired rows are cleared. A shorter
+   retention period can reduce the history available to the 30-day summary.
+5. On the web service, configure `PANDECT_REQUEST_ACTIVITY_READER_DSN`,
    `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES` as a comma-separated list of exact
    ingress addresses or CIDRs, and a stable, dedicated
    `PANDECT_REQUEST_ACTIVITY_KEY` of at least 32 bytes. Set a new
@@ -69,16 +82,24 @@ They can use their own value and run independently of the case database.
    DSN values in private service configuration. Confirm the intended
    `PANDECT_PUBLIC_ORIGIN`, then opt in with `PANDECT_REQUEST_ACTIVITY_ENABLED=true`.
    Keep the release's Gunicorn ASGI configuration and access hook enabled.
-   With capture on, the private request records replace Gunicorn's per-request
-   stdout lines. Capture warnings continue to use the operational log.
-5. Use synthetic canaries to verify capture, the approved fields in the private
+   The private store holds IPs and fingerprints. The
+   [operational console](operations.md#application-logs) reports named routes,
+   response status, and timing whether or not capture is enabled. Capture
+   warnings also appear in the console.
+6. Use synthetic canaries to verify capture, the approved fields in the private
    store, the absence of sensitive values from ingress, Gunicorn and collector
    logs, and access through the intended admin accounts. Repeat after changes to
    the proxy chain or access log configuration.
 
 Run `python manage.py request_activity check` every 30 seconds and alert on
 nonzero exit. It reports absent or stale heartbeats, records buffered over 60
-seconds and capture gaps within five minutes, without exposing request fields.
+seconds, capture gaps within five minutes, and retention over 15 minutes late.
+The retention marker updates after a run clears all expired rows.
+
+For an existing request activity database, stop ingestion before running
+`request_activity init` once. The upgrade counts existing records and applies
+the retained-row cap without deleting records. Run the retention job until
+capacity is available before restarting ingestion if the store was over its cap.
 
 ## Recover and roll back
 

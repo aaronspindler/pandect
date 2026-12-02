@@ -27,7 +27,7 @@ def document_reader(context, item):
         result["page_error"] = True
         return result
     try:
-        parsed = inspect_document(item, page=number)
+        parsed = inspect_document(item, actor_id=request.user.pk, page=number)
     except AnalysisError as error:
         result["error"] = preview_message(error)
         result["page_error"] = error.code == "invalid_document_page"

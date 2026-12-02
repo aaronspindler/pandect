@@ -4,6 +4,6 @@
   {% firstof prepare_vehicle_id trip_report.vehicle_id as vehicle_id %}
   {% if vehicle_id %}<input type="hidden" name="vehicle_id" value="{{ vehicle_id }}">{% endif %}
   <button class="button button-secondary" type="submit">Prepare trips</button>
-  <p class="muted" role="status" data-prepare-status>Trips update in the background. Follow progress in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
+  <p class="muted"><span role="status" data-prepare-status>Trips update in the background.</span> Follow progress in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
 </form>
 {% endif %}

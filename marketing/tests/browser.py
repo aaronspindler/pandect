@@ -5,6 +5,8 @@ import sys
 from itertools import pairwise
 from urllib.parse import unquote, urlsplit
 
+from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
@@ -46,7 +48,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
     def assert_control_sizes(self, page):
         undersized = page.locator(
             ".marketing-header a, footer a, main nav a, summary, "
-            ".textlink, .inspect-figure"
+            ".textlink, .home-primary, .home-audiences a, .inspect-figure"
         ).evaluate_all(
             """elements => elements.flatMap(el => {
                 const box = el.getBoundingClientRect();
@@ -115,8 +117,10 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             )
             if name == "investigations":
                 for slug, route in PUBLIC_PAGES.items():
-                    if slug.startswith("investigation_"):
-                        expect(page.locator(f'main a[href="{route}"]')).to_be_visible()
+                    if slug.startswith(("investigation_", "guide_")):
+                        link = page.locator(f'main a[href="{route}"]')
+                        expect(link).to_have_count(1)
+                        expect(link).to_be_visible()
             for width, height in VIEWPORTS:
                 page.set_viewport_size({"width": width, "height": height})
                 self.assert_reflow(page)
@@ -136,7 +140,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             self.assert_reflow(page)
             page.screenshot(path=artifacts / f"{engine}-{name}-text-200.png")
             page.locator("html").evaluate("el => el.style.removeProperty('font-size')")
-            if name == "evidence":
+            if name in ("home", "evidence", "investigations", "self_hosting"):
                 # Space available at 400% zoom on a 1440 × 900 display.
                 page.set_viewport_size({"width": 360, "height": 225})
                 self.assert_reflow(page)
@@ -195,11 +199,12 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         for scope, label, target in (
             ("banner", "Features", "/evidence/"),
             ("banner", "Examples", "/investigations/"),
+            ("banner", "Trust", "/trust/"),
             ("banner", "Sign in", reverse("account_login")),
             ("contentinfo", "Roadmap", "/roadmap/"),
             ("contentinfo", "Trust", "/trust/"),
-            ("main", "Follow the conversation", "/investigations/communications/"),
-            ("main", "Who can see what I add?", "/trust/#access"),
+            ("contentinfo", "Self-host Pandect", "/self-hosting/"),
+            ("main", "See a worked example", "/investigations/communications/"),
         ):
             self.goto(page, "/")
             link = page.get_by_role(scope).get_by_role("link", name=label, exact=True)
@@ -222,6 +227,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             "configured-services",
             "limits",
             "self-hosting",
+            "self-hosting-heading",
         ):
             self.goto(page, "/product/#" + fragment)
             expect(page).to_have_url(self.live_server_url + "/#" + fragment)
@@ -234,17 +240,26 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         path = reverse("marketing:investigation_osint")
         page.locator(f'main a[href="{path}"]').press("Enter")
         expect(page).to_have_url(self.live_server_url + path)
-        page.get_by_role("link", name="All examples").press("Enter")
+        page.get_by_role("main").get_by_role("link", name="Examples", exact=True).press(
+            "Enter"
+        )
         expect(page).to_have_url(self.live_server_url + "/investigations/")
 
     def check_guide_navigation(self, page, engine, artifacts):
         page.set_viewport_size({"width": 320, "height": 844})
         self.goto(page, "/")
         footer = page.get_by_role("navigation", name="Footer navigation")
-        for path in (*PRACTICAL_PAGES.values(), *INVESTIGATION_GUIDES.values()):
+        for path in (*PRACTICAL_PAGES.values(), "/investigations/", "/self-hosting/"):
             link = footer.locator(f'a[href="{path}"]')
             expect(link).to_be_visible()
             self.assertTrue(link.inner_text().strip())
+        expect(
+            page.locator(
+                'header a[href="/self-hosting/"], main a[href="/self-hosting/"]'
+            )
+        ).to_have_count(0)
+        for path in INVESTIGATION_GUIDES.values():
+            expect(footer.locator(f'a[href="{path}"]')).to_have_count(0)
         boxes = footer.get_by_role("link").evaluate_all(
             "links => links.map(link => link.getBoundingClientRect().toJSON())"
         )
@@ -260,10 +275,16 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
                     "Footer links overlap on a narrow screen",
                 )
         footer.screenshot(path=artifacts / f"{engine}-footer-320.png")
+        footer.get_by_role("link", name="Browse examples").press("Enter")
+        expect(page).to_have_url(self.live_server_url + "/investigations/")
         path = INVESTIGATION_GUIDES["guide_property_claims"]
-        footer.locator(f'a[href="{path}"]').press("Enter")
+        page.locator(f'main a[href="{path}"]').press("Enter")
         expect(page).to_have_url(self.live_server_url + path)
         expect(page.locator("#records")).to_be_visible()
+        page.get_by_role("main").get_by_role("link", name="Examples", exact=True).press(
+            "Enter"
+        )
+        expect(page).to_have_url(self.live_server_url + "/investigations/")
 
         for start, guide in (
             ("investigation_communications", "first_case"),
@@ -283,7 +304,23 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             expect(page.get_by_role("heading", level=1)).to_be_visible()
 
     def check_examples(self, page):
+        page.set_viewport_size({"width": 320, "height": 844})
         self.goto(page, "/")
+        hero = page.locator("#available")
+        proof = hero.locator("#home-conversation-comparison")
+        expect(proof.locator(".source-meta")).to_contain_text("Messages.csv")
+        expect(proof).to_contain_text("Only after Safety signs the release.")
+        audiences = page.locator(".home-audiences")
+        for guide in ("guide_workplace_incidents", "guide_personal_timelines"):
+            expect(
+                audiences.locator(f'a[href="{INVESTIGATION_GUIDES[guide]}"]')
+            ).to_be_visible()
+        self.assertEqual(
+            page.locator("#available, .home-audiences, #analysis").evaluate_all(
+                "items => items.map(el => el.id || el.classList[0])"
+            ),
+            ["available", "home-audiences", "analysis"],
+        )
         for example, label, anchor in HOME_EXAMPLES:
             tab = page.get_by_role("main").get_by_role("link", name=label, exact=True)
             tab.press("Enter")
@@ -293,8 +330,21 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             disclosure = section.locator("details").first
             disclosure.locator("summary").press("Enter")
             expect(disclosure).to_have_attribute("open", "")
-            figure = section.locator(f'[id$="{anchor}"]')
-            self.check_full_size(page, figure)
+            figure_id = f"home-{anchor}"
+            figure = page.locator(f"#{figure_id}")
+            expect(figure).to_have_count(1)
+            if example == "conversations":
+                expect(section.locator(f'a[href="#{figure_id}"]')).to_be_visible()
+                expect(section.locator(f"#{figure_id}")).to_have_count(0)
+            else:
+                expect(section.locator(f"#{figure_id}")).to_be_visible()
+            href = self.check_full_size(page, figure)
+            if example == "conversations":
+                page.set_viewport_size({"width": 1440, "height": 900})
+                self.assertEqual(self.check_full_size(page, figure), href)
+                page.set_viewport_size({"width": 320, "height": 844})
+        self.goto(page, "/?example=documents#home-invitation-reader")
+        expect(page.locator("#home-invitation-reader:target")).to_be_in_viewport()
         original = page.get_by_role(
             "link", name="Open the original safety hold notice (PDF)"
         )
@@ -346,9 +396,16 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         response = page.context.request.get(self.live_server_url + href)
         self.assertEqual(response.status, 200)
         self.assertTrue(response.headers["content-type"].startswith("image/"))
+        return href
 
     def check_catalogue(self, page):
         self.goto(page, "/evidence/")
+        self.assertEqual(
+            page.locator("#workspace, #evidence-types").evaluate_all(
+                "items => items.map(el => el.id)"
+            ),
+            ["workspace", "evidence-types"],
+        )
         self.assertCountEqual(
             page.locator(".catalogue-profile").evaluate_all(
                 "items => items.map(el => el.id)"
@@ -430,11 +487,14 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         families.get_by_role("link", name="All tools").press("Enter")
         expect(page).to_have_url(self.live_server_url + "/evidence/")
 
-    def check_enhanced_viewer(self, page):
-        self.goto(page, "/evidence/?type=communications#case-chat-example")
-        source = page.locator("#case-chat-example details")
-        source.locator("summary").press("Enter")
-        opener = source.get_by_role("link", name="View full size", exact=False)
+    def check_enhanced_viewer(self, page, path, *, nested=False):
+        self.goto(page, path)
+        target = page.locator(":target")
+        expect(target).to_be_in_viewport()
+        source = target.locator("details") if nested else target
+        if nested:
+            source.locator("summary").press("Enter")
+        opener = source.get_by_role("link", name="View full size", exact=False).first
         source_image = self.live_server_url + opener.get_attribute("href")
         expect(opener).to_have_attribute("aria-haspopup", "dialog")
         opener.press("Enter")
@@ -445,14 +505,73 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         expect(dialog.get_by_role("img")).to_have_attribute("src", source_image)
         page.go_back()
         expect(dialog).not_to_be_visible()
-        expect(source).to_have_attribute("open", "")
+        if nested:
+            expect(source).to_have_attribute("open", "")
         expect(opener).to_be_focused()
         page.go_forward()
         expect(dialog.get_by_role("img")).to_have_attribute("src", source_image)
         page.keyboard.press("Escape")
         expect(dialog).not_to_be_visible()
-        expect(source).to_have_attribute("open", "")
+        if nested:
+            expect(source).to_have_attribute("open", "")
         expect(opener).to_be_focused()
+
+    def check_fonts(self, page):
+        self.goto(page, "/")
+        page.evaluate("() => document.fonts.ready.then(() => true)")
+        loaded = page.evaluate(
+            "() => Array.from(document.fonts).filter(face => face.status === 'loaded')"
+            ".map(face => face.family)"
+        )
+        for selector, family in (
+            ("#available h1", "Hubot Sans"),
+            ("#home-conversation-comparison .source-meta", "JetBrains Mono"),
+        ):
+            self.assertIn(family, {name.strip("\"'") for name in loaded})
+            actual = page.locator(selector).first.evaluate(
+                "el => getComputedStyle(el).fontFamily.split(',')[0]"
+            )
+            self.assertEqual(actual.strip("\"'"), family)
+
+        blocked = set()
+
+        def block_font(route):
+            blocked.add(urlsplit(route.request.url).path.rsplit("/", 1)[-1])
+            route.abort()
+
+        page.route("**/*.woff2", block_font)
+        try:
+            self.goto(page, PRACTICAL_PAGES["first_case"])
+            page.evaluate("() => document.fonts.ready.then(() => true)")
+            self.assertEqual(
+                blocked, {"hubot-sans.woff2", "jetbrains-mono-regular.woff2"}
+            )
+            source = page.locator(".source-meta").filter(
+                has_text="Messages.csv · Row 5"
+            )
+            expect(source).to_be_visible()
+            self.assert_reflow(page)
+        finally:
+            page.unroute("**/*.woff2", block_font)
+
+    def check_signed_in_navigation(self, page, cookie):
+        page.context.add_cookies(
+            [
+                {
+                    "name": settings.SESSION_COOKIE_NAME,
+                    "value": cookie,
+                    "url": self.live_server_url,
+                }
+            ]
+        )
+        self.goto(page, "/")
+        header = page.get_by_role("banner")
+        expect(header.get_by_role("link", name="Open workspace")).to_have_attribute(
+            "href", reverse("cases:case_list")
+        )
+        expect(header.get_by_role("link", name="Sign in")).to_have_count(0)
+        self.assert_reflow(page)
+        self.assert_control_sizes(page)
 
     def test_public_pages_and_optional_image_viewer(self):
         engines = tuple(
@@ -463,6 +582,11 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             if name.strip()
         )
         self.assertTrue(engines and not set(engines) - {"chromium", "webkit"})
+        user = get_user_model().objects.create_user(
+            username="marketing-visitor", email="marketing-visitor@example.com"
+        )
+        self.client.force_login(user)
+        cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
         artifacts = artifact_directory("marketing-browser")
         with sync_playwright() as playwright:
             for engine in engines:
@@ -486,6 +610,18 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
                         enhanced = browser.new_page(
                             viewport={"width": 320, "height": 844}
                         )
-                        self.check_enhanced_viewer(enhanced)
+                        with self.subTest(journey="viewer"):
+                            self.check_enhanced_viewer(
+                                enhanced, "/#home-conversation-comparison"
+                            )
+                            self.check_enhanced_viewer(
+                                enhanced,
+                                "/evidence/?type=communications#case-chat-example",
+                                nested=True,
+                            )
+                        with self.subTest(journey="fonts"):
+                            self.check_fonts(enhanced)
+                        with self.subTest(journey="signed in"):
+                            self.check_signed_in_navigation(enhanced, cookie)
                     finally:
                         browser.close()

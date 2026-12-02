@@ -85,6 +85,10 @@ FIELDS = {
         "longitude observed_at vehicle_id import_batch_id source_row raw_row "
         "raw_fingerprint speed_kmh received_at"
     ),
+    "geo.vehiclelocationgpslink": (
+        "id case_id observation_id document_id source_row observation_sha256 "
+        "latitude longitude timezone observation_time_offset_minutes created_at"
+    ),
     "phone.callimportsource": "id case_id label created_by_id",
     "phone.callhistoryimport": (
         "id case_id document_id source_id source_sha256 source_label "
@@ -251,7 +255,8 @@ FIELDS = {
 RESET_FIELDS = {
     "cases.case": (
         "daily_reports_enabled external_analysis_approval external_analysis_models "
-        "external_analysis_efforts external_ai_enabled external_ai_revision"
+        "external_analysis_efforts external_ai_enabled external_ai_revision "
+        "deletion_requested_at deletion_error"
     ),
     "socialmedia.sherlockscan": "expires_at",
     "geo.vehiclelocationimport": ("job_token"),
@@ -282,6 +287,7 @@ OMIT = {
     "core.hostedsearchindex",
     "core.hostedsearchitem",
     "core.hostedsearchrefresh",
+    "core.hostedsearchrefreshresult",
     "core.hostedsearchsource",
     "core.pendingfiledeletion",
     "phone.messageimportfile",

@@ -1,6 +1,7 @@
 """Reconcile changed direct conversations and deliver bounded daily reports."""
 
 import logging
+from functools import partial
 from hashlib import sha256
 
 from django.core.exceptions import PermissionDenied
@@ -11,7 +12,7 @@ from django.utils import timezone
 
 from cases.models import Case
 from cases.permissions import get_case_for_verified_user
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import ERROR_MESSAGES, AnalysisError
 from core.analysis.execution import validate_case_execution_grant
 from core.analysis.gateway import GatewayClient
 from core.analysis.sources import Source
@@ -33,10 +34,15 @@ from phone.daily_conversations import (
 )
 from phone.grouping_models import ConversationPairRevision, DailyConversationReport
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("core.background.daily_reports")
 Status = DailyConversationReport.Status
 DAYS_PER_STEP = 16
 DELIVERIES_PER_CASE = 2
+REPORT_ERROR_CODES = ERROR_MESSAGES.keys() | {
+    "daily_sources_changed",
+    "processing_cancelled",
+    "processing_failed",
+}
 
 
 @transaction.atomic
@@ -143,7 +149,7 @@ def _prepare_pair(case, pair, configuration, checkpoint):
     )
 
 
-@task
+@task(log_target=("Case", "case_id"))
 @transaction.atomic
 def prepare_daily_reports(case_id):
     case = Case.objects.select_for_update().filter(pk=case_id).first()
@@ -258,7 +264,7 @@ def _claim(report_id, attempt):
     return case, report
 
 
-@task(queue_name=ANALYSIS_QUEUE)
+@task(queue_name=ANALYSIS_QUEUE, log_target=("DailyConversationReport", "report_id"))
 def generate_daily_report(report_id, attempt, grant):
     claimed = _claim(report_id, attempt)
     if not claimed:
@@ -278,6 +284,7 @@ def generate_daily_report(report_id, attempt, grant):
         )
 
     status = Status.FAILED
+    exception_type = "-"
     try:
         case = authorize()
         timeline = daily_timeline(case, pair.first_person_id, pair.second_person_id)
@@ -314,15 +321,19 @@ def generate_daily_report(report_id, attempt, grant):
         }:
             status = Status.PENDING
     except Exception as error:
-        logger.error("Daily report %s failed (%s)", report.pk, type(error).__name__)
+        name = type(error).__name__
+        exception_type = name[:80] if name.isidentifier() else "Exception"
         result = {"reason": "processing_failed"}
     with transaction.atomic():
         Case.objects.select_for_update().filter(pk=initial_case.pk).first()
-        _finish(initial_case, report, attempt, status, result)
+        _finish(
+            initial_case, report, attempt, status, result, exception_type=exception_type
+        )
 
 
-def _finish(case, report, attempt, status, result):
-    sources_changed = result.get("reason") == "daily_sources_changed"
+def _finish(case, report, attempt, status, result, *, exception_type="-"):
+    reason = result.get("reason")
+    sources_changed = reason == "daily_sources_changed"
     changes = {"current": False} if sources_changed else {}
     if DailyConversationReport.objects.filter(
         case=case,
@@ -330,6 +341,20 @@ def _finish(case, report, attempt, status, result):
         status=Status.RUNNING,
         attempt=attempt,
     ).update(status=status, result=result, updated_at=timezone.now(), **changes):
+        error_code = (
+            reason if isinstance(reason, str) and reason in REPORT_ERROR_CODES else "-"
+        )
+        transaction.on_commit(
+            partial(
+                logger.warning if status == Status.FAILED else logger.info,
+                "Daily report event=outcome target=DailyConversationReport/%s "
+                "status=%s error_code=%s exception_type=%s",
+                report.pk,
+                status,
+                error_code,
+                exception_type,
+            )
+        )
         if sources_changed:
             ConversationPairRevision.objects.filter(
                 case=case, pk=report.pair_id

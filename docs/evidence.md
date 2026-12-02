@@ -474,6 +474,8 @@ from the surviving source, preferring an active export, and clears any generated
 description of the deleted row. Investigator-written descriptions are preserved.
 A message with no surviving export is deleted. Retained-run
 references to removed prior runs are cleared and inventoried as updates.
+Deleting a miTrail Detailed History CSV removes its GPS links. Each linked
+address observation keeps its own source CSV as its original evidence.
 
 Deleting a conversation HTML inventories its message links and imported images.
 A message supported by another export survives. When the surviving export
@@ -584,6 +586,13 @@ Creation calculates integrity, ignoring supplied checksum/size/filename. Files
 must be nonempty named Django file objects, never storage paths/reused `FieldFile`.
 Hashing reads 64 KiB chunks and restores position; text remains unchanged.
 Trusted callers may retain duplicate originals; product intake requires review.
+Retained file originals and call audio share limits of 16 GiB and 10,000 files
+per uploader, 32 GiB and 25,000 per case, and 256 GiB and 500,000 per installation.
+The filesystem backend also preserves 2 GiB of free space on the media volume.
+Captured text originals allow 1 GiB and 10,000 records per uploader, 2 GiB and
+25,000 per case, and 16 GiB and 500,000 per installation. Archived originals
+count towards these limits. Keep independent storage and database monitoring
+for uploads still in flight, temporary files, and pending object cleanup.
 Call `full_clean()` for field validation: `save()` does not run blanket validation.
 PostgreSQL constrains required content, relationships, checksums, and numeric bounds.
 

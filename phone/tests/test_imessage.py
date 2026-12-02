@@ -663,6 +663,20 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         self.assertLess(len(json.dumps(data).encode()), 65536)
         validate_output(data, [source])
 
+    def test_preparation_rejects_exports_and_selections_above_publication_limits(self):
+        source = self.source(csv_content({}, {}, Text="synthetic"))
+        for limit, code in (
+            ("MAX_SOURCE_ROWS", "imessage_source_row_limit"),
+            ("MAX_READY_ROWS", "imessage_publication_limit"),
+            ("MAX_READY_TEXT_BYTES", "imessage_publication_limit"),
+        ):
+            with (
+                self.subTest(limit=limit),
+                patch(f"phone.analysis.deterministic.imessage.{limit}", 1),
+                self.assertRaisesMessage(AnalysisError, code),
+            ):
+                prepare_import([source], {"phase": "preview", "timezone": "UTC"})
+
     def test_full_publication_exceeds_previous_row_and_file_caps(self):
         count = 501
         source = self.source(csv_content(*({} for _ in range(count)), Text="x" * 4200))

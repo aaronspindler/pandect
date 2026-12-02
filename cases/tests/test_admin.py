@@ -4,7 +4,9 @@ from django.contrib import admin
 from django.contrib.admin.models import ADDITION, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
+from django.db import connection
 from django.test import Client, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.tests.testing import verify_test_email
@@ -493,19 +495,23 @@ class CaseAdminTests(TestCase):
         )
         owner_client = Client()
         owner_client.force_login(self.owner)
-        response = owner_client.post(
-            self.url("change", self.case),
-            self.membership_data(
-                [
-                    {
-                        "id": self.viewer_membership.pk,
-                        "user": self.viewer.pk,
-                        "role": "viewer",
-                        "DELETE": "on",
-                    }
-                ],
-                initial=1,
-            ),
+        with CaptureQueriesContext(connection) as queries:
+            response = owner_client.post(
+                self.url("change", self.case),
+                self.membership_data(
+                    [
+                        {
+                            "id": self.viewer_membership.pk,
+                            "user": self.viewer.pk,
+                            "role": "viewer",
+                            "DELETE": "on",
+                        }
+                    ],
+                    initial=1,
+                ),
+            )
+        self.assertTrue(
+            any('FOR UPDATE OF "cases_case"' in query["sql"] for query in queries)
         )
         self.assertRedirects(response, self.url())
         self.assertFalse(self.client.get(self.url()).context["cl"].queryset.exists())

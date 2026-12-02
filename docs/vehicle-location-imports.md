@@ -78,7 +78,48 @@ copies; an existing observation causes all matching rows to be skipped. Check
 **Keep the possible duplicates as separate observations** to retain all. Import
 rechecks under the case lock, so intervening imports/deletions can change skips.
 All-skipped imports complete with zero observations; the full CSV/review remains.
-There is no fuzzy matching/cross-export merging. Completed-batch retries add no rows.
+Completed-batch retries add no rows.
+
+## Link a miTrail Detailed History export
+
+In miTrail, run **Asset Location - Detailed History** for the relevant devices
+and dates. Enable **Latitude** and **Longitude** under **Select columns** and
+download the CSV. Leave **Serial Number**, **Created Time**, and **Received
+Time** enabled. Use the displayed report timezone for this export.
+**Gps Age** and **Time Summary** are optional.
+
+The local operator command previews matches and reports aggregate counts.
+Supply the case UUID and an active, verified owner or editor's account UUID.
+
+```sh
+uv run --locked --env-file .env python manage.py link_mitrail_history \
+  --case CASE_UUID --actor USER_UUID --timezone America/Toronto path/to/history.csv
+```
+
+Pass all overlapping exports in the same command to detect conflicts between
+files. Add `--apply` to retain the original CSVs containing linked rows and
+record the matches. Use the runtime that owns the case database and private
+media storage. The command accepts up to 32 files, 100,000 rows, 100 devices,
+and 100 MiB in total, subject to the installation's file-size limit.
+
+A match requires one active, address-only import observation in the same
+case with the same device serial, Created Time, Received Time, address,
+speed, heading, and trigger. Both timestamps must resolve unambiguously in
+the supplied timezone. The command skips missing or invalid coordinates,
+conflicting points, unmatched rows, and ambiguous observations. Repeat
+deliveries of the same point reuse the existing link. Each link records the
+retained CSV row and original observation checksum.
+
+If the case owner has verified a fixed discrepancy between the export and
+retained timestamps, use `--observation-time-offset-minutes` with the signed
+number of minutes to add to both new CSV timestamps for comparison. Preview
+only the affected exports together. Pandect records the offset on each link.
+Both originals retain their timestamps and checksums.
+
+The observation's **Info** and the linked trip source show the reported miTrail
+position and its CSV source. Trips can plot these coordinates in place of a
+geocoded address. Archiving the CSV restores address lookup and review for those
+observations.
 
 ## Retention and integrity
 

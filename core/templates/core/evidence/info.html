@@ -24,6 +24,7 @@
     {% include 'phone/imported_context.html' %}
     {% if kind == 'vehicle-location' and item.import_batch_id %}
     <section class="evidence-info-section" id="original-csv-row"><h3>Original CSV row and interpretation</h3><dl class="metadata-grid">{% include 'geo/vehicle_location_source.html' %}</dl><h4>Original row</h4><dl class="metadata-grid">{% for label,value in item.raw_row.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}</dl><p class="muted">Source identifiers and times are retained as supplied.</p></section>
+    {% if mitrail_gps_link %}{% include 'geo/mitrail_gps_source.html' %}{% endif %}
     {% endif %}
     {% if vehicle_import %}<section class="evidence-info-section"><h3>Vehicle location import</h3><a class="record-link" href="{% url 'geo:vehicle_import_review' case_id=case.pk import_id=vehicle_import.pk %}">{% if vehicle_import.completed_at %}View vehicle location import{% else %}Continue vehicle location import{% endif %}</a></section>{% endif %}
     {% for attachment in attachments %}

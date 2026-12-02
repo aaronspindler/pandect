@@ -1,11 +1,14 @@
 """Case authorization, owner consent and source verification for hosted retrieval."""
 
+from datetime import timedelta
 from uuid import UUID
 
+from django.db import transaction
 from django.utils import timezone
 
 from cases.permissions import get_case_for_verified_user
 from core.models import HostedSearchIndex, HostedSearchItem
+from core.usage_budget import reserve
 
 from . import cloudflare, material
 from .cloudflare import HostedSearchError
@@ -17,10 +20,30 @@ NOTICES = {
     "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
     "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
     "search_rate_limit": "Cloudflare AI Search is busy. Try again shortly.",
+    "search_view_budget": "Search has reached its request limit. Try again shortly.",
+    "search_refresh_timeout": "Search refresh took too long. Review Processing.",
     "search_instance_private": "The private search instance settings need review.",
     "search_response_invalid": "Cloudflare returned an unreadable search response.",
     "search_item_failed": "Cloudflare could not index some passages. See Processing.",
 }
+
+
+@transaction.atomic
+def reserve_interactive_search(actor_id, case_id):
+    # Each case search uses three upstream requests. Preserve most of the
+    # provider account's sustained capacity for indexing and retained work.
+    for dimension, subject, limit in (
+        ("installation", "all", 36),
+        ("account", actor_id, 16),
+        ("case", case_id, 24),
+    ):
+        if not reserve(
+            f"interactive-search-{dimension}",
+            subject,
+            limit=limit,
+            window=timedelta(minutes=1),
+        ):
+            raise HostedSearchError("search_view_budget")
 
 
 def authorize(case, index):
@@ -46,6 +69,7 @@ def hits(
     limit=8,
     filters=None,
     records=False,
+    interactive=False,
     authorize_transfer=None,
     deadline=None,
     omit_record_notes=False,
@@ -89,6 +113,8 @@ def hits(
             authorize_transfer()
 
     authorize_query()
+    if interactive:
+        reserve_interactive_search(actor.pk, case.pk)
     reply = cloudflare.request(
         index,
         "POST",

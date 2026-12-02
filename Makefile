@@ -43,7 +43,10 @@ sync:
 run:
 	docker compose build
 	docker compose stop --timeout -1 worker
-	docker compose stop task-publisher web
+	docker compose stop web
+	docker compose up -d --wait db redis
+	docker compose run --rm --no-deps -T web python manage.py migrate --noinput
+	docker compose run --rm --no-deps -T web python manage.py queue_message_lead_scans
 	docker compose up --no-build --wait
 
 lint:

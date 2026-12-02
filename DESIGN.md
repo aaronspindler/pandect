@@ -52,8 +52,8 @@ grayscale for print.
 
 - Follow `prefers-color-scheme` without requiring an account preference.
 - Fonts: `system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`.
-  Use system monospace for technical values such as checksums and the short
-  indexes and compact eyebrow labels across public and investigator screens.
+  Use system monospace for technical values such as checksums and short indexes
+  in the workspace. See the public type rules below.
 - Body: `1rem`, line height `1.5`. Type scale: `0.875rem`, `1rem`, `1.25rem`,
   `1.5rem`, `2rem`. Use weight `650` for page headings and `600` for section
   headings and buttons. Do not shrink important text to increase density.
@@ -75,19 +75,20 @@ system-font text in forced colors and the standalone arch on ivory for app icons
 
 ## Marketing identity
 
-Public pages introduce an investigation tool through evidence, analysis, and
-source attribution. Start with a familiar question and show the records that can
-answer it. Use confident typography, aligned columns, fine rules, and product
-illustrations. Keep the
-arch identity prominent; avoid surveillance imagery, fake terminal output,
-decorative network graphs, and generic claims about discovering truth.
+Public pages introduce Pandect as a workspace for organizing evidence in private
+cases. Show the product and the records behind a finding. Use confident
+typography, aligned columns, fine rules, and reviewed product illustrations.
+Keep the arch identity prominent. Avoid surveillance imagery, fake terminal
+output, decorative network graphs, and generic claims about discovering truth.
 
 - Use the shared light and dark foundations above. The approved logo remains
   oxblood in light mode and ivory in dark mode; do not recolor its artwork.
-- Introductory headings may scale fluidly from `2.5rem` to `5rem`, with a compact
-  line height and generous surrounding space. Keep supporting text readable and
-  short. Use monospace sparingly for section indexes, evidence identifiers, and
-  compact metadata; navigation, prose, and controls stay in system sans serif.
+- Use the locally served Hubot Sans at normal width and semibold weight for
+  major public headings. Use JetBrains Mono Regular for marked source metadata
+  such as filenames, page and row references, and timestamps. Disable code
+  ligatures and allow long references to wrap. Use system sans serif for prose,
+  quotations, navigation, and controls. Provide system sans and system monospace
+  fallbacks for the local fonts.
 - Build hierarchy with fine rules, grids, and open space. Use modest `0.25–0.5rem`
   corners and restrained background patterns. Do not use decorative motion,
   glass effects, or nested panels without a clear grouping purpose.
@@ -95,17 +96,21 @@ decorative network graphs, and generic claims about discovering truth.
   screen a plain-language caption, accessible image description, and full-size
   link. Place source and citation actions beside the illustration. Keep recorded
   facts, missing details and optional external processing clear.
+- Lead Home with a short product explanation, one main action for opening a
+  worked example, and a reviewed view of the workspace. Keep the quoted evidence
+  and its citation readable beside the illustration. Follow the hero with
+  workplace and personal examples of equal prominence, then the evidence
+  examples. On small screens, put the workspace view after the main action.
 - Share the header, footer, heading treatment, and section rhythm across the
-  public pages. Lead the homepage with Conversations, then Vehicle locations and
-  Documents. Put Features and Examples in the main navigation. Keep Trust,
-  Roadmap, and the open-source link in the footer. Group footer links to the
-  practical guides and each investigation type. Open investigation guides with
-  a fictional case and readable source excerpts, then show how to check the
-  records and what the result leaves open.
-- Catalogue methods retain visible outcomes and setup requirements, with native
-  disclosures for detail. Filters and links work without JavaScript. Clearly
-  separate available capabilities from planned and exploratory work; never imply
-  that every installation has optional services configured.
+  public pages. Use Features, Examples, and Trust in the header alongside the
+  account link. Link the footer to the task-based example library, practical
+  guides, Trust, Roadmap, the self-hosting page, and the source repository.
+  Open investigation guides with a fictional case and readable source excerpts,
+  then show how to check the records and what the result leaves open.
+- Introduce the regular case workflow before the Features catalogue. Keep its
+  visible outcomes and setup requirements, with native disclosures for detail.
+  Filters and links work without JavaScript. Label planned capabilities and
+  identify optional services and their requirements beside current features.
 - Reflow structured illustrations and multi-column content into document order on
   small screens. Keep essential labels and limitations readable at increased
   text sizes. Forced colors replace custom fills and patterns with system colors;

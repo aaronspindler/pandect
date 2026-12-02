@@ -1,7 +1,9 @@
 """Case-owner model settings and external analysis approvals."""
 
+import logging
 from copy import copy
 from dataclasses import dataclass, field
+from functools import partial
 from uuid import uuid4
 
 from django.db import transaction
@@ -29,6 +31,8 @@ from .forms import ANALYSIS_MODEL_LABELS, CaseAISettingsForm
 from .models import Case
 from .permissions import get_case
 
+logger = logging.getLogger("pandect.cases")
+
 
 @dataclass
 class AISettingsChange:
@@ -38,6 +42,12 @@ class AISettingsChange:
     scopes: list[dict] = field(default_factory=list)
     confirmation: str = ""
     selected_scope_ids: set[str] = field(default_factory=set)
+
+
+def _log_ai_change(case, event):
+    transaction.on_commit(
+        partial(logger.info, "event=%s target=Case/%s", event, case.pk)
+    )
 
 
 def _publish_change(case):
@@ -81,6 +91,7 @@ def change_ai_settings(actor, case_id, data):
             case.external_ai_enabled = False
             clear_ai_grants(case)
             _publish_change(case)
+            _log_ai_change(case, "case_ai_disabled")
         return AISettingsChange(case, form, "saved")
 
     enabled = was_enabled or action in {"enable", "approve"}
@@ -167,6 +178,12 @@ def change_ai_settings(actor, case_id, data):
         case.external_analysis_models = models
         case.external_analysis_efforts = efforts
         _publish_change(case)
+        _log_ai_change(
+            case,
+            "case_ai_enabled"
+            if not was_enabled and enabled
+            else "case_ai_settings_updated",
+        )
     return AISettingsChange(case, form, "saved")
 
 
@@ -182,6 +199,7 @@ def change_external_approval(actor, case_id, action, confirmation):
             and removed.get("operation") not in GEOGRAPHIC_DESTINATIONS
         ):
             _publish_change(case)
+        _log_ai_change(case, "case_destination_revoked")
         return "destination_revoked"
     if action == "approve_tiles":
         tiles = configured_map_tiles()
@@ -190,6 +208,7 @@ def change_external_approval(actor, case_id, action, confirmation):
         ):
             return "stale"
         approve_scopes(case, actor, [transfer_scope(MAP_TILES, tiles)])
+        _log_ai_change(case, "case_map_tiles_approved")
         return "tiles_approved"
     if action not in {"approve", "revoke"}:
         raise Http404("Case action not found.")
@@ -211,8 +230,10 @@ def change_external_approval(actor, case_id, action, confirmation):
         if case.external_ai_enabled:
             case.external_ai_enabled = False
             _publish_change(case)
+        _log_ai_change(case, "case_external_analysis_revoked")
         return "revoked"
     if scopes := pending_scopes(case, executions):
         approve_scopes(case, actor, scopes)
+        _log_ai_change(case, "case_geographic_approved")
         return "geographic_approved"
     return None

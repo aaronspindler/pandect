@@ -1,22 +1,45 @@
 """Read current case reports and their filtered measurements."""
 
+from contextlib import nullcontext
+from datetime import timedelta
+
 from django.core.exceptions import ValidationError
-from django.http import Http404
+from django.db import transaction
+from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.errors import AnalysisError, error_message
 from core.analysis.forms import report_form
 from core.analysis.presentation import (
     measurement_formatter,
     prioritize_measurements,
 )
 from core.analysis.reports import REPORT_NAMES, report
+from core.evidence_chat.search_budget import timed_query
+from core.usage_budget import reserve
 from geo.analysis import presentation as geo_presentation
 from geo.map_navigation import map_query
 from phone.analysis import presentation as phone_presentation
+
+
+@transaction.atomic
+def _reserve_report(actor_id, case_id):
+    for dimension, subject, limit in (
+        ("installation", "all", 24),
+        ("account", actor_id, 6),
+        ("case", case_id, 12),
+    ):
+        if not reserve(
+            f"vehicle-report-{dimension}",
+            subject,
+            limit=limit,
+            window=timedelta(minutes=1),
+        ):
+            raise AnalysisError("report_request_limit")
 
 
 @product_login_required
@@ -29,7 +52,10 @@ def current_report(request, case_id, name):
         )
     if name not in REPORT_NAMES:
         raise Http404("Report not found.")
-    form = report_form(request.GET or None, case=case, report_name=name)
+    vehicle_report = name in {"vehicle-coverage", "vehicle-speed"}
+    if vehicle_report and request.method == "HEAD":
+        return HttpResponse()
+    form = report_form(request.GET, case=case, report_name=name)
     filters_applied = any(
         request.GET.get(field)
         for field in (
@@ -42,19 +68,33 @@ def current_report(request, case_id, name):
         )
     )
     data = None
-    if not form.is_bound or form.is_valid():
-        values = form.cleaned_data if form.is_bound else {}
+    limited = False
+    if form.is_valid():
+        values = form.cleaned_data
         try:
-            data = report(
-                case,
-                name,
-                page=request.GET.get("page", 1),
-                pair_page=request.GET.get("pair_page", 1),
-                duplicate_row=request.GET.get("duplicate_row") or None,
-                **{k: v or None for k, v in values.items()},
+            if vehicle_report:
+                _reserve_report(request.user.pk, case.pk)
+            report_budget = (
+                timed_query(error_code="report_budget_exhausted")
+                if vehicle_report
+                else nullcontext()
             )
+            with report_budget:
+                data = report(
+                    case,
+                    name,
+                    page=request.GET.get("page", 1),
+                    pair_page=request.GET.get("pair_page", 1),
+                    duplicate_row=request.GET.get("duplicate_row") or None,
+                    **{k: v or None for k, v in values.items()},
+                )
         except ValidationError as error:
             form.add_error(None, error)
+        except AnalysisError as error:
+            if error.code not in {"report_budget_exhausted", "report_request_limit"}:
+                raise
+            limited = error.code == "report_request_limit"
+            form.add_error(None, error_message(error.code))
     selected_names = []
     if data is not None:
         if form.is_bound:
@@ -113,7 +153,7 @@ def current_report(request, case_id, name):
             ]
     else:
         tables = []
-    return render(
+    response = render(
         request,
         "core/analysis/report.html",
         case_context(case, request.user)
@@ -127,4 +167,8 @@ def current_report(request, case_id, name):
             "selected_names": selected_names,
             "duplicate_row": request.GET.get("duplicate_row", ""),
         },
+        status=429 if limited else 200,
     )
+    if limited:
+        response["Retry-After"] = "60"
+    return response

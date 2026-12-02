@@ -78,9 +78,17 @@ Every route requires a verified, currently authorized case member. Viewers may
 inspect archived originals. Call playback checks the attachment's exact case and
 parent. Preview and playback requests verify file size and SHA-256 before decoding.
 Responses use private/no-store and `nosniff` and omit storage paths.
+The Linux release image requires Landlock ABI 3 or later (Linux 6.2 or newer
+with Landlock enabled) and libseccomp for file decoding. The child can read
+its parser and runtime files and write to its own scratch directory. The
+policy blocks other file access, socket creation, and cross-process access.
+An unavailable sandbox makes previews and decoding operations fail closed.
+Host-native Linux deployments can require the same policy by setting
+`PANDECT_REQUIRE_PARSER_SANDBOX=true` with libseccomp and Landlock enabled.
 Image, document, and recording previews share two read and decode slots per web
-process. Requests can wait up to five seconds for a slot. If the preview queue
-is busy, try again shortly or download the authorized original.
+process. Each account and case can use one active slot and have up to four
+requests waiting. Requests can wait up to five seconds. If the preview queue is
+busy, try again shortly or download the authorized original.
 
 Run focused PostgreSQL integration/parser checks:
 

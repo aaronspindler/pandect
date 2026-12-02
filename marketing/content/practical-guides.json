@@ -2,16 +2,16 @@
   "first-case": {
     "id": "first-case",
     "title": "Your first case",
-    "intro": "Follow a warehouse safety review from the Dispatch messages to the document that says who can reopen Bay 4.",
+    "intro": "Walk through a fictional warehouse safety review. Read excerpts from the message CSV and open page 2 of the sample PDF to check the condition for reopening Bay 4.",
     "seo_title": "Your first case · Pandect",
-    "seo_description": "Create a private case, check a message against its original CSV row, then cite the reopening condition on page 2 of a fictional safety hold notice.",
+    "seo_description": "Follow a private case walkthrough, read original CSV excerpts and open the cited page of a fictional safety hold notice.",
     "sections": [
       {
         "id": "create-case",
-        "title": "Create a case for the Bay 4 review",
+        "title": "Create a private case",
         "paras": [
-          "With a verified account, open All cases and choose Create case. Name it “North Quay · Bay 4 safety hold”. You own the new case and can choose whom to invite later.",
-          "Case Tools opens when you create the case. Choose Add evidence. You can follow the examples on this page before adding anything of your own."
+          "To follow these steps with your own records, open All cases from a verified account and choose Create case. You own the new case and can choose whom to invite later.",
+          "Case Tools opens when you create the case. Choose Add evidence."
         ]
       },
       {
@@ -90,10 +90,24 @@
   "share-records": {
     "id": "share-records",
     "title": "Share selected records",
-    "intro": "The safety lead asks what the records say about reopening Bay 4. Prepare a short packet with the two messages and the relevant passage from the safety hold notice. The reviewer can open it without a Pandect account.",
+    "intro": "See what a reviewer receives in a fictional evidence packet, then learn how to prepare one. The Bay 4 sample contains excerpts from two messages and a safety hold notice.",
     "seo_title": "Share selected records · Pandect",
-    "seo_description": "Choose the records, check the excerpts against their sources and see what a reader receives in a downloadable evidence packet.",
+    "seo_description": "Open a sample HTML evidence packet. See how to select records, check excerpts against their sources and prepare a copy to share.",
     "sections": [
+      {
+        "id": "packet-preview",
+        "title": "Open the sample packet",
+        "paras": [
+          "Use the exhibit index to open any of the three excerpts. The chronology puts the notice and both messages on 5 November 2026. The notice gives an issue date only.",
+          "Recipients can open the HTML file offline without a Pandect account."
+        ],
+        "links": [
+          {
+            "label": "Open the fictional packet",
+            "route": "marketing:sample_packet"
+          }
+        ]
+      },
       {
         "id": "select-sources",
         "title": "Choose what the reader needs",
@@ -108,33 +122,6 @@
         "paras": [
           "Give the packet a title and number the exhibits. Open each selected source to check its wording. In Text to disclose, enter the passage the reader needs. In Source citation, give a reference they can use. Review names, addresses and other details in both fields before sharing.",
           "Choose each exhibit’s role yourself. Use Source excerpt for a quotation, Supporting material or Contrary material for evidence that bears on a specific point, and Unresolved material when the question stays open. Enter a date for the chronology only when the source supports it."
-        ]
-      },
-      {
-        "id": "packet-preview",
-        "title": "What the reader sees",
-        "paras": [
-          "Open “Bay 4 safety hold · Fictional example” to see what a recipient gets. The Exhibit index links to each excerpt. The Chronology places the notice and both messages on 5 November 2026. The notice gives an issue date only."
-        ],
-        "rows": [
-          {
-            "label": "Exhibit 1 · Dispatch asks about Friday",
-            "text": "“Can the crew use Bay 4 on Friday?” Check the original question in Messages.csv, row 5."
-          },
-          {
-            "label": "Exhibit 2 · Safety requires a release",
-            "text": "The preparer marked Jo’s reply as Unresolved material. Row 9 states the condition and leaves the sign-off time open."
-          },
-          {
-            "label": "Exhibit 3 · The reopening condition in writing",
-            "text": "The excerpt cites page 2 of Safety hold notice.pdf. Page 1 supplies the issue date."
-          }
-        ],
-        "links": [
-          {
-            "label": "Open the fictional packet",
-            "route": "marketing:sample_packet"
-          }
         ]
       },
       {

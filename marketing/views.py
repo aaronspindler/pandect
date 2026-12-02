@@ -39,6 +39,7 @@ PUBLIC_PAGES = {
     "investigation_osint": PAGES["osint"],
     "trust": PAGES["trust"],
     "roadmap": PAGES["roadmap"],
+    "self_hosting": PAGES["self-hosting"],
     "first_case": PRACTICAL_GUIDES["first-case"],
     "share_records": PRACTICAL_GUIDES["share-records"],
     **INVESTIGATION_GUIDES,
@@ -58,6 +59,7 @@ def public_url(name):
 def page(request):
     name = request.resolver_match.url_name
     content = PUBLIC_PAGES[name]
+    example_detail = name.startswith("investigation_") or name in INVESTIGATION_GUIDES
     context = {
         "page_copy": content,
         "page_title": content["seo_title"],
@@ -65,7 +67,7 @@ def page(request):
         "canonical_url": public_url(name),
         "public_origin": settings.PANDECT_PUBLIC_ORIGIN,
         "figures": FIGURES,
-        "investigation_guides": INVESTIGATION_GUIDES,
+        "example_detail": example_detail,
     }
     if name == "home":
         demos = content["sections"]
@@ -79,10 +81,16 @@ def page(request):
     elif name == "evidence":
         context.update(catalogue_context(request.GET.get("type", "")))
         template = "marketing/evidence.html"
+    elif name == "investigations":
+        template = "marketing/examples.html"
     else:
         context["walk_figures"] = [
             FIGURES[key] for key in WALKTHROUGH_FIGURES.get(content["id"], [])
         ]
+        context["source_rows"] = example_detail or name in (
+            "first_case",
+            "share_records",
+        )
         template = "marketing/story.html"
     return render(request, template, context)
 

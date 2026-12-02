@@ -43,6 +43,23 @@
   padding:clamp(1.25rem,2vw,2rem) clamp(1rem,2vw,2rem);
 }
 
+.workspace-loading {
+  position:fixed;
+  inset:auto 1rem 3.5rem auto;
+  z-index:21;
+  pointer-events:none;
+}
+
+.workspace-loading:not(:empty) {
+  max-width:min(24rem,calc(100% - 2rem));
+  padding:.5rem .875rem;
+  border:1px solid var(--divider);
+  border-radius:var(--radius);
+  background:var(--surface);
+  color:var(--text);
+  font-size:.875rem;
+}
+
 .app-navigation {
   position:fixed;
   inset:0 auto 0 0;

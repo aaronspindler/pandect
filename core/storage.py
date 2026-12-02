@@ -21,17 +21,23 @@ logger = logging.getLogger("core.storage")
 _staged_uploads = ContextVar("pandect_staged_uploads", default=())
 
 
-def delete_original(storage, name):
+def _log_file_operation(level, event, record):
+    logger.log(
+        level,
+        "event=%s target=%s case_id=%s",
+        event,
+        f"{record._meta.object_name}/{record.pk}" if record is not None else "-",
+        record.case_id if record is not None else "-",
+    )
+
+
+def delete_original(storage, name, *, record=None):
     try:
         storage.delete(name)
     except FileNotFoundError:
         pass  # A retry can follow a crash after the storage operation succeeded.
     except Exception:
-        # Generated keys support manual retry without logging original filenames,
-        # file contents, or potentially sensitive storage exception messages.
-        logger.error(
-            "Evidence file cleanup failed; retry deleting storage key %s", name
-        )
+        _log_file_operation(logging.ERROR, "file_cleanup_failed", record)
         return False
     return True
 
@@ -51,9 +57,11 @@ def new_file_save(original, *, using):
         with transaction.atomic(using=using):
             yield
             save_finished = True
+        if original._committed:
+            _log_file_operation(logging.INFO, "original_written", original.instance)
     except Exception:
         if not save_finished and original._committed:
-            delete_original(original.storage, original.name)
+            delete_original(original.storage, original.name, record=original.instance)
         raise
 
 
@@ -70,7 +78,9 @@ def retain_uploaded_originals():
     except Exception:
         if not save_finished:
             for original in originals:
-                delete_original(original.storage, original.name)
+                delete_original(
+                    original.storage, original.name, record=original.instance
+                )
         raise
 
 
@@ -105,8 +115,12 @@ def private_file(record, case_id):
 
 
 def open_private_file(record, case_id):
-    original = private_file(record, case_id)
-    return original.storage.open(original.name, "rb")
+    try:
+        original = private_file(record, case_id)
+        return original.storage.open(original.name, "rb")
+    except OSError:
+        _log_file_operation(logging.WARNING, "original_open_failed", record)
+        raise
 
 
 def verify_file_contents(record, case_id):
@@ -245,9 +259,15 @@ def schedule_original_deletion(sender, instance, using, **kwargs):
 
 def complete_file_deletion(pending, using, storage=default_storage):
     if not case_storage_key(pending.storage_key, pending.case_id):
-        logger.warning("Private file cleanup requires review for record %s", pending.pk)
-    elif delete_original(storage, pending.storage_key):
+        _log_file_operation(logging.WARNING, "file_cleanup_requires_review", pending)
+    elif delete_original(storage, pending.storage_key, record=pending):
+        pending_id = pending.pk
         pending.delete(using=using)
+        logger.info(
+            "event=file_cleanup_completed target=PendingFileDeletion/%s case_id=%s",
+            pending_id,
+            pending.case_id,
+        )
         return True
     type(pending).objects.using(using).filter(pk=pending.pk).update(
         last_attempted_at=timezone.now()

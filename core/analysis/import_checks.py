@@ -143,6 +143,7 @@ def prepare_import_checks(batch, case, rows):
                     parameters=parameters,
                     submission_id=uuid5(batch.pk, f"{operation}:{group[0]['id']}"),
                     batch=batch,
+                    prepared=True,
                 )
             except (AnalysisError, ValidationError, Http404) as error:
                 # No partially submitted group is described as complete.

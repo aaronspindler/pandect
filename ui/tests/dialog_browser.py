@@ -26,7 +26,7 @@ class QuickFormBrowserTests(BrowserTestCase):
                 self.sign_in(page)
                 page.goto(listing)
                 stalled = []
-                rail = page.get_by_role("link", name="Processing", exact=True)
+                rail = page.get_by_role("link", name="Case Tools", exact=True)
                 destination = rail.evaluate("link => link.href")
 
                 def hold(route, _request, stalled=stalled):

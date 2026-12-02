@@ -470,6 +470,87 @@ class VehicleLocationEvidence(LocationContent):
         }
 
 
+class VehicleLocationGpsLink(models.Model):
+    """Coordinates from a retained miTrail row matched to an observation."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    observation = models.OneToOneField(
+        VehicleLocationEvidence,
+        on_delete=models.CASCADE,
+        related_name="mitrail_gps_link",
+    )
+    document = models.ForeignKey(
+        DocumentEvidence, on_delete=models.CASCADE, related_name="mitrail_gps_links"
+    )
+    source_row = models.PositiveIntegerField()
+    observation_sha256 = models.CharField(max_length=64)
+    latitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        validators=[MinValueValidator(-90), MaxValueValidator(90)],
+    )
+    longitude = models.DecimalField(
+        max_digits=9,
+        decimal_places=6,
+        validators=[MinValueValidator(-180), MaxValueValidator(180)],
+    )
+    timezone = models.CharField(max_length=100)
+    observation_time_offset_minutes = models.SmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=("document", "source_row"), name="geo_mitrail_gps_document_row"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source_row__gte=2), name="geo_mitrail_gps_source_row"
+            ),
+            models.CheckConstraint(
+                condition=models.Q(latitude__gte=-90, latitude__lte=90),
+                name="geo_mitrail_gps_latitude_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(longitude__gte=-180, longitude__lte=180),
+                name="geo_mitrail_gps_longitude_range",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(observation_sha256__regex=r"^[0-9a-f]{64}$"),
+                name="geo_mitrail_gps_observation_digest",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    observation_time_offset_minutes__gte=-1440,
+                    observation_time_offset_minutes__lte=1440,
+                ),
+                name="geo_mitrail_gps_time_offset_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"miTrail GPS source link {self.pk}"
+
+
+def active_mitrail_gps_links(case):
+    """Use GPS only while both retained originals are active and agree on scope."""
+    return VehicleLocationGpsLink.objects.filter(
+        case=case,
+        document__case=case,
+        document__is_archived=False,
+        observation__case=case,
+        observation__vehicle__case=case,
+        observation__is_archived=False,
+        observation__latitude__isnull=True,
+        observation__longitude__isnull=True,
+        observation__import_batch__case=case,
+        observation__import_batch__completed_at__isnull=False,
+        observation__import_batch__document__case=case,
+        observation__import_batch__document__is_archived=False,
+        observation_sha256=models.F("observation__sha256"),
+    ).exclude(document_id=models.F("observation__import_batch__document_id"))
+
+
 class PointOfInterest(models.Model):
     """An editable investigator annotation, scoped through its required person."""
 

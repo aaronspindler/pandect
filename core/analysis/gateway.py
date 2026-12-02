@@ -1,5 +1,6 @@
 """Bounded external inference with per-request authorization and usage accounting."""
 
+import logging
 import re
 import time
 from http.client import HTTPException
@@ -12,6 +13,7 @@ from django.db import transaction
 from django.http import Http404
 
 from core.analysis import chat_usage
+from core.analysis.capacity import reserve_inference
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import gateway_execution
 from core.analysis.http import NoRedirect, provider_failure_status
@@ -24,6 +26,16 @@ from core.analysis.model_catalog import (
     set_reasoning_effort,
 )
 from core.models import GatewayRequest
+
+logger = logging.getLogger("pandect.providers")
+
+
+def _inference_target(usage):
+    if usage.run_id:
+        return f"AnalysisRun/{usage.run_id}"
+    if usage.chat_turn_id:
+        return f"ChatTurn/{usage.chat_turn_id}"
+    return f"DailyConversationReport/{usage.daily_report_id}"
 
 
 def gateway_configured(purpose, operation):
@@ -231,15 +243,20 @@ class GatewayClient:
                     body = encode_json(payload | {output_key: reservation.output_limit})
                 usage_context = {}
                 if self.chat_turn is not None:
+                    actor_id = self.chat_turn.asked_by_id
                     usage_context = {
                         "chat_turn": self.chat_turn,
                         "operation": "evidence_chat",
                     }
                 elif self.daily_report is not None:
+                    actor_id = case.owner_id
                     usage_context = {
                         "daily_report": self.daily_report,
                         "operation": "daily_report",
                     }
+                else:
+                    actor_id = self.run.requested_by_id
+                reserve_inference(actor_id, case.pk, len(body))
                 usage = GatewayRequest.objects.create(
                     case=case,
                     run=self.run,
@@ -247,6 +264,17 @@ class GatewayClient:
                     request_bytes=len(body),
                     **usage_context,
                 )
+            target = _inference_target(usage)
+            started = time.monotonic()
+            logger.info(
+                "event=provider_attempt_started provider=cloudflare_ai operation=%s "
+                "target=%s gateway_request_id=%s case_id=%s attempt=%d",
+                usage.operation,
+                target,
+                usage.pk,
+                usage.case_id,
+                attempt + 1,
+            )
             try:
                 self.authorize()
                 if not gateway_route_configured(purpose, execution):
@@ -327,9 +355,8 @@ class GatewayClient:
                     or (provider == "anthropic" and error.code == 529)
                 ):
                     self.authorize()
-                    time.sleep(1)
-                    continue
-                raise AnalysisError("gateway_" + usage.status) from None
+                else:
+                    raise AnalysisError("gateway_" + usage.status) from None
             except OSError, HTTPException:
                 usage.status = "unavailable"
                 usage.save(update_fields=["status"])
@@ -354,6 +381,21 @@ class GatewayClient:
                     )
                     usage.save(update_fields=["status"])
                 raise
+            finally:
+                logger.log(
+                    logging.INFO if usage.status == "complete" else logging.WARNING,
+                    "event=provider_attempt_finished provider=cloudflare_ai "
+                    "operation=%s target=%s gateway_request_id=%s case_id=%s "
+                    "attempt=%d outcome=%s elapsed_ms=%d",
+                    usage.operation,
+                    target,
+                    usage.pk,
+                    usage.case_id,
+                    attempt + 1,
+                    usage.status if usage.status != "pending" else "interrupted",
+                    (time.monotonic() - started) * 1000,
+                )
+            time.sleep(1)
         raise AnalysisError("gateway_unavailable")
 
     def image_json(self, encoded, prompt, *, instructions, reference_image=None):

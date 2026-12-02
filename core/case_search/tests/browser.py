@@ -35,6 +35,49 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Evidence", exact=True)
                 ).to_be_visible()
 
+    def test_quick_matches_show_pending_and_recover_after_timeout(self):
+        self.owner = self.make_user("quick-search-owner")
+        case = Case.objects.create(owner=self.owner, name="Quick search status")
+        with indexed(case, []):
+            for engine in self.engines:
+                with (
+                    self.subTest(engine=engine),
+                    self.browser_page(engine) as (_, page),
+                ):
+                    self.sign_in(page)
+                    page.goto(self.url("core:evidence:list", case_id=case.pk))
+                    page.set_viewport_size({"width": 320, "height": 844})
+                    suggestions = self.url("core:search:suggestions", case_id=case.pk)
+                    # Leave this request outstanding until the browser deadline.
+                    page.route(suggestions + "?q=held", lambda _route: None)
+                    page.clock.install()
+                    query = page.get_by_role("combobox", name="Search this case")
+                    with page.expect_request(suggestions + "?q=held"):
+                        query.fill("held")
+                    expect(page.get_by_text("Finding quick matches…")).to_be_visible()
+                    page.clock.fast_forward(10_000)
+                    expect(
+                        page.get_by_text(
+                            "Quick matches unavailable. Submit for full results."
+                        )
+                    ).to_be_visible()
+                    expect(query).to_be_focused()
+                    expect(
+                        page.get_by_text("No quick matches.", exact=True)
+                    ).not_to_be_visible()
+
+                    query.fill("unmatched")
+                    expect(
+                        page.get_by_text("No quick matches.", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("option", name="Search all results")
+                    ).to_be_visible()
+                    query.press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="No verified passages found")
+                    ).to_be_visible()
+
     def test_intake_processing_search_and_important_round_trip(self):
         self.owner = self.make_user("case-owner")
         editor = self.make_user("case-editor")

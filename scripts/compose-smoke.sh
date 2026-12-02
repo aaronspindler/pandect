@@ -38,9 +38,6 @@ services:
   worker:
     image: $prebuilt_image
     pull_policy: never
-  task-publisher:
-    image: $prebuilt_image
-    pull_policy: never
   web:
     image: $prebuilt_image
     pull_policy: never
@@ -57,6 +54,7 @@ POSTGRES_PASSWORD=synthetic-smoke-password
 POSTGRES_PORT=0
 PANDECT_WEB_PORT=0
 PANDECT_FLOWER_PORT=0
+PANDECT_FLOWER_PASSWORD=synthetic-flower-smoke-password
 PANDECT_CELERY_BROKER_URL=redis://redis:6379/0
 ENV
 # Prevent inherited development/CI environment values from overriding isolation.
@@ -79,29 +77,30 @@ assert set(config["volumes"]) == {"postgres_data", "redis_data", "app_data"}
 for key, volume in config["volumes"].items():
     assert not volume.get("external", False)
     assert volume["name"] == f"{project}_{key}"
+for service in ("db", "web"):
+    assert config["services"][service].get("restart") == "unless-stopped", service
 print("Verified synthetic project and scoped disposable volumes:", project)
 '
-if [ -n "$prebuilt_image" ]; then
-    compose up --no-build --wait --wait-timeout 180
-else
-    compose up --build --wait --wait-timeout 180
+if [ -z "$prebuilt_image" ]; then
+    compose build web
 fi
+compose up --no-build -d --wait --wait-timeout 180 db
+compose run --rm --no-deps -T web python manage.py migrate --noinput
+compose up --no-build --wait --wait-timeout 180
 web_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q web)")
-for service in worker task-publisher; do
-    worker_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q "$service")")
-    test "$web_image" = "$worker_image"
-done
+worker_image=$(docker inspect --format '{{.Image}}' "$(compose ps -q worker)")
+test "$web_image" = "$worker_image"
 if [ -n "$prebuilt_image" ]; then
     test "$web_image" = "$prebuilt_image"
 fi
 compose exec -T web python -c '
-import json, os
+import json
 from urllib.request import Request, urlopen
 for path in ("/health/", "/events/health/"):
     request = Request("http://127.0.0.1:8000" + path, headers={"Host": "localhost"})
     with urlopen(request, timeout=5) as response:
         health = json.load(response)
-    assert health["status"] == "ok" and health["commit"] == os.environ["APP_COMMIT_SHA"]
+    assert health == {"status": "ok"}
 '
 compose exec -T web python manage.py migrate --check
 compose exec -T web python manage.py check_task_worker --timeout 30
@@ -118,17 +117,28 @@ print(json.dumps({"probe": probe, "tasks": {str(row.id): row.task_path for row i
 ')
 compose exec -T flower python - "$flower_tasks" <<'PY'
 import json
+import os
 import sys
 import time
+from base64 import b64encode
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 fixture = json.loads(sys.argv[1])
+for path, status in (("/tasks", 401), ("/metrics", 404)):
+    try:
+        urlopen(f"http://127.0.0.1:5555{path}", timeout=3)
+    except HTTPError as error:
+        assert error.code == status, (path, error.code)
+    else:
+        raise RuntimeError(f"Flower served {path} without authorization.")
+credential = b64encode(f"pandect:{os.environ['PANDECT_FLOWER_PASSWORD']}".encode()).decode()
 deadline = time.monotonic() + 30
 for task_id, name in fixture["tasks"].items():
     while time.monotonic() < deadline:
         try:
-            with urlopen(f"http://127.0.0.1:5555/task/{task_id}", timeout=3) as response:
+            request = Request(f"http://127.0.0.1:5555/task/{task_id}", headers={"Authorization": "Basic " + credential})
+            with urlopen(request, timeout=3) as response:
                 page = response.read().decode()
         except HTTPError as error:
             if error.code != 404:
@@ -185,21 +195,16 @@ for queue in ("default", "analysis"):
     assert result.started_at is None
 PY
 compose up --no-build --wait --wait-timeout 180 redis
+compose exec -T web python manage.py resend_task_deliveries --unpublished
 compose exec -T web python manage.py shell <<'PY'
-import time
-
 from core.task_delivery import TaskDelivery
 
-deadline = time.monotonic() + 30
 for queue in ("default", "analysis"):
     result = TaskDelivery.objects.get(
         queue_name=queue,
         args_kwargs={"args": [f"compose-worker-restart-{queue}"], "kwargs": {}},
     )
-    while result.published_at is None and time.monotonic() < deadline:
-        time.sleep(0.1)
-        result.refresh_from_db()
-    assert result.published_at is not None, f"Publisher did not recover {queue} after Redis restarted."
+    assert result.published_at is not None, f"Could not resend {queue} after Redis restarted."
 PY
 cat "$smoke_root/image/tests/testing.py" - <<'PY' | compose exec -T web python manage.py shell
 from uuid import uuid4
@@ -438,7 +443,7 @@ import time
 
 from core.task_delivery import TaskDelivery, TaskStatus
 
-# The publisher is still stopped. Both deliveries must come from Redis persistence.
+# Both redeliveries must survive Redis restarting before a worker consumes them.
 deadline = time.monotonic() + 30
 for queue in ("default", "analysis"):
     nonce = f"compose-worker-restart-{queue}"
@@ -452,7 +457,6 @@ for queue in ("default", "analysis"):
     assert result.status == TaskStatus.SUCCESSFUL, f"Redis did not retain the {queue} delivery."
     assert result.return_value == nonce
 PY
-compose up --no-build -d --wait --wait-timeout 180 task-publisher
 compose exec -T web python manage.py check_task_worker --timeout 30
 compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
 compose exec -T web python manage.py shell <<'PY'
@@ -551,7 +555,7 @@ context = run_parser("geographic_context", json.dumps({"elements": [{
 assert context["matches"][0]["feature_id"] == "node/1"
 PY
 compose exec -T web python -c \
-    'import json, os, urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8000/health/")) == {"status": "ok", "version": os.environ["APP_VERSION"], "commit": os.environ["APP_COMMIT_SHA"]}'
+    'import json, urllib.request; assert json.load(urllib.request.urlopen("http://127.0.0.1:8000/health/")) == {"status": "ok"}'
 compose exec -T -e DJANGO_SETTINGS_MODULE=config.settings web python <<'PYTHON'
 from urllib.request import urlopen
 
@@ -612,7 +616,10 @@ YAML
 fi
 
 # Verify the hosted entrypoint using the same disposable stack and image.
-compose stop worker task-publisher
-compose run --detach --rm --no-deps worker sh /app/scripts/docker-entrypoint-worker.sh
-compose exec -T web python manage.py check_task_worker --timeout 30
-compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
+compose stop worker
+hosted_worker=$(compose run --detach --no-deps worker sh /app/scripts/docker-entrypoint-worker.sh)
+if ! compose exec -T web python manage.py check_task_worker --timeout 90 ||
+   ! compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30; then
+    docker logs --tail 100 "$hosted_worker" || true
+    exit 1
+fi

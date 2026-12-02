@@ -44,12 +44,16 @@ metadata. See [case transfer limits](operations.md#case-transfer).
 
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit, upload the
-package, then enter its recovery code. Keep the upload page open until Pandect
+package, then enter its recovery code. Ask the receiving operator to approve
+the package SHA-256 from the trusted source before verifying an external
+package. Keep the upload page open until Pandect
 asks for the code. If a large upload is interrupted, retry from the same page
 with the same file to continue from the last saved part. Review the verified
 counts and omissions. You can change the destination case name before confirming.
 **Open case** leads to **Case Tools**, where the new owner can open the receipt.
 You can return to the transfer from the same status page during background work.
+If automatic updates pause, select **Refresh status** to check the transfer and
+resume automatic updates while it is still pending.
 
 The package preserves retained original files and their checksums, active and
 archived records, source links, and investigation history. Imported historical
@@ -60,6 +64,8 @@ provider approvals, and unfinished work stay with the source installation.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.
+Packages with miTrail GPS source links require a destination release that supports
+[Detailed History imports](vehicle-location-imports.md#link-a-mitrail-detailed-history-export).
 
 Case and record IDs are retained for original checksums and citations. The
 destination creates a new case at those IDs and stops if they are already in
@@ -91,14 +97,23 @@ deletion removes all case marks and notes.
 
 ## Case settings
 
-Settings leads with collaborators and invitations. Role and invitation forms
-return to the relevant part of settings. Owners open **Rename case** to edit
-the name. Stale edits reopen the form and show the draft beside newer
-values for **Save reviewed changes**.
-**Delete this case → Delete case** opens a named confirmation listing affected
-records, including archived evidence. There is no in-app undo; user accounts
-remain. See [operations](operations.md) and [evidence](evidence.md) for storage
-and backup limits.
+**Case settings** opens with **Conversation reporting**, where owners can set
+the reporting timezone and automatic daily analysis. Edit the case name in
+**Case details**, which has its own save action. If a name edit conflicts with
+a newer save, the form retains the draft and shows the latest saved name for
+**Save reviewed changes**. The section links also take owners to **Case access**
+for collaborators and invitations, **AI processing**, and **Case data**. Role
+and invitation forms return to the relevant part of **Case access**.
+
+**Case data** offers **Export case** when case transfer is available. **Delete
+case** opens a named confirmation listing affected records, including archived
+evidence. Larger deletions continue in the background after confirmation.
+**All cases** links the owner to the deletion status while the worker processes
+it. Case access is suspended during that time. If processing fails before it
+commits, the case and its records remain.
+There is no in-app undo after deletion completes. User accounts remain. See
+[operations](operations.md) and [evidence](evidence.md) for storage and backup
+limits.
 
 ## External AI and hosted search
 
@@ -123,13 +138,13 @@ deterministic checks. Re-enabling requires current owner approval.
 
 ## Conversation reporting timezone
 
-The case owner can select a named timezone under **Settings → Conversation
-reporting**. It defines the day boundaries for every investigator using
-**Daily breakdown**. Counts use UTC until the owner chooses a timezone.
+The case owner can select a named timezone in **Conversation reporting** at
+the top of **Case settings**. It defines the day boundaries for every investigator
+using **Daily breakdown**. Counts use UTC until the owner chooses a timezone.
 
 To analyze existing and future one-to-one conversations, the owner can enable
 **Automatically analyze daily conversations** and approve the message-session
-summary destination in External AI settings. Pandect sends message text,
+summary destination in **AI processing**. Pandect sends message text,
 reported sender identifiers and source references through that route.
 Turning off automatic reports stops new daily requests. Case members keep
 access to counts and current saved reports. Disabling external AI or revoking
@@ -173,7 +188,10 @@ requires POST and resumes after sign-in/verification; opening a link grants no a
 Links expire after seven days. **Edit role** changes a current member's access.
 **Change role and resend** for an invitation sends a replacement link and
 invalidates the previous token. Owners can also resend or revoke an invitation.
-Mail failure retains an actionable pending invitation: check SMTP before resending.
+Invite mail uses shared owner, case, recipient, and installation limits, with a
+one-minute resend cooldown. A limited action keeps the pending link and access
+role. Mail failure keeps an actionable pending invitation. Check SMTP before
+resending.
 Pending/failed invitations remain visible; accepted/revoked records appear under
 **Invitation history**. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
 Unavailable invitations explain the needed recovery. Email-management and account-
@@ -181,10 +199,12 @@ switching actions appear for an invited-email mismatch. Signing in with another
 account resumes the invitation. For expired or revoked links, ask the case owner
 for a new invitation.
 
-Records retain token digests. Sessions may retain continuation URLs: treat them
-as secrets and never log them. Acceptance rechecks expiry, revocation, verified
-recipient, and case state under a case lock. Replay cannot duplicate membership
-or restore revoked access; existing roles are preserved. Invitations to owners or
+Records retain token digests. Valid anonymous invitation links can resume from a
+short-lived signed browser cookie. Account sessions can also retain continuation
+URLs. Treat these values as secrets and keep them out of logs. Acceptance
+rechecks expiry, revocation, verified recipient, and case state under a case lock.
+Replay cannot duplicate membership or restore revoked access. Existing roles
+are preserved. Invitations to owners or
 current members are rejected. Membership changes never transfer ownership or add owners.
 
 ## Data model
@@ -229,8 +249,11 @@ rules for [people](people.md#django-admin), [vehicles](vehicles.md#django-admin-
 
 Lists, searches, direct/history/deletion URLs, submitted cases, and inline IDs
 are scoped server-side. Revocation/downgrade affects subsequent requests in
-existing sessions. Records cannot move between cases. Bulk actions are disabled
-except for [debug-only superuser evidence deletion](evidence.md#django-admin).
+existing sessions. Person and Vehicle saves and Case membership changes lock
+the case before persisting changes. Records cannot move between cases.
+Delete large cases through **Case settings** to queue the work. Bulk actions
+are disabled except for
+[debug-only superuser evidence deletion](evidence.md#django-admin).
 [`CaseScopedAdmin`](../cases/admin_access.py) implements these gates, with the
 following case/membership rules:
 

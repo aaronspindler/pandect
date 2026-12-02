@@ -10,7 +10,7 @@ from collections.abc import Callable
 from contextlib import redirect_stdout
 from hashlib import sha256
 from importlib.resources import files
-from ipaddress import ip_address, ip_network
+from ipaddress import ip_address
 from itertools import batched, chain
 from pathlib import Path
 from time import monotonic
@@ -30,7 +30,6 @@ RESPONSE_TIMEOUT = 4
 SITE_BATCH_SIZE = 20
 SHUTDOWN_MARGIN = 30
 USERNAME_PATTERN = re.compile(r"(?=[A-Za-z0-9._-]*[A-Za-z0-9])[A-Za-z0-9._-]{1,150}")
-NAT64_NETWORK = ip_network("64:ff9b::/96")
 BLOCKED_HTTP_CODES = {401, 403, 407, 429, 451}
 
 
@@ -97,11 +96,21 @@ def _public_connection(address, timeout, source_address=None, socket_options=Non
         ip_address(host)
     except ValueError:
         host = host.rstrip(".") + "."
-    addresses = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    # A global IPv6 address can still be a deployment-specific NAT64 address.
+    # Use IPv4 sockets so the checked destination is the destination we dial.
+    addresses = socket.getaddrinfo(
+        host, port, family=socket.AF_INET, type=socket.SOCK_STREAM
+    )
     last_error = None
     for family, socktype, protocol, _, sockaddr in addresses:
         ip = ip_address(sockaddr[0])
-        if not ip.is_global or ip.is_multicast or ip.is_reserved or ip in NAT64_NETWORK:
+        if (
+            family != socket.AF_INET
+            or ip.version != 4
+            or not ip.is_global
+            or ip.is_multicast
+            or ip.is_reserved
+        ):
             continue
         sock = socket.socket(family, socktype, protocol)
         try:

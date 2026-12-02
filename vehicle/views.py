@@ -1,3 +1,5 @@
+import logging
+from functools import partial
 from urllib.parse import urlencode
 
 from django.contrib import messages
@@ -22,6 +24,20 @@ from ui.live import render_live
 from ui.navigation import list_query
 from vehicle.forms import VehicleDeleteForm, VehicleForm
 from vehicle.models import Vehicle
+
+logger = logging.getLogger("pandect.vehicles")
+
+
+def _log_vehicle_change(event, case_id, vehicle_id):
+    transaction.on_commit(
+        partial(
+            logger.info,
+            "event=%s case_id=%s target=Vehicle/%s",
+            event,
+            case_id,
+            vehicle_id,
+        )
+    )
 
 
 @product_login_required
@@ -123,6 +139,7 @@ def vehicle_create(request, case_id, import_id=None):
             vehicle = form.save(commit=False)
             vehicle.case = case
             vehicle.save(force_insert=True)
+            _log_vehicle_change("vehicle_created", case.pk, vehicle.pk)
             if review_url:
                 messages.success(request, "Vehicle added.")
                 return redirect(review_url)
@@ -162,6 +179,7 @@ def vehicle_edit(request, case_id, vehicle_id):
         if request.method == "POST" and form.is_valid():
             if form.has_record_changes():
                 form.save(commit=False).save(force_update=True)
+                _log_vehicle_change("vehicle_updated", case.pk, vehicle.pk)
             url = reverse(
                 "vehicle:detail", kwargs={"case_id": case.pk, "vehicle_id": vehicle.pk}
             )
@@ -220,6 +238,7 @@ def vehicle_delete(request, case_id, vehicle_id):
                     "or a retained location import.",
                 )
             else:
+                _log_vehicle_change("vehicle_deleted", case.pk, vehicle_id)
                 messages.success(request, "Vehicle record deleted.")
                 url = reverse("vehicle:list", kwargs={"case_id": case.pk})
                 if query := list_query(request):

@@ -2,12 +2,12 @@
 
 import asyncio
 import json
+import logging
 from collections import defaultdict
 from contextlib import suppress
 from io import BytesIO
 
 import psycopg
-from django.conf import settings
 from django.contrib.auth import get_user
 from django.contrib.sessions.middleware import SessionMiddleware
 from django.core.exceptions import DisallowedHost
@@ -18,9 +18,13 @@ from django.urls import Resolver404, resolve
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case_with_role
+from config.request_capacity import RequestCapacity
 
+logger = logging.getLogger("pandect.runtime")
 HEARTBEAT_SECONDS = 15
 MAX_STREAMS = 64
+MAX_STREAMS_PER_USER = 4
+MAX_STREAMS_PER_CASE = 16
 PRIVATE_HEADERS = [
     (b"cache-control", b"private, no-store"),
     (b"x-content-type-options", b"nosniff"),
@@ -61,7 +65,9 @@ class CaseEvents:
     def __init__(self):
         self.subscribers = defaultdict(set)
         self.listening = False
-        self.slots = asyncio.Semaphore(MAX_STREAMS)
+        self.capacity = RequestCapacity(
+            MAX_STREAMS, user=MAX_STREAMS_PER_USER, case=MAX_STREAMS_PER_CASE
+        )
         self.authorizers = asyncio.Semaphore(8)
 
     async def scope(self, request, case_id):
@@ -72,6 +78,7 @@ class CaseEvents:
         params = connections["default"].get_connection_params()
         # Use psycopg's native async cursor, independent of Django ORM requests.
         params.pop("cursor_factory", None)
+        unavailable = False
         while True:
             try:
                 async with await psycopg.AsyncConnection.connect(
@@ -79,11 +86,17 @@ class CaseEvents:
                 ) as connection:
                     await connection.execute("LISTEN pandect_case_activity")
                     self.listening = True
+                    logger.info(
+                        "event=case_event_listener_connected recovered=%s", unavailable
+                    )
+                    unavailable = False
                     async for change in connection.notifies():
                         for wake in self.subscribers.get(change.payload, ()):
                             wake.set()
             except psycopg.Error:
-                pass
+                reason = "database_error"
+            else:
+                reason = "connection_closed"
             finally:
                 self.listening = False
                 # Reconnecting browsers take another snapshot after LISTEN
@@ -91,6 +104,11 @@ class CaseEvents:
                 for group in self.subscribers.values():
                     for wake in group:
                         wake.set()
+            if not unavailable:
+                logger.warning(
+                    "event=case_event_listener_unavailable reason=%s", reason
+                )
+                unavailable = True
             await asyncio.sleep(2)
 
     async def lifespan(self, receive, send):
@@ -182,13 +200,7 @@ class CaseEvents:
             return await respond(send, 405, headers=[(b"allow", b"GET")])
         if request.path_info == "/events/health/":
             status = "ok" if self.listening else "unavailable"
-            body = json.dumps(
-                {
-                    "status": status,
-                    "version": settings.APP_VERSION,
-                    "commit": settings.APP_COMMIT_SHA,
-                }
-            ).encode()
+            body = json.dumps({"status": status}).encode()
             return await respond(
                 send,
                 200 if self.listening else 503,
@@ -209,16 +221,21 @@ class CaseEvents:
         ) or (origin and origin != f"{request.scheme}://{host}"):
             return await respond(send, 403)
         case_id = match.kwargs["case_id"]
-        if self.slots.locked() or not self.listening:
+        if not self.listening:
             return await respond(send, 503)
-        async with self.slots:
-            try:
-                subscribed_scope = await self.scope(request, case_id)
-            except DatabaseError:
-                return await respond(send, 503)
-            if subscribed_scope is None:
-                return await respond(send, 404)
+        try:
+            subscribed_scope = await self.scope(request, case_id)
+        except DatabaseError:
+            return await respond(send, 503)
+        if subscribed_scope is None:
+            return await respond(send, 404)
+        subjects = {"user": subscribed_scope[0], "case": case_id}
+        if status := self.capacity.acquire(**subjects):
+            return await respond(send, status, headers=[(b"retry-after", b"15")])
+        try:
             await self.stream(request, case_id, subscribed_scope, receive, send)
+        finally:
+            self.capacity.release(**subjects)
 
 
 application = CaseEvents()

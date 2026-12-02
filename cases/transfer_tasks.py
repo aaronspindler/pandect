@@ -4,9 +4,10 @@ import hashlib
 import json
 import logging
 from collections import defaultdict
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
+from datetime import timedelta
+from functools import partial
 from itertools import batched
-from tempfile import TemporaryFile
 from uuid import UUID, uuid4
 
 from django.apps import apps
@@ -22,6 +23,7 @@ from django.views.decorators.debug import sensitive_variables
 from core.task_delivery import task
 
 from . import transfer_graph
+from .deletion import maintenance_worker_slot
 from .models import Case, CaseTransfer, CaseTransferReceipt
 from .permissions import get_case
 from .transfer import (
@@ -58,9 +60,22 @@ from .transfer_storage import (
     write_new,
 )
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("core.background.transfer")
 Direction = CaseTransfer.Direction
 Status = CaseTransfer.Status
+
+
+def _log_outcome(job_id, status, error_code="-"):
+    transaction.on_commit(
+        partial(
+            logger.info if error_code == "-" else logger.warning,
+            "Case transfer event=outcome target=CaseTransfer/%s "
+            "status=%s error_code=%s",
+            job_id,
+            status,
+            error_code,
+        )
+    )
 
 
 def _authorize_job(job, *, lock=False):
@@ -139,8 +154,29 @@ def _large_metadata_limit():
 @contextmanager
 def _large_records(directory, metadata_limit):
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with TemporaryFile(dir=directory) as spool:
-        yield DiskRecords(spool, metadata_limit)
+    with DiskRecords.open(metadata_limit, directory=directory) as records:
+        yield records
+
+
+def _package_digest(path):
+    with path.open("rb") as package:
+        return hashlib.file_digest(package, "sha256").hexdigest()
+
+
+def _require_package_trust(actor_id, digest):
+    if digest and (
+        digest in settings.PANDECT_CASE_TRANSFER_TRUSTED_SHA256
+        or CaseTransfer.objects.filter(
+            actor_id=actor_id,
+            case__owner_id=actor_id,
+            direction=Direction.EXPORT,
+            status=Status.READY,
+            package_sha256=digest,
+            expires_at__gt=timezone.now(),
+        ).exists()
+    ):
+        return
+    raise TransferError("untrusted")
 
 
 def _export(job):
@@ -178,22 +214,24 @@ def _export(job):
                     metadata_limit,
                 )
                 size = output.tell()
+    package_sha256 = _package_digest(target)
     with transaction.atomic():
         current = _current(job, lock=True)
         _authorize_job(current)
         current.bytes = size
         current.manifest = _summary(manifest)
         current.digest = digest
+        current.package_sha256 = package_sha256
         current.status = Status.READY
-        current.save(update_fields=("bytes", "manifest", "digest", "status"))
+        current.save(
+            update_fields=("bytes", "manifest", "digest", "package_sha256", "status")
+        )
+        _log_outcome(current.pk, Status.READY)
 
 
 @sensitive_variables()
 def _verify_import(job):
     _authorize_job(_current(job))
-    identity = unwrap_identity(
-        job.wrapped_code, settings.PANDECT_CASE_TRANSFER_IDENTITY_KEY, job.pk
-    )
     source_path = workspace(job.pk, job.input_generation) / "encrypted"
     target = workspace(job.pk, job.generation)
     clear_workspace(job.pk, keep=(job.input_generation,))
@@ -201,6 +239,12 @@ def _verify_import(job):
         if encrypted.seek(0, 2) != job.bytes or not 1 <= job.bytes <= upload_limit():
             raise TransferError("limit")
         encrypted.seek(0)
+        package_sha256 = hashlib.file_digest(encrypted, "sha256").hexdigest()
+        _require_package_trust(job.actor_id, package_sha256)
+        encrypted.seek(0)
+        identity = unwrap_identity(
+            job.wrapped_code, settings.PANDECT_CASE_TRANSFER_IDENTITY_KEY, job.pk
+        )
         with decrypted_package(encrypted, identity, upload_limit()) as source:
             large = source.read(len(LARGE_MAGIC)) == LARGE_MAGIC
             source.seek(0)
@@ -239,6 +283,7 @@ def _verify_import(job):
         current.verify_generation = job.generation
         current.manifest = _summary(manifest)
         current.digest = digest
+        current.package_sha256 = package_sha256
         current.wrapped_code = b""
         current.status = Status.READY
         current.error = ""
@@ -247,11 +292,13 @@ def _verify_import(job):
                 "verify_generation",
                 "manifest",
                 "digest",
+                "package_sha256",
                 "wrapped_code",
                 "status",
                 "error",
             )
         )
+        _log_outcome(current.pk, Status.READY)
     clear_workspace(job.pk, keep=(job.generation,))
 
 
@@ -313,6 +360,7 @@ def _complete(job, case_id):
             "final_keys",
         )
     )
+    _log_outcome(job.pk, Status.COMPLETE)
 
 
 def _finish_existing(job):
@@ -330,6 +378,7 @@ def _finish_existing(job):
 
 def _publish(job):
     _authorize_job(_current(job))
+    _require_package_trust(job.actor_id, job.package_sha256)
     _clear_final_keys(job)
     if _finish_existing(job):
         return
@@ -384,6 +433,7 @@ def _publish_manifest(job, manifest, verified):
             check_transfer_target(job, case_id)
             current = _current(job, lock=True)
             actor = _authorize_job(current, lock=True)
+            _require_package_trust(actor.pk, current.package_sha256)
             case = transfer_graph.insert(graph, actor, job.name, files)
             CaseTransferReceipt.objects.create(
                 case=case,
@@ -417,20 +467,40 @@ def _failure(job, code):
     updated = CaseTransfer.objects.filter(
         pk=job.pk, generation=job.generation, status=job.status
     ).update(status=next_status, error=code, generation=None, wrapped_code=b"")
+    if updated:
+        _log_outcome(job.pk, next_status, code)
     current = CaseTransfer.objects.filter(pk=job.pk).first()
     if current and (current.status == Status.CANCELLED or (updated and not retry_code)):
         _dispose(current)
 
 
-@task
+@task(queue_name="analysis", log_target=("CaseTransfer", "job_id"))
 def run_case_transfer(job_id):
     job_id = UUID(job_id)
-    if not CaseTransfer.objects.filter(
+    current = CaseTransfer.objects.filter(
         pk=job_id,
         status__in=(Status.QUEUED, Status.PUBLISHING),
         generation__isnull=True,
-    ).exists():
+        expires_at__gt=timezone.now(),
+    )
+    direction = current.values_list("direction", flat=True).first()
+    if direction is None:
         return
+    slot = (
+        maintenance_worker_slot()
+        if direction == Direction.IMPORT
+        else nullcontext(True)
+    )
+    with slot as acquired:
+        if acquired:
+            _run_case_transfer(job_id)
+        elif current.exists():
+            run_case_transfer.using(
+                run_after=timezone.now() + timedelta(minutes=2)
+            ).enqueue(str(job_id))
+
+
+def _run_case_transfer(job_id):
     try:
         with exclusive_writer(job_id, wait=True):
             job = _claim(job_id)
@@ -457,18 +527,26 @@ def run_case_transfer(job_id):
             except Exception as error:
                 # The database might have committed before the response failed.
                 # Leave the durable ledger for explicit retry or cleanup.
-                logger.error("Case transfer stopped (%s)", type(error).__name__)
+                name = type(error).__name__
+                logger.error(
+                    "Case transfer event=interrupted target=CaseTransfer/%s "
+                    "exception_type=%s",
+                    job.pk,
+                    name[:80] if name.isidentifier() else "Exception",
+                )
                 raise TransferError("storage") from None
     except TransferError as error:
         if error.code != "busy":
             raise
     except OSError:
         # Opening the shared writer lock can fail before an attempt is claimed.
-        CaseTransfer.objects.filter(
+        updated = CaseTransfer.objects.filter(
             pk=job_id,
             status__in=(Status.QUEUED, Status.PUBLISHING),
             generation__isnull=True,
         ).update(status=Status.FAILED, error="storage", wrapped_code=b"")
+        if updated:
+            _log_outcome(job_id, Status.FAILED, "storage")
 
 
 def disposable_transfers():
@@ -510,6 +588,13 @@ def dispose_transfer(job_id):
     return False
 
 
-@task
-def clean_case_transfer(job_id):
-    dispose_transfer(UUID(job_id))
+@task(log_target=("CaseTransfer", "job_id"))
+def clean_case_transfer(job_id, retries=0):
+    if (
+        not dispose_transfer(UUID(job_id))
+        and retries < 6
+        and disposable_transfers().filter(pk=job_id).exists()
+    ):
+        clean_case_transfer.using(
+            run_after=timezone.now() + timedelta(minutes=10)
+        ).enqueue(job_id, retries + 1)

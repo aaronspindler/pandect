@@ -125,9 +125,8 @@ class SherlockJobsTests(TestCase):
 
         other_case = Case.objects.create(owner=self.outside)
         other_person = Person.objects.create(case=other_case, first_name="Example")
-        self.assertEqual(
-            queue_scan(self.outside, other_person, HANDLE).status, "queued"
-        )
+        with self.assertRaisesMessage(ValidationError, "Sherlock is busy"):
+            queue_scan(self.outside, other_person, HANDLE)
 
         SherlockScan.objects.filter(pk=active.pk).update(
             expires_at=timezone.now() - timedelta(seconds=1)

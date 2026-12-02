@@ -63,6 +63,11 @@ SYSTEM_NOTIFICATION = "System notification with no participant attribution."
 MISSING_GROUP_SENDER = "Incoming group message has no Sender ID."
 MAX_FILE_BYTES = 100 * 1024 * 1024
 MAX_FIELD_CHARS = 131072
+MAX_SOURCE_ROWS = 250_000
+MAX_READY_ROWS = 50_000
+MAX_READY_TEXT_BYTES = 64 * 1024 * 1024
+MAX_READY_ATTACHMENTS = 25_000
+MAX_PUBLICATION_BYTES = 192 * 1024 * 1024
 REVIEW_STEP_BYTES = 1024 * 1024
 BATCH_SIZE = 500
 BATCH_CHARS = 2 * 1024 * 1024
@@ -235,6 +240,8 @@ def _raw_rows(source, *, source_format=None, review=None, checkpoint=None):
                     for row in message_html.html_rows(
                         binary, headers=HEADERS, byte_limit=import_file_limit()
                     ):
+                        if row[0] > MAX_SOURCE_ROWS:
+                            raise AnalysisError("imessage_source_row_limit")
                         yield (*row, HTML_PARSER_VERSION)
                 if (
                     bounded.digest.hexdigest() != source.item.sha256
@@ -284,6 +291,8 @@ def _raw_rows(source, *, source_format=None, review=None, checkpoint=None):
                     if not cells:
                         continue
                     number += 1
+                    if number - 1 > MAX_SOURCE_ROWS:
+                        raise AnalysisError("imessage_source_row_limit")
                     if len(cells) != len(header) or any(
                         "\x00" in value for value in cells
                     ):
@@ -640,7 +649,7 @@ def _stream_rows(source, parameters, state):
     review = state.get("review")
     checkpoints = []
     image_paths = {}
-    path_bytes = 0
+    path_bytes = ready_text_bytes = ready_attachments = 0
     if is_html:
         metrics["unavailable_attachments"] = 0
     for number, start, end, raw, parser_version in _raw_rows(
@@ -719,6 +728,14 @@ def _stream_rows(source, parameters, state):
             metrics["unresolved_rows"] += 1
         else:
             metrics["ready_rows"] += 1
+            ready_text_bytes += len(item["text"].encode("utf-8"))
+            ready_attachments += len(item["values"].get("attachments", ()))
+            if (
+                metrics["ready_rows"] > MAX_READY_ROWS
+                or ready_text_bytes > MAX_READY_TEXT_BYTES
+                or ready_attachments > MAX_READY_ATTACHMENTS
+            ):
+                raise AnalysisError("imessage_publication_limit")
             if is_group:
                 role = item["values"]["sender_role"]
                 if role == "account":
@@ -900,6 +917,7 @@ def prepare_import(sources, parameters, *, publication=None):
     retain_samples = parameters.get("phase", "preview") == "preview"
     if retain_samples:
         state["review"] = {}
+    publication_bytes = 0
     for item in _stream_rows(sources[0], parameters, state):
         if retain_samples and len(samples) < 3:
             samples.append(_sample(item))
@@ -909,7 +927,11 @@ def prepare_import(sources, parameters, *, publication=None):
                 "values": item["values"],
                 "native_id_unique": item.get("native_id_unique"),
             }
-            publication.write(canonical_bytes(row) + b"\n")
+            line = canonical_bytes(row) + b"\n"
+            publication_bytes += len(line)
+            if publication_bytes > MAX_PUBLICATION_BYTES:
+                raise AnalysisError("imessage_publication_limit")
+            publication.write(line)
     unresolved = state["metrics"]["unresolved_rows"]
     chat_type = "group chat" if state["imessage"].get("is_group") else "direct chat"
     is_html = parameters.get("source_format") == "html"

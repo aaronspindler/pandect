@@ -68,8 +68,10 @@ a saved username or enter a new one, then choose **Run scan**. Pandect sends
 that username to the supported public sites in Sherlock's bundled catalogue,
 including sites Sherlock marks as adult. The scan uses the whole supported
 catalogue and requires no site selection or case setup. The person's name,
-contacts, and evidence stay in the case. Each case can have one queued or
-running scan. Resubmitting the same person and username opens the active scan.
+contacts, and evidence stay in the case. Probes use validated public IPv4
+addresses. The installation admits one queued or running scan at a time, up to
+12 starts per UTC hour and four per account and case. Resubmitting the same
+person and username opens the active scan.
 
 Open a result's public profile in a new tab and decide whether to associate it
 with the person. A hit shows that Sherlock detected a profile for the username.

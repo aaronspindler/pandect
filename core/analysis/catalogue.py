@@ -5,6 +5,7 @@ from itertools import batched
 from urllib.parse import urlencode
 
 from django import forms
+from django.conf import settings
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import (
@@ -490,12 +491,17 @@ def resolved_findings(case, findings, *, with_content=False):
             "created_at",
         )
     }
-    cache = SourceResolutionCache(case, with_content=with_content, active_only=True)
+    cache_options = {
+        "with_content": with_content,
+        "active_only": True,
+        "check_files": with_content,
+    }
+    cache = SourceResolutionCache(case, **cache_options)
     try:
         cache.prepare([source for run in runs.values() for source in run.inputs])
     except Http404, ValueError, TypeError, KeyError, forms.ValidationError:
         # A corrupt historical reference must not prevent valid neighbouring rows.
-        cache = SourceResolutionCache(case, with_content=with_content, active_only=True)
+        cache = SourceResolutionCache(case, **cache_options)
     references = {}
     for reference in AnalysisFindingSource.objects.filter(
         case=case, finding__in=findings
@@ -548,6 +554,15 @@ def resolved_findings(case, findings, *, with_content=False):
             if unavailable
             else [source for key, source in sources.items() if key in cited]
         )
+        try:
+            for source in cited_sources:
+                cache.require_file(
+                    source.attachment or source.item,
+                    check_storage=with_content
+                    or settings.PANDECT_MEDIA_BACKEND != "r2",
+                )
+        except AnalysisError:
+            cited_sources = []
         yield finding, run, cited_sources, warning
 
 

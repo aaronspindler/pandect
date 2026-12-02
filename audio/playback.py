@@ -11,7 +11,7 @@ from core.analysis.errors import AnalysisError
 def playback_response(request, item, *, kind="audio", attachment=None):
     try:
         content, checksum, parsed = inspect_recording(
-            item, kind=kind, attachment=attachment
+            item, actor_id=request.user.pk, kind=kind, attachment=attachment
         )
     except AnalysisError as error:
         response = HttpResponse(

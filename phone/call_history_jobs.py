@@ -1,11 +1,14 @@
 """Retain, review, and publish a case's call history CSV."""
 
 import hashlib
+import logging
 import time
 from dataclasses import asdict
+from functools import partial
 from itertools import batched
 from uuid import UUID, uuid4
 
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import F, Q
@@ -38,6 +41,7 @@ from phone.models import (
     PhoneCallEvidence,
 )
 
+logger = logging.getLogger("core.background.call_history")
 CHUNK_SIZE = 250
 MAX_JOB_SECONDS = 600
 MAX_ATTEMPTS = 3
@@ -141,6 +145,16 @@ def retain_call_history_upload(actor, case_id, *, submission_id, original):
 
 
 def _authorized_batch(batch, *, lock=False):
+    if lock:
+        actor = (
+            get_user_model()
+            .objects.select_for_update()
+            .filter(pk=batch.requested_by_id, is_active=True)
+            .first()
+        )
+        if actor is None:
+            raise PermissionDenied
+        batch.requested_by = actor
     case = _editor(batch.requested_by, batch.case_id, lock=lock)
     if batch.source.case_id != case.pk or batch.document.case_id != case.pk:
         raise ImportFailure("source_invalid")
@@ -522,6 +536,19 @@ def _review_overlaps(batch, rows, started):
     return changed
 
 
+def _log_outcome(batch_id, status, error=""):
+    transaction.on_commit(
+        partial(
+            logger.warning if error else logger.info,
+            "Call history import event=outcome target=CallHistoryImport/%s "
+            "status=%s error_code=%s",
+            batch_id,
+            status,
+            error or "-",
+        )
+    )
+
+
 def _finish(batch, status, *, error=""):
     batch.is_running = False
     batch.status = status
@@ -537,6 +564,7 @@ def _finish(batch, status, *, error=""):
             "updated_at",
         )
     )
+    _log_outcome(batch.pk, status, error)
     return status
 
 
@@ -646,11 +674,11 @@ def _publish(batch, started):
         if resolved:
             from core.analysis.automatic import start_call_history_analysis
 
-            start_call_history_analysis(current.requested_by, current)
+            start_call_history_analysis(batch.requested_by, current)
         return status
 
 
-@task
+@task(log_target=("CallHistoryImport", "batch_id"))
 def process_call_history(batch_id, attempt_id):
     """Claim one delivery and commit the private processing outcome."""
     with transaction.atomic():
@@ -690,7 +718,9 @@ def process_call_history(batch_id, attempt_id):
         # Task errors must not log source values or file storage details.
         code = "processing_failed"
     status = "prepare_failed" if batch.status == "preparing" else "publish_failed"
-    CallHistoryImport.objects.filter(pk=batch.pk, attempt_id=batch.attempt_id).update(
-        status=status, is_running=False, error=code
-    )
+    updated = CallHistoryImport.objects.filter(
+        pk=batch.pk, attempt_id=batch.attempt_id
+    ).update(status=status, is_running=False, error=code)
+    if updated:
+        _log_outcome(batch.pk, status, code)
     return status

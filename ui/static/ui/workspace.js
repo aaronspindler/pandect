@@ -9,6 +9,8 @@
     ".image-gallery-link", ".back-link", ".breadcrumb a", ".case-search-option", "[data-collection-kind] .record-link", ".pagination a", "[data-collection-pagination] a"].join(",");
   const currentUrl = () => new URL(location.href);
   const accountLink = document.querySelector(".app-rail-account");
+  const processingPath = document.querySelector("#rail-processing")?.pathname;
+  const loading = document.querySelector("[data-workspace-loading]");
 
   function syncAccountReturn() {
     if (!accountLink?.hasAttribute("data-return-filters")) return;
@@ -28,6 +30,7 @@
   window.addEventListener("hashchange", syncAccountReturn);
   syncAccountReturn();
   let revision = 0;
+  let loadingTimer;
   let accessLost = false;
   let renderedUrl = location.href;
   let renderedIndex = history.state?.workspaceIndex || 0;
@@ -47,10 +50,15 @@
     renderedUrl = location.href;
     syncAccountReturn();
   }
+  function finishVisit() {
+    clearTimeout(loadingTimer);
+    loading.textContent = "";
+    driver.removeAttribute("aria-busy");
+  }
   function cancelVisit() {
     revision++;
     htmx.trigger(driver, "htmx:abort");
-    driver.removeAttribute("aria-busy");
+    finishVisit();
   }
   function beginLocal() {
     cancelVisit();
@@ -146,11 +154,16 @@
       link.closest("section[id], details[id], section[aria-labelledby]");
   }
   async function visit(url, {region, restore, preserve = false} = {}) {
-    const sequence = ++revision;
-    htmx.trigger(driver, "htmx:abort");
+    cancelVisit();
+    const sequence = revision;
     let applied = false;
     const live = region?.closest("[data-live-region]");
     driver.setAttribute("aria-busy", "true");
+    if (!preserve) {
+      loadingTimer = setTimeout(() => {
+        loading.textContent = region ? "Loading results…" : "Loading page…";
+      }, 200);
+    }
     try {
       await htmx.ajax("GET", url.pathname + url.search, {
         source: driver, target: region || "#main-content",
@@ -185,15 +198,19 @@
         },
       });
     } catch { /* A regular visit still provides navigation and error recovery. */ }
-    if (sequence === revision) driver.removeAttribute("aria-busy");
+    if (sequence === revision) finishVisit();
     return applied || sequence !== revision || Boolean(document.querySelector("dialog[open]"));
   }
   document.addEventListener("click", event => {
     const link = event.target.closest("a[href]");
     if (!link || event.defaultPrevented || !window.PandectPage.isPlainClick(event) ||
-        link.target || link.hasAttribute("download") || link.matches("[data-quick-form], [data-workspace-document]") || !link.matches(navLinks)) return;
+        link.target || link.hasAttribute("download") || link.hasAttribute("data-quick-form") || !link.matches(navLinks)) return;
     const url = new URL(link.href);
     if (url.origin !== location.origin || !url.pathname.startsWith(root) || needsDocument(document) || accessLost) return;
+    if (link.hasAttribute("data-workspace-document") || (url.pathname === processingPath && url.pathname !== location.pathname)) {
+      cancelVisit();
+      return;
+    }
     if (url.pathname === location.pathname && url.search === location.search && url.hash) return;
     if (link.closest("[data-collection-kind], [data-collection-pagination]") && link.closest(".pagination, [data-collection-pagination]")) return;
     event.preventDefault();
@@ -202,9 +219,9 @@
     const region = url.pathname === location.pathname ? sectionFor(link) : null;
     visit(url, {region}).then(ok => { if (!ok) location.assign(url); });
   });
-  async function browseAnalysisSources(form, submitter, url) {
-    const picker = form.querySelector("#analysis-source-browser");
-    if (picker.hasAttribute("aria-busy")) return;
+  async function browseAnalysisSources(form, picker, submitter, url) {
+    const start = form.querySelector("#analysis-source-start");
+    const wasDisabled = start.disabled;
     const isCurrent = beginLocal();
     const values = new FormData(form, submitter);
     let browsing = true;
@@ -214,26 +231,35 @@
       browsing = false;
       picker.removeEventListener("input", cancelOnEdit);
       picker.removeAttribute("aria-busy");
+      start.disabled = wasDisabled;
+      if (isCurrent()) loading.textContent = "";
     }
     function cancelOnEdit() {
       finish();
       if (!isCurrent()) return;
       cancelVisit();
-      driver.textContent = "Source choices stayed on this page. Search or choose a page again.";
+      loading.textContent = "Source choices stayed on this page. Search or choose a page again.";
     }
     picker.addEventListener("input", cancelOnEdit);
     picker.setAttribute("aria-busy", "true");
+    start.disabled = true;
+    loading.textContent = "Updating sources…";
     try {
       await htmx.ajax("POST", url.pathname + url.search, {
         source: driver, target: picker, values,
         headers: {"X-Pandect-Analysis-Browse": "1"},
         handler: (_, {xhr}) => {
-          if (!isCurrent() || !picker.isConnected || xhr.status !== 200 ||
+          if (!isCurrent() || !picker.isConnected) return;
+          const session = window.PandectPrivateSession;
+          if ([401, 403, 404].includes(xhr.status)) {
+            session.clearPrivatePage();
+            return;
+          }
+          if (xhr.status !== 200 || !session.matches(xhr.getResponseHeader("X-Pandect-Session")) ||
               new URL(xhr.responseURL).pathname !== url.pathname) return;
-          if (!window.PandectPrivateSession.matches(xhr.getResponseHeader("X-Pandect-Session"))) return;
           const page = new DOMParser().parseFromString(xhr.responseText, "text/html");
           const update = page.querySelector("[data-analysis-source-update]");
-          if (!update || !window.PandectPrivateSession.checkRole(update.dataset.caseRole)) return;
+          if (!update || !session.checkRole(update.dataset.caseRole)) return;
           const fresh = update.querySelector("#analysis-source-browser");
           const actions = form.querySelector("#analysis-source-submit");
           const freshActions = update.querySelector("#analysis-source-submit");
@@ -252,25 +278,28 @@
           applied = true;
         },
       });
-    } catch { /* The same source-browse action works as an ordinary submission. */ }
+    } catch { /* Leave the draft in place after timeouts and network errors. */ }
     finally { finish(); }
     if (!applied && isCurrent() && form.isConnected) {
-      form.dataset.browseFallback = "true";
-      form.requestSubmit(submitter);
-      delete form.dataset.browseFallback;
+      loading.textContent = "Could not update sources. Your selection is still here. Try again.";
     }
   }
   document.addEventListener("submit", event => {
     const form = event.target;
+    if (event.defaultPrevented || form.id !== "analysis-selection") return;
+    const picker = form.querySelector("#analysis-source-browser");
+    if (!picker) return;
+    if (picker.hasAttribute("aria-busy")) {
+      event.preventDefault();
+      return;
+    }
     const submitter = event.submitter;
-    if (!event.defaultPrevented && form.id === "analysis-selection" && !form.dataset.browseFallback &&
-        submitter?.matches('button[name="browse_sources"], button[name="remove_source"]') &&
-        !needsDocument(document) && !accessLost && form.querySelector("#analysis-source-browser")) {
+    if (submitter?.matches('button[name="browse_sources"], button[name="remove_source"]') &&
+        !needsDocument(document) && !accessLost) {
       const url = new URL(form.action || location.href);
       if (url.origin === location.origin && url.pathname.startsWith(root)) {
         event.preventDefault();
-        void browseAnalysisSources(form, submitter, url);
-        return;
+        void browseAnalysisSources(form, picker, submitter, url);
       }
     }
   }, {capture: true});

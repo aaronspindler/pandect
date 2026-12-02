@@ -1,7 +1,7 @@
 """Bounded parser transport; domain decoding runs in an isolated child.
 
-This resource boundary is not an operating-system security sandbox. Deployed
-workers still require confinement. Child input contains bytes and options only.
+The release image requires an operating-system sandbox before decoding.
+Child input contains bytes and options only.
 """
 
 import hashlib
@@ -13,10 +13,11 @@ import subprocess
 import sys
 import tempfile
 import time
-from contextlib import contextmanager
+from collections import Counter
+from contextlib import ExitStack, contextmanager
 from importlib import import_module
 from pathlib import Path
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Condition
 
 # Isolated script execution omits the project root. Add only the root derived
 # from this trusted runner, never a caller-supplied path or working directory.
@@ -26,9 +27,15 @@ if __name__ == "__main__":
 from core.parser_contract import MAX_BYTES, MAX_OUTPUT, ParserFailure
 
 PARSER_SECONDS = 20
-PREVIEW_SLOTS = BoundedSemaphore(2)
+PREVIEW_CONCURRENCY = 2
+PREVIEW_WAIT_SECONDS = 5
+PREVIEW_SCOPE_WAITERS = 4
 PREVIEW_WAITERS = BoundedSemaphore(16)
 PREVIEW_BUSY_MESSAGE = "Preview is busy. Try again shortly."
+_preview_condition = Condition()
+_preview_actors = set()
+_preview_cases = set()
+_preview_queued = Counter()
 PARSER_MODULES = {
     "document": "document.parsers",
     "document_preview": "document.parsers",
@@ -45,22 +52,49 @@ PARSER_MODULES = {
 
 
 @contextmanager
-def preview_slot():
+def preview_slot(actor_id, case_id):
     """Bound interactive read and decode work across all preview types."""
     from core.analysis.errors import AnalysisError
 
     if not PREVIEW_WAITERS.acquire(blocking=False):
         raise AnalysisError("preview_busy")
     try:
-        admitted = PREVIEW_SLOTS.acquire(timeout=5)
+        actor_key = ("actor", actor_id)
+        case_key = ("case", case_id)
+        with _preview_condition:
+            if (
+                max(_preview_queued[actor_key], _preview_queued[case_key])
+                >= PREVIEW_SCOPE_WAITERS
+            ):
+                raise AnalysisError("preview_busy")
+            _preview_queued.update((actor_key, case_key))
+            try:
+                admitted = _preview_condition.wait_for(
+                    lambda: (
+                        len(_preview_actors) < PREVIEW_CONCURRENCY
+                        and actor_id not in _preview_actors
+                        and case_id not in _preview_cases
+                    ),
+                    timeout=PREVIEW_WAIT_SECONDS,
+                )
+                if not admitted:
+                    raise AnalysisError("preview_busy")
+                _preview_actors.add(actor_id)
+                _preview_cases.add(case_id)
+            finally:
+                for key in (actor_key, case_key):
+                    _preview_queued[key] -= 1
+                    if not _preview_queued[key]:
+                        del _preview_queued[key]
     finally:
         PREVIEW_WAITERS.release()
-    if not admitted:
-        raise AnalysisError("preview_busy")
     try:
         yield
     finally:
-        PREVIEW_SLOTS.release()
+        with _preview_condition:
+            _preview_actors.remove(actor_id)
+            _preview_cases.remove(case_id)
+            _preview_condition.notify_all()
 
 
 def read_source(source, *, maximum=None):
@@ -105,12 +139,15 @@ def run_parser(operation, content, *, options=None):
         raise AnalysisError("input_limit")
     # The child's file-size limit applies to a regular file, while a pipe
     # would let communicate() buffer stdout before checking its length.
-    try:
-        output = tempfile.TemporaryFile()
-    except OSError:
-        raise AnalysisError("parser_unavailable") from None
-    with output:
-        _run_child(operation, content, options, output)
+    with ExitStack() as cleanup:
+        try:
+            output = cleanup.enter_context(tempfile.TemporaryFile())
+            scratch = cleanup.enter_context(
+                tempfile.TemporaryDirectory(prefix="pandect-parser-")
+            )
+        except OSError:
+            raise AnalysisError("parser_unavailable") from None
+        _run_child(operation, content, options, output, scratch)
         output.seek(0)
         stdout = output.read(MAX_OUTPUT + 1)
     if len(stdout) > MAX_OUTPUT:
@@ -126,7 +163,7 @@ def run_parser(operation, content, *, options=None):
     return value
 
 
-def _run_child(operation, content, options, output):
+def _run_child(operation, content, options, output, scratch):
     from core.analysis.errors import AnalysisError
 
     try:
@@ -142,12 +179,14 @@ def _run_child(operation, content, options, output):
             stdin=subprocess.PIPE,
             stdout=output,
             stderr=subprocess.DEVNULL,
+            cwd=scratch,
             env={
                 **{
                     key: value
                     for key, value in os.environ.items()
-                    if key in {"PATH", "SYSTEMROOT", "TMPDIR", "TEMP", "TMP"}
+                    if key in {"PATH", "SYSTEMROOT", "PANDECT_REQUIRE_PARSER_SANDBOX"}
                 },
+                "TMPDIR": scratch,
                 # Native geometry dependencies must not create an unbounded
                 # numerical-library thread pool inside the bounded child.
                 "OPENBLAS_NUM_THREADS": "1",
@@ -206,14 +245,25 @@ def _child():
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     logging.disable(logging.CRITICAL)
-    content = sys.stdin.buffer.read(MAX_BYTES + 1)
     try:
-        if len(content) > MAX_BYTES:
-            raise ParserFailure("input_limit")
         operation = sys.argv[1]
         module_name = PARSER_MODULES.get(operation)
         if module_name is None:
             raise ParserFailure("unsupported_parser")
+        if os.environ.get("PANDECT_REQUIRE_PARSER_SANDBOX") == "true":
+            from core.parser_sandbox import restrict_parser
+
+            try:
+                restrict_parser(
+                    Path(__file__).resolve().parent.parent,
+                    module_name.split(".")[0],
+                    Path.cwd(),
+                )
+            except OSError:
+                raise ParserFailure("parser_unavailable") from None
+        content = sys.stdin.buffer.read(MAX_BYTES + 1)
+        if len(content) > MAX_BYTES:
+            raise ParserFailure("input_limit")
         parser = import_module(module_name)
         value = parser.parse(operation, content, json.loads(sys.argv[2]))
         result = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()

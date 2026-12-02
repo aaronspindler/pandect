@@ -24,7 +24,13 @@ def discover(case, actor, query, *, kind="", records=False):
         return result
     try:
         passages = hits(
-            case, actor, query, limit=50, filters={"record_type": kind}, records=records
+            case,
+            actor,
+            query,
+            limit=50,
+            filters={"record_type": kind},
+            records=records,
+            interactive=True,
         )
     except HostedSearchError as exc:
         result.notice = NOTICES.get(exc.code, NOTICES["search_unavailable"])

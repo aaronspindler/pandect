@@ -1,9 +1,11 @@
+import csv
 import hashlib
 import io
 import json
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from decimal import Decimal
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
@@ -28,7 +30,12 @@ from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
 from geo.tests.testing import csv_content, parse_csv
 from geo.vehicle_import_jobs import enqueue_completion, process_import
-from geo.vehicle_imports import iter_csv, iter_import
+from geo.vehicle_imports import (
+    MITRAIL_HISTORY_HEADERS,
+    iter_csv,
+    iter_import,
+    iter_mitrail_history,
+)
 from vehicle.models import Vehicle
 
 
@@ -163,6 +170,73 @@ class VehicleCSVParserTests(SimpleTestCase):
         self.assertIsNone(row.values["received_at"])
         malformed = csv_content() + b"short,row\n"
         self.assertTrue(parse_csv(malformed, "UTC")[-1].errors)
+
+
+class MiTrailDetailedHistoryParserTests(SimpleTestCase):
+    def history_csv(self, *, include_gps_age=False, **changes):
+        original = parse_csv(csv_content(), "UTC")[0].raw
+        original.pop("Time Summary")
+        fields = MITRAIL_HISTORY_HEADERS
+        if include_gps_age:
+            fields += ("Gps Age",)
+            original["Gps Age"] = "0"
+        output = io.StringIO(newline="")
+        writer = csv.DictWriter(output, fields)
+        writer.writeheader()
+        writer.writerow(
+            original | {"Latitude": "43.6412345", "Longitude": "-79.38"} | changes
+        )
+        return output.getvalue().encode("utf-8")
+
+    def test_detailed_history_preserves_raw_cells_and_precise_coordinates(self):
+        content = self.history_csv(
+            include_gps_age=True,
+            **{"Address": "", "Received Time": "2026-09-16 14:57:25"},
+        )
+        row = list(
+            iter_mitrail_history(
+                io.BytesIO(content),
+                "America/Toronto",
+                expected_sha256=hashlib.sha256(content).hexdigest(),
+                expected_size=len(content),
+            )
+        )[0]
+        self.assertFalse(row["errors"])
+        self.assertEqual(row["row_number"], 2)
+        self.assertEqual(row["serial_number"], "000000000000123")
+        self.assertEqual(row["raw_cells"]["Latitude"], "43.6412345")
+        self.assertEqual(row["raw_cells"]["Gps Age"], "0")
+        self.assertEqual(row["latitude"], Decimal("43.6412345"))
+        self.assertEqual(row["longitude"], Decimal("-79.38"))
+        self.assertEqual(
+            row["observed_at"], datetime(2026, 9, 16, 18, 57, 22, tzinfo=UTC)
+        )
+        self.assertEqual(
+            row["received_at"], datetime(2026, 9, 16, 18, 57, 25, tzinfo=UTC)
+        )
+
+    def test_invalid_coordinates_device_and_timestamp_return_row_errors(self):
+        for changes in (
+            {"Latitude": "90.00000000000001"},
+            {"Longitude": "NaN"},
+            {"Latitude": "-"},
+            {"Serial Number": " "},
+            {"Created Time": "2026-11-01 01:30:00"},
+        ):
+            with self.subTest(changes=changes):
+                row = next(
+                    iter_mitrail_history(
+                        io.BytesIO(self.history_csv(**changes)), "America/Toronto"
+                    )
+                )
+                self.assertTrue(row["errors"])
+                self.assertEqual(row["row_number"], 2)
+
+    def test_original_and_detailed_history_formats_are_distinct(self):
+        with self.assertRaisesMessage(ValidationError, "Detailed History CSV"):
+            list(iter_mitrail_history(io.BytesIO(csv_content()), "UTC"))
+        with self.assertRaisesMessage(ValidationError, "nine-column Asset Location"):
+            parse_csv(self.history_csv(), "UTC")
 
 
 class VehicleImportTests(EvidenceViewTestMixin, TestCase):

@@ -11,6 +11,7 @@
 </div>
 </div>
 <div class="form-panel">
+{% if deletion_error %}<p class="message error" role="alert">{{ deletion_error }}</p>{% endif %}
 <dl class="metadata-grid">
 <div>
 <dt>People</dt>

@@ -86,6 +86,7 @@ INSTALLED_APPS = [
     "allauth.account",
 ]
 MIDDLEWARE = [
+    "config.request_logging.request_logging",
     "config.streaming.AsyncStreamingMiddleware",
     "django.middleware.security.SecurityMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
@@ -196,10 +197,13 @@ CELERY_BROKER_CONNECTION_TIMEOUT = 5
 CELERY_BROKER_TRANSPORT_OPTIONS = {
     "socket_connect_timeout": 5,
     "socket_timeout": 5,
-    "visibility_timeout": 3600,
+    # Each ETA message can be reserved for up to 24 hours before execution.
+    # The visibility timeout also covers the task's execution time.
+    "visibility_timeout": 25 * 3600,
 }
 CELERY_TASK_DEFAULT_QUEUE = "default"
 CELERY_TASK_IGNORE_RESULT = True
+CELERY_TASK_PUBLISH_RETRY_POLICY = {"max_retries": 1}
 CELERY_TASK_SEND_SENT_EVENT = (
     os.environ.get("PANDECT_CELERY_TASK_SEND_SENT_EVENT", "false").lower() == "true"
 )
@@ -209,6 +213,8 @@ CELERY_TASK_ACKS_LATE = True
 CELERY_TASK_REJECT_ON_WORKER_LOST = True
 CELERY_TASK_TIME_LIMIT = 1800
 CELERY_WORKER_PREFETCH_MULTIPLIER = 1
+CELERY_WORKER_SOFT_SHUTDOWN_TIMEOUT = 10
+CELERY_WORKER_ENABLE_SOFT_SHUTDOWN_ON_IDLE = True
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 AUTH_USER_MODEL = "accounts.User"
 AUTHENTICATION_BACKENDS = [
@@ -229,13 +235,15 @@ ACCOUNT_LOGIN_METHODS = {"username", "email"}
 ACCOUNT_FORMS = {"login": "accounts.forms.PandectLoginForm"}
 ACCOUNT_SIGNUP_FIELDS = ["email*", "username*", "password1*", "password2*"]
 ACCOUNT_EMAIL_VERIFICATION = "mandatory"
-# Force HTTPS account email links when the public origin uses HTTPS.
+# Use the public protocol for allauth URL generation as well.
 ACCOUNT_DEFAULT_HTTP_PROTOCOL = origin.scheme
 ACCOUNT_ADAPTER = "accounts.adapter.PandectAccountAdapter"
+# allauth merges these actions into its stock authentication budgets.
 # Full CSV verification is deliberate work; summaries and progress do not consume it.
 ACCOUNT_RATE_LIMITS = {
     "imessage_row_review": "10/m/user,30/m/key",
     "screenshot_import": "10/m/user,30/m/key",
+    "invitation_open": "30/m/ip",
 }
 # Opt in only when the application is reachable through a controlled proxy chain.
 try:
@@ -349,6 +357,16 @@ PANDECT_CASE_TRANSFER_ENABLED = (
 PANDECT_CASE_TRANSFER_IDENTITY_KEY = os.environ.get(
     "PANDECT_CASE_TRANSFER_IDENTITY_KEY", ""
 )
+PANDECT_CASE_TRANSFER_TRUSTED_SHA256 = frozenset(
+    value.strip().lower()
+    for value in os.environ.get("PANDECT_CASE_TRANSFER_TRUSTED_SHA256", "").split(",")
+    if value.strip()
+)
+if any(
+    not fullmatch(r"[0-9a-f]{64}", value)
+    for value in PANDECT_CASE_TRANSFER_TRUSTED_SHA256
+):
+    raise ImproperlyConfigured("Set valid SHA-256 hashes for trusted case packages.")
 PANDECT_CASE_TRANSFER_MAX_BYTES = int(
     os.environ.get("PANDECT_CASE_TRANSFER_MAX_BYTES", str(64 * 1024 * 1024))
 )
@@ -373,17 +391,27 @@ FILE_UPLOAD_PERMISSIONS = 0o600
 LOGGING = {
     "version": 1,
     "disable_existing_loggers": False,
-    "filters": {"private_urls": {"()": "config.privacy.RedactPrivateURLs"}},
+    "formatters": {
+        "private_console": {
+            "format": (
+                "%(asctime)s %(levelname)s %(name)s pid=%(process)d "
+                "request_id=%(request_id)s %(message)s"
+            ),
+            "datefmt": "%Y-%m-%dT%H:%M:%S%z",
+        }
+    },
+    "filters": {"private": {"()": "config.privacy.PrivateLogFilter"}},
     "handlers": {
         "private_console": {
             "class": "logging.StreamHandler",
-            "filters": ["private_urls"],
+            "filters": ["private"],
+            "formatter": "private_console",
         }
     },
     "loggers": {
         "django.server": {
             "handlers": ["private_console"],
-            "level": "INFO",
+            "level": "WARNING",
             "propagate": False,
         },
         "django": {
@@ -396,11 +424,21 @@ LOGGING = {
             "level": "WARNING",
             "propagate": False,
         },
+        "core.task_delivery": {"level": "INFO"},
+        "core.background": {"level": "INFO"},
+        "core.storage": {"level": "INFO"},
+        "pandect": {
+            "handlers": ["private_console"],
+            "level": "INFO",
+            "propagate": False,
+        },
         "celery": {
             "handlers": ["private_console"],
             "level": "INFO",
             "propagate": False,
         },
+        # Pandect's completion records include the delivery and domain IDs.
+        "celery.app.trace": {"level": "WARNING"},
         "kombu": {
             "handlers": ["private_console"],
             "level": "INFO",

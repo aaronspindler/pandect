@@ -1,18 +1,19 @@
 import logging
 import subprocess
 import sys
-from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from io import StringIO
 from unittest.mock import patch
 from uuid import UUID
 
+from celery.exceptions import Ignore
 from django.contrib import admin
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.db import OperationalError, connection, connections, transaction
+from django.db import OperationalError, connection, transaction
+from django.db.models.functions import Now
 from django.test import SimpleTestCase, TestCase, TransactionTestCase, override_settings
 from django.urls import NoReverseMatch, reverse
 from django.utils import timezone
@@ -23,7 +24,6 @@ from cases.models import Case
 from config.celery import app as celery_app
 from core.analysis.services import start_run
 from core.analysis.tasks import process_analysis
-from core.celery_tasks import publish_due_tasks
 from core.models import AnalysisRun
 from core.task_delivery import (
     TaskDelivery,
@@ -45,13 +45,6 @@ def failing_probe(nonce):
 
 def finish_probe(_):
     execute_delivery(TaskDelivery.objects.get().pk)
-
-
-def publish_from_another_connection():
-    try:
-        return publish_due_tasks()
-    finally:
-        connections.close_all()
 
 
 class QueueTests(TransactionTestCase):
@@ -81,7 +74,7 @@ class QueueTests(TransactionTestCase):
         self.assertEqual(delivery.return_value, "legacy-nonce")
 
     @override_settings(PANDECT_GEOCODER_LOCAL=True)
-    def test_publisher_names_operations_and_routes_analysis(self):
+    def test_dispatch_names_operations_and_routes_analysis(self):
         owner = get_user_model().objects.create_user(username="queue-routing")
         verify_test_email(owner)
         case = Case.objects.create(owner=owner)
@@ -94,18 +87,17 @@ class QueueTests(TransactionTestCase):
         note = TextEvidence.objects.create(
             case=case, uploaded_by=owner, title="Synthetic note", body="Example text"
         )
-        networked, _ = start_run(
-            owner,
-            case.pk,
-            "geocode_locations",
-            [{"kind": "location", "id": str(location.pk)}],
-        )
-        deterministic, _ = start_run(
-            owner, case.pk, "entities", [{"kind": "text", "id": str(note.pk)}]
-        )
-        probe = worker_probe.enqueue("synthetic-nonce")
         with patch.object(celery_app, "send_task") as send:
-            self.assertEqual(publish_due_tasks(), 3)
+            networked, _ = start_run(
+                owner,
+                case.pk,
+                "geocode_locations",
+                [{"kind": "location", "id": str(location.pk)}],
+            )
+            deterministic, _ = start_run(
+                owner, case.pk, "entities", [{"kind": "text", "id": str(note.pk)}]
+            )
+            probe = worker_probe.enqueue("synthetic-nonce")
 
         actual = {call.kwargs["task_id"]: call for call in send.call_args_list}
         for run, queue in ((networked, "analysis"), (deterministic, "default")):
@@ -114,20 +106,28 @@ class QueueTests(TransactionTestCase):
             )
             key = str(delivery.pk)
             self.assertEqual(
-                actual[key].args, ("core.analysis.tasks.process_analysis", (key,), None)
+                actual[key].args, ("core.analysis.tasks.process_analysis",)
             )
+            self.assertEqual(actual[key].kwargs["args"], (key,))
             self.assertEqual(actual[key].kwargs["queue"], queue)
             self.assertIsNotNone(delivery.published_at)
         key = str(probe.pk)
-        self.assertEqual(actual[key].args, ("core.tasks.worker_probe", (key,), None))
+        self.assertEqual(actual[key].args, ("core.tasks.worker_probe",))
+        self.assertEqual(actual[key].kwargs["args"], (key,))
+        self.assertEqual(actual[key].kwargs["queue"], "default")
 
-    def test_publisher_uses_generic_handler_for_a_retired_path(self):
+    def test_resend_uses_generic_handler_for_a_retired_path(self):
         delivery = worker_probe.enqueue("retired-nonce")
         TaskDelivery.objects.filter(pk=delivery.pk).update(
             task_path="core.tasks.retired_probe"
         )
         with patch.object(celery_app, "send_task") as send:
-            self.assertEqual(publish_due_tasks(), 1)
+            call_command(
+                "resend_task_deliveries",
+                "--delivery-id",
+                str(delivery.pk),
+                stdout=StringIO(),
+            )
         self.assertEqual(send.call_args.args[0], "pandect.execute")
         with (
             self.assertLogs("core.task_delivery", "WARNING"),
@@ -137,74 +137,115 @@ class QueueTests(TransactionTestCase):
         delivery.refresh_from_db()
         self.assertEqual(delivery.status, TaskStatus.FAILED)
 
-    def test_broker_failure_retains_due_delivery_until_published(self):
-        delivery = worker_probe.enqueue("synthetic-nonce")
-        with patch.object(
-            celery_app, "send_task", side_effect=BrokerOperationalError
-        ) as send:
-            with self.assertRaises(BrokerOperationalError):
-                publish_due_tasks()
+    def test_broker_failure_leaves_delivery_ready_for_resend(self):
+        with (
+            patch.object(
+                celery_app,
+                "send_task",
+                side_effect=BrokerOperationalError("synthetic-private-detail"),
+            ) as send,
+            self.assertLogs("core", "WARNING") as captured,
+        ):
+            with transaction.atomic():
+                delivery = worker_probe.enqueue("synthetic-nonce")
+                send.assert_not_called()
             delivery.refresh_from_db()
             self.assertEqual(delivery.status, TaskStatus.READY)
             self.assertIsNone(delivery.published_at)
+            self.assertNotIn("synthetic-private-detail", " ".join(captured.output))
+            self.assertNotIn("synthetic-nonce", " ".join(captured.output))
             send.side_effect = None
-            self.assertEqual(publish_due_tasks(), 1)
-            self.assertEqual(publish_due_tasks(), 0)
+            for _ in range(2):
+                call_command(
+                    "resend_task_deliveries", "--unpublished", stdout=StringIO()
+                )
             self.assertEqual(send.call_count, 2)
         delivery.refresh_from_db()
         self.assertIsNotNone(delivery.published_at)
 
-    def test_publisher_keeps_future_work_until_due(self):
-        now = timezone.now()
-        delivery = worker_probe.using(run_after=now + timedelta(hours=1)).enqueue(
-            "scheduled"
-        )
+    def test_dispatch_uses_celery_eta_and_worker_preserves_due_time(self):
+        due_at = timezone.now() + timedelta(minutes=10)
         with patch.object(celery_app, "send_task") as send:
-            with patch(
-                "django.utils.timezone.now", return_value=now + timedelta(hours=2)
-            ):
-                self.assertEqual(publish_due_tasks(), 0)
-                self.assertFalse(execute_delivery(delivery.pk))
-            send.assert_not_called()
-            TaskDelivery.objects.filter(pk=delivery.pk).update(
-                run_after=now - timedelta(minutes=1)
-            )
-            self.assertEqual(publish_due_tasks(), 1)
+            delivery = worker_probe.using(run_after=due_at).enqueue("scheduled")
+        self.assertEqual(send.call_count, 1)
+        self.assertEqual(send.call_args.kwargs["eta"], due_at)
         delivery.refresh_from_db()
         self.assertIsNotNone(delivery.published_at)
+        self.assertFalse(execute_delivery(delivery.pk))
+        TaskDelivery.objects.filter(pk=delivery.pk).update(
+            run_after=due_at - timedelta(hours=1)
+        )
+        self.assertTrue(execute_delivery(delivery.pk))
+
+    def test_dispatch_bounds_the_redis_reservation_for_a_long_schedule(self):
+        now = timezone.now()
+        due_at = now + timedelta(days=7)
+        with (
+            patch("core.celery_tasks.timezone.now", return_value=now),
+            patch.object(celery_app, "send_task") as send,
+        ):
+            delivery = worker_probe.using(run_after=due_at).enqueue("scheduled")
+
+        self.assertEqual(send.call_args.kwargs["eta"], now + timedelta(days=1))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.run_after, due_at)
+
+    def test_celery_defers_early_deliveries_without_claiming_them(self):
+        delivery = worker_probe.enqueue("scheduled")
+        operation = celery_app.tasks[delivery.task_path]
+
+        for remaining, maximum in (
+            (timedelta(minutes=1), 60),
+            (timedelta(days=7), 86400),
+        ):
+            with self.subTest(remaining=remaining):
+                TaskDelivery.objects.filter(pk=delivery.pk).update(
+                    run_after=Now() + remaining
+                )
+                with (
+                    patch.object(operation, "signature_from_request") as defer,
+                    self.assertRaises(Ignore),
+                ):
+                    operation.run(str(delivery.pk))
+                defer.assert_called_once()
+                defer.return_value.apply_async.assert_called_once_with()
+                delay = defer.call_args.kwargs["countdown"]
+                self.assertGreater(delay, 0)
+                self.assertLessEqual(delay, maximum)
+                delivery.refresh_from_db()
+                self.assertEqual(delivery.status, TaskStatus.READY)
+                self.assertIsNone(delivery.started_at)
 
     def test_task_and_application_write_commit_together(self):
         owner = get_user_model().objects.create_user(username="queue-owner")
         other = connection.copy()
         try:
-            with (
-                ThreadPoolExecutor(max_workers=1) as pool,
-                patch.object(celery_app, "send_task") as send,
-            ):
+
+            def visible_counts():
+                with other.cursor() as cursor:
+                    cursor.execute(
+                        """SELECT
+                            (SELECT count(*) FROM cases_case WHERE id = %s),
+                            (SELECT count(*) FROM core_taskdelivery WHERE id = %s)
+                        """,
+                        [case.pk, result.pk],
+                    )
+                    return cursor.fetchone()
+
+            def check_committed_records(*args, **kwargs):
+                self.assertEqual(visible_counts(), (1, 1))
+
+            with patch.object(
+                celery_app, "send_task", side_effect=check_committed_records
+            ) as send:
                 with transaction.atomic():
                     case = Case.objects.create(
                         owner=owner, name="Synthetic queued work"
                     )
                     result = worker_probe.enqueue(str(case.pk))
-                    self.assertEqual(
-                        pool.submit(publish_from_another_connection).result(timeout=5),
-                        0,
-                    )
+                    self.assertEqual(visible_counts(), (0, 0))
                     send.assert_not_called()
-                    with other.cursor() as cursor:
-                        cursor.execute(
-                            "SELECT count(*) FROM cases_case WHERE id = %s", [case.pk]
-                        )
-                        self.assertEqual(cursor.fetchone()[0], 0)
-                self.assertEqual(
-                    pool.submit(publish_from_another_connection).result(timeout=5), 1
-                )
                 send.assert_called_once()
-                with other.cursor() as cursor:
-                    cursor.execute(
-                        "SELECT count(*) FROM cases_case WHERE id = %s", [case.pk]
-                    )
-                    self.assertEqual(cursor.fetchone()[0], 1)
                 result.refresh_from_db()
                 self.assertIsNotNone(result.published_at)
         finally:
@@ -212,10 +253,15 @@ class QueueTests(TransactionTestCase):
 
     def test_rollback_removes_task_and_application_write(self):
         owner = get_user_model().objects.create_user(username="rollback-owner")
-        with self.assertRaisesMessage(ValueError, "rollback"), transaction.atomic():
+        with (
+            patch.object(celery_app, "send_task") as send,
+            self.assertRaisesMessage(ValueError, "rollback"),
+            transaction.atomic(),
+        ):
             case = Case.objects.create(owner=owner, name="Rolled back")
             result = worker_probe.enqueue(str(case.pk))
             raise ValueError("rollback")
+        send.assert_not_called()
         self.assertFalse(Case.objects.filter(pk=case.pk).exists())
         self.assertFalse(TaskDelivery.objects.filter(pk=result.id).exists())
 
@@ -306,6 +352,7 @@ class DiagnosticTests(TransactionTestCase):
         TaskDelivery.objects.filter(pk__in=[immediate.id, due.id]).update(
             enqueued_at=now - timedelta(minutes=4)
         )
+        TaskDelivery.objects.filter(pk=immediate.id).update(published_at=None)
         TaskDelivery.objects.filter(pk=due.id).update(published_at=now)
         TaskDelivery.objects.filter(pk=running.id).update(
             status=TaskStatus.RUNNING, started_at=now - timedelta(minutes=2)

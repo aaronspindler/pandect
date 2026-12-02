@@ -3,9 +3,11 @@ from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from allauth.account import app_settings as allauth_account_settings
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.contrib.sessions.models import Session
 from django.core import mail
 from django.core.cache.backends.db import DatabaseCache
 from django.test import Client, TestCase, override_settings
@@ -55,32 +57,38 @@ class AuthenticationTests(TestCase):
             self.assertNotContains(response, f'name="{action}"')
 
     @override_settings(
-        ACCOUNT_DEFAULT_HTTP_PROTOCOL="https", SECURE_PROXY_SSL_HEADER=None
+        PANDECT_PUBLIC_ORIGIN="https://pandect.example:8443",
+        ALLOWED_HOSTS=["alternate.example"],
+        SECURE_PROXY_SSL_HEADER=None,
     )
-    def test_account_email_action_links_use_https_on_http_requests(self):
+    def test_account_email_action_links_use_the_exact_configured_origin(self):
         self.client.force_login(self.user)
         secondary_email = "secondary@example.com"
         email_url = reverse("account_email")
         response = self.client.post(
-            email_url, {"email": secondary_email, "action_add": ""}, secure=False
+            email_url,
+            {"email": secondary_email, "action_add": ""},
+            HTTP_HOST="alternate.example",
         )
         self.assertRedirects(response, email_url)
         self.assertEqual(len(mail.outbox), 1)
         self.assertEqual(mail.outbox[0].to, [secondary_email])
         self.assertRegex(
             mail.outbox[0].body,
-            r"\bhttps://testserver/accounts/confirm-email/[^/\s]+/(?=\s|$)",
+            r"\bhttps://pandect\.example:8443/accounts/confirm-email/[^/\s]+/(?=\s|$)",
         )
 
         response = self.client.post(
-            reverse("account_reset_password"), {"email": secondary_email}, secure=False
+            reverse("account_reset_password"),
+            {"email": secondary_email},
+            HTTP_HOST="alternate.example",
         )
         self.assertRedirects(response, reverse("account_reset_password_done"))
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(mail.outbox[1].to, [secondary_email])
         self.assertRegex(
             mail.outbox[1].body,
-            r"\bhttps://testserver/accounts/password/reset/key/[^/\s]+/(?=\s|$)",
+            r"\bhttps://pandect\.example:8443/accounts/password/reset/key/[^/\s]+/(?=\s|$)",
         )
 
     def test_secondary_email_controls_preserve_allauth_verification_and_actions(self):
@@ -466,8 +474,10 @@ class AuthenticationTests(TestCase):
             expires_at=timezone.now() + timedelta(days=1),
         )
         invitation_url = reverse("invitation_accept", args=(token,))
+        before = Session.objects.count()
         response = self.client.get(invitation_url)
         self.assertEqual(response.status_code, 302)
+        self.assertEqual(Session.objects.count(), before)
         response = self.client.post(
             reverse("account_login"),
             {"login": self.user.email, "password": self.password},
@@ -483,6 +493,16 @@ class AuthenticationTests(TestCase):
         )
         invitation.refresh_from_db()
         self.assertEqual(invitation.accepted_by, self.user)
+
+    def test_invalid_invitation_does_not_allocate_continuation_state(self):
+        before = Session.objects.count()
+        for token in ("invalid!format", "unknown-valid-format"):
+            with self.subTest(token=token):
+                response = self.client.get(reverse("invitation_accept", args=(token,)))
+                self.assertEqual(response.status_code, 404)
+                self.assertNotIn(settings.SESSION_COOKIE_NAME, response.cookies)
+                self.assertNotIn("pandect_invitation", response.cookies)
+        self.assertEqual(Session.objects.count(), before)
 
     def test_login_requires_csrf_token(self):
         client = Client(enforce_csrf_checks=True)
@@ -531,6 +551,25 @@ class AuthenticationTests(TestCase):
         )
         self.assertRedirects(response, reverse("account_email_verification_sent"))
         self.assertNotIn("_auth_user_id", self.client.session)
+
+    def test_configured_custom_actions_preserve_authentication_limits(self):
+        limits = allauth_account_settings.RATE_LIMITS
+        for action in (
+            "login",
+            "login_failed",
+            "signup",
+            "reset_password",
+            "reset_password_from_key",
+            "confirm_email",
+            "manage_email",
+            "change_password",
+            "reauthenticate",
+            "imessage_row_review",
+            "screenshot_import",
+            "invitation_open",
+        ):
+            with self.subTest(action=action):
+                self.assertTrue(limits.get(action))
 
     @override_settings(ACCOUNT_RATE_LIMITS={"login": "2/m/ip"})
     def test_login_limit_is_shared_by_independent_database_cache_instances(self):

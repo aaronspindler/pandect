@@ -33,7 +33,7 @@
     ],
     "links": [
       {"label": "See tools for messages and calls", "route": "marketing:evidence", "query": {"type": "communications"}},
-      {"label": "Share a timeline with its sources", "route": "marketing:share_records"}
+      {"label": "See how a packet cites its sources", "route": "marketing:share_records"}
     ]
   },
   "workplace-incidents": {
@@ -71,7 +71,7 @@
     ],
     "links": [
       {"label": "Compare reported and collected times", "route": "marketing:investigation_incidents", "fragment": "chronology-day"},
-      {"label": "Prepare an incident handover", "route": "marketing:share_records"}
+      {"label": "See a sample packet for a handover", "route": "marketing:share_records"}
     ]
   },
   "vehicle-and-fleet": {
@@ -138,7 +138,7 @@
         "links": [{"label": "Read a passage on its original PDF page", "route": "marketing:home", "query": {"example": "documents"}, "fragment": "home-invitation-reader"}]
       }
     ],
-    "links": [{"label": "Share the inspection, photo reference and quote", "route": "marketing:share_records"}]
+    "links": [{"label": "See how a packet cites selected records", "route": "marketing:share_records"}]
   },
   "consumer-disputes": {
     "id": "consumer-disputes",
@@ -167,7 +167,7 @@
       {
         "title": "Ask for the credit memo for return R-184",
         "paras": ["If the $180 credit applies to the unit, $2,220 of the approved amount remains unexplained. Ask the supplier for the credit memo and payment reference for R-184 so the refund can be matched to the card statement."],
-        "links": [{"label": "Share the relevant lines from the three records", "route": "marketing:share_records"}]
+        "links": [{"label": "See a sample packet of selected excerpts", "route": "marketing:share_records"}]
       }
     ],
     "links": [{"label": "Explore tools for documents and text", "route": "marketing:evidence", "query": {"type": "documents"}}]
@@ -203,7 +203,7 @@
         "links": [{"label": "Follow another detail across public sources", "route": "marketing:investigation_osint"}]
       }
     ],
-    "links": [{"label": "Share the adopted wording with its page reference", "route": "marketing:share_records"}]
+    "links": [{"label": "See how a packet cites a PDF page", "route": "marketing:share_records"}]
   },
   "infidelity": {
     "id": "infidelity",
@@ -266,7 +266,7 @@
       {
         "title": "Record the transfer once with the stated allocation",
         "paras": ["The bank records one April deposit. The message says the sender intended $675 for April support, $300 for March and $150 for physiotherapy. Confirm the allocation against the parents’ agreed payment ledger and keep the physiotherapy receipt with the expense entry before reconciling the balance."],
-        "links": [{"label": "Share the payment lines and leave out unrelated transactions", "route": "marketing:share_records"}]
+        "links": [{"label": "See how a sample packet limits what it shares", "route": "marketing:share_records"}]
       }
     ],
     "links": [{"label": "See the tools for documents and text", "route": "marketing:evidence", "query": {"type": "documents"}}]
@@ -298,7 +298,7 @@
       {
         "title": "Identify the records needed for a longer view",
         "paras": ["The summary can cite regular salary and variable earnings separately for each month. A compensation letter and a longer run of payslips would show whether the new role also includes recurring variable pay."],
-        "links": [{"label": "Prepare excerpts from the three payslips", "route": "marketing:share_records"}]
+        "links": [{"label": "See how to prepare and review source excerpts", "route": "marketing:share_records"}]
       }
     ],
     "links": [{"label": "Explore document reading tools", "route": "marketing:evidence", "query": {"type": "documents"}, "fragment": "analysis-native_text"}]

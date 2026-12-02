@@ -1,14 +1,16 @@
 {% load static %}
-<section class="interface-example" id="{{ figure_id|default:figure.anchor }}" aria-labelledby="{{ figure_id|default:figure.anchor }}-title">
+<section class="interface-example{% if proof %} home-proof{% endif %}" id="{{ figure_id|default:figure.anchor }}" aria-labelledby="{{ figure_id|default:figure.anchor }}-title">
   {% if heading_level == 'h3' %}
     <h3 id="{{ figure_id|default:figure.anchor }}-title">{{ figure.title }}</h3>
   {% else %}
-    <h2 id="{{ figure_id|default:figure.anchor }}-title">{{ figure.title }}</h2>
+    <h2 id="{{ figure_id|default:figure.anchor }}-title"{% if proof %} class="visually-hidden"{% endif %}>{{ figure.title }}</h2>
   {% endif %}
-  <p class="interface-lead">{{ figure.lead }}</p>
+  {% if not proof %}<p class="interface-lead">{{ figure.lead }}</p>{% endif %}
   <figure>
-    <img class="interface-image" src="{% static figure.image %}" width="{{ figure.width }}" height="{{ figure.height }}" alt="{{ figure.alt }}" {% if not figure_id %}loading="lazy"{% endif %}>
-    <figcaption>{{ figure.caption }}</figcaption>
+    <div class="interface-frame">
+      <img class="interface-image" src="{% static figure.image %}" width="{{ figure.width }}" height="{{ figure.height }}" alt="{{ figure.alt }}" {% if not proof %}loading="lazy"{% endif %}>
+    </div>
+    <figcaption>{{ proof.caption|default:figure.caption }}</figcaption>
   </figure>
   <div class="screen-actions">
     <a class="inspect-figure" href="{% static figure.image %}" data-enlarge aria-label="View full size: {{ figure.title }}">View full size</a>
@@ -17,6 +19,12 @@
       <a class="textlink" href="{% url 'marketing:safety_notice' %}?download=1" download>{{ figure.download_label }}</a>
     {% endif %}
   </div>
+  {% if proof %}
+    <div class="proof-excerpt">
+      <blockquote>“{{ proof.quote }}”</blockquote>
+      <p class="source-meta">{{ proof.source }}</p>
+    </div>
+  {% endif %}
   {% if figure.source %}
     <details class="step-source">
       <summary>{{ figure.source.link_label }}</summary>

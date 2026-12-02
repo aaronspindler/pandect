@@ -2,13 +2,14 @@
 
 import asyncio
 import tempfile
-from threading import BoundedSemaphore
 
 from django.conf import settings
 from django.core.handlers.asgi import ASGIHandler
 
-PUBLIC_BODY_SLOTS = BoundedSemaphore(8)
-PRIVATE_BODY_SLOTS = BoundedSemaphore(16)
+from .request_capacity import RequestCapacity
+
+PUBLIC_BODY_SLOTS = RequestCapacity(8, source=2)
+PRIVATE_BODY_SLOTS = RequestCapacity(16, source=4, user=3)
 
 
 class RequestBody:
@@ -19,12 +20,21 @@ class RequestBody:
         self.file = tempfile.SpooledTemporaryFile(mode="w+b")
         self.slot = None
 
-    def admit(self, *, private):
+    def admit(self, *, private, source, user=None):
         slots = PRIVATE_BODY_SLOTS if private else PUBLIC_BODY_SLOTS
-        if not slots.acquire(blocking=False):
-            return False
-        self.slot = slots
-        return True
+        subjects = {"source": source}
+        if private and user is not None:
+            subjects["user"] = user
+        if status := slots.acquire(**subjects):
+            return status
+        self.slot = slots, subjects
+        return None
+
+    def release(self):
+        if self.slot is not None:
+            slots, subjects = self.slot
+            slots.release(**subjects)
+            self.slot = None
 
     async def __call__(self):
         # Django's concurrent disconnect watcher must not take the next body chunk.
@@ -38,24 +48,27 @@ class RequestBody:
         self.file.rollover()
         self.file.write(chunk)
 
-    async def load(self, limit, *, allow_files):
+    async def load(self, limit, *, allow_files, idle_seconds):
         total = 0
-        while True:
-            message = await self.receive()
-            if message["type"] == "http.disconnect":
-                raise ConnectionAbortedError
-            chunk = message.get("body", b"")
-            total += len(chunk)
-            if total > limit:
-                return None
-            if chunk:
-                if allow_files and total > settings.FILE_UPLOAD_MAX_MEMORY_SIZE:
-                    await asyncio.to_thread(self.write_to_disk, chunk)
-                else:
-                    self.file.write(chunk)
-            if not message.get("more_body", False):
-                self.watch_disconnect.set()
-                return total
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(idle_seconds) as idle:
+            while True:
+                message = await self.receive()
+                if message["type"] == "http.disconnect":
+                    raise ConnectionAbortedError
+                chunk = message.get("body", b"")
+                total += len(chunk)
+                if total > limit:
+                    return None
+                if chunk:
+                    idle.reschedule(loop.time() + idle_seconds)
+                    if allow_files and total > settings.FILE_UPLOAD_MAX_MEMORY_SIZE:
+                        await asyncio.to_thread(self.write_to_disk, chunk)
+                    else:
+                        self.file.write(chunk)
+                if not message.get("more_body", False):
+                    self.watch_disconnect.set()
+                    return total
 
 
 class PandectASGIHandler(ASGIHandler):
@@ -64,8 +77,7 @@ class PandectASGIHandler(ASGIHandler):
         try:
             await super().handle({**scope, "pandect.body": body}, body, send)
         finally:
-            if body.slot is not None:
-                body.slot.release()
+            body.release()
 
     async def read_body(self, receive):
         # ProductUploadAccessMiddleware fills this file after authentication and

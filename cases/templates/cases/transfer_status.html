@@ -51,6 +51,7 @@
         <div><dt>Case</dt><dd>{{ manifest.name }}</dd></div>
         <div><dt>Source snapshot</dt><dd>{{ snapshot_date|date:'j M Y, H:i T'|default:manifest.snapshot_at }}</dd></div>
         {% if job.bytes %}<div><dt>Package size</dt><dd>{{ job.bytes }} bytes</dd></div>{% endif %}
+        {% if job.direction == 'export' and job.package_sha256 %}<div><dt>Package SHA-256</dt><dd><code>{{ job.package_sha256 }}</code></dd></div>{% endif %}
       </dl>
       {% include 'cases/transfer_inventory.html' %}
       {% if job.direction == 'export' %}

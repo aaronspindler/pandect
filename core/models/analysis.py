@@ -122,6 +122,16 @@ class AnalysisRun(models.Model):
             models.Index(
                 fields=["case", "-created_at", "id"], name="analysis_case_history"
             ),
+            models.Index(
+                fields=["requested_by"],
+                condition=models.Q(status__in=("queued", "running")),
+                name="analysis_active_actor",
+            ),
+            models.Index(
+                fields=["case"],
+                condition=models.Q(status__in=("queued", "running")),
+                name="analysis_active_case",
+            ),
             GinIndex(
                 fields=["inputs"],
                 opclasses=["jsonb_path_ops"],

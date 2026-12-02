@@ -156,13 +156,18 @@ private callback, worker configuration, budgets and interrupted-delivery recover
 The Evidence text filter uses verified [Cloudflare AI Search](cloudflare-search.md)
 matches, with one row per source record and a link to the matching passage.
 Clear the query to browse and filter the retained collection without hosted search.
+Findings lists validate retained source metadata. When evidence uses R2, opening
+an original checks its availability in object storage.
 
 Reports cover calls, trips, location coverage and receipt delays, speed and
 heading, and exact byte duplicates. They use active evidence. Saved trips build
 in background chunks. Current-field reports stream matching rows in batches of
 up to 500. Source lists show 25 per page, with separate pagination for participant
 pairs. Totals, exact medians, duplicate counts and adjacent comparisons cover
-the full selection. Call duplication uses the audio-byte hash. Unknowns and time
+the full selection. Location coverage and speed reports support up to 10,000
+selected observations. Choose a vehicle or shorter dates for larger histories.
+These report requests share database time and per-minute admission limits.
+Call duplication uses the audio-byte hash. Unknowns and time
 exclusions remain visible. Times use the account timezone with explicit UTC
 labels for hourly analysis.
 
@@ -177,6 +182,16 @@ evidence and batch. Deterministic checks run once. Each AI check uses its
 owner-approved route and can include bounded relevant active case history.
 Extraction follow-ups bind the exact extraction version. See the
 [method guides](#supported-operation-guides).
+
+Individual submissions use shared limits of 64 queued or running checks per
+account, 100 per case, and 1,000 per installation. An account can start 500
+checks per UTC day. Reopening an existing submission uses its original run.
+Investigator-requested batches have separate limits of 16 pending preparations
+per account, 24 per case, and 128 per installation, with 100 starts per account
+per UTC day.
+Retained processing prepares bounded pages and defers the next page while the
+queue is at capacity. Evidence intake can retain originals while preparation
+waits.
 
 **Processing** shows **Pending**, **Processing**, **Completed**, **Failed** and
 **History**. Open a batch for its checks and preparation, including follow-ups.
@@ -193,10 +208,12 @@ history. Use **Case Tools → Analysis methods** or **Choose analysis** when a
 method needs an explicit selection or interpretation.
 
 The source picker shows 25 sources per page and keeps selections during
-search and paging. It includes exact extractions and call additions. Blocked
-sources explain their prerequisites and stay visible until resolved or
-removed. **Not yet inspected** leaves format support unknown. The worker
-allows up to 500 sources and 16 MiB of loaded material, with tighter method
+search and paging. It includes exact extractions and call additions. Wait for
+source changes to finish before starting analysis or opening claim review.
+If an update fails, the draft stays in place and you can retry the picker
+action. Blocked sources explain their prerequisites and stay visible until
+resolved or removed. **Not yet inspected** leaves format support unknown. The
+worker allows up to 500 sources and 16 MiB of loaded material, with tighter method
 limits. Only the selected method's settings are saved. The person-specific
 [writing workflow](analysis-communications.md#writing-samples-by-person) reads
 a dated selection in batches.
@@ -443,6 +460,11 @@ out after 60 seconds. Catalog routes and installation-selected OpenAI text
 requests use 300 seconds. Model inference routes allow 8 MiB requests
 and 2 MiB responses. Each HTTP attempt records its case, model, bytes, and run or
 Evidence chat turn. Missing token usage stays unknown. Provider limits apply.
+AI Gateway requests and Cloudflare investigation Agent deliveries share daily
+admission limits across web and workers. Each attempt counts at dispatch, including
+retries. UTC-day limits are 256 attempts and 64 MiB per account, 512 attempts and
+128 MiB per case, and 5,000 attempts and 1 GiB per installation. The limits count
+encoded request bytes. Provider token and billing limits also apply.
 
 Match web/worker configuration. Pandect retains the provider, API format, any
 stored-key alias, and inference settings without secrets. A changed execution

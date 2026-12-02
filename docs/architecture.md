@@ -39,8 +39,8 @@ its native ASGI worker, serving Django and the case event stream on the same
 origin. See [operations](operations.md#first-dokploy-deployment) for migration
 order, health checks, and build identification.
 
-PostgreSQL stores application data and the transactional task outbox. A
-publisher hands committed deliveries to Redis, and Celery workers consume them.
+PostgreSQL stores application data and task delivery records. After committing a
+delivery, Django submits its UUID directly to Redis for Celery workers to consume.
 See [background workers](background-tasks.md) for queue routing and recovery.
 
 ## Modules and identity
@@ -207,8 +207,9 @@ owns vehicle-location calculations.
 The case shell follows [DESIGN.md](../DESIGN.md). Django owns the canonical
 page, permissions, forms, and fragments. Locally served htmx enhances same-case
 navigation and paging. Private HTML is fetched again on history navigation.
-Case switches and transitions across map tile security policies use document
-navigation. Ordinary links and form submissions work without JavaScript.
+Case switches, entry to Processing, and transitions across map tile security
+policies use document navigation. Ordinary links and form submissions work
+without JavaScript.
 
 PostgreSQL maintains case activity revisions inside domain write transactions,
 including bulk writes. Each new evidence or processing model registers the

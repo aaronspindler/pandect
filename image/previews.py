@@ -24,8 +24,8 @@ def marked_preview_region(url, region):
     }
 
 
-def image_preview(item, *, thumbnail=False):
-    with preview_slot():
+def image_preview(item, *, actor_id, thumbnail=False):
+    with preview_slot(actor_id, item.case_id):
         content, _ = read_source(Source(str(item.pk), "image", item), maximum=MAX_BYTES)
         parsed = run_parser("image_preview", content, options={"thumbnail": thumbnail})
     if parsed["status"] != "complete":

@@ -27,11 +27,13 @@ from .search import (
     HostedSearchIndex,
     HostedSearchItem,
     HostedSearchRefresh,
+    HostedSearchRefreshResult,
     HostedSearchSource,
 )
 from .search_budget import CloudflareSearchRateLimit
 from .selection import SavedSelection
 from .task_delivery import TaskDelivery
+from .usage_budget import UsageBudget
 
 __all__ = [
     "NarrativeRelationship",
@@ -54,6 +56,7 @@ __all__ = [
     "HostedSearchIndex",
     "HostedSearchItem",
     "HostedSearchRefresh",
+    "HostedSearchRefreshResult",
     "HostedSearchSource",
     "CloudflareSearchRateLimit",
     "CaseAnalysisBatch",
@@ -66,4 +69,5 @@ __all__ = [
     "AnalysisFinding",
     "AnalysisFindingSource",
     "TaskDelivery",
+    "UsageBudget",
 ]

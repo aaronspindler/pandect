@@ -3,7 +3,7 @@
 import os
 import signal
 import sqlite3
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event
@@ -19,20 +19,26 @@ from request_activity.spool import (
     read_health,
     require_private_spool_directory,
 )
-from request_activity.store import StoreUnavailable, Writer, initialize_schema
+from request_activity.store import (
+    StoreUnavailable,
+    Writer,
+    initialize_schema,
+    prune_expired,
+)
 
 BATCH_SIZE = 250
 POLL_SECONDS = 1
 HEARTBEAT_SECONDS = 10
 OVERDUE_BACKLOG_SECONDS = 60
 RECENT_GAP_SECONDS = 300
+RETENTION_GRACE = timedelta(minutes=15)
 
 
-def _heartbeat_path(spool):
-    return spool.with_name(f"{spool.name}.ingest-health")
+def _heartbeat_path(spool, component):
+    return spool.with_name(f"{spool.name}.{component}-health")
 
 
-def _write_heartbeat(spool):
+def _write_heartbeat(spool, component="ingest"):
     require_private_spool_directory(spool)
     temporary_path = None
     try:
@@ -41,16 +47,16 @@ def _write_heartbeat(spool):
         ) as temp:
             temporary_path = Path(temp.name)
             temp.write(datetime.now(UTC).isoformat())
-        temporary_path.replace(_heartbeat_path(spool))
+        temporary_path.replace(_heartbeat_path(spool, component))
     finally:
         if temporary_path is not None:
             temporary_path.unlink(missing_ok=True)
 
 
-def _read_ingest_heartbeat(spool):
+def _read_heartbeat(spool, component):
     try:
         require_private_spool_directory(spool)
-        with _heartbeat_path(spool).open() as marker:
+        with _heartbeat_path(spool, component).open() as marker:
             return parse_health_timestamp(marker.read(80))
     except OSError:
         return None
@@ -70,7 +76,7 @@ class Command(BaseCommand):
     requires_system_checks = []
 
     def add_arguments(self, parser):
-        parser.add_argument("action", choices=("init", "ingest", "check"))
+        parser.add_argument("action", choices=("init", "ingest", "prune", "check"))
         parser.add_argument(
             "--once", action="store_true", help="Ingest at most one batch and exit."
         )
@@ -95,8 +101,32 @@ class Command(BaseCommand):
         spool = Path(path)
         if action == "check":
             self._report_health(spool)
+        elif action == "prune":
+            self._prune(spool)
         else:
             self._ingest(spool, once=options["once"])
+
+    def _prune(self, spool):
+        try:
+            days = int(os.environ.get("PANDECT_REQUEST_ACTIVITY_RETENTION_DAYS", "90"))
+        except ValueError:
+            raise CommandError(
+                "Request activity retention must be an integer number of days."
+            ) from None
+        try:
+            require_private_spool_directory(spool)
+            removed, pending = prune_expired(days)
+            if not pending:
+                _write_heartbeat(spool, "retention")
+        except OSError:
+            raise CommandError("The private retention marker is unavailable.") from None
+        except (StoreUnavailable, ValueError) as error:
+            raise CommandError(str(error)) from None
+        self.stdout.write(f"Expired {removed} request activity records.")
+        if pending:
+            raise CommandError(
+                "Expired request activity records remain. Run prune again."
+            )
 
     def _ingest(self, spool, *, once):
         try:
@@ -160,7 +190,8 @@ class Command(BaseCommand):
         except OSError, sqlite3.Error:
             capture = {}
         now = datetime.now(UTC)
-        ingest_heartbeat = _read_ingest_heartbeat(spool)
+        ingest_heartbeat = _read_heartbeat(spool, "ingest")
+        retention_heartbeat = _read_heartbeat(spool, "retention")
         gap = capture.get("last_gap_at")
         oldest = capture.get("queued_oldest_at")
         queued = capture.get("queued_count")
@@ -171,6 +202,8 @@ class Command(BaseCommand):
         ):
             if heartbeat_is_stale(heartbeat, now=now):
                 problems.append(f"{component} heartbeat is absent or stale")
+        if retention_heartbeat is None or now - retention_heartbeat > RETENTION_GRACE:
+            problems.append("retention is absent or overdue")
         if gap and (now - gap).total_seconds() <= RECENT_GAP_SECONDS:
             problems.append("a capture gap occurred recently")
         if oldest and (now - oldest).total_seconds() > OVERDUE_BACKLOG_SECONDS:
@@ -179,4 +212,6 @@ class Command(BaseCommand):
         self.stdout.write(f"Request activity buffered records: {buffered}.")
         if problems:
             raise CommandError("; ".join(problems))
-        self.stdout.write("Request activity capture and ingest are current.")
+        self.stdout.write(
+            "Request activity capture, ingest, and retention are current."
+        )

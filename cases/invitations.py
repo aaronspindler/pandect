@@ -1,8 +1,11 @@
 """Issue, deliver, and accept case collaboration invitations."""
 
 import hashlib
+import logging
+import re
 import secrets
 from datetime import timedelta
+from functools import partial
 
 from allauth.account.models import EmailAddress
 from django.conf import settings
@@ -13,10 +16,22 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
+
+from core.usage_budget import reserve
 
 from .forms import InvitationForm, InvitationRoleForm
 from .models import Case, CaseInvitation, CaseMembership
 from .permissions import get_case
+
+logger = logging.getLogger("pandect.cases")
+
+DELIVERY_WAIT = "Invitation delivery is temporarily limited. Try again shortly."
+RESEND_COOLDOWN = timedelta(minutes=1)
+
+
+class InvitationThrottled(Exception):
+    pass
 
 
 class InvitationUnavailable(Exception):
@@ -29,6 +44,39 @@ def _digest(token):
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def invitation_can_resume(token):
+    """Enter account setup only from a known, current invitation."""
+    return bool(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token)) and (
+        CaseInvitation.objects.filter(
+            token_digest=_digest(token),
+            case__deletion_requested_at__isnull=True,
+            accepted_at__isnull=True,
+            revoked_at__isnull=True,
+            expires_at__gt=timezone.now(),
+        ).exists()
+    )
+
+
+@transaction.atomic
+def _reserve_delivery(actor, case, email, *, last_sent_at=None):
+    if last_sent_at and last_sent_at + RESEND_COOLDOWN > timezone.now():
+        raise InvitationThrottled
+    recipient = salted_hmac(
+        "cases.invitation-delivery", email.casefold(), algorithm="sha256"
+    ).hexdigest()
+    case_recipient = _digest(f"{case.pk}:{recipient}")
+    hour = timedelta(hours=1)
+    for scope, subject, limit, window in (
+        ("invitation-cooldown", case_recipient, 1, RESEND_COOLDOWN),
+        ("invitation-recipient", recipient, 10, hour),
+        ("invitation-owner", actor.pk, 30, hour),
+        ("invitation-case", case.pk, 30, hour),
+        ("invitation-installation", "all", 300, hour),
+    ):
+        if not reserve(scope, subject, limit=limit, window=window):
+            raise InvitationThrottled
+
+
 def _issue_token(invitation):
     token = secrets.token_urlsafe(32)
     invitation.token_digest = _digest(token)
@@ -38,6 +86,19 @@ def _issue_token(invitation):
     invitation.delivery_failed = False
     invitation.last_sent_at = None
     return token
+
+
+def _log_invitation(event, invitation, *, level=logging.INFO):
+    transaction.on_commit(
+        partial(
+            logger.log,
+            level,
+            "event=%s case_id=%s target=CaseInvitation/%s",
+            event,
+            invitation.case_id,
+            invitation.pk,
+        )
+    )
 
 
 def _deliver(invitation, token):
@@ -62,8 +123,12 @@ def _deliver(invitation, token):
             raise OSError("The mailer did not accept the invitation.")
     except OSError, ImproperlyConfigured, ValueError:
         issued.update(delivery_failed=True)
+        _log_invitation(
+            "case_invitation_send_failed", invitation, level=logging.WARNING
+        )
         return False
     issued.update(delivery_failed=False, last_sent_at=timezone.now())
+    _log_invitation("case_invitation_sent", invitation)
     return True
 
 
@@ -72,6 +137,11 @@ def create_invitation(actor, case_id, data):
         case = get_case(actor, case_id, owner=True, lock=True)
         form = InvitationForm(data, case=case)
         if not form.is_valid():
+            return case, form, None
+        try:
+            _reserve_delivery(actor, case, form.cleaned_data["email"])
+        except InvitationThrottled:
+            form.add_error(None, DELIVERY_WAIT)
             return case, form, None
         now = timezone.now()
         case.invitations.filter(
@@ -105,6 +175,13 @@ def edit_invitation(actor, case_id, invitation_id, data):
         form = InvitationRoleForm(data, instance=invitation)
         if not form.is_valid():
             return case, invitation, form, None
+        try:
+            _reserve_delivery(
+                actor, case, invitation.email, last_sent_at=invitation.last_sent_at
+            )
+        except InvitationThrottled:
+            form.add_error(None, DELIVERY_WAIT)
+            return case, invitation, form, None
         token = _issue_token(invitation)
         form.save()
     return case, invitation, form, _deliver(invitation, token)
@@ -114,6 +191,9 @@ def resend_invitation(actor, case_id, invitation_id):
     with transaction.atomic():
         case = get_case(actor, case_id, owner=True, lock=True)
         invitation = get_pending_invitation(case, invitation_id, lock=True)
+        _reserve_delivery(
+            actor, case, invitation.email, last_sent_at=invitation.last_sent_at
+        )
         token = _issue_token(invitation)
         invitation.save()
     return _deliver(invitation, token)
@@ -126,11 +206,12 @@ def revoke_invitation(actor, case_id, invitation_id):
     if invitation.is_pending:
         invitation.revoked_at = timezone.now()
         invitation.save(update_fields=["revoked_at"])
+        _log_invitation("case_invitation_revoked", invitation)
 
 
 def resolve_invitation(actor, token, *, accept=False):
     """Inspect or accept an invitation, returning whether it was newly accepted."""
-    if len(token) > 128:
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", token):
         raise InvitationUnavailable("invalid")
     digest = _digest(token)
     candidate = (
@@ -140,7 +221,7 @@ def resolve_invitation(actor, token, *, accept=False):
         raise InvitationUnavailable("invalid")
     with transaction.atomic():
         # The invitee has no case access yet. Lock the case before its invitation.
-        cases = Case.objects.all()
+        cases = Case.objects.filter(deletion_requested_at__isnull=True)
         invitations = CaseInvitation.objects.all()
         if accept:
             cases = cases.select_for_update()
@@ -174,4 +255,5 @@ def resolve_invitation(actor, token, *, accept=False):
             invitation.accepted_at = timezone.now()
             invitation.accepted_by = actor
             invitation.save(update_fields=["accepted_at", "accepted_by"])
+            _log_invitation("case_invitation_accepted", invitation)
     return invitation, accept

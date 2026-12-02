@@ -79,7 +79,7 @@ class Command(BaseCommand):
                 if remaining <= 0:
                     raise CommandError(
                         f"Worker probe {result.id} timed out ({result.status}). "
-                        "Check the publisher, Redis connectivity, and worker logs. "
+                        "Check Redis connectivity and worker logs. "
                         "The probe remains in the delivery store."
                     )
                 sleep(min(0.1, remaining))

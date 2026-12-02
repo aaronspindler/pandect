@@ -13,6 +13,7 @@ from django.views.decorators.http import (
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
+from core.evidence.capacity import EvidenceCapacityError
 from core.evidence.citation_navigation import citation_link
 from core.evidence.form_registry import evidence_form
 from core.evidence.forms import SOURCE_FIELDS
@@ -196,6 +197,8 @@ def create(request, case_id):
             )
         except SubmissionConflict as exc:
             return error_response(request, "submission_conflict", str(exc), 409)
+        except EvidenceCapacityError as exc:
+            return error_response(request, "evidence_capacity", exc.messages[0], 409)
         except SubmissionUnavailable as exc:
             code, message = (
                 (

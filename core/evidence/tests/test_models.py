@@ -12,6 +12,7 @@ from django.test import TestCase
 from django.utils import timezone
 
 from audio.models import AudioEvidence
+from core.models import PendingFileDeletion
 from core.tests.testing import (
     ALL_MODELS,
     COMMUNICATION_MODELS,
@@ -412,6 +413,8 @@ class EvidenceDeletionTests(EvidenceTestMixin, TestCase):
         self.assertTrue(storage.exists(failed_key))
         self.assertFalse(storage.exists(successful_key))
         self.assertFalse(DocumentEvidence.objects.filter(pk=failed.pk).exists())
-        self.assertIn(failed_key, logs.output[0])
+        pending = PendingFileDeletion.objects.get(storage_key=failed_key)
+        self.assertIn(f"target=PendingFileDeletion/{pending.pk}", logs.output[0])
+        self.assertNotIn(failed_key, logs.output[0])
         self.assertNotIn("original.bin", logs.output[0])
         self.assertNotIn("Sensitive backend exception", logs.output[0])

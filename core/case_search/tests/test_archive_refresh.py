@@ -70,11 +70,13 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         set_evidence_archive(self.owner, self.case.pk, kind, item.pk, archived=archived)
 
     def refresh_page(self):
-        refresh = HostedSearchRefresh.objects.filter(index=self.index).first()
+        refresh = HostedSearchRefresh.objects.filter(
+            index=self.index, superseded=False
+        ).first()
         return archive._refresh_page(refresh, self.case) if refresh else None
 
     def stage_derivatives(self):
-        for _ in range(12):
+        for _ in range(24):
             if not archive.apply_refresh(self.index, self.case, self.refresh_page()):
                 return
         self.fail("The derivative refresh did not finish.")
@@ -157,7 +159,11 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         for receipt in affected:
             receipt.source.refresh_from_db()
             self.assertFalse(receipt.source.dirty)
-        self.stage_derivatives()
+        with patch.object(
+            archive, "_affected_results", wraps=archive._affected_results
+        ) as discover:
+            self.stage_derivatives()
+        discover.assert_called_once()
         for receipt in affected:
             receipt.source.refresh_from_db()
             self.assertTrue(receipt.source.dirty)
@@ -336,19 +342,23 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         # The report page stages just one result.
         archive.apply_refresh(self.index, self.case, self.refresh_page())
         self.assertEqual(sources.filter(dirty=True).count(), 1)
-        refresh = HostedSearchRefresh.objects.get(index=self.index)
+        refresh = HostedSearchRefresh.objects.get(index=self.index, superseded=False)
         self.assertIsNotNone(refresh.cursor)
         archive.apply_refresh(self.index, self.case, self.refresh_page())
         self.assertEqual(sources.filter(dirty=True).count(), 2)
 
         stale_page = self.refresh_page()
         self.archive(changing, "text", archived=False)
-        refreshed = HostedSearchRefresh.objects.get(index=self.index)
+        refreshed = HostedSearchRefresh.objects.get(index=self.index, superseded=False)
+        superseded = HostedSearchRefresh.objects.get(pk=refresh.pk)
+        self.assertTrue(superseded.superseded)
+        self.assertEqual(superseded.analysis_results.count(), 2)
         self.assertNotEqual(refreshed.pk, refresh.pk)
         archive.apply_refresh(self.index, self.case, stale_page)
         refreshed.refresh_from_db()
         self.assertEqual((refreshed.phase, refreshed.cursor), (0, None))
         self.stage_derivatives()
+        self.assertFalse(HostedSearchRefresh.objects.filter(pk=refresh.pk).exists())
         for report in reports:
             report.source.refresh_from_db()
             lifecycle.prepare_window(self.case, report.source)

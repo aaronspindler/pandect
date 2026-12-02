@@ -164,7 +164,7 @@ class OriginalSaveCleanupTests(EvidenceTestMixin, TestCase):
         item.refresh_from_db()
         self.assertTrue(item.file.storage.exists(item.file.name))
 
-    def test_cleanup_failure_keeps_primary_error_and_logs_only_storage_key(self):
+    def test_cleanup_failure_keeps_primary_error_and_logs_original_uuid(self):
         item = self.new_evidence(DocumentEvidence, title="")
         with (
             patch.object(
@@ -178,7 +178,8 @@ class OriginalSaveCleanupTests(EvidenceTestMixin, TestCase):
             item.save()
         self.assertFalse(DocumentEvidence.objects.filter(pk=item.pk).exists())
         self.assertTrue(item.file.storage.exists(item.file.name))
-        self.assertIn(item.file.name, logs.output[0])
+        self.assertIn(f"target=DocumentEvidence/{item.pk}", logs.output[0])
+        self.assertNotIn(item.file.name, logs.output[0])
         self.assertNotIn("original.bin", logs.output[0])
         self.assertNotIn("Private backend detail", logs.output[0])
 

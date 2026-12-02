@@ -1,7 +1,7 @@
 from core.task_delivery import task
 
 
-@task(queue_name="analysis")
+@task(queue_name="analysis", log_target=("SherlockScan", "scan_id"))
 def process_sherlock_scan(scan_id):
     from socialmedia.sherlock_jobs import process_scan
 

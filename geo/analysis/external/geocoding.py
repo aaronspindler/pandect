@@ -1,8 +1,10 @@
 "Explicit operator-configured Nominatim-compatible lookup, with no public default."
 
 import json
+import logging
 import math
 import re
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
@@ -20,6 +22,7 @@ from geo.coordinates import coordinate
 
 MAX_RESPONSE_BYTES = 256 * 1024
 MAX_LOOKUPS = 25
+logger = logging.getLogger("pandect.providers")
 
 ADDRESS_COMPONENTS = (
     "house_number",
@@ -107,6 +110,30 @@ class Geocoder:
             f"{self.endpoint}/{path}?{urlencode(query)}",
             headers={"Accept": "application/json", "User-Agent": self.user_agent},
         )
+        started = monotonic()
+        outcome = "geocoder_unavailable"
+        try:
+            candidates = self._fetch_candidates(
+                request, reverse=coordinates is not None
+            )
+            outcome = "complete" if candidates else "no_matches"
+            return candidates
+        except GeocodingError as error:
+            outcome = error.code
+            raise
+        finally:
+            logger.log(
+                logging.INFO
+                if outcome in {"complete", "no_matches"}
+                else logging.WARNING,
+                "event=provider_attempt_finished provider=geocoder operation=%s "
+                "outcome=%s elapsed_ms=%d",
+                path,
+                outcome,
+                (monotonic() - started) * 1000,
+            )
+
+    def _fetch_candidates(self, request, *, reverse):
         try:
             with self.opener.open(request, timeout=self.timeout) as response:
                 body = response.read(MAX_RESPONSE_BYTES + 1)
@@ -116,7 +143,7 @@ class Geocoder:
                     code = "geocoder_rate_limited"
                 elif exc.code in {401, 403}:
                     code = "geocoder_authentication_failed"
-                elif exc.code == 404 and coordinates is not None:
+                elif exc.code == 404 and reverse:
                     return []
                 else:
                     code = "geocoder_unavailable"
@@ -131,7 +158,7 @@ class Geocoder:
             result = json.loads(body)
         except ValueError, UnicodeError:
             raise GeocodingError("geocoder_invalid_response") from None
-        if coordinates is not None:
+        if reverse:
             result = (
                 [] if isinstance(result, dict) and result.get("error") else [result]
             )
@@ -175,7 +202,7 @@ class Geocoder:
                     if isinstance(value := components.get(key), str)
                     and 0 < len(value) <= 256
                 }
-                if isinstance(components, dict) and coordinates is None
+                if isinstance(components, dict) and not reverse
                 else {}
             )
             candidates.append(
@@ -194,7 +221,7 @@ class Geocoder:
                         f"{str(candidate.get('osm_id', ''))[:30]}"
                     ),
                     "licence": str(candidate.get("licence", self.attribution))[:2_000],
-                    **({"address_components": facts} if coordinates is None else {}),
+                    **({"address_components": facts} if not reverse else {}),
                     **(
                         {"object_type": category[:64]}
                         if facts and isinstance(category := candidate.get("type"), str)

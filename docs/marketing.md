@@ -1,40 +1,48 @@
 # Public marketing pages
 
 Django serves the public pages to guests and signed-in visitors. The header
-links to **Features**, **Examples**, and either **Sign in** or **Open workspace**.
-The footer links directly to each investigation type, both practical guides,
-Trust, Roadmap, and the open-source repository. Public examples use fictional
-records and reviewed design illustrations.
+links to **Features**, **Examples**, **Trust**, and either **Sign in** or **Open
+workspace**. The footer links to the task-based example library, both
+practical guides, Trust, Roadmap, the self-hosting page, and the open-source
+repository. Public examples use fictional records and reviewed product images.
 
 | Route | Purpose |
 | --- | --- |
-| `/` | Conversations first, followed by Vehicle locations and Documents. Select a different example with `?example=vehicle-locations` or `?example=documents`. |
-| `/investigations/` | Example directory and links to the four walkthroughs. |
-| `/evidence/` | Features, with an example beside each method, report, or import, and a cited Case Chat reply. |
+| `/` | Product overview with a worked case, workplace and personal starting points, and three compact evidence examples. |
+| `/investigations/` | Task-based index for the four walkthroughs and nine topic guides. |
+| `/evidence/` | Everyday case work, then the tools, reports, and imports catalogue, with setup requirements and interface examples. |
 | `/trust/` | Case access, originals, retention and approval of external processing. |
 | `/roadmap/` | Planned work and open questions. |
-| `/getting-started/` | Your first case, from importing the Dispatch messages to citing the reopening condition on page 2 of the safety hold notice. Linked from Conversations and Vehicle locations. |
+| `/self-hosting/` | Short operator overview and links to GitHub documentation. **Self-host Pandect** is in the footer. |
+| `/getting-started/` | Your first case, with sample message excerpts and the reopening condition on page 2 of the safety hold notice. Linked from Conversations and Vehicle locations. |
 | `/sharing-records/` | Select records and preview the excerpts a packet recipient will see. Linked from Trust and the Features entry for preparing a copy. |
 | `/examples/safety-hold-notice.pdf` | A fictional three-page safety hold notice. The reader link opens page 2. `?download=1` downloads the same document. |
 | `/examples/bay-4-packet.html` | The Bay 4 excerpts in the same self-contained HTML format recipients open offline. |
 
-`/product/` permanently redirects to the homepage. Keep existing investigation
-URLs, catalogue fragments, and homepage bookmarks working. The legacy
-`#self-hosting` bookmark lands on **Open source on GitHub**.
-The original `/examples/invitation.pdf` and `/examples/dinner-packet.html`
-addresses also serve the current sample files.
+`/product/` permanently redirects to the homepage. The legacy `#self-hosting`
+bookmark lands on **Open source on GitHub** and `#self-hosting-heading` lands
+on the footer. The original `/examples/invitation.pdf` and
+`/examples/dinner-packet.html` addresses also serve the current sample files.
+
+The homepage's evidence links select Conversations, Vehicle locations, or
+Documents on the server without JavaScript. `?example=vehicle-locations#examples`
+opens the vehicle example and `?example=documents#home-invitation-reader` goes
+to the document illustration. `#home-conversation-comparison` stays on the
+homepage's main illustration. Preserve investigation URLs, catalogue fragments,
+and the bookmarks used in guides and external links.
 
 ## Investigation workflows
 
 - **North Quay warehouse** brings together the crew booking, Safety’s conditional reply, and the written hold on Bay 4 after a forklift strike. The conversation comparison and screenshot overlap preserve message context. The PDF reader and sample packet show how to cite the reopening condition. The signed release and dispatch record would establish whether and when the hold was lifted.
-- **Vehicle locations** follows two readings of the North Quay contractor’s van to their source rows. The north gate reading leaves access to Bay 4 unresolved. A separate Glasswater Harbour case illustrates a map of estimated locations near a closed lane. Arrows follow observation order. The line colour and pattern encode the speed reported at the next point. An unresolved address breaks the line.
+- **Vehicle locations** follows two readings of the North Quay contractor’s van to their source rows. The north gate reading leaves access to Bay 4 unresolved. The separately labeled fictional Glasswater Harbour case illustrates a map of estimated locations near a closed lane. Arrows follow observation order. The line colour and pattern encode the speed reported at the next point. An unresolved address breaks the line.
 - **Messages and photos** places the report of a barrier across Bay 4 and the photo’s collection time in Chronology. The photo metadata leaves capture time unknown. The walkthrough links to published HSE findings from a separate forklift investigation.
 - **Public procurement** traces a shared estimating-service address to the exact pages of two bids for a flood-pump contract. The auditor requests the original submissions and bidder declarations to check who prepared and approved each bid. The walkthrough links to a published U.S. Department of Justice contracting case.
 
-## Investigation types
+## Topic guides
 
-Each footer guide has a canonical URL in the XML sitemap. The opening excerpts
-identify the file, page, row or entry used in the example.
+The example library groups cases by the task a visitor wants to do. Each guide
+has a canonical URL in the XML sitemap and a return link to the library. The
+opening excerpts identify the file, page, row or entry used in the example.
 
 | Guide | Public route |
 | --- | --- |
@@ -65,12 +73,23 @@ The public Bay 4 packet uses fixed exhibits from the sharing guide and the
 same self-contained HTML and sandbox policy as downloaded packets. The policy
 allows the embedded stylesheet for light mode, dark mode, and print.
 
+The public stylesheet uses the locally served fonts according to the
+[public type rules](../DESIGN.md#marketing-identity). The font directory contains
+the upstream WOFF2 builds of Hubot Sans v1.0.1 and JetBrains Mono v2.304 with
+their copyright notices and SIL Open Font License texts.
+[Hubot Sans release](https://github.com/github/hubot-sans/releases/tag/v1.0.1) ·
+[Hubot Sans license](../marketing/static/marketing/fonts/hubot-sans-OFL.txt) ·
+[JetBrains Mono release](https://github.com/JetBrains/JetBrainsMono/releases/tag/v2.304) ·
+[JetBrains Mono license](../marketing/static/marketing/fonts/jetbrains-mono-OFL.txt)
+
 ## Search discovery and sharing
 
 `PANDECT_PUBLIC_ORIGIN` sets canonical URLs, Open Graph URLs, and the sitemap
 origin. Set it to `https://openpandect.com` for the official deployment.
 `/sitemap.xml` lists the canonical public pages. Homepage selections, catalogue filters, and tracking
 parameters retain the base page's canonical URL.
+Write page titles, descriptions, and sharing metadata for each page's purpose.
+The homepage metadata describes the investigation workspace.
 
 The application serves a permissive `/robots.txt` with a sitemap link and adds
 `X-Robots-Tag: noindex` to private routes. Case authorization protects private
@@ -79,6 +98,7 @@ robots directives and enforce bot restrictions. [Cloudflare robots guidance](htt
 
 ## Evidence and analysis catalogue
 
+The Features page introduces everyday case work ahead of the reference list.
 `marketing/catalogue.py` owns public catalogue wording by evidence kind,
 operation, report, and import. Method kinds and inference requirements come from
 operation definitions. `?type=` filters work without JavaScript. Keep each
@@ -92,7 +112,8 @@ catalogue tests when capabilities change.
 
 ## Content boundaries
 
-Describe supported features separately from optional setup and planned work.
+Describe supported features, optional setup, and planned work clearly. Explain
+when remote processing requires operator setup and case-owner approval.
 Case Search uses a private Cloudflare index per enabled case. **Search evidence
 across cases** queries eligible cases the investigator can access. Describe
 coverage and link to the original sources. [Cloudflare AI Search](cloudflare-search.md)
@@ -117,6 +138,10 @@ uv run --locked --env-file .env python manage.py test --settings=config.tests.se
 The browser suite covers the server-rendered journeys and the enhanced image viewer. Review captures using the
 [browser validation guide](validation.md#browser-checks) and
 [design review](../DESIGN.md#completion-and-design-review).
+
+For font packaging changes, run `make compose-smoke`. In the non-debug build,
+check that the two hashed WOFF2 URLs in the collected marketing stylesheet return
+`200` with a font content type. Check readable fallback when the fonts are blocked.
 
 After release, verify public pages, `/sitemap.xml`, and `/robots.txt` through
 the HTTPS edge. Check status, canonical URLs, and effective crawler access.

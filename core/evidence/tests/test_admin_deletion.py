@@ -28,6 +28,7 @@ from core.models import (
     AnalysisRun,
     ExtractedPassage,
     GatewayRequest,
+    PendingFileDeletion,
 )
 from core.tests.testing import ALL_MODELS, EvidenceTestMixin
 from document.models import DocumentEvidence
@@ -458,5 +459,7 @@ class SuperuserEvidenceDeletionTests(EvidenceTestMixin, TestCase):
                 self.client.post(self.url(item), self.confirmation(item))
         self.assertFalse(DocumentEvidence.objects.filter(pk=item.pk).exists())
         self.assertFalse(artifact.storage.exists(artifact.name))
-        self.assertIn(item.file.name, logs.output[0])
+        pending = PendingFileDeletion.objects.get(storage_key=item.file.name)
+        self.assertIn(f"target=PendingFileDeletion/{pending.pk}", logs.output[0])
+        self.assertNotIn(item.file.name, logs.output[0])
         self.assertNotIn("Private storage detail", logs.output[0])

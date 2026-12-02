@@ -32,6 +32,7 @@ from geo.map_geocoding import (
     local_geocoder_ready,
     supported_lookup_address,
 )
+from geo.models import active_mitrail_gps_links
 from geo.trip_models import VehicleTrip
 
 GEOMETRY_CHUNK_SIZE = 500
@@ -121,6 +122,22 @@ def _latest_reviewed_result(case):
     )
 
 
+def _apply_reported_position(row, latitude, longitude, *, label="Reported coordinates"):
+    try:
+        latitude, longitude = coordinate(latitude, longitude)
+    except ValueError:
+        row["position_label"] = "Reported coordinates are invalid"
+    else:
+        if abs(latitude) <= WEB_MERCATOR_MAX_LATITUDE:
+            row.update(
+                position=[latitude, longitude],
+                position_kind="reported",
+                position_label=label,
+            )
+        else:
+            row["position_label"] = "Outside map display range"
+
+
 def source_positions(case, inputs):
     """Resolve a bounded source slice with reported and reviewed positions first."""
     rows = []
@@ -156,24 +173,35 @@ def source_positions(case, inputs):
             "attribution": "",
         }
         if original.get("latitude") is not None:
-            try:
-                latitude, longitude = coordinate(
-                    original["latitude"], original["longitude"]
-                )
-            except ValueError:
-                row["position_label"] = "Reported coordinates are invalid"
-            else:
-                if abs(latitude) <= WEB_MERCATOR_MAX_LATITUDE:
-                    row.update(
-                        position=[latitude, longitude],
-                        position_kind="reported",
-                        position_label="Reported coordinates",
-                    )
-                else:
-                    row["position_label"] = "Outside map display range"
+            _apply_reported_position(row, original["latitude"], original["longitude"])
         else:
             addresses.append((item, row))
         rows.append(row)
+    if not addresses:
+        return rows
+
+    gps_links = {
+        link.observation_id: link
+        for link in active_mitrail_gps_links(case).filter(
+            observation_id__in=[item.observation_id for item, _ in addresses]
+        )
+    }
+    remaining = []
+    for item, row in addresses:
+        link = gps_links.get(item.observation_id)
+        if link is None or link.observation_sha256 != item.sha256:
+            remaining.append((item, row))
+            continue
+        _apply_reported_position(
+            row, link.latitude, link.longitude, label="Reported miTrail GPS coordinates"
+        )
+        row.update(
+            gps_source_url=reverse(
+                "core:evidence:detail", args=(case.pk, "document", link.document_id)
+            ),
+            gps_source_row=link.source_row,
+        )
+    addresses = remaining
     if not addresses:
         return rows
 

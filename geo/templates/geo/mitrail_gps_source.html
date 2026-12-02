@@ -1,0 +1,12 @@
+{% load l10n %}
+<section class="evidence-info-section">
+  <h3>Reported miTrail GPS coordinates</h3>
+  <dl class="metadata-grid">
+    <div><dt>Latitude</dt><dd>{{ mitrail_gps_link.latitude|unlocalize }}</dd></div>
+    <div><dt>Longitude</dt><dd>{{ mitrail_gps_link.longitude|unlocalize }}</dd></div>
+    <div><dt>GPS source</dt><dd><a href="{% url 'core:evidence:detail' case.pk 'document' mitrail_gps_link.document_id %}">miTrail CSV row {{ mitrail_gps_link.source_row }}</a></dd></div>
+    {% if mitrail_gps_link.observation_time_offset_minutes %}
+    <div><dt>Timestamp adjustment</dt><dd>{% if mitrail_gps_link.observation_time_offset_minutes > 0 %}+{% endif %}{{ mitrail_gps_link.observation_time_offset_minutes|unlocalize }} minutes applied when matching Created Time and Received Time. The retained originals keep their recorded times.</dd></div>
+    {% endif %}
+  </dl>
+</section>

@@ -14,6 +14,7 @@ from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from geo.daily_chronology import attach_daily_location_details, daily_location_rows
 from geo.models import LocationEvidence, PersonLocationEvidence, VehicleLocationEvidence
+from geo.tasks import prepare_trip_addresses
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_jobs import prepare_addresses, process_trips
 from geo.trip_models import VehicleTripGeneration, VehicleTripInput, VehicleTripState
@@ -23,6 +24,7 @@ from geo.trip_processing import (
     invalidate_vehicle_trips,
     prepare_case_trips,
     saved_trips,
+    trip_readiness,
     trip_sources,
 )
 from geo.trip_retention import retire_snapshots
@@ -598,6 +600,42 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(
                     prepare_addresses(str(resumed.pk), str(resumed.token)), "complete"
                 )
+
+    @override_settings(**LOCAL_GEOCODER)
+    def test_new_address_register_restarts_failed_preparation_after_attempt_limit(self):
+        self.observations(2)
+        with patch(
+            "geo.address_assessments.address_register_revision", return_value="old"
+        ) as register_revision:
+            generation = self.drain(self.prepare())
+            VehicleTripGeneration.objects.filter(pk=generation.pk).update(
+                geocode_status="failed",
+                geocode_error_code="preparation_failed",
+                geocode_attempts=VehicleTripGeneration.MAX_ATTEMPTS,
+                geocode_cursor=1,
+            )
+            self.assertFalse(trip_readiness(self.case)["needs_prepare"])
+            self.assertEqual(self.prepare().geocode_status, "failed")
+
+            register_revision.return_value = "new"
+            self.assertTrue(trip_readiness(self.case)["needs_prepare"])
+            restarted = self.prepare(actor="editor")
+            self.assertEqual(restarted.pk, generation.pk)
+            self.assertEqual(restarted.status, "complete")
+            self.assertEqual(restarted.geocode_status, "queued")
+            self.assertEqual(restarted.geocode_attempts, 1)
+            self.assertEqual(restarted.geocode_cursor, 0)
+            self.assertEqual(restarted.geocode_error_code, "")
+            self.assertNotEqual(restarted.token, generation.token)
+            self.assertEqual(self.prepare().token, restarted.token)
+            self.assertFalse(trip_readiness(self.case)["needs_prepare"])
+            self.assertEqual(
+                TaskDelivery.objects.filter(
+                    task_path=prepare_trip_addresses.module_path,
+                    args_kwargs__args=[str(restarted.pk), str(restarted.token)],
+                ).count(),
+                1,
+            )
 
     def test_queued_and_running_address_preparation_recovery_replaces_old_tokens(self):
         self.observations(2)

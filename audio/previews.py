@@ -5,8 +5,8 @@ from core.analysis.sources import Source
 from core.parsers import PREVIEW_BUSY_MESSAGE, preview_slot, read_source, run_parser
 
 
-def inspect_recording(item, *, kind="audio", attachment=None):
-    with preview_slot():
+def inspect_recording(item, *, actor_id, kind="audio", attachment=None):
+    with preview_slot(actor_id, item.case_id):
         content, checksum = read_source(Source(str(item.pk), kind, item, attachment))
         parsed = run_parser("audio_preview", content)
     if parsed.get("status") != "complete":

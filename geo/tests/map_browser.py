@@ -176,6 +176,70 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
 
         context.route("**/*", serve)
 
+    def test_trip_preparation_shows_pending_request_and_recovers_after_failure(self):
+        prepare_url = self.live_server_url + reverse(
+            "geo:prepare_trips", args=(self.case.pk,)
+        )
+        processing_path = reverse("core:analysis:processing", args=(self.case.pk,))
+        vehicles = {}
+        for engine in self.engines():
+            vehicle = Vehicle.objects.create(case=self.case, make=engine)
+            observation = VehicleLocationEvidence(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title="Trip preparation source",
+                latitude="43.64",
+                longitude="-79.38",
+                observed_at=datetime(2026, 11, 1, 12, tzinfo=UTC),
+            )
+            observation._prepare_original()
+            VehicleLocationEvidence.objects.bulk_create([observation])
+            vehicles[engine] = vehicle
+        with sync_playwright() as playwright:
+            for engine, vehicle in vehicles.items():
+                with self.subTest(engine=engine):
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context()
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    page = context.new_page()
+                    held = []
+
+                    def hold_request(route, _request, held=held):
+                        held.append(route)
+
+                    page.route(f"{prepare_url}**", hold_request)
+                    with page.expect_request(f"{prepare_url}**") as automatic:
+                        page.goto(f"{self.map_url}?vehicle_id={vehicle.pk}")
+                    self.assertEqual(automatic.value.method, "POST")
+
+                    form = page.locator("[data-prepare-trips]")
+                    button = form.get_by_role("button", name="Prepare trips")
+                    status = form.get_by_role("status")
+                    processing = form.get_by_role("link", name="Processing")
+                    expect(status).to_have_text("Requesting trip preparation…")
+                    expect(button).to_be_disabled()
+                    expect(processing).to_have_attribute("href", processing_path)
+
+                    held.pop().fulfill(status=503)
+                    expect(status).to_contain_text(
+                        "Trip preparation could not be confirmed"
+                    )
+                    expect(button).to_be_enabled()
+                    expect(processing).to_be_visible()
+
+                    page.unroute(f"{prepare_url}**")
+                    with page.expect_response(f"{prepare_url}**") as retried:
+                        button.click()
+                    self.assertEqual(retried.value.status, 200)
+                    expect(
+                        page.get_by_text(
+                            "Preparing trips from the vehicle observations."
+                        )
+                    ).to_be_visible()
+                    browser.close()
+
     def test_basemap_requires_approval_and_revocation_reaches_an_open_map(self):
         settings_url = self.live_server_url + reverse(
             "cases:case_settings", args=(self.case.pk,)
@@ -588,8 +652,14 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     while_rechecking = []
                     while_reloading = []
 
-                    def reject_cache(route, *, snapshots=while_rechecking, page=page):
+                    def reject_cache(
+                        route, *, snapshots=while_rechecking, page=page, status=status
+                    ):
                         try:
+                            expect(status).to_have_text(
+                                "Loading the complete trip path…"
+                            )
+                            expect(status).to_be_visible()
                             has_pixels = page.locator(".trip-path-canvas").evaluate(
                                 """canvas => {
                                     const {width, height} = canvas;
