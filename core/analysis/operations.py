@@ -20,6 +20,8 @@ from image.analysis.plates import plate_ocr
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
+from phone.analysis.message_leads import MAX_CHARACTERS as LEAD_CHARACTERS
+from phone.analysis.message_leads import detect_message_leads
 from phone.analysis.screenshot_messages import OPERATION as SCREENSHOT_MESSAGES
 from phone.analysis.screenshot_messages import read_screenshots
 from text.analysis import ai as text_ai
@@ -131,6 +133,13 @@ OPERATIONS = {
         context_required=True,
         max_text_characters=CLAIM_CHARACTERS,
     ),
+    "message_leads": Operation(
+        "Find message leads",
+        detect_message_leads,
+        ("text-message",),
+        inference="text",
+        max_text_characters=LEAD_CHARACTERS,
+    ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="3"
     ),
@@ -172,7 +181,7 @@ OPERATIONS = {
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="2",
+        version="3",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "style_profiles": Operation(
@@ -275,7 +284,7 @@ OPERATIONS = {
         LOCATIONS,
     ),
     "location_quality": Operation(
-        "Review observation quality", locations.location_quality, LOCATIONS
+        "Review observation quality", locations.location_quality, LOCATIONS, version="2"
     ),
     "spatial_groups": Operation(
         "Group nearby observations", locations.spatial_groups, LOCATIONS
@@ -315,6 +324,7 @@ OPERATIONS = {
         "Review unusual location transitions",
         movement.travel_discrepancies,
         LOCATIONS,
+        version="2",
     ),
     "location_conflicts": Operation(
         "Compare reported location conflicts",
@@ -345,6 +355,7 @@ CASE_OPERATIONS = {
     if name
     not in {
         "question_synthesis",
+        "message_leads",  # Automatic checks bind a focus and its case context.
         "imessage_import",
         "sighting_group",
         SCREENSHOT_MESSAGES,
@@ -396,6 +407,10 @@ OPERATION_GROUPS = {
         ),
     },
     "Inspect communications": {
+        "message_leads": (
+            "Check a message for possible concealment or coordination and compare "
+            "eligible direct accounts."
+        ),
         "sessions": (
             "Read inferred message sessions with reported participants and event times."
         ),

@@ -168,6 +168,10 @@ def refresh_archive_derivatives(case, actor, kind, item):
         from phone.daily_tasks import wake_case_daily_analysis
 
         wake_case_daily_analysis(case.pk)
+        if not item.is_archived:
+            from phone.message_lead_jobs import wake_message_lead_scan
+
+            wake_message_lead_scan(case.pk, added_message=item.pk)
     if kind == "vehicle-location":
         from geo.trip_processing import invalidate_vehicle_trips
 

@@ -13,6 +13,9 @@ addresses remain unresolved. Host/email-domain normalization preserves URL paths
 and email local parts. Version 2 also identifies the literal relative dates
 “today”, “yesterday” and “tomorrow” with exact offsets. Their reference date
 remains unresolved in [Chronology](chronology.md). No AI credentials are needed.
+Version 3 excludes numeric date strings from phone candidates. Whole-number
+coordinate pairs need an explicit GPS or coordinate cue. Date and amount
+extraction stay available in the saved run. Chronology also shows date mentions.
 
 Bare domains allow ASCII labels up to 63 characters, 253 overall, and the
 [conservative suffix allowlist](../text/analysis/deterministic.py), excluding file
@@ -47,6 +50,45 @@ Topic and claim requests allow up to 128,000 selected characters. The case owner
 approves the [Cloudflare route](analysis.md#external-ai-configuration) before
 these checks run. Empty text yields insufficient evidence. See
 [citation validation](#conversation-sessions-and-interaction).
+
+## Automatic message leads
+
+The case owner can open **Case settings → Approved destinations → Review pending
+destinations** and approve **Automatic message leads** for the configured
+destination. This approval lets Pandect check eligible existing and newly
+retained messages in the background. The destination receives message text,
+reported times and participant references. Other text approvals leave message
+leads pending. **Processing** shows the scan and its individual checks.
+
+- A **possible conflict** compares two direct messages from the same recorded
+  sender to different known individual recipients. They may have been sent
+  close together or describe the same period in messages sent days apart.
+  Open both quotations in their conversations to check the account, timing,
+  corrections and attribution.
+- Direct and group messages can suggest an explicit request for secrecy,
+  coordination or a request to switch channels. A group post such as “Don’t
+  tell Morgan” can surface on its own. It identifies the recorded group and
+  does not establish which members read the post. “Call me instead” remains
+  visible as a lower-priority hint even when the purpose is unknown.
+
+Each request focuses on one original and uses up to 32 messages and 32,000
+characters in total. The selector considers nearby conversation context,
+direct accounts sent within four hours, and possible references to a common
+period within a 31-day window on either side of the focus message. For the
+period comparison, Pandect looks at the 128 most recently retained eligible
+accounts in that window and selects up to 12. The wording search uses English
+weekdays, relative dates, clock expressions and ISO dates. It interprets a
+relative date against the day reported for the message that contains it.
+Source and size limits can omit relevant messages. The saved run records its
+selection and the model suggestions cite exact text. A matching quotation
+confirms the wording. The investigator evaluates its meaning.
+
+Completed checks retain the messages available at the time. Restoring an
+older message can queue its own missing check. Later messages that already
+completed analysis keep their original comparison sets. **Run again** can
+repeat a saved check. If an archived comparison caused a check to fail,
+**Start another run with active messages** selects current comparisons for the
+same active focus and preserves the failed attempt.
 
 ## Compare a claim
 
@@ -359,7 +401,8 @@ Publication queues checks for newly created messages using the current
 configuration and approval. **Follow message analysis** shows progress, including
 insufficient inputs and stopped work. **Analysis details** opens individual
 checks and preparation. **Run import analysis again** starts a new batch under
-current settings. Historical imports receive no automatic backfill.
+current settings. [Automatic message leads](#automatic-message-leads) also scan
+eligible historical messages. Other import checks retain their existing history.
 
 Applicable checks include identifiers, dates, keywords, reported writing
 profiles, repeated wording, and approved model topics and claims. Sessions,

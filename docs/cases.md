@@ -57,6 +57,9 @@ authors keep their displayed attribution. The verified importer owns the new
 case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
 provider approvals, and unfinished work stay with the source installation.
+Packages with Sherlock history require a destination release that supports
+[Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
+as interrupted attempts, with the deadline recorded as their finish time.
 
 Case and record IDs are retained for original checksums and citations. The
 destination creates a new case at those IDs and stops if they are already in
@@ -104,8 +107,9 @@ after reviewing the Cloudflare account and namespace, Agent and model
 destinations, and transfer scope. Enabling creates one private AI Search
 instance and queues indexing. The scope includes active evidence and derived
 passages, reports, case records, social accounts, places, and legacy notes on
-person, vehicle and POI records. These indexed record fields can also be
-retrieved by Case Chat. See [indexed material](cloudflare-search.md).
+person, vehicle and POI records. Case Chat excludes those legacy notes when
+gathering sources for a new reply. See [indexed material](cloudflare-search.md) and
+[Chat context](cloudflare-agent.md#investigation-and-recovery).
 
 **Models by task** assigns models and supported reasoning effort. **Approved
 destinations** shows pending approvals and revocation controls. Text, vision,

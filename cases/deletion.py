@@ -86,6 +86,13 @@ CASE_PATHS = {
     "phone.screenshotmessagecontext": ("case_id", "message__case_id"),
     "phone.screenshotmessagesource": ("case_id", "message__case_id", "image__case_id"),
     "socialmedia.socialaccount": ("person__case_id",),
+    "socialmedia.sherlockscan": ("person__case_id",),
+    "socialmedia.sherlockcandidate": ("person__case_id",),
+    "socialmedia.sherlocksiteresult": ("scan__person__case_id",),
+    "socialmedia.sherlockreview": (
+        "candidate__person__case_id",
+        "scan__person__case_id",
+    ),
 }
 
 
@@ -123,7 +130,20 @@ def outside_case(rows, case_id):
         return rows.exists()
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
-    if rows.model._meta.label_lower == "phone.textmessageevidence":
+    label = rows.model._meta.label_lower
+    if label == "socialmedia.sherlockcandidate":
+        return (
+            rows.filter(social_account__isnull=False)
+            .exclude(social_account__person__case_id=case_id)
+            .exists()
+        )
+    if label == "socialmedia.sherlocksiteresult":
+        return (
+            rows.filter(candidate__isnull=False)
+            .exclude(candidate__person__case_id=case_id)
+            .exists()
+        )
+    if label == "phone.textmessageevidence":
         from core.evidence.queries import same_case_evidence
 
         groups = rows.filter(group_source__isnull=False)

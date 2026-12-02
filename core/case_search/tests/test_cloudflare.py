@@ -13,13 +13,25 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
+from core.analysis.catalogue import project_result, raw_finding_item
+from core.analysis.projection import finding_values
+from core.analysis.source_selection import snapshot_sources
 from core.case_search import cloudflare, hosted, lifecycle, material
 from core.case_search.discovery import discover
-from core.case_search.indexing import prepare_case_search
+from core.case_search.indexing import prepare_case_search, result_published
 from core.case_search.tests.fixtures import CONFIG, indexed
-from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.models import (
+    AnalysisFinding,
+    AnalysisFindingSource,
+    AnalysisResult,
+    AnalysisRun,
+    ExtractedPassage,
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchSource,
+)
 from core.tests.testing import EvidenceViewTestMixin
-from geo.models import PointOfInterest
+from geo.models import PointOfInterest, VehicleLocationEvidence
 from people.models import Person
 from phone.models import TextMessageEvidence
 from socialmedia.models import SocialAccount
@@ -69,13 +81,16 @@ class SearchTransportDeadlineTests(SimpleTestCase):
 @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
 class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
     def test_person_note_edit_only_updates_the_entity_record(self):
-        with patch("core.case_search.index_hooks.reconcile") as refresh:
+        self.toggle()
+        with patch(
+            "core.case_search.index_hooks.entity_label_dependents", return_value=()
+        ) as refresh:
             self.person.notes = "New private note"
             self.person.save()
             refresh.assert_not_called()
             self.person.first_name = "New reported name"
             self.person.save()
-            refresh.assert_called_once_with(self.case.pk)
+            refresh.assert_called_once_with(self.person)
 
     @patch("core.case_search.cloudflare.request")
     def test_date_filter_precedes_provider_rank_limit_and_is_rechecked(self, request):
@@ -297,6 +312,172 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         with self.assertRaises(Http404):
             hosted.search(self.case, self.users["viewer"], "harbour")
         self.assertEqual(request.call_count, 3)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_reclassified_finding_receipt_is_withheld_and_removed_on_retry(
+        self, request
+    ):
+        location = VehicleLocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            vehicle=self.vehicle,
+            title="Synthetic location",
+            address="100 Synthetic Avenue",
+        )
+        inputs = snapshot_sources(
+            self.case, [{"kind": "vehicle-location", "id": location.pk}]
+        )
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.users["owner"],
+            operation="normalize_addresses",
+            method_version="1",
+            inputs=inputs,
+            status="complete",
+        )
+        quote = "Normalization is a comparison aid."
+        item = {
+            "label": "Address derivative",
+            "text": quote,
+            "source_ids": [inputs[0]["id"]],
+        }
+        result = AnalysisResult.objects.create(
+            case=self.case, run=run, data={"items": [item], "metrics": {}}
+        )
+        project_result(result)
+        self.assertFalse(material.rows(self.case, "finding", "").exists())
+        self.assertTrue(
+            material.rows(self.case, "report", "").filter(pk=result.pk).exists()
+        )
+
+        # Recreate the exact material a receipt could reference before reclassification.
+        finding, _ = AnalysisFinding.objects.get_or_create(
+            case=self.case,
+            result=result,
+            item_index=0,
+            defaults=finding_values(run.operation, item),
+        )
+        AnalysisFindingSource.objects.get_or_create(
+            case=self.case,
+            finding=finding,
+            source_id=inputs[0]["id"],
+            defaults={
+                "kind": "vehicle-location",
+                "evidence_id": location.pk,
+                "source_sha256": location.sha256,
+            },
+        )
+        stored = AnalysisFinding.objects.annotate(
+            canonical_item=raw_finding_item()
+        ).get(pk=finding.pk)
+        old = material.corpus.material(
+            self.case, "finding", "", stored, False, 0, material.WINDOW
+        )
+        index = self.toggle()
+        index.provisioned, index.status = True, "ready"
+        index.save(update_fields=["provisioned", "status"])
+        source = HostedSearchSource.objects.create(
+            index=index, surface="finding", kind="", source_key=finding.pk, dirty=False
+        )
+        receipt = HostedSearchItem.objects.create(
+            source=source,
+            version=old.locator["version"],
+            start=0,
+            length=len(old.text),
+            digest=material.corpus.digest(old.text),
+            available_at=timezone.now(),
+            event_start=run.created_at,
+            event_end=run.created_at,
+            remote_id="legacy-finding",
+            status="completed",
+        )
+        request.return_value = {
+            "chunks": [{"item": {"key": receipt.filename}, "text": quote}]
+        }
+        self.assertEqual(
+            discover(self.case, self.users["viewer"], quote, kind="finding").findings,
+            {},
+        )
+        self.assertFalse(material.rows(self.case, "finding", "").exists())
+        offset = old.text.index(quote)
+        self.assertIsNone(
+            material.corpus.read_window(self.case, old.locator, offset, len(quote))
+        )
+        saved = material.corpus.read_saved_window(
+            self.case, old.locator, offset, len(quote)
+        )
+        self.assertEqual(saved["text"], quote)
+        self.assertIn(str(run.pk), saved["url"])
+        self.assertIsNone(
+            material.corpus.read_saved_window(
+                self.other_case, old.locator, offset, len(quote)
+            )
+        )
+
+        self.assertTrue(prepare_case_search(self.case, self.users["owner"], retry=True))
+        index.refresh_from_db()
+        lifecycle.advance_passages(index, self.case)
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, "delete")
+        lifecycle.advance_passages(index, self.case)
+        request.assert_called_with(
+            index, "DELETE", "/items/legacy-finding", missing_ok=True
+        )
+        self.assertFalse(HostedSearchItem.objects.filter(pk=receipt.pk).exists())
+
+    def test_publication_queues_eligible_findings_and_rechecks_existing_sources(self):
+        note = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Synthetic note",
+            body="Review CASE-100 on 2026-01-01.",
+        )
+        inputs = snapshot_sources(self.case, [{"kind": "text", "id": note.pk}])
+        run_fields = {
+            "case": self.case,
+            "requested_by": self.users["owner"],
+            "operation": "entities",
+            "method_version": "2",
+            "inputs": inputs,
+        }
+        index = self.toggle()
+        result = AnalysisResult.objects.create(
+            case=self.case,
+            run=AnalysisRun.objects.create(**run_fields, status="complete"),
+            data={
+                "items": [
+                    {"label": label, "text": text, "source_ids": [inputs[0]["id"]]}
+                    for label, text in (
+                        ("Date candidate", "2026-01-01"),
+                        ("Identifier candidate", "CASE-100"),
+                    )
+                ]
+            },
+        )
+        project_result(result)
+        self.assertTrue(result.findings.filter(label="Date candidate").exists())
+        result_published(result)
+        source = HostedSearchSource.objects.get(index=index, surface="finding")
+        self.assertEqual(
+            source.source_key, result.findings.get(label="Identifier candidate").pk
+        )
+        lifecycle.prepare_window(self.case, source)
+        item = HostedSearchItem.objects.get(source=source)
+        item.status, item.remote_id = "completed", "superseded-finding"
+        item.save(update_fields=["status", "remote_id"])
+
+        replacement = AnalysisResult.objects.create(
+            case=self.case,
+            run=AnalysisRun.objects.create(**run_fields, status="empty"),
+            data={"items": []},
+        )
+        result_published(replacement)
+        source.refresh_from_db()
+        self.assertTrue(source.dirty)
+        self.assertEqual(source.offset, 0)
+        lifecycle.prepare_window(self.case, source)
+        item.refresh_from_db()
+        self.assertEqual(item.status, "delete")
 
     @patch("core.case_search.cloudflare.request")
     def test_legacy_index_keeps_its_query_mode(self, request):
@@ -668,10 +849,62 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         )
         self.original.delete()
         source = HostedSearchSource.objects.get(pk=self.item.source_id)
-        self.assertTrue(source.dirty)
-        lifecycle.prepare_window(self.case, source)
+        self.assertFalse(source.dirty)
         self.item.refresh_from_db()
         self.assertEqual(self.item.status, "delete")
+
+    def test_deleting_an_unindexed_source_does_not_create_search_work(self):
+        original = self.text()
+        index = self.toggle()
+        index.status = "ready"
+        index.save(update_fields=["status"])
+        original.delete()
+        self.assertFalse(HostedSearchSource.objects.filter(index=index).exists())
+        index.refresh_from_db()
+        self.assertEqual(index.status, "ready")
+
+    def test_only_changes_that_affect_passages_recheck_them(self):
+        self.setup_item()
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.users["owner"],
+            operation="native_text",
+            method_version="1",
+            status="complete",
+        )
+        result = AnalysisResult.objects.create(case=self.case, run=run, data={})
+        passage = ExtractedPassage.objects.create(
+            case=self.case,
+            result=result,
+            kind="text",
+            evidence_id=self.original.pk,
+            evidence_sha256=self.original.sha256,
+            text="Synthetic retained passage",
+        )
+        source = HostedSearchSource.objects.create(
+            index=self.index,
+            surface="passage",
+            source_key=passage.pk,
+            dirty=False,
+            offset=material.WINDOW,
+        )
+        self.original.language = "fr"
+        self.original.save()
+        self.item.source.refresh_from_db()
+        self.assertFalse(self.item.source.dirty)
+        self.original.source_description = "Updated original metadata"
+        self.original.save()
+        self.item.source.refresh_from_db()
+        self.assertTrue(self.item.source.dirty)
+        source.refresh_from_db()
+        self.assertFalse(source.dirty)
+        self.assertEqual(source.offset, material.WINDOW)
+
+        self.original.title = "Updated title"
+        self.original.save(update_fields=["title"])
+        source.refresh_from_db()
+        self.assertTrue(source.dirty)
+        self.assertEqual(source.offset, 0)
 
     @patch("core.case_search.cloudflare.request")
     def test_partial_index_and_same_destination_revision_rotation(self, request):

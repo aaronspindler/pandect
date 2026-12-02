@@ -22,8 +22,10 @@ below that disclosure and opens the separate confirmation.
 
 Only owners can delete an individual person after named confirmation.
 Person locations and communication links block deletion even when archived.
-The deletion page links to blocking evidence. Whole-case deletion removes both
-the people and evidence. See [location observations](evidence.md#location-observations).
+The deletion page links to blocking evidence and lists Sherlock scan history
+that would be removed, including site results, review decisions, and citations.
+Cited originals remain in the case. Whole-case deletion removes both the
+people and evidence. See [location observations](evidence.md#location-observations).
 
 ### Related evidence and findings
 
@@ -58,6 +60,41 @@ Each exact platform/username pair is allowed once per person. Hosted People
 search includes these fields. Viewers inspect. Owners and editors edit or
 confirm removal. Stale edits retain drafts, and changed removal targets need
 fresh review. Deleting the person or case removes its social accounts.
+
+#### Find accounts with Sherlock
+
+Open **Sherlock scans** under **Social accounts**. Owners and editors can pick
+a saved username or enter a new one, then choose **Run scan**. Pandect sends
+that username to the supported public sites in Sherlock's bundled catalogue,
+including sites Sherlock marks as adult. The scan uses the whole supported
+catalogue and requires no site selection or case setup. The person's name,
+contacts, and evidence stay in the case. Each case can have one queued or
+running scan. Resubmitting the same person and username opens the active scan.
+
+Open a result's public profile in a new tab and decide whether to associate it
+with the person. A hit shows that Sherlock detected a profile for the username.
+**Attach to person** records your association in **Social accounts**. You can
+link an existing item in the case to support the decision. **Dismiss** records
+your decision and keeps the result available to reopen. Leave an uncertain
+result under **Needs review** for later.
+If a decision changes while you choose supporting evidence, Pandect returns you
+to the profile to review the latest decision.
+
+Repeat scans open on new and undecided profiles. **All results** shows earlier
+decisions and citations, including profiles you have dismissed. A repeat hit
+does not create another social account or replace an existing source citation.
+Removing an account or changing its platform or username detaches the profile
+and preserves its review history. Editing the source citation keeps the profile
+attached. Viewers can inspect scan results and saved decisions.
+
+Check **Site coverage** to distinguish a site with no match from a site Sherlock
+skipped, a site that blocked the check, or a request that failed. Closed or
+interrupted scans are accessible from **Processing** and from the person's scan
+history. An interrupted scan becomes a failed attempt at its deadline. The
+scan page and Processing refresh automatically. Owners and editors can retry
+from the status page. Completed and failed scans and their reviews travel with
+a case package. The review keeps its citation when a permanently deleted
+source becomes unavailable.
 
 ### Points of interest
 

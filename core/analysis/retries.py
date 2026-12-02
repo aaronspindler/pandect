@@ -42,6 +42,11 @@ def retry_route(case, run):
 
 
 def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=False):
+    if prior.operation == "message_leads":
+        from phone.message_lead_jobs import current_message_lead
+
+        if covered := current_message_lead(case, prior):
+            return covered, False
     if prior.operation == "screenshot_messages":
         from phone.screenshot_imports import published_screenshot_review
 
@@ -60,7 +65,17 @@ def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=Fals
         for source in prior.inputs
     ]
     parameters, execution = retry_route(case, prior)
-    return start_available_run(
+    if prior.operation == "message_leads" and prior.error_code == "source_archived":
+        from phone.analysis.lead_candidates import select_message_lead_sources
+        from phone.message_lead_jobs import active_message_lead_focus
+
+        focus = active_message_lead_focus(case, prior).first()
+        if focus is None:
+            raise AnalysisError("source_archived")
+        choices, parameters = select_message_lead_sources(case, focus)
+        parameters["backend"] = "gateway"
+        require_retained_inputs = False
+    run, created = start_available_run(
         actor,
         case,
         prior.operation,
@@ -71,6 +86,11 @@ def retry_run(actor, case, prior, *, submission_id, require_retained_inputs=Fals
         submission_id=submission_id,
         require_retained_inputs=require_retained_inputs,
     )
+    if created and prior.operation == "message_leads" and run.batch_id:
+        from phone.message_lead_jobs import monitor_message_lead_batch
+
+        monitor_message_lead_batch(run.batch_id)
+    return run, created
 
 
 @transaction.atomic

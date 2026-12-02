@@ -70,6 +70,28 @@ class HostedSearchSource(models.Model):
         return f"{self.surface} {self.source_key}"
 
 
+class HostedSearchRefresh(models.Model):
+    """Resume the reconciliation of an archived or restored original."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    index = models.ForeignKey(HostedSearchIndex, on_delete=models.CASCADE)
+    kind = models.CharField(max_length=24)
+    source_key = models.UUIDField()
+    phase = models.PositiveSmallIntegerField(default=0)
+    cursor = models.UUIDField(null=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["index", "kind", "source_key"],
+                name="hosted_refresh_identity",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Search refresh {self.id}"
+
+
 class HostedSearchItem(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     source = models.ForeignKey(HostedSearchSource, on_delete=models.CASCADE)

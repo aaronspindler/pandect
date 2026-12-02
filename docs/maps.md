@@ -155,6 +155,9 @@ sending the browser to the provider. **Revoke approval** stops new tile requests
 from an open page. Tiles the browser already loaded can remain visible until
 the page reloads. Changing the configured URL template requires review of the
 new template. Trip paths, POIs and source links remain available with tiles off.
+When approval is needed, Trips and trip details show that status and link the
+owner directly to the provider review. After approval, reload an open map to
+load the background.
 
 Basemaps provide orientation. Use [Geographic context](analysis-geographic-context.md)
 for explicit lookups with retained responses and provenance.

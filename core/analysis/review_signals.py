@@ -6,6 +6,9 @@ from datetime import datetime
 
 # Keys are stored in the rebuildable finding projection. Keep v1 readable for backfill.
 REVIEW_SIGNALS = {
+    "message_conflict": "Compare the two quoted accounts in their conversations.",
+    "message_secrecy": "Check the quote for a request to withhold information.",
+    "message_coordination": "Check the quotes for signs of a coordinated account.",
     "used_estimate": "A saved analysis used this address estimate.",
     "native_reply": "The reply reference matches the other message’s recorded ID.",
     "location_difference": "The selected location claims have different positions.",
@@ -19,6 +22,7 @@ REVIEW_SIGNALS = {
     "uncertain_speech": "Play the cited interval to check the uncertain transcription.",
     "plate_region": "Check the candidate plate reading against its image region.",
     "quoted_claim": "The suggested claim points to a specific passage you can check.",
+    "message_hint": "Review the wording about switching channels.",
 }
 
 
@@ -112,7 +116,7 @@ def classify_review_signal_v1(operation, item):
             isinstance(a.get("region"), list) and len(a["region"]) == 4 for a in anchors
         ):
             return "plate_region"
-    if operation in {"content_events", "copied_text"}:
+    if operation in {"content_events", "copied_text", "message_leads"}:
         passages = {
             a["source_id"]
             for a in anchors
@@ -129,6 +133,12 @@ def classify_review_signal_v1(operation, item):
             return "compared_passages"
         if operation == "content_events" and passages and "status" in values:
             return "quoted_claim"
+        if operation == "message_leads" and passages == cited:
+            category = values.get("category")
+            if category == "conflict" and len(passages) == 2:
+                return "message_conflict"
+            if category in ("secrecy", "coordination", "hint"):
+                return f"message_{category}"
     return ""
 
 

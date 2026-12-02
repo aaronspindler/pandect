@@ -73,6 +73,7 @@ def _analysis_backend(scope):
 def start_import_analysis(run, data):
     """Commit the preparation task with publication; retries keep one batch."""
     from phone.daily_tasks import wake_case_daily_analysis
+    from phone.message_lead_jobs import wake_message_lead_scan
 
     wake_case_daily_analysis(run.case_id)
     if data["metrics"].get("created_rows"):
@@ -85,6 +86,7 @@ def start_import_analysis(run, data):
             submission_id=uuid5(run.pk, "imessage-analysis-v1"),
             scope=scope,
         )
+        wake_message_lead_scan(run.case_id, published_import=scope)
 
 
 def next_messages(batch, case):

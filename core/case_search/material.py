@@ -7,6 +7,7 @@ from django.db.models import Q
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
+from core.analysis.published import archived_result_ids
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import KIND_LABELS
@@ -90,11 +91,11 @@ def rows(case, surface, kind, through=None):
         qs = dated(sources(case, kind))
         return qs.filter(updated_at__lte=through) if through else qs
     qs = corpus.rows(case, surface, kind, False, through)
-    return (
-        qs.exclude(result__run__operation="narrative_relationships")
-        if surface == "finding"
-        else qs
-    )
+    if surface == "finding":
+        return qs.exclude(result__run__operation="narrative_relationships")
+    if surface == "passage":
+        return qs.exclude(result_id__in=archived_result_ids(case))
+    return qs
 
 
 def source_count(case):

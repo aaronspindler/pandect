@@ -20,7 +20,7 @@ from core.evidence.citation_navigation import citation_link
 
 from .cloudflare import check_deadline
 from .hosted import NOTICES, HostedSearchError, hits
-from .indexing import nudge_case_search, prepare_case_search, search_index_status
+from .indexing import nudge_case_search, resume_case_search, search_index_status
 from .material import kind_label
 from .sources import TYPE_CHOICES
 
@@ -273,7 +273,7 @@ def nudge(request, case_id):
 def retry(request, case_id):
     case = get_case(request.user, case_id, edit=True)
     try:
-        queued = prepare_case_search(case, request.user, retry=True)
+        queued = resume_case_search(case, request.user)
     except HostedSearchError as exc:
         messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
     else:

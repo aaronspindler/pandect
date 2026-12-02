@@ -103,7 +103,17 @@
       {% if poi_page or query %}<a class="record-link" href="#poi-list">Points of interest</a>{% endif %}
     </div>
   </div>
-  <p role="status" data-map-status>Enable JavaScript to load the interactive map. Trip information and sources are available on this page.</p>
+  <p role="status" data-map-status{% if tile_url %} class="sr-only"{% endif %}>
+    {% if not tile_url %}
+      {% if tiles_configured %}
+        The background map provider needs case owner approval.
+        {% if is_owner %}<a href="{% url 'cases:case_settings' case.pk %}#tile-approval-heading" data-workspace-document>Review background map provider</a>{% endif %}
+      {% else %}
+        Background maps are disabled on this installation.
+      {% endif %}
+    {% endif %}
+  </p>
+  <noscript><p>Enable JavaScript to load the interactive map. Trip information and sources are available on this page.</p></noscript>
   <p role="status" data-trip-status></p>
   <p class="muted">Paths connect observations. Routes, continuous presence, drivers, and distance travelled remain unverified.</p>
   {% if selected_trip %}

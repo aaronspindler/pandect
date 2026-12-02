@@ -15,14 +15,16 @@ from playwright.sync_api import expect
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase, DrainableBrowserLiveServerThread
 from core.analysis.bulk import prepare_case_analysis_batch
+from core.analysis.catalogue import project_result
 from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
+from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
-from core.models import AnalysisRun, CaseAnalysisBatch
+from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
 from document.models import DocumentEvidence
 from geo.models import (
     PersonLocationEvidence,
@@ -32,7 +34,7 @@ from geo.models import (
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from people.models import Person
-from phone.models import PhoneCallEvidence, TextMessageEvidence
+from phone.models import CommunicationContext, PhoneCallEvidence, TextMessageEvidence
 from text.models import TextEvidence
 from vehicle.models import Vehicle
 
@@ -212,6 +214,101 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 expect(page.get_by_text(comparison.body, exact=True)).to_be_visible()
 
+    def test_value_sort_group_cue_opens_the_original_and_restores_the_list(self):
+        export = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Weekend Crew",
+            file=SimpleUploadedFile("synthetic.csv", b"Synthetic group export"),
+        )
+        group = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Message to Weekend Crew",
+            body="Please don’t tell Morgan about the pickup.",
+            group_source=export,
+            sender=self.person,
+        )
+        CommunicationContext.objects.create(
+            case=self.case,
+            message=group,
+            source_document=export,
+            source_sha256=export.sha256,
+            source_row=1,
+            source_start=0,
+            source_end=1,
+            parser_version="test.v1",
+            timezone="UTC",
+            raw_sender=str(self.person),
+        )
+        inputs = snapshot_sources(self.case, [{"kind": "text-message", "id": group.pk}])
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="message_leads",
+            method_version="test",
+            inputs=inputs,
+            status="complete",
+        )
+        source_id = inputs[0]["id"]
+        item = {
+            "label": "Possible request for secrecy",
+            "text": group.body,
+            "values": {"category": "secrecy", "status": "AI suggestion"},
+            "source_ids": [source_id],
+            "anchors": [{"source_id": source_id, "start": 0, "end": len(group.body)}],
+        }
+        project_result(
+            AnalysisResult.objects.create(
+                case=self.case, run=run, data={"items": [item]}
+            )
+        )
+        browse = self.url("core:analysis:browse", case_id=self.case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page, self.viewer)
+                page.goto(browse)
+                page.get_by_label("Sort by").select_option("value")
+                page.get_by_role("button", name="Apply filters").press("Enter")
+                first = page.locator(".analysis-finding-rows > li").first
+                expect(first).to_contain_text("Possible request for secrecy")
+                self.capture_layouts(page, engine, "highest-value-findings")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "highest-value-findings-dark")
+                page.emulate_media(color_scheme="light", forced_colors="active")
+                self.capture(page, engine, "highest-value-findings-forced-colors")
+                page.emulate_media(forced_colors="none")
+                first.get_by_role("link", name="View cited evidence").press("Enter")
+                sources = page.get_by_role("region", name="Cited evidence")
+                expect(sources).to_contain_text("Group export · Weekend Crew")
+                expect(sources.get_by_text(group.body, exact=True)).to_be_visible()
+                expect(
+                    sources.get_by_role("link", name="View in conversation")
+                ).to_have_count(0)
+                sources.get_by_role("link", name=re.compile(r"Imported message")).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(re.compile(str(group.pk)))
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("link", name="Back to findings", exact=True).press(
+                    "Enter"
+                )
+                expect(page.get_by_label("Sort by")).to_have_value("value")
+                page.set_viewport_size({"width": 390, "height": 844})
+                expect(page.locator(".catalogue-menu[open] > summary")).to_have_text(
+                    "Filters and sort · Applied"
+                )
+                page.get_by_role("link", name="Clear filters and sort").press("Enter")
+                expect(page).not_to_have_url(re.compile(r"[?&]sort="))
+                page.goto(f"{browse}?sort=obsolete")
+                page.get_by_role("link", name="Clear filters and sort").press("Enter")
+                expect(page).to_have_url(re.compile(rf"^{re.escape(browse)}\??$"))
+
     def test_findings_person_connections_chronology_and_processing_without_javascript(
         self,
     ):
@@ -283,6 +380,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "Evidence type",
                     "Person",
                     "Result history",
+                    "Sort by",
                 ):
                     expect(page.get_by_label(label, exact=True)).to_be_visible()
                 toolbar = page.get_by_role("form", name="Filter findings")
@@ -321,6 +419,10 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(submit).to_be_focused()
                 submit.press(next_control)
                 expect(method).to_be_focused()
+                sort = toolbar.get_by_label("Sort by")
+                sort.select_option("value")
+                apply.press("Enter")
+                expect(first_row).to_contain_text("person-00@example.test")
                 pages = page.get_by_role("navigation", name="Finding pages")
                 pages.get_by_role("link", name="Next").press("Enter")
                 expect(pages).to_contain_text("Page 2")
@@ -341,6 +443,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "person-00@example.test"
                 )
                 expect(page.get_by_label("Person")).to_have_value(str(self.person.pk))
+                expect(sort).to_have_value("value")
                 page.set_viewport_size({"width": 390, "height": 844})
                 expect(page.get_by_label("Person")).to_be_visible()
                 page.set_viewport_size({"width": 1440, "height": 900})

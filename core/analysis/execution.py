@@ -35,6 +35,7 @@ OPENAI_TEXT_MODELS = {
     "question_synthesis": "gpt-6.2-sol",
     "evidence_chat": "gpt-6.2-sol",
     "claim_comparison": "gpt-6.2-sol",
+    "message_leads": "gpt-6.2-sol",
     "narrative_relationships": "gpt-6-luna",
 }
 
@@ -347,7 +348,13 @@ def snapshot_execution(operation, parameters, *, case=None):
                 "location": "external",
             }
             | gateway_execution(purpose, operation, case=case)
-            | ({"case_ai_revision": str(case.external_ai_revision)} if case else {})
+            # Message leads have a dedicated grant. Exact route and grant checks
+            # fence their work without invalidating it on unrelated case changes.
+            | (
+                {"case_ai_revision": str(case.external_ai_revision)}
+                if case and operation != "message_leads"
+                else {}
+            )
         )
     if operation in GEOGRAPHIC:
         prefix, purpose = GEOGRAPHIC[operation]
@@ -455,7 +462,7 @@ def transfer_scope(operation, execution):
         "key_alias": execution.get("key_alias", ""),
         "billing": execution.get("billing", default_billing),
         "retention": execution.get("retention", "provider-policy"),
-    }
+    } | ({"use": "message_leads"} if operation == "message_leads" else {})
 
 
 def case_execution_grants(case, operation, execution):
@@ -475,7 +482,10 @@ def case_execution_grants(case, operation, execution):
         if grant["scope"] == scope
     }
     # Queued work may retain an earlier exact-model receipt for this operation.
-    if approval.get("executions", {}).get(operation) == execution:
+    if (
+        operation != "message_leads"
+        and approval.get("executions", {}).get(operation) == execution
+    ):
         grants[approval["revision"]] = approval
     return grants
 

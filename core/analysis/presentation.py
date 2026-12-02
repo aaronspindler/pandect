@@ -64,6 +64,9 @@ def participant_names(sources):
 
 def participant_text(text, names, *, operation):
     """Display explicit reported-participant references without rewriting results."""
+    if operation == "message_leads":
+        # The preview is a quotation from a message, including any literal IDs.
+        return text
 
     def display(match):
         role = match["role"].lower()

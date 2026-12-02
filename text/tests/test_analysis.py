@@ -204,6 +204,37 @@ class TextAnalysisTests(SimpleTestCase):
             ]["interpretation"],
         )
 
+    def test_numeric_dates_do_not_also_become_phone_candidates(self):
+        original = source(
+            "Dates 12-01-2026, 2026-12-01 and 02/12/2026. "
+            "Call +44 20 7946 0123 or 555-0123."
+        )
+        items = extract_entities([original], {})["items"]
+        self.assertEqual(
+            [item["text"] for item in items if item["label"] == "Date candidate"],
+            ["12-01-2026", "2026-12-01", "02/12/2026"],
+        )
+        self.assertEqual(
+            [item["text"] for item in items if item["label"] == "Phone candidate"],
+            ["+44 20 7946 0123", "555-0123"],
+        )
+
+    def test_integer_coordinate_candidates_need_explicit_context(self):
+        original = source(
+            "Try exits 1, 2, and 3. GPS: (45, -73). The pin says 45.2, -73."
+        )
+        items = [
+            item
+            for item in extract_entities([original], {})["items"]
+            if item["label"] == "Coordinate candidate"
+        ]
+        self.assertEqual([item["text"] for item in items], ["45, -73", "45.2, -73"])
+        for item in items:
+            anchor = item["anchors"][0]
+            self.assertEqual(
+                original.text[anchor["start"] : anchor["end"]], item["text"]
+            )
+
     def test_bare_domains_have_exact_spans_and_conservative_boundaries(self):
         original = source("Use WWW.Example.COM and sub.example.co.uk; example.test.")
         result = extract_entities([original], {})

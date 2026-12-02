@@ -207,13 +207,16 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     page.goto(self.map_url)
                     expect(section).to_have_attribute("data-trip-complete", "true")
                     expect(section).to_have_attribute("data-tile-url", "")
-                    self.assertEqual(tile_requests, [])
 
                     settings_page = context.new_page()
-                    settings_page.goto(settings_url)
-                    settings_page.get_by_text(
-                        "Approved destinations", exact=True
+                    settings_page.goto(self.detail_url)
+                    settings_page.get_by_role(
+                        "link", name="Review background map provider"
                     ).click()
+                    expect(settings_page).to_have_url(
+                        settings_url + "#tile-approval-heading"
+                    )
+                    self.assertEqual(tile_requests, [])
                     expect(
                         settings_page.get_by_text("Browser IP address", exact=False)
                     ).to_be_visible()

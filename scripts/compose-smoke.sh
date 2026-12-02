@@ -20,7 +20,7 @@ smoke_env=$(mktemp)
 smoke_override=$(mktemp)
 smoke_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 compose() {
-    docker compose --file "$smoke_root/compose.yaml" --file "$smoke_override" --project-directory "$smoke_root" --project-name "$project" --env-file "$smoke_env" "$@"
+    docker compose --file "$smoke_root/compose.yaml" --file "$smoke_override" --project-directory "$smoke_root" --project-name "$project" --profile monitoring --env-file "$smoke_env" "$@"
 }
 cleanup() {
     result=$?
@@ -56,6 +56,7 @@ POSTGRES_USER=pandect_smoke
 POSTGRES_PASSWORD=synthetic-smoke-password
 POSTGRES_PORT=0
 PANDECT_WEB_PORT=0
+PANDECT_FLOWER_PORT=0
 PANDECT_CELERY_BROKER_URL=redis://redis:6379/0
 ENV
 # Prevent inherited development/CI environment values from overriding isolation.
@@ -105,6 +106,42 @@ for path in ("/health/", "/events/health/"):
 compose exec -T web python manage.py migrate --check
 compose exec -T web python manage.py check_task_worker --timeout 30
 compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30
+flower_tasks=$(compose exec -T web python manage.py shell --verbosity 0 -c '
+import json
+from uuid import uuid4
+
+from core.tasks import expire_deletion_review, worker_probe
+
+probe = "flower-smoke-" + uuid4().hex
+deliveries = (worker_probe.enqueue(probe), expire_deletion_review.enqueue(str(uuid4())))
+print(json.dumps({"probe": probe, "tasks": {str(row.id): row.task_path for row in deliveries}}))
+')
+compose exec -T flower python - "$flower_tasks" <<'PY'
+import json
+import sys
+import time
+from urllib.error import HTTPError
+from urllib.request import urlopen
+
+fixture = json.loads(sys.argv[1])
+deadline = time.monotonic() + 30
+for task_id, name in fixture["tasks"].items():
+    while time.monotonic() < deadline:
+        try:
+            with urlopen(f"http://127.0.0.1:5555/task/{task_id}", timeout=3) as response:
+                page = response.read().decode()
+        except HTTPError as error:
+            if error.code != 404:
+                raise
+        else:
+            if name in page and ">SUCCESS<" in page:
+                assert fixture["probe"] not in page, "Flower exposed a domain argument."
+                break
+        time.sleep(0.25)
+    else:
+        raise RuntimeError(f"Flower did not show successful task {name}.")
+print("Flower shows distinct successful task types and keeps domain arguments private: OK")
+PY
 # Feed fixture generators from the checkout so the runtime image can exclude tests.
 cat "$smoke_root/audio/tests/testing.py" - <<'PY' | compose exec -T web python manage.py shell
 import base64

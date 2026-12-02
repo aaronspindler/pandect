@@ -18,7 +18,7 @@ from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.utils.duration import duration_iso_string
 from django.utils.functional import SimpleLazyObject
-from django.utils.timezone import is_naive
+from django.utils.timezone import is_naive, now
 
 from core.analysis.errors import AnalysisError
 from core.analysis.report_index import measurements_v1, timing_values_v1
@@ -27,6 +27,7 @@ from core.evidence.types import KINDS
 from core.models import AnalysisReportIndex, FileEvidence
 from core.parser_contract import valid_region
 from core.storage import case_storage_key
+from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
 
 from .deletion import CASE_PATHS
 from .transfer_archive import MAX_FILES, MAX_MANIFEST, MAX_RECORDS, TransferError
@@ -41,6 +42,7 @@ ACTOR = "accounts.user"
 PAIR = "phone.conversationpairrevision"
 DAILY = "phone.dailyconversationreport"
 ARTIFACT = "core.analysisartifact"
+SHERLOCK_SCAN = "socialmedia.sherlockscan"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
 BATCH = 500
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
@@ -93,6 +95,7 @@ RUN_RELATIONS = {
 }
 
 OMISSIONS = (
+    SHERLOCK_SCAN,
     "core.caseanalysisbatch",
     "core.analysisrun",
     "core.chatturn",
@@ -135,10 +138,12 @@ def _scope(label, case_id):
     return query.filter(**{path: case_id})
 
 
-def _retained(label, case_id):
+def _retained(label, case_id, *, as_of=None):
     query = _scope(label, case_id)
     if label == PAIR:
         return query.filter(pk__in=_retained(DAILY, case_id).values("pair_id"))
+    if label == SHERLOCK_SCAN:
+        return query.filter(Q(status__in=("complete", "failed")) | expired_scans(as_of))
     if label == "core.caseanalysisbatch":
         return query.filter(
             ~Q(status="queued")
@@ -212,10 +217,10 @@ def inventory(case):
     return dict(summary), _omissions(case.pk)
 
 
-def _omissions(case_id):
+def _omissions(case_id, *, as_of=None):
     totals = {
         label: _scope(label, case_id).count()
-        - (_retained(label, case_id).count() if label in FIELDS else 0)
+        - (_retained(label, case_id, as_of=as_of).count() if label in FIELDS else 0)
         for label in OMISSIONS
     }
     return {label: count for label, count in totals.items() if count}
@@ -302,6 +307,9 @@ def _historical_fields(label, row):
                 "token",
             }
         }
+        if scope.get("type") == "message_leads":
+            row["scope"].pop("execution", None)
+            row["scope"].pop("grant", None)
     elif label == "core.chatturn":
         row["execution"] = _historical_execution(row["execution"])
         row["plan"] = {
@@ -353,6 +361,7 @@ def _historical_fields(label, row):
 
 def capture(case, *, records=None):
     """Capture retained metadata within the caller's repeatable-read snapshot."""
+    as_of = now()
     actors = {}
     files = []
     disk_records = isinstance(records, DiskRecords)
@@ -384,7 +393,9 @@ def capture(case, *, records=None):
         ]
         ordering = LARGE_RECORD_ORDER.get(label, ("pk",)) if disk_records else ("pk",)
         query = (
-            _retained(label, case.pk).select_related(*actor_fields).order_by(*ordering)
+            _retained(label, case.pk, as_of=as_of)
+            .select_related(*actor_fields)
+            .order_by(*ordering)
         )
         rows = []
         wide = any(
@@ -402,6 +413,13 @@ def capture(case, *, records=None):
                 if isinstance(field, models.FileField):
                     value = _capture_file(label, row, value, files)
                 wire[field.attname] = _wire(value)
+            if label == SHERLOCK_SCAN and row.status in ACTIVE_SCAN_STATUSES:
+                # The retained selection includes active rows only after expiry.
+                wire.update(
+                    status="failed",
+                    error_code="interrupted",
+                    finished_at=_wire(row.expires_at),
+                )
             record = _historical_fields(label, wire)
             if disk_records:
                 records.add(label, record)
@@ -431,7 +449,7 @@ def capture(case, *, records=None):
         "case_id": str(case.pk),
         "name": next(iter(records["cases.case"]))["name"],
         "summary": _summary(records, files),
-        "omissions": _omissions(case.pk),
+        "omissions": _omissions(case.pk, as_of=as_of),
         "actors": sorted(actors.values(), key=lambda actor: actor["key"]),
         "records": records,
         "files": [
@@ -879,6 +897,8 @@ def _domain(instances):
             except ValueError, ZoneInfoNotFoundError:
                 raise GraphError("Unknown conversation reporting time zone.") from None
 
+    _check_sherlock(instances)
+
     group_records = {
         (item.message_id, item.source_document_id, item.source_sha256)
         for item in instances["phone.communicationcontext"].values()
@@ -1097,6 +1117,45 @@ def _check_reply(answer):
                 raise GraphError("Invalid saved reply citation.")
 
 
+def _check_sherlock(instances):
+    for scan in instances[SHERLOCK_SCAN].values():
+        if scan.status not in {"complete", "failed"}:
+            raise GraphError("A case package contains unfinished Sherlock work.")
+    for candidate in instances["socialmedia.sherlockcandidate"].values():
+        if candidate.social_account_id and (
+            candidate.social_account.person_id != candidate.person_id
+        ):
+            raise GraphError("A Sherlock account is attached to a different person.")
+    reviewed_results = set()
+    for review in instances["socialmedia.sherlockreview"].values():
+        if (
+            review.scan.status != "complete"
+            or review.candidate.person_id != review.scan.person_id
+        ):
+            raise GraphError("A Sherlock review references a different profile.")
+        reviewed_results.add((review.scan_id, review.candidate_id))
+        if review.evidence_id:
+            sources = instances[_typed_kind(review.evidence_kind)]
+            if not HASH.fullmatch(review.evidence_sha256) or (
+                review.evidence_id in sources
+                and review.evidence_sha256 != sources[review.evidence_id].sha256
+            ):
+                raise GraphError("A Sherlock citation has an invalid source checksum.")
+    for row in instances["socialmedia.sherlocksiteresult"].values():
+        if row.scan.status != "complete" or (
+            row.candidate_id
+            and (
+                row.candidate.person_id != row.scan.person_id
+                or row.candidate.site != row.site
+            )
+        ):
+            raise GraphError("A Sherlock result references a different profile.")
+        if row.status == "found":
+            reviewed_results.discard((row.scan_id, row.candidate_id))
+    if reviewed_results:
+        raise GraphError("A Sherlock review has no matching scan result.")
+
+
 def _available_replies(case_id):
     from core.evidence_chat.services import reply_available
 
@@ -1121,6 +1180,7 @@ def _typed_references(rows):
         ("core.chatselectionmember", "kind", "evidence_id"),
         ("core.importantitem", "evidence_kind", "evidence_id"),
         ("phone.screenshotmessagecontext", "time_source_kind", "time_source_id"),
+        ("socialmedia.sherlockreview", "evidence_kind", "evidence_id"),
     ):
         for row in rows.get(label, ()):
             if row[id_field] is not None:

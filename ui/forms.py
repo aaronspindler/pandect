@@ -2,6 +2,7 @@ from datetime import UTC
 
 from django import forms
 from django.core import signing
+from django.forms.models import model_to_dict
 from django.utils import timezone
 
 
@@ -75,6 +76,15 @@ class SignedRevisionForm(forms.ModelForm):
         """Keep submitted fields and errors while issuing the current revision."""
         self.data = self.data.copy()
         self.data[self.add_prefix("revision")] = self.initial["revision"]
+
+    def has_record_changes(self):
+        """Compare the values the validated form would persist."""
+        return any(
+            value != self.initial[name]
+            for name, value in model_to_dict(
+                self.instance, fields=self._meta.fields
+            ).items()
+        )
 
     @property
     def response_status(self):

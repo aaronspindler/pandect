@@ -80,7 +80,15 @@ def _restored_sources(case, after, through):
 
 
 def rows(
-    case, surface, kind, include_archived, through=None, *, retained=False, after=None
+    case,
+    surface,
+    kind,
+    include_archived,
+    through=None,
+    *,
+    retained=False,
+    after=None,
+    include_run_details=False,
 ):
     """Use current results for searches and pinned versions for saved citations."""
     if surface in ("original", "attachment"):
@@ -110,7 +118,11 @@ def rows(
             )
         else:
             qs = (
-                finding_queryset(case, {"history": "all"} if retained else {})
+                finding_queryset(
+                    case,
+                    {"history": "all"} if retained else {},
+                    include_run_details=include_run_details,
+                )
                 .exclude(
                     result__run__operation__in=(
                         "evidence_chat",
@@ -848,9 +860,14 @@ def _read_window(
     else:
         if (surface, kind) not in surfaces():
             return None
-        queryset = rows(case, surface, kind, include_archived, retained=True).filter(
-            pk=pk
-        )
+        queryset = rows(
+            case,
+            surface,
+            kind,
+            include_archived,
+            retained=True,
+            include_run_details=saved,
+        ).filter(pk=pk)
         item = clipped(
             queryset,
             body_field(surface, kind),

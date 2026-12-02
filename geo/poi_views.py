@@ -145,9 +145,10 @@ def poi_save(request, case_id, poi_id=None):
             initial=initial,
         )
         if request.method == "POST" and form.is_valid():
-            form.save(commit=False).save(
-                force_insert=not poi_id, force_update=bool(poi_id)
-            )
+            if not poi_id or form.has_record_changes():
+                form.save(commit=False).save(
+                    force_insert=not poi_id, force_update=bool(poi_id)
+                )
             messages.success(request, "POI details saved." if poi_id else "POI added.")
             return redirect(
                 reverse("geo:poi_detail", args=(case.pk, poi.pk), query=origin)

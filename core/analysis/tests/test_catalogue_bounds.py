@@ -71,23 +71,25 @@ class CatalogueBoundsTests(EvidenceTestMixin, TestCase):
             )
             project_result(result)
         exists = FileSystemStorage.exists
-        started = perf_counter()
-        with (
-            patch.object(
-                FileSystemStorage, "exists", autospec=True, side_effect=exists
-            ) as checks,
-            CaptureQueriesContext(connection) as queries,
-        ):
-            page = catalogue_page(self.case, QueryDict())
-        duration = perf_counter() - started
-        self.assertEqual(len(page["rows"]), 25)
-        self.assertTrue(all(not row["unavailable"] for row in page["rows"]))
-        self.assertEqual(checks.call_count, 12_500)
-        self.assertLessEqual(len(queries), 32)
-        self.assertFalse(
-            any('"core_analysisresult"."data"' in query["sql"] for query in queries)
-        )
-        print(
-            f"Catalogue maximum page: {duration:.3f}s, {len(queries)} SQL queries, "
-            f"{checks.call_count} local file checks"
-        )
+        for query, query_limit in (("", 32), ("sort=value", 35)):
+            with (
+                self.subTest(query=query),
+                patch.object(
+                    FileSystemStorage, "exists", autospec=True, side_effect=exists
+                ) as checks,
+                CaptureQueriesContext(connection) as queries,
+            ):
+                started = perf_counter()
+                page = catalogue_page(self.case, QueryDict(query))
+                duration = perf_counter() - started
+                self.assertEqual(len(page["rows"]), 25)
+                self.assertTrue(all(not row["unavailable"] for row in page["rows"]))
+                self.assertEqual(checks.call_count, 12_500)
+                self.assertLessEqual(len(queries), query_limit)
+                self.assertFalse(
+                    any('"core_analysisresult"."data"' in q["sql"] for q in queries)
+                )
+                print(
+                    f"Catalogue maximum page ({query or 'newest'}): {duration:.3f}s, "
+                    f"{len(queries)} SQL queries, {checks.call_count} local file checks"
+                )

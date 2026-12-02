@@ -54,6 +54,7 @@ from phone.models import (
     ScreenshotMessageContext,
     ScreenshotMessageSource,
 )
+from socialmedia.models import SherlockReview
 
 CASE_CONFLICT = (
     "Related material has inconsistent case links. "
@@ -812,13 +813,31 @@ def plan_deletions(items, kind):
     plan.entries.extend(_hosted_deletion_entries(plan, collector))
     plan.entries.extend(updates)
     plan.counts["updates"] = len(updates)
+    evidence_keys = {
+        (root_kind, obj.pk) for root_kind, objects in roots.items() for obj in objects
+    }
+    for root_kind, objects in roots.items():
+        citations = SherlockReview.objects.filter(
+            evidence_kind=root_kind, evidence_id__in=[obj.pk for obj in objects]
+        )
+        if outside_case(citations, item.case_id):
+            plan.blocker = CASE_CONFLICT
+            plan.entries.clear()
+            return plan
+        for citation in citations.iterator():
+            plan.entries.append(
+                {
+                    "action": "Retain unavailable reference",
+                    "type": "Sherlock review citation",
+                    "name": citation.evidence_title,
+                    "id": str(citation.pk),
+                    "source_id": str(citation.evidence_id),
+                    "sha256": citation.evidence_sha256,
+                }
+            )
     impacts = selection_deletion_impacts(
         item.case_id,
-        {
-            (root_kind, str(obj.pk))
-            for root_kind, objects in roots.items()
-            for obj in objects
-        },
+        evidence_keys,
         runs.values_list("result__pk", flat=True),
     )
     for impact in impacts:
