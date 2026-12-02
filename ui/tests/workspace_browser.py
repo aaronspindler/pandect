@@ -1,5 +1,7 @@
 """Exercise private case navigation through real links and browser history."""
 
+from unittest.mock import patch
+
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
@@ -217,6 +219,9 @@ class WorkspaceBrowserTests(BrowserTestCase):
             self.db(membership.delete)
 
     def test_filter_page_edit_and_return_on_desktop_and_mobile(self):
+        # Four browser/viewport journeys share a synthetic account and its quota.
+        # Search rate limits have dedicated coverage in the Case Search suite.
+        self.enterContext(patch("core.case_search.hosted.reserve_interactive_search"))
         sources = [
             ("original", "text", key)
             for key in TextEvidence.objects.filter(case=self.case).values_list(

@@ -6,7 +6,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator
 from django.db import models, router, transaction
-from django.db.models.functions import Greatest, Least, Lower
+from django.db.models.functions import Greatest, Least, Lower, Upper
 from django.utils import timezone
 
 from core.models import Evidence
@@ -229,7 +229,7 @@ class CallImportSource(models.Model):
         ordering = ("label", "pk")
         constraints = [
             models.UniqueConstraint(
-                fields=("case", "label"), name="phone_call_import_source_label"
+                "case", Upper("label"), name="phone_call_source_label_fold"
             ),
             models.CheckConstraint(
                 condition=models.Q(label__regex=r"\S"),

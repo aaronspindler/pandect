@@ -20,6 +20,8 @@ Worker and Pandect web and worker services. Set `PANDECT_ORIGIN` on the Worker
 to Pandect's canonical HTTPS origin with no trailing slash. On Pandect, set
 `PANDECT_AGENT_URL` to the exact Worker URL ending in `/step`. Evidence chat
 also needs current owner approval, the AI Gateway model and private AI Search.
+The case's External AI settings supply current approval. Routing approvals
+saved before the Agent cutover remain linked to the case for attribution.
 
 Worker callbacks require inbound HTTPS access to the Pandect web service at
 `/cases/<case-uuid>/chat/agent/<turn-uuid>/`. Keep credentials, request and

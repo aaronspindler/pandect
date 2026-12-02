@@ -1,4 +1,5 @@
 from unittest.mock import Mock
+from uuid import UUID
 
 from allauth.account.models import EmailAddress
 from django.http import Http404
@@ -85,6 +86,27 @@ class NarrativeRelationshipsTests(EvidenceTestMixin, TestCase):
         set_evidence_archive(
             self.editor, self.case.pk, "text", self.record.pk, archived=True
         )
+        self.assertEqual(self.leads(), [])
+
+    def test_tied_decisions_use_the_same_review_as_the_result(self):
+        result = self.result(self.candidate)
+        publish_relationships(result, [self.source])
+        rejected, accepted = [
+            AnalysisReview.objects.create(
+                id=UUID(int=index),
+                case=self.case,
+                reviewed_by=self.editor,
+                result=result,
+                item_index=0,
+                decision=decision,
+            )
+            for index, decision in enumerate(("rejected", "accepted"), start=1)
+        ]
+        AnalysisReview.objects.filter(pk=accepted.pk).update(
+            created_at=rejected.created_at
+        )
+
+        self.assertEqual(result.reviews.first().pk, rejected.pk)
         self.assertEqual(self.leads(), [])
 
     def test_review_returns_to_the_saved_row_on_its_current_page(self):

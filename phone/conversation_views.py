@@ -7,7 +7,6 @@ from uuid import UUID
 from django.contrib import messages as flash
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Max
-from django.db.models.functions import Greatest, Least
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -19,7 +18,6 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.evidence.citation_navigation import citation_navigation_context
-from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import (
     attach_message_dates,
     messages_on_recorded_day,
@@ -32,6 +30,7 @@ from phone.conversation_analysis import (
 )
 from phone.conversation_sessions import attach_session_groups
 from phone.conversations import (
+    active_pair_messages,
     conversation_list_page,
     conversation_url,
     imported_contexts,
@@ -134,13 +133,9 @@ def _attach_transcript_sources(
 def conversation_list(request, case_id):
     case = get_case(request.user, case_id)
     pairs = (
-        scoped_evidence(case, "text-message")
-        .filter(is_archived=False, recipient_id__isnull=False)
+        active_pair_messages(case)
         .order_by()
-        .annotate(
-            first_id=Least("sender_id", "recipient_id"),
-            second_id=Greatest("sender_id", "recipient_id"),
-        )
+        .annotate(first_id=F("first_person"), second_id=F("second_person"))
         .values("first_id", "second_id")
         .annotate(message_count=Count("pk"), last_recorded_at=Max("occurred_at"))
         .order_by(F("last_recorded_at").desc(nulls_last=True), "first_id", "second_id")

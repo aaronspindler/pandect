@@ -105,7 +105,7 @@ class SavedTripFixtures(MapCaseFixtures):
         VehicleTripGeneration.objects.filter(pk=cls.generation.pk).update(
             total_sources=base + count, processed_sources=base + count
         )
-        trip = VehicleTrip.objects.create(
+        trip = VehicleTrip(
             case=cls.case,
             vehicle=cls.vehicle,
             generation=cls.generation,
@@ -116,6 +116,7 @@ class SavedTripFixtures(MapCaseFixtures):
             source_count=count,
             basis="Reported addresses" if addresses else "Reported coordinates",
         )
+        VehicleTrip.objects.bulk_create([trip])
         VehicleTripSource.objects.bulk_create(
             [
                 VehicleTripSource(

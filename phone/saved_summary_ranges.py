@@ -177,7 +177,7 @@ def _reserved_ordinals(case, session, first, last, executions):
 def prepare_summary_range(batch, case, instance, executions):
     """Prepare one range and commit its cursor in the batch's existing transaction."""
     session = instance["saved_session"]
-    cursor = batch.scope.get("_cursor", {})
+    cursor = batch.source_checkpoint or {}
     first = cursor["next_ordinal"] if cursor.get("session") == str(session.pk) else 1
     limit = min(
         session.message_count, first + settings.PANDECT_ANALYSIS_MAX_SOURCES - 1
@@ -238,9 +238,9 @@ def prepare_summary_range(batch, case, instance, executions):
         except AnalysisError, ValidationError, Http404:
             batch.unavailable_sources += 1
     if last == session.message_count:
-        batch.scope.pop("_cursor", None)
+        batch.source_checkpoint = None
         return True
-    batch.scope["_cursor"] = {"session": str(session.pk), "next_ordinal": last + 1}
+    batch.source_checkpoint = {"session": str(session.pk), "next_ordinal": last + 1}
     return False
 
 

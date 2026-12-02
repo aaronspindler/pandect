@@ -32,7 +32,7 @@ from django.db.models.functions import (
 from django.db.models.lookups import GreaterThan
 from django.urls import reverse
 
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import scoped_direct_messages, scoped_evidence
 from phone.grouping_models import ConversationPairRevision
 from phone.message_csv import WHATSAPP_PARSER_VERSION
 from phone.models import CommunicationContext
@@ -74,7 +74,7 @@ def message_previews(queryset, query=""):
 def active_pair_messages(case):
     """Use the ordered participant expressions from the active pair index."""
     return (
-        scoped_evidence(case, "text-message")
+        scoped_direct_messages(case)
         .filter(is_archived=False, recipient_id__isnull=False)
         .alias(
             first_person=Least("sender_id", "recipient_id"),

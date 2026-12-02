@@ -1253,6 +1253,7 @@ class CaseInterfaceTests(TestCase):
 
     def test_expired_invitation_can_be_replaced(self):
         invitation, _ = self.invite()
+        invitation.email = invitation.email.upper()
         invitation.expires_at = timezone.now() - timedelta(seconds=1)
         invitation.save()
         self.expire_invitation_cooldown(invitation)

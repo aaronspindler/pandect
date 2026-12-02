@@ -5,7 +5,7 @@ from django.db.models.expressions import RawSQL
 
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KINDS
-from core.models import AnalysisResult, AnalysisRun, ExtractedPassage
+from core.models import AnalysisResult, ExtractedPassage
 
 SUCCESSFUL = ("complete", "partial", "empty")
 PASSAGE_OPERATIONS = ("native_text", "ocr", "plate_ocr", "transcription")
@@ -58,16 +58,21 @@ def successful_results(case):
 def latest_successful_run_id(case, outer_equivalence_field):
     """Select the latest equivalent published run before applying display filters."""
     runs = (
-        AnalysisRun.objects.filter(
-            case=case,
-            result__case=case,
-            status__in=SUCCESSFUL,
-            equivalence_key=OuterRef(outer_equivalence_field),
-        )
-        .filter(Q(previous_run__isnull=True) | Q(previous_run__case=case))
-        .order_by("-created_at", "-pk")
+        successful_results(case)
+        .filter(run__equivalence_key=OuterRef(outer_equivalence_field))
+        .order_by("-run__created_at", "-run_id")
     )
-    return Subquery(runs.values("pk")[:1])
+    return Subquery(runs.values("run_id")[:1])
+
+
+def latest_successful_run_ids(case):
+    """Select the current runs together for an unfiltered case catalogue."""
+    return (
+        successful_results(case)
+        .order_by("run__equivalence_key", "-run__created_at", "-run_id")
+        .distinct("run__equivalence_key")
+        .values("run_id")
+    )
 
 
 def published_passages(case):

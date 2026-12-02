@@ -85,10 +85,11 @@ class ScreenshotMessageContext(models.Model):
             ),
         ]
         indexes = [
+            # Deletion finds dependents across cases before checking their ownership.
             models.Index(
-                fields=("case", "time_source_kind", "time_source_id"),
+                fields=("time_source_kind", "time_source_id", "case"),
                 condition=models.Q(time_source_id__isnull=False),
-                name="phone_screenshot_clock_source",
+                name="phone_screenshot_source_clock",
             ),
         ]
 

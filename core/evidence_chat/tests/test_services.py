@@ -5,6 +5,7 @@ from uuid import uuid4
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import IntegrityError, transaction
 from django.http import Http404
 from django.test import TestCase
 
@@ -97,6 +98,33 @@ class ChatServiceTests(EvidenceViewTestMixin, TestCase):
         turn.refresh_from_db()
         self.assertEqual(turn.status, ChatTurn.Status.FAILED)
         self.enqueue.assert_called_once()
+
+    def test_bulk_matches_require_exact_character_spans(self):
+        item = self.text()
+        turn = self.ask()
+        locator = next(corpus.discover(self.case, False))
+        source = ChatSource.objects.create(
+            case=self.case,
+            turn=turn,
+            key=locator["key"],
+            locator=locator,
+            record_key=locator["record_key"],
+            evidence_kind="text",
+            evidence_id=item.pk,
+        )
+        quote = "café"
+        start = item.body.index(quote)
+        fields = {"case": self.case, "turn": turn, "source": source, "start": start}
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ChatMatch.objects.bulk_create(
+                [ChatMatch(**fields, end=start + len(quote.encode()), quote=quote)],
+                ignore_conflicts=True,
+            )
+        ChatMatch.objects.bulk_create(
+            [ChatMatch(**fields, end=start + len(quote), quote=quote)],
+            ignore_conflicts=True,
+        )
+        self.assertEqual(source.hits.get().quote, quote)
 
     def test_source_deletion_inventory_includes_chat_followups_marks_and_notes(self):
         item = self.text()

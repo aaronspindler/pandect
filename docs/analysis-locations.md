@@ -301,7 +301,8 @@ inspect results. Processing shows progress, generations, failures, and recovery.
 
 Workers read up to 500 active observations per chunk across the full vehicle
 history. Each chunk verifies access and the source revision. Only a complete,
-current generation publishes. Changes can supersede an active rebuild. The
+current generation publishes. Published trips stay with their original
+generation. Changes can supersede an active rebuild. The
 current generation and any generation cited by a saved or queued analysis or
 Evidence chat retain their input snapshots. Cleanup retires uncited derived rows
 in bounded steps and keeps generation history. Confirm the previous worker
@@ -311,6 +312,8 @@ Vehicle pages show up to five recent trips. Trips shows 25 trips per page and
 jumps to the first whole trip overlapping a selected day. Times use the account
 or device timezone, falling back to UTC. Trip processing uses active observations
 across the complete vehicle history. See [Trips and the investigation map](maps.md).
+The Trips page uses one database snapshot for source validation, trip and gap
+pages, and preparation status.
 Trip detail leads with the first and last recorded observations and the elapsed
 span. The source list exposes every observation and imported row provenance.
 An evidence reader links back when its exact active observation belongs to one

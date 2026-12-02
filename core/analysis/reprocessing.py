@@ -229,7 +229,7 @@ def _next_page(batch, case):
             queryset = originals
         time_field = _source_time_field(kind, additions)
         if phase == batch.source_kind and batch.source_cursor:
-            if "_cursor" in batch.scope:
+            if batch.source_checkpoint is not None:
                 moment = retained_cursor_time(batch)
             else:
                 model = CallEvidenceAttachment if additions else KINDS[kind]
@@ -612,7 +612,7 @@ def prepare_vehicle_import(batch, case):
     kind, observations = imported_sources(case, batch.scope)
     observations = observations.filter(is_archived=False)
     if batch.source_cursor:
-        vehicle_id = batch.scope["_cursor"]["vehicle_id"]
+        vehicle_id = batch.source_checkpoint["vehicle_id"]
         moment = retained_cursor_time(batch)
         if moment is None:
             remaining = Q(observed_at__isnull=True, pk__gt=batch.source_cursor)

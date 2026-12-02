@@ -573,10 +573,13 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(len(removed_reports), 2)
         self.assertEqual(len(removed_usage), 2)
 
+        first_person_id, second_person_id = sorted(
+            (self.person.pk, self.correspondent.pk)
+        )
         foreign_pair = ConversationPairRevision.objects.create(
             case=self.other_case,
-            first_person_id=self.person.pk,
-            second_person_id=self.correspondent.pk,
+            first_person_id=first_person_id,
+            second_person_id=second_person_id,
         )
         corrupted = DailyConversationReport.objects.create(
             case=self.other_case,

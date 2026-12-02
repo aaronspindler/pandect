@@ -116,7 +116,7 @@ class AdminInspectionTests(TestCase):
             "core.ChatSelectionMember",  # Source-bound matching records
             "core.AnalysisReportIndex",  # Derived report discovery and validation cache
             "core.ExtractionReuse",  # Extraction submission attribution
-            "core.ChatRoutingApproval",  # Owner approval in Case Settings
+            "core.ChatRoutingApproval",  # Retained pre-Agent routing approval
             "core.DeletionReview",  # Evidence confirmation
             "core.PendingFileDeletion",  # File cleanup command
             "core.TaskDelivery",  # Private worker diagnostics
@@ -366,13 +366,19 @@ class AdminInspectionTests(TestCase):
                 source=match_source,
                 start=start,
                 end=start + 1,
+                quote="x",
             )
         self.grant_chat_admin_permissions(self.owner)
         self.client.force_login(self.owner)
         delete_url = admin_url(EvidenceChat, "delete", self.chat)
 
         foreign_match = ChatMatch.objects.create(
-            case=self.other_case, turn=other_turn, source=source, start=1, end=2
+            case=self.other_case,
+            turn=other_turn,
+            source=source,
+            start=1,
+            end=2,
+            quote="x",
         )
         self.assertContains(
             self.client.post(delete_url, self.confirm_chat_deletion),

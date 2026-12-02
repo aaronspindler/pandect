@@ -26,13 +26,13 @@ def save_source_cursor(batch, row, time_field, **ordering):
     batch.source_cursor = row.pk
     if batch.scope.get("analysis_version"):
         moment = getattr(row, time_field)
-        batch.scope["_cursor"] = {
+        batch.source_checkpoint = {
             "time": moment.isoformat() if moment else None
         } | ordering
 
 
 def retained_cursor_time(batch):
-    value = batch.scope["_cursor"]["time"]
+    value = batch.source_checkpoint["time"]
     return datetime.fromisoformat(value) if value else None
 
 
@@ -90,9 +90,7 @@ def start_case_analysis(actor, case_id, *, submission_id, scope, automatic=False
         case=case, requested_by=actor, submission_id=submission_id
     ).first()
     if existing:
-        if {
-            key: value for key, value in existing.scope.items() if key != "_cursor"
-        } != scope:
+        if existing.scope != scope:
             raise ValidationError(
                 "This submission was already used for another analysis."
             )
@@ -236,8 +234,8 @@ def prepare_case_analysis_batch(batch_id, *, defer_for_capacity=False):
                 ).enqueue(str(batch.pk))
                 return batch.status
             scope_type = batch.scope.get("type")
-            grouping_phase = scope_type == "conversation_grouping" or batch.scope.get(
-                "_cursor", {}
+            grouping_phase = scope_type == "conversation_grouping" or (
+                batch.source_checkpoint or {}
             ).get("groupings")
             if scope_type == "message_leads":
                 from phone.message_lead_jobs import prepare_message_lead_step
@@ -285,7 +283,7 @@ def prepare_case_analysis_batch(batch_id, *, defer_for_capacity=False):
             ):
                 from phone.grouping_jobs import prepare_grouping_step
 
-                batch.scope["_cursor"] = {"groupings": True}
+                batch.source_checkpoint = {"groupings": True}
                 has_more = prepare_grouping_step(batch, case)
             if has_more:
                 from core.analysis.tasks import prepare_case_analysis
@@ -293,7 +291,18 @@ def prepare_case_analysis_batch(batch_id, *, defer_for_capacity=False):
                 prepare_case_analysis.enqueue(str(batch.pk))
             else:
                 batch.status = CaseAnalysisBatch.Status.COMPLETE
-            batch.save()
+            batch.save(
+                update_fields=(
+                    "status",
+                    "source_kind",
+                    "source_cursor",
+                    "source_checkpoint",
+                    "processed_sources",
+                    "unavailable_sources",
+                    "queued_runs",
+                    "preparation_errors",
+                )
+            )
             return batch.status
     except Http404, PermissionDenied:
         error = "access_removed"

@@ -81,6 +81,15 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
         queries[0].union(*queries[1:], all=True).order_by("-created_at", "kind", "id")
     )
     page = Paginator(combined, 25).get_page(params.get("page"))
+    if len(queries) > 1 and (stop := page.end_index()):
+        start = page.start_index() - 1
+        # A row beyond the first `stop` of its kind cannot reach this page.
+        bounded = [query.order_by("-created_at", "id")[:stop] for query in queries]
+        page.object_list = (
+            bounded[0]
+            .union(*bounded[1:], all=True)
+            .order_by("-created_at", "kind", "id")[start:stop]
+        )
     rows = list(page.object_list)
     if workspace_rows:
         attach_workspace_rows(case, rows)

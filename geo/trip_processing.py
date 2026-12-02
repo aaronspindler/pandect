@@ -385,13 +385,14 @@ def latest_generations(case, *, vehicle_id=None):
     )
 
 
-def trip_readiness(case, *, vehicle_id=None):
+def trip_readiness(case, *, vehicle_id=None, complete=None):
     """Report preparation needs for the current trip and address configuration."""
     sources = scoped_evidence(case, "vehicle-location").filter(is_archived=False)
     if vehicle_id:
         sources = sources.filter(vehicle_id=vehicle_id)
     generations = latest_generations(case, vehicle_id=vehicle_id)
-    complete = current_generations(case, vehicle_id=vehicle_id)
+    if complete is None:
+        complete = current_generations(case, vehicle_id=vehicle_id)
     missing = sources.exclude(vehicle_id__in=complete.values("vehicle_id"))
     needs_prepare = missing.exclude(
         vehicle_id__in=generations.filter(
@@ -444,7 +445,9 @@ def geometry_trips(case):
     )
 
 
-def saved_trips(case, *, vehicle_id=None, start=None, end=None, kind="trip"):
+def saved_trips(
+    case, *, vehicle_id=None, start=None, end=None, kind="trip", generations=None
+):
     """Select complete saved trips overlapping a period, without cutting samples."""
     if kind not in ("trip", "gap"):
         raise ValidationError("Choose a supported trip selection.")
@@ -453,7 +456,9 @@ def saved_trips(case, *, vehicle_id=None, start=None, end=None, kind="trip"):
             raise ValidationError("Trip times require an explicit timezone.")
     if start is not None and end is not None and start > end:
         raise ValidationError("The period end must not precede its start.")
-    query = _trips(case, current_generations(case, vehicle_id=vehicle_id), kind)
+    if generations is None:
+        generations = current_generations(case, vehicle_id=vehicle_id)
+    query = _trips(case, generations, kind)
     if start is not None:
         query = query.filter(end_at__gte=start)
     if end is not None:

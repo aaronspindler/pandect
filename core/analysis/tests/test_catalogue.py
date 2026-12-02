@@ -246,10 +246,16 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
             status="failed",
         )
         self.assertEqual(failed.equivalence_key, older.run.equivalence_key)
-        self.assertEqual(self.page()["page_obj"].paginator.count, 1)
+        for filters in ({}, {"method": older.run.operation}):
+            with self.subTest(filters=filters):
+                self.assertEqual(self.page(**filters)["page_obj"].paginator.count, 1)
         self.publish(items=[], status="empty")
-        self.assertEqual(self.page()["page_obj"].paginator.count, 0)
-        self.assertEqual(self.page(history="all")["page_obj"].paginator.count, 1)
+        for filters in ({}, {"method": older.run.operation}):
+            with self.subTest(filters=filters):
+                self.assertEqual(self.page(**filters)["page_obj"].paginator.count, 0)
+                self.assertEqual(
+                    self.page(history="all", **filters)["page_obj"].paginator.count, 1
+                )
 
     def test_equivalence_preserves_settings_order_and_retained_versions(self):
         result = self.publish(

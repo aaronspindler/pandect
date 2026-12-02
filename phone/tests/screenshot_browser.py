@@ -1,6 +1,7 @@
 """Exercise screenshot intake and held-message review without JavaScript."""
 
 import re
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -48,6 +49,9 @@ class ScreenshotImportBrowserTests(BrowserTestCase):
             )
 
     def test_review_screenshot_overlap_and_approve_ready_message(self):
+        # The browser can request the review thumbnails and both overlap
+        # previews together. Parser admission has its own tests.
+        self.enterContext(patch("core.parsers.PREVIEW_SCOPE_WAITERS", 8))
         for attempt, engine in enumerate(self.engines):
             with (
                 self.subTest(engine=engine),

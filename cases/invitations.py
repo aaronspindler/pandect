@@ -144,10 +144,7 @@ def create_invitation(actor, case_id, data):
             form.add_error(None, DELIVERY_WAIT)
             return case, form, None
         now = timezone.now()
-        case.invitations.filter(
-            email__iexact=form.cleaned_data["email"],
-            accepted_at__isnull=True,
-            revoked_at__isnull=True,
+        CaseInvitation.pending_for_email(case, form.cleaned_data["email"]).filter(
             expires_at__lte=now,
         ).update(revoked_at=now)
         invitation = form.save(commit=False)

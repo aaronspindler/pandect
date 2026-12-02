@@ -263,7 +263,8 @@ RESET_FIELDS = {
     "socialmedia.sherlockscan": "expires_at",
     "geo.vehiclelocationimport": ("job_token"),
     "phone.callhistoryimport": ("attempt_id is_running"),
-    "core.caseanalysisbatch": ("source_cursor"),
+    "core.caseanalysisbatch": "source_cursor source_checkpoint",
+    "core.analysisfinding": "catalogue_visibility",
     "phone.conversationpairrevision": (
         "revision daily_revision daily_configuration daily_cursor daily_complete"
     ),

@@ -4,7 +4,7 @@ from uuid import uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import models
+from django.db import models, router, transaction
 
 
 class VehicleTripState(models.Model):
@@ -88,9 +88,9 @@ class VehicleTripGeneration(models.Model):
     def __str__(self):
         return f"Vehicle trip generation {self.pk}"
 
-    def save(self, *args, **kwargs):
+    def save(self, *, using=None, **kwargs):
+        using = using or router.db_for_write(type(self), instance=self)
         if not self._state.adding:
-            prior = type(self).objects.get(pk=self.pk)
             fields = (
                 "case_id",
                 "vehicle_id",
@@ -100,14 +100,14 @@ class VehicleTripGeneration(models.Model):
                 "requested_by_id",
                 "previous_generation_id",
             )
-            if any(getattr(self, field) != getattr(prior, field) for field in fields):
+            prior = type(self).objects.using(using).values(*fields).get(pk=self.pk)
+            if any(getattr(self, field) != value for field, value in prior.items()):
                 raise ValidationError(
                     "Trip inputs and processing attribution are retained. "
                     "Prepare another generation."
                 )
-        if self._state.adding:
-            kwargs["force_insert"] = True
-        return super().save(*args, **kwargs)
+        kwargs["force_insert" if self._state.adding else "force_update"] = True
+        return super().save(using=using, **kwargs)
 
     @property
     def recovery(self):
@@ -172,15 +172,53 @@ class VehicleTrip(models.Model):
     def __str__(self):
         return f"Vehicle trip {self.pk}"
 
-    def save(self, *args, **kwargs):
-        if (
-            not self._state.adding
-            and VehicleTripGeneration.objects.filter(
-                pk=self.generation_id, status="complete"
-            ).exists()
-        ):
-            raise ValidationError("Published trips cannot be replaced.")
-        return super().save(*args, **kwargs)
+    def save(
+        self, *, force_insert=False, force_update=False, using=None, update_fields=None
+    ):
+        if update_fields is not None:
+            update_fields = frozenset(update_fields)
+            if not update_fields:
+                return
+        using = using or router.db_for_write(type(self), instance=self)
+        generations = VehicleTripGeneration.objects.using(using).filter(
+            pk=self.generation_id,
+            case_id=self.case_id,
+            vehicle_id=self.vehicle_id,
+            vehicle__case_id=self.case_id,
+            state__case_id=self.case_id,
+            state__vehicle_id=self.vehicle_id,
+        )
+        if self._state.adding:
+            force_insert = True
+        else:
+            original = (
+                type(self)
+                ._base_manager.using(using)
+                .filter(
+                    pk=self.pk,
+                    generation_id=self.generation_id,
+                    case_id=self.case_id,
+                    vehicle_id=self.vehicle_id,
+                )
+            )
+            generations = generations.filter(models.Exists(original))
+            force_update = True
+        with transaction.atomic(using=using):
+            status = (
+                generations.select_for_update(of=("self",))
+                .values_list("status", flat=True)
+                .first()
+            )
+            if status is None:
+                raise ValidationError("A trip must stay with its vehicle generation.")
+            if status == VehicleTripGeneration.Status.COMPLETE:
+                raise ValidationError("Published trips cannot be replaced.")
+            return super().save(
+                using=using,
+                force_insert=force_insert,
+                force_update=force_update,
+                update_fields=update_fields,
+            )
 
 
 class VehicleTripInput(models.Model):

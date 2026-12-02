@@ -70,6 +70,29 @@ class _Rows:
         return json.loads(raw)
 
 
+class _ValidationKeys:
+    def __init__(self, index):
+        self._index = index
+
+    def __contains__(self, key):
+        with closing(
+            self._index.execute("SELECT 1 FROM validation_keys WHERE key = ?", (key,))
+        ) as rows:
+            return rows.fetchone() is not None
+
+    def __setitem__(self, key, value):
+        self._index.execute("INSERT INTO validation_keys VALUES (?, ?)", (key, value))
+
+    def pop(self, key, default):
+        with closing(
+            self._index.execute(
+                "DELETE FROM validation_keys WHERE key = ? RETURNING value", (key,)
+            )
+        ) as rows:
+            row = rows.fetchone()
+        return row[0] if row is not None else default
+
+
 class DiskRecords(Mapping):
     """Index rows using a fixed-size cache backed by a temporary database."""
 
@@ -116,6 +139,23 @@ class DiskRecords(Mapping):
 
     def __len__(self):
         return len(self._labels)
+
+    @contextmanager
+    def validation_keys(self):
+        """Use the same size and cache limits as the record offset index."""
+        try:
+            self._index.execute(
+                "CREATE TABLE validation_keys "
+                "(key BLOB PRIMARY KEY, value BLOB NOT NULL) WITHOUT ROWID"
+            )
+            try:
+                yield _ValidationKeys(self._index)
+            finally:
+                self._index.execute("DROP TABLE IF EXISTS validation_keys")
+        except sqlite3.OperationalError as exc:
+            if exc.sqlite_errorcode == sqlite3.SQLITE_FULL:
+                raise TransferError("metadata_limit") from None
+            raise
 
     @staticmethod
     def _identifier(row):

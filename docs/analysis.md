@@ -59,6 +59,8 @@ version, execution settings, meaningful parameters, and ordered source versions
 and hashes. **Result history → All saved results** opens earlier results.
 Findings that depend on an archived original stay hidden until it is restored.
 Changed or missing sources show unavailable rows without finding content.
+The rebuildable finding projection stores catalogue visibility. Upgrades and
+case transfers classify older projections without changing saved results.
 
 Evidence-specific finding lists rank distinct observations before repeats and
 preserve each original link. Promoted findings explain the next review step,
@@ -103,7 +105,9 @@ and source independence open.
 
 **Case Tools → Narrative relationships** opens suggested leads and their
 quotations. It is also linked from **Repeated identifiers**. Recording a
-decision returns owners and editors to the reviewed row.
+decision returns owners and editors to the reviewed row. When retained
+decisions for the same item share a timestamp, the smallest review UUID takes
+precedence, as it does for geographic review.
 
 ### Sighting groups
 

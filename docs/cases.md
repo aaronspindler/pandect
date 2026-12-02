@@ -61,6 +61,10 @@ authors keep their displayed attribution. The verified importer owns the new
 case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
 provider approvals, and unfinished work stay with the source installation.
+For imported call history, transfer verifies that retained calls match
+published CSV rows and any saved investigator links match the call parties.
+For screenshot messages, it verifies the sent-time source checksum when the
+original is included, including archived originals.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.

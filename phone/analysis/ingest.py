@@ -95,7 +95,7 @@ def next_messages(batch, case):
     _, messages = imported_sources(case, batch.scope)
     messages = messages.filter(created_at__lte=batch.created_at)
     if batch.source_cursor:
-        if "_cursor" in batch.scope:
+        if batch.source_checkpoint is not None:
             moment = retained_cursor_time(batch)
         else:
             moment = messages.get(pk=batch.source_cursor).occurred_at

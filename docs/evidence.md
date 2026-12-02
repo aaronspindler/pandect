@@ -198,6 +198,7 @@ the selected Document or to Add evidence with its filters and selection. The
 uploaded CSV stays in Evidence if you leave during source review.
 
 In source review, choose or add the line or account before preparing the calls.
+Source labels are unique within the case regardless of capitalization.
 Pandect defaults the export timezone to your account timezone, or
 `America/Toronto` when the account has no timezone. Use **Change export
 timezone** if the CSV uses a different zone. The source identifies which

@@ -9,6 +9,7 @@ from django.urls import reverse
 
 from audio.models import AudioEvidence
 from core.analysis.catalogue import finding_queryset, project_result
+from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
 from core.analysis.navigation import finding_url
 from core.analysis.operations import get_operation
 from core.analysis.projection import finding_values
@@ -72,6 +73,7 @@ class FindingPublicationTests(EvidenceViewTestMixin, TestCase):
                     for finding in findings
                 ]
             )
+            materialize_catalogue_visibility(result.findings.all())
         else:
             project_result(result)
         return result

@@ -25,7 +25,11 @@ class ConversationPairRevision(models.Model):
             models.UniqueConstraint(
                 fields=("case", "first_person_id", "second_person_id"),
                 name="phone_pair_revision_unique",
-            )
+            ),
+            models.CheckConstraint(
+                condition=models.Q(first_person_id__lte=models.F("second_person_id")),
+                name="phone_pair_revision_order",
+            ),
         ]
 
     def __str__(self):

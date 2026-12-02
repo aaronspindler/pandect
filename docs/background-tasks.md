@@ -45,6 +45,7 @@ assistance.
 
 Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.
+The submitted scope stays separate from the worker's source checkpoint.
 Each continuation commits its cursor and next task together, rechecking edit
 access, execution settings and approval. Failed methods leave other results
 intact. Preparation records up to 100 source or method errors.

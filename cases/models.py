@@ -3,7 +3,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
-from django.db.models.functions import Lower
+from django.db.models.functions import Lower, Upper
 from django.utils import timezone
 
 from .transfer_models import CaseTransfer as CaseTransfer
@@ -187,9 +187,27 @@ class CaseInvitation(models.Model):
                 name="cases_valid_invitation_role",
             ),
         ]
+        indexes = [
+            # PostgreSQL iexact uses UPPER, including when verifying an invitee.
+            models.Index(
+                Upper("email"),
+                models.F("case"),
+                condition=models.Q(accepted_at__isnull=True, revoked_at__isnull=True),
+                name="cases_pending_email_match",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.email} ({self.get_role_display()})"
+
+    @classmethod
+    def pending_for_email(cls, case, email):
+        return cls.objects.filter(
+            case=case,
+            email__iexact=email,
+            accepted_at__isnull=True,
+            revoked_at__isnull=True,
+        )
 
     @property
     def status(self):

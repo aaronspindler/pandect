@@ -14,7 +14,6 @@ from .analysis import (
 from .chat import (
     ChatAnalysisProposal,
     ChatMatch,
-    ChatRoutingApproval,
     ChatSelectionMember,
     ChatSource,
     ChatTurn,
@@ -38,7 +37,6 @@ from .usage_budget import UsageBudget
 __all__ = [
     "NarrativeRelationship",
     "EvidenceChat",
-    "ChatRoutingApproval",
     "ChatSelectionMember",
     "ChatAnalysisProposal",
     "ExtractionReuse",

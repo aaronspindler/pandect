@@ -18,12 +18,16 @@ from cases.models import Case, CaseMembership
 from cases.transfer_graph import GraphError, capture, insert, inventory, validate
 from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
 from cases.transfer_large_records import DiskRecords
+from core.analysis.catalogue import project_result
+from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
 from core.evidence.deletion import plan_deletion
+from core.evidence.retention import set_archive_attribution
 from core.evidence_chat import corpus, services
 from core.evidence_chat.checkpoints import source_row
 from core.evidence_chat.trips import trip_materials
 from core.models import (
+    AnalysisFinding,
     AnalysisResult,
     AnalysisRun,
     ChatSource,
@@ -45,7 +49,16 @@ from people.models import Person
 from phone.analysis.deterministic.imessage import HEADERS
 from phone.grouping_models import ConversationPairRevision, DailyConversationReport
 from phone.imessage_imports import confirm_import, start_preview
-from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
+from phone.models import (
+    CallEvidenceAttachment,
+    CallHistoryImport,
+    CallHistoryRow,
+    CallImportSource,
+    CallPersonLink,
+    PhoneCallEvidence,
+    ScreenshotMessageContext,
+    TextMessageEvidence,
+)
 from text.models import TextEvidence
 from vehicle.models import Vehicle
 
@@ -338,6 +351,44 @@ class TransferGraphTests(TestCase):
             AnalysisResult.objects.get(pk=result.pk).provenance, provenance
         )
 
+    def test_transfer_rebuilds_finding_visibility_without_changing_package_fields(self):
+        inputs = snapshot_sources(self.case, [{"kind": "text", "id": self.text.pk}])
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="spatial_groups",
+            method_version="test.v1",
+            inputs=inputs,
+            status="complete",
+        )
+        result = AnalysisResult.objects.create(
+            case=self.case,
+            run=run,
+            data={
+                "items": [
+                    {
+                        "label": "Spatial group 1",
+                        "text": "One reported observation",
+                        "values": {"Observations": "1"},
+                        "source_ids": [inputs[0]["id"]],
+                        "anchors": [],
+                    }
+                ]
+            },
+        )
+        project_result(result)
+        finding = result.findings.get()
+        self.assertEqual(finding.catalogue_visibility, "run_detail")
+        graph, _ = capture(self.case)
+        self.assertNotIn(
+            "catalogue_visibility", graph["records"]["core.analysisfinding"][0]
+        )
+        self.case.delete()
+        with transaction.atomic():
+            insert(graph, self.importer, "Restored case", {})
+        restored = AnalysisFinding.objects.get(pk=finding.pk)
+        self.assertEqual(restored.catalogue_visibility, "run_detail")
+
     def test_retains_report_when_all_direct_messages_are_archived(self):
         first = Person.objects.create(case=self.case, first_name="First")
         second = Person.objects.create(case=self.case, first_name="Second")
@@ -368,6 +419,19 @@ class TransferGraphTests(TestCase):
             archive_changed_at=datetime(2026, 11, 30, 13, 0, tzinfo=UTC),
         )
         graph, _ = capture(self.case)
+        modified = deepcopy(graph)
+        pair_record = modified["records"]["phone.conversationpairrevision"][0]
+        pair_record["first_person_id"], pair_record["second_person_id"] = (
+            pair_record["second_person_id"],
+            pair_record["first_person_id"],
+        )
+        with self.assertRaisesMessage(GraphError, "conversation pair is out of order"):
+            validate(modified)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            ConversationPairRevision.objects.filter(pk=pair.pk).update(
+                first_person_id=pair.second_person_id,
+                second_person_id=pair.first_person_id,
+            )
         self.case.delete()
         with transaction.atomic():
             restored = insert(graph, self.importer, "Destination case", {})
@@ -557,6 +621,134 @@ class TransferGraphTests(TestCase):
             self.assertEqual(restored_audio.original_bytes(), audio.original_bytes())
             with DocumentEvidence.objects.get(pk=doc.pk).file.open("rb") as original:
                 self.assertEqual(original.read(), b"original bytes")
+
+    def test_transfer_checks_imported_call_row_and_party_attribution(self):
+        with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):
+            document = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Call history original",
+                file=ContentFile(b"synthetic call history", name="calls.csv"),
+            )
+            source = CallImportSource.objects.create(
+                case=self.case, label="Line", created_by=self.owner
+            )
+            batch = CallHistoryImport.objects.create(
+                case=self.case,
+                document=document,
+                source=source,
+                source_sha256=document.sha256,
+                source_label=source.label,
+                uploaded_by=self.owner,
+                requested_by=self.owner,
+                timezone="UTC",
+                parser_version="test.v1",
+                status=CallHistoryImport.Status.COMPLETED,
+            )
+            row = CallHistoryRow.objects.create(
+                batch=batch,
+                number=2,
+                kind="phone-call",
+                direction="outgoing",
+                occurred_at=datetime(2026, 11, 30, 12, tzinfo=UTC),
+                disposition=CallHistoryRow.Disposition.PUBLISHED,
+            )
+            person = Person.objects.create(case=self.case, first_name="Caller")
+            PhoneCallEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Imported call",
+                import_row=row,
+                occurred_at=row.occurred_at,
+                sender=person,
+            )
+            CallPersonLink.objects.create(
+                row=row, role="sender", person=person, linked_by=self.owner
+            )
+            graph, _ = capture(self.case)
+
+        with self.assertNumQueries(0):
+            validate(graph)
+        for field, value in (
+            ("disposition", "held"),
+            ("disposition", ""),
+            ("issue", "Timestamp was ambiguous"),
+        ):
+            with self.subTest(field=field, value=value):
+                modified = deepcopy(graph)
+                modified["records"]["phone.callhistoryrow"][0][field] = value
+                with self.assertRaisesMessage(GraphError, "call does not match"):
+                    validate(modified)
+
+        modified = deepcopy(graph)
+        calls = modified["records"]["phone.phonecallevidence"]
+        calls.append({**calls[0], "id": str(uuid4())})
+        modified["summary"]["records"] += 1
+        modified["summary"]["active_evidence"] += 1
+        with self.assertRaisesMessage(GraphError, "same source row"):
+            validate(modified)
+
+        label = "phone.callpersonlink"
+        with DiskRecords.open(1024**2) as records:
+            for model, rows in graph["records"].items():
+                for record in rows:
+                    records.add(model, record)
+            disk_graph = {**graph, "records": records}
+            with self.assertNumQueries(0):
+                validate(disk_graph)
+            link = next(iter(records[label]))
+            records.replace(label, {**link, "role": "recipient"})
+            with self.assertRaisesMessage(GraphError, "call party link does not match"):
+                validate(disk_graph)
+            records.replace(label, link)
+            with self.assertNumQueries(0):
+                validate(disk_graph)
+
+    def test_transfer_verifies_screenshot_clock_with_available_original(self):
+        person = Person.objects.create(case=self.case, first_name="Sender")
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Screenshot message",
+            body="A retained message",
+            sender=person,
+            recipient=person,
+            occurred_at=datetime(2026, 11, 30, 12, tzinfo=UTC),
+        )
+        ScreenshotMessageContext.objects.create(
+            case=self.case,
+            message=message,
+            app="messenger",
+            import_id=uuid4(),
+            position=0,
+            method_version="test.v1",
+            time_source_kind="text",
+            time_source_id=self.text.pk,
+            time_source_sha256=self.text.sha256,
+            time_set_by=self.owner,
+            time_set_at=timezone.now(),
+        )
+        set_archive_attribution(self.text, self.owner, True)
+        self.text.save(
+            update_fields=("is_archived", "archive_changed_at", "archive_changed_by")
+        )
+        graph, _ = capture(self.case)
+        modified = deepcopy(graph)
+        modified["records"]["phone.screenshotmessagecontext"][0][
+            "time_source_sha256"
+        ] = "0" * 64
+        with self.assertRaisesMessage(GraphError, "sent-time source checksum"):
+            validate(modified)
+
+        # A missing historical original stays explicitly unavailable.
+        del graph["records"]["text.textevidence"]
+        graph["summary"]["records"] -= 1
+        graph["summary"]["archived_evidence"] -= 1
+        graph["unavailable"].append(
+            {"model": "text.textevidence", "id": str(self.text.pk)}
+        )
+        with self.assertNumQueries(0):
+            validate(graph)
 
     def test_mitrail_gps_link_preserves_both_originals_in_transfer(self):
         with TemporaryDirectory() as directory, override_settings(MEDIA_ROOT=directory):

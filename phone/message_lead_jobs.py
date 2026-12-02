@@ -106,13 +106,13 @@ def wake_message_lead_scan(case_id, *, added_message=None, published_import=None
         # Restoring a source or committing an earlier timestamp can place it
         # behind the durable cursor. Finished or outstanding focuses are reused.
         batch.source_cursor = None
-        batch.scope.pop("_cursor", None)
+        batch.source_checkpoint = None
         batch.processed_sources = batch.unavailable_sources = 0
         batch.preparation_errors = []
         batch.save(
             update_fields=(
                 "source_cursor",
-                "scope",
+                "source_checkpoint",
                 "processed_sources",
                 "unavailable_sources",
                 "preparation_errors",
@@ -198,9 +198,7 @@ def check_message_lead_progress(batch_id):
     scope = _scope(case)
     if not scope:
         return
-    preparing = batch.status == CaseAnalysisBatch.Status.QUEUED and scope == {
-        k: v for k, v in batch.scope.items() if k != "_cursor"
-    }
+    preparing = batch.status == CaseAnalysisBatch.Status.QUEUED and scope == batch.scope
     if preparing:
         _ensure_delivery(prepare_case_analysis, batch.pk)
     # A manual retry can carry the current grant while retaining its older batch.
@@ -388,9 +386,7 @@ def _queue_focus(batch, case, message):
 
 def prepare_message_lead_step(batch, case):
     """The caller holds the case and batch locks until cursor and dispatch commit."""
-    if case.owner_id != batch.requested_by_id or _scope(case) != {
-        k: v for k, v in batch.scope.items() if k != "_cursor"
-    }:
+    if case.owner_id != batch.requested_by_id or _scope(case) != batch.scope:
         raise AnalysisError("execution_changed")
     rows = list(
         _messages(case, batch.scope, batch)

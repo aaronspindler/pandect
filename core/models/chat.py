@@ -3,15 +3,12 @@
 from uuid import uuid4
 
 from django.conf import settings
-from django.contrib.postgres.indexes import GinIndex
-from django.contrib.postgres.search import SearchVector
 from django.db import models
-from django.db.models.fields.json import KT
-from django.db.models.functions import Left
+from django.db.models.functions import Length
 
 
 class ChatRoutingApproval(models.Model):
-    """The latest owner decision for the optional external source selection."""
+    """Retained attribution for routing approvals made before the Agent cutover."""
 
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.OneToOneField("cases.Case", on_delete=models.CASCADE)
@@ -33,18 +30,6 @@ class EvidenceChat(models.Model):
 
     def __str__(self):
         return self.title
-
-
-def chat_topic_vector():
-    """Search the compact part of a saved reply that can be recalled as context."""
-    return SearchVector(
-        Left("question", 300),
-        Left(KT("answer__clarification"), 400),
-        Left(KT("answer__lead"), 200),
-        Left(KT("answer__claims__0__text"), 400),
-        Left(KT("answer__claims__1__text"), 400),
-        config="simple",
-    )
 
 
 class ChatTurn(models.Model):
@@ -108,11 +93,6 @@ class ChatTurn(models.Model):
             models.Index(
                 fields=("chat", "case", "-created_at"), name="chat_turn_latest_created"
             ),
-            GinIndex(
-                chat_topic_vector(),
-                condition=models.Q(status="complete"),
-                name="chat_completed_topics",
-            ),
         ]
 
     def __str__(self):
@@ -141,6 +121,11 @@ class ChatSource(models.Model):
         ]
         indexes = [
             models.Index(fields=("turn", "status", "id")),
+            models.Index(
+                fields=("turn", "id"),
+                condition=models.Q(status__in=("pending", "pending_hit")),
+                name="chat_source_pending_order",
+            ),
             models.Index(fields=("turn", "record_key")),
             models.Index(
                 fields=("evidence_kind", "evidence_id"), name="chat_source_evidence"
@@ -200,7 +185,11 @@ class ChatMatch(models.Model):
                 fields=("source", "start", "end"), name="chat_unique_match"
             ),
             models.CheckConstraint(
-                condition=models.Q(end__gt=models.F("start")), name="chat_match_range"
+                condition=models.Q(
+                    end__gt=models.F("start"),
+                    end=models.F("start") + Length("quote"),
+                ),
+                name="chat_match_exact_span",
             ),
         ]
 

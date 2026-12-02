@@ -68,6 +68,21 @@ class CallHistoryModelTests(EvidenceTestMixin, TestCase):
             duration=row.duration,
         )
 
+    def test_call_source_label_is_case_insensitively_unique_within_case(self):
+        source = CallImportSource.objects.create(
+            case=self.case, label="Main Line", created_by=self.editor
+        )
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            CallImportSource.objects.create(
+                case=self.case, label="main line", created_by=self.editor
+            )
+        other = CallImportSource.objects.create(
+            case=self.other_case, label="main line", created_by=self.outsider
+        )
+        source.refresh_from_db()
+        self.assertEqual(source.label, "Main Line")
+        self.assertEqual(other.label, "main line")
+
     def test_manual_originals_keep_both_people_and_v1_bytes(self):
         for model in (PhoneCallEvidence, FaceTimeEvidence):
             with self.subTest(model=model.__name__):

@@ -136,7 +136,14 @@ class HostedSearchItem(models.Model):
                 name="hosted_item_window",
             ),
         ]
-        indexes = [models.Index(fields=["status", "checked_at"])]
+        indexes = [
+            models.Index(fields=["status", "checked_at"]),
+            models.Index(
+                fields=["id"],
+                condition=models.Q(status="delete"),
+                name="hosted_pending_delete",
+            ),
+        ]
 
     def __str__(self):
         return f"Search passage {self.id}"

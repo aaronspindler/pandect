@@ -25,6 +25,7 @@ class CaseAnalysisBatch(models.Model):
     status = models.CharField(max_length=16, choices=Status, default=Status.QUEUED)
     source_kind = models.CharField(max_length=32, blank=True)
     source_cursor = models.UUIDField(null=True, blank=True)
+    source_checkpoint = models.JSONField(null=True, editable=False)
     processed_sources = models.PositiveIntegerField(default=0)
     unavailable_sources = models.PositiveIntegerField(default=0)
     queued_runs = models.PositiveIntegerField(default=0)
@@ -77,9 +78,7 @@ class AnalysisRun(models.Model):
     method_version = models.CharField(max_length=64)
     parameters = models.JSONField(default=dict)
     inputs = models.JSONField(default=list)
-    equivalence_key = models.CharField(
-        max_length=64, default="", db_index=True, editable=False
-    )
+    equivalence_key = models.CharField(max_length=64, default="", editable=False)
     batch = models.ForeignKey(
         CaseAnalysisBatch,
         null=True,
@@ -123,14 +122,18 @@ class AnalysisRun(models.Model):
                 fields=["case", "-created_at", "id"], name="analysis_case_history"
             ),
             models.Index(
+                fields=["case", "equivalence_key", "-created_at", "-id"],
+                name="analysis_case_equiv_latest",
+            ),
+            models.Index(
                 fields=["requested_by"],
                 condition=models.Q(status__in=("queued", "running")),
                 name="analysis_active_actor",
             ),
             models.Index(
-                fields=["case"],
+                fields=["case", "status"],
                 condition=models.Q(status__in=("queued", "running")),
-                name="analysis_active_case",
+                name="analysis_active_case_status",
             ),
             GinIndex(
                 fields=["inputs"],
@@ -257,6 +260,11 @@ class AnalysisReportIndex(models.Model):
 class AnalysisFinding(models.Model):
     """Searchable projection; the result item remains the authoritative record."""
 
+    class CatalogueVisibility(models.TextChoices):
+        FINDING = "finding", "Finding"
+        RUN_DETAIL = "run_detail", "Run detail"
+        REPORT_DETAIL = "report_detail", "Report detail"
+
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
     result = models.ForeignKey(
@@ -274,6 +282,13 @@ class AnalysisFinding(models.Model):
     review_signal = models.CharField(max_length=32, blank=True)
     repeat_key = models.CharField(max_length=64, blank=True)
     hidden_from_catalogue = models.BooleanField(default=False, db_default=False)
+    catalogue_visibility = models.CharField(
+        max_length=16,
+        choices=CatalogueVisibility,
+        default=CatalogueVisibility.FINDING,
+        db_default=CatalogueVisibility.FINDING,
+        editable=False,
+    )
 
     class Meta:
         constraints = [
@@ -350,6 +365,12 @@ class AnalysisReview(models.Model):
 
     class Meta:
         ordering = ["-created_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["result", "item_index", "-created_at", "id"],
+                name="analysis_review_latest_item",
+            )
+        ]
 
     def __str__(self):
         return f"Review {self.pk}"
@@ -473,7 +494,10 @@ class ExtractedPassage(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
     result = models.ForeignKey(
-        AnalysisResult, on_delete=models.CASCADE, related_name="passages"
+        AnalysisResult,
+        on_delete=models.CASCADE,
+        related_name="passages",
+        db_index=False,
     )
     kind = models.CharField(max_length=32)
     evidence_id = models.UUIDField()
@@ -484,7 +508,10 @@ class ExtractedPassage(models.Model):
     anchors = models.JSONField(default=list)
 
     class Meta:
-        indexes = [models.Index(fields=["case", "kind", "evidence_id"])]
+        indexes = [
+            models.Index(fields=["case", "kind", "evidence_id"]),
+            models.Index(fields=["result", "item_index"], name="passage_result_item"),
+        ]
 
     def __str__(self):
         return f"Extracted passage {self.pk}"

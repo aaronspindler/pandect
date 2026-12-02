@@ -5,7 +5,7 @@ from uuid import uuid4
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.core.validators import MaxValueValidator, MinValueValidator
-from django.db import models
+from django.db import models, router
 from django.utils import timezone
 
 from core.models import Evidence
@@ -235,35 +235,35 @@ class VehicleLocationImport(models.Model):
     def __str__(self):
         return f"Vehicle location import {self.pk}"
 
-    def save(self, *args, **kwargs):
-        self.clean()
-        if self._state.adding:
-            kwargs["force_insert"] = True
-        else:
-            kwargs["force_update"] = True
-        return super().save(*args, **kwargs)
+    def save(self, *, using=None, **kwargs):
+        using = using or router.db_for_write(type(self), instance=self)
+        self.clean(using=using)
+        kwargs["force_insert" if self._state.adding else "force_update"] = True
+        return super().save(using=using, **kwargs)
 
-    def clean(self):
+    def clean(self, *, using=None):
         super().clean()
         from vehicle.models import Vehicle
 
+        using = using or router.db_for_write(type(self), instance=self)
         if (
             self.selected_vehicle_id
-            and not Vehicle.objects.filter(
-                pk=self.selected_vehicle_id, case_id=self.case_id
-            ).exists()
+            and not Vehicle.objects.using(using)
+            .filter(pk=self.selected_vehicle_id, case_id=self.case_id)
+            .exists()
         ):
             raise ValidationError("Choose a vehicle in this case.")
-        if not DocumentEvidence.objects.filter(
-            pk=self.document_id,
-            case_id=self.case_id,
-            uploaded_by_id=self.uploaded_by_id,
-        ).exists():
+        if (
+            not DocumentEvidence.objects.using(using)
+            .filter(
+                pk=self.document_id,
+                case_id=self.case_id,
+                uploaded_by_id=self.uploaded_by_id,
+            )
+            .exists()
+        ):
             raise ValidationError("Choose a source document uploaded in this case.")
         if not self._state.adding:
-            original = type(self).objects.filter(pk=self.pk).values().first()
-            if original is None:
-                raise ValidationError("This import no longer exists.")
             immutable = (
                 "case_id",
                 "uploaded_by_id",
@@ -274,13 +274,23 @@ class VehicleLocationImport(models.Model):
                 "created_at",
                 "selected_vehicle_id",
             )
+            published = (
+                "completed_at",
+                "vehicle_mapping",
+                "duplicates_confirmed",
+                "duplicate_count",
+            )
+            original = (
+                type(self)
+                .objects.using(using)
+                .filter(pk=self.pk)
+                .values(*immutable, *published)
+                .first()
+            )
+            if original is None:
+                raise ValidationError("This import no longer exists.")
             if original["completed_at"] is not None:
-                immutable += (
-                    "completed_at",
-                    "vehicle_mapping",
-                    "duplicates_confirmed",
-                    "duplicate_count",
-                )
+                immutable += published
             if any(getattr(self, name) != original[name] for name in immutable):
                 raise ValidationError(
                     "The retained import interpretation cannot change."
@@ -311,7 +321,6 @@ class VehicleLocationImportRow(models.Model):
                 fields=("batch", "number"), name="evidence_vehicle_stage_row"
             ),
         ]
-        indexes = [models.Index(fields=("batch", "fingerprint"))]
 
     def __str__(self):
         return f"Vehicle location import {self.batch_id}, row {self.number}"
@@ -378,6 +387,11 @@ class VehicleLocationEvidence(LocationContent):
                 fields=("case", "observed_at", "id"),
                 condition=models.Q(is_archived=False, observed_at__isnull=False),
                 name="geo_vehicle_loc_case_time",
+            ),
+            models.Index(
+                fields=("case", "-created_at", "id"),
+                condition=models.Q(is_archived=False),
+                name="geo_vehicle_retained_order",
             ),
         ]
         constraints = [

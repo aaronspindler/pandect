@@ -1,13 +1,17 @@
 """Saved full-history trips, resumable publication and current authorization."""
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from allauth.account.models import EmailAddress
+from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import transaction
-from django.test import TestCase, override_settings
+from django.db import connection, connections, transaction
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 
+from cases.models import Case
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from core.task_delivery import TaskDelivery
@@ -17,7 +21,12 @@ from geo.models import LocationEvidence, PersonLocationEvidence, VehicleLocation
 from geo.tasks import prepare_trip_addresses
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_jobs import prepare_addresses, process_trips
-from geo.trip_models import VehicleTripGeneration, VehicleTripInput, VehicleTripState
+from geo.trip_models import (
+    VehicleTrip,
+    VehicleTripGeneration,
+    VehicleTripInput,
+    VehicleTripState,
+)
 from geo.trip_processing import (
     current_generations,
     format_trip,
@@ -27,10 +36,70 @@ from geo.trip_processing import (
     trip_readiness,
     trip_sources,
 )
+from geo.trip_reports import saved_trip_report
 from geo.trip_retention import retire_snapshots
 from vehicle.models import Vehicle
 
 INSTANT = datetime(2026, 11, 15, 12, tzinfo=UTC)
+
+
+@override_settings(PANDECT_GEOCODER_LOCAL=False)
+class TripReportSnapshotTests(TransactionTestCase):
+    def test_report_validates_once_and_keeps_one_snapshot_during_archive(self):
+        owner = get_user_model().objects.create_user(username="Trip report owner")
+        EmailAddress.objects.create(
+            user=owner, email="trip-report@example.invalid", verified=True
+        )
+        case = Case.objects.create(owner=owner)
+        vehicle = Vehicle.objects.create(case=case, model="Synthetic car")
+        observations = [
+            VehicleLocationEvidence.objects.create(
+                case=case,
+                uploaded_by=owner,
+                vehicle=vehicle,
+                title="Synthetic observation",
+                address=f"{number} Synthetic Road",
+                observed_at=INSTANT + timedelta(minutes=number),
+            )
+            for number in range(3)
+        ]
+        generation = prepare_case_trips(owner, case.pk)[0]
+        for _ in range(3):
+            if generation.status != VehicleTripGeneration.Status.QUEUED:
+                break
+            process_trips(str(generation.pk), str(generation.token))
+            generation.refresh_from_db()
+        self.assertEqual(generation.status, VehicleTripGeneration.Status.COMPLETE)
+
+        def archive_observation():
+            try:
+                VehicleLocationEvidence.objects.filter(pk=observations[0].pk).update(
+                    is_archived=True,
+                    archive_changed_at=INSTANT,
+                    archive_changed_by=owner,
+                )
+            finally:
+                connections.close_all()
+
+        validations = 0
+        with ThreadPoolExecutor(max_workers=1) as workers:
+
+            def archive_after_first_validation(execute, sql, params, many, context):
+                nonlocal validations
+                result = execute(sql, params, many, context)
+                if "NOT EXISTS" in sql and '"geo_vehicletripinput"' in sql:
+                    validations += 1
+                    if validations == 1:
+                        workers.submit(archive_observation).result(timeout=10)
+                return result
+
+            with connection.execute_wrapper(archive_after_first_validation):
+                report = saved_trip_report(case)
+        self.assertEqual(validations, 1)
+        self.assertEqual(len(report["items"]), 1)
+        self.assertEqual(report["metrics"]["Matching records"], 3)
+        self.assertEqual(list(report["page_obj"].paginator.page(1)), [])
+        self.assertEqual(saved_trip_report(case)["items"], [])
 
 
 @override_settings(PANDECT_GEOCODER_LOCAL=False)
@@ -66,6 +135,66 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         generation.refresh_from_db()
         self.assertEqual(generation.status, "complete", generation.error_code)
         return generation
+
+    def test_published_trip_cannot_gain_rows_or_move_to_another_generation(self):
+        self.observations(4)
+        generation = self.drain(self.prepare())
+        trip = generation.trips.get()
+        with self.assertRaises(ValidationError):
+            VehicleTrip.objects.create(
+                case=self.case,
+                vehicle=self.vehicle,
+                generation=generation,
+                evidence_state="active",
+                ordinal=trip.ordinal + 1,
+                start_at=trip.start_at,
+                end_at=trip.end_at,
+            )
+
+        pending = VehicleTripGeneration.objects.create(
+            case=self.case,
+            vehicle=self.vehicle,
+            state=generation.state,
+            method_version=generation.method_version,
+            revision=generation.revision,
+            requested_by=self.users["owner"],
+        )
+        trip.generation = pending
+        with self.assertRaises(ValidationError):
+            trip.save(update_fields=("generation",))
+        trip.refresh_from_db()
+        self.assertEqual(trip.generation_id, generation.pk)
+        with self.assertRaises(ValidationError):
+            trip.save(update_fields=("basis",))
+
+    def test_trip_cannot_use_an_inconsistent_generation(self):
+        outside_vehicle = Vehicle.objects.create(case=self.other_case, model="Other")
+        for vehicle, state_case in (
+            (outside_vehicle, self.case),
+            (self.vehicle, self.other_case),
+        ):
+            with self.subTest(vehicle=vehicle.pk, state_case=state_case.pk):
+                state = VehicleTripState.objects.create(
+                    case=state_case, vehicle=vehicle
+                )
+                generation = VehicleTripGeneration.objects.create(
+                    case=self.case,
+                    vehicle=vehicle,
+                    state=state,
+                    method_version="test.v1",
+                    revision=0,
+                    requested_by=self.users["owner"],
+                )
+                with self.assertRaises(ValidationError):
+                    VehicleTrip.objects.create(
+                        case=self.case,
+                        vehicle=vehicle,
+                        generation=generation,
+                        evidence_state="active",
+                        ordinal=1,
+                        start_at=INSTANT,
+                        end_at=INSTANT,
+                    )
 
     def test_complete_long_trip_exceeds_old_caps_and_publishes_only_after_all_steps(
         self,

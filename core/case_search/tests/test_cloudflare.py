@@ -14,6 +14,7 @@ from django.utils import timezone
 
 from cases.models import CaseMembership
 from core.analysis.catalogue import project_result, raw_finding_item
+from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
 from core.analysis.projection import finding_values
 from core.analysis.source_selection import snapshot_sources
 from core.case_search import cloudflare, hosted, lifecycle, material
@@ -394,6 +395,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.return_value = {
             "chunks": [{"item": {"key": receipt.filename}, "text": quote}]
         }
+        materialize_catalogue_visibility(AnalysisFinding.objects.filter(pk=finding.pk))
         self.assertEqual(
             discover(self.case, self.users["viewer"], quote, kind="finding").findings,
             {},

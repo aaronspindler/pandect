@@ -340,11 +340,7 @@ class InvitationForm(forms.ModelForm):
             raise forms.ValidationError(
                 "This person already has access. Use the collaborator controls."
             )
-        pending = CaseInvitation.objects.filter(
-            case=self.case,
-            email__iexact=email,
-            accepted_at__isnull=True,
-            revoked_at__isnull=True,
+        pending = CaseInvitation.pending_for_email(self.case, email).filter(
             expires_at__gt=timezone.now(),
         )
         if pending.exists():

@@ -1079,6 +1079,35 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
             second.context["evidence_summary"], response.context["evidence_summary"]
         )
 
+    def test_mixed_evidence_pages_keep_kind_and_id_tiebreakers(self):
+        texts = [self.text().pk for _ in range(26)]
+        messages = [
+            TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                sender=self.person,
+                recipient=self.person,
+                title="Synthetic message",
+                body="Synthetic context",
+            ).pk
+            for _ in range(2)
+        ]
+        created_at = datetime(2026, 11, 30, 12, tzinfo=UTC)
+        TextEvidence.objects.filter(pk__in=texts).update(created_at=created_at)
+        TextMessageEvidence.objects.filter(pk__in=messages).update(
+            created_at=created_at
+        )
+        ordered = sorted(texts) + sorted(messages)
+
+        self.login("viewer")
+        for number, expected in ((1, ordered[:25]), (2, ordered[25:])):
+            with self.subTest(page=number):
+                response = self.client.get(self.url("list"), {"page": number})
+                self.assertEqual(response.context["page_obj"].paginator.count, 28)
+                self.assertEqual(
+                    [row["id"] for row in response.context["rows"]], expected
+                )
+
     def test_evidence_summary_follows_archive_state_across_list_filters(self):
         self.text()
         archived = self.text()

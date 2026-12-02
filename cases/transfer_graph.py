@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 from collections import Counter, OrderedDict, defaultdict
+from contextlib import nullcontext
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from itertools import batched, groupby
@@ -20,13 +21,15 @@ from django.utils.duration import duration_iso_string
 from django.utils.functional import SimpleLazyObject
 from django.utils.timezone import is_naive, now
 
+from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
 from core.analysis.errors import AnalysisError
 from core.analysis.report_index import measurements_v1, timing_values_v1
 from core.analysis.result_validation import validate_output
 from core.evidence.types import KINDS
-from core.models import AnalysisReportIndex, FileEvidence
+from core.models import AnalysisFinding, AnalysisReportIndex, FileEvidence
 from core.parser_contract import valid_region
 from core.storage import case_storage_key
+from phone.models import CallHistoryRow, CallPersonLink
 from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
 
 from .deletion import CASE_PATHS
@@ -46,6 +49,7 @@ SHERLOCK_SCAN = "socialmedia.sherlockscan"
 MESSAGE_ATTACHMENT = "phone.messageimageattachment"
 MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
+CALL_EVIDENCE = {"phone.phonecallevidence", "phone.facetimeevidence"}
 BATCH = 500
 RELATED_RECORD_CACHE_BYTES = 2 * MAX_MANIFEST
 LARGE_RECORD_ORDER = {
@@ -883,7 +887,14 @@ def _validated(graph):
     missing = _missing_references(graph)
     if graph["unavailable"] != _reference_list(missing):
         raise GraphError("Case references do not match historical source availability.")
-    _domain(instances)
+    records = graph["records"]
+    call_keys = (
+        records.validation_keys()
+        if disk and not CALL_EVIDENCE.isdisjoint(records)
+        else nullcontext({})
+    )
+    with call_keys as calls:
+        _domain(instances, calls)
     return instances
 
 
@@ -899,7 +910,11 @@ def _run_sources(run):
     return run._transfer_sources
 
 
-def _domain(instances):
+def _call_party_key(row_id, role):
+    return row_id.bytes + role.encode("ascii")
+
+
+def _domain(instances, calls):
     for item in instances["cases.case"].values():
         if item.reporting_timezone:
             try:
@@ -908,6 +923,11 @@ def _domain(instances):
                 raise GraphError("Unknown conversation reporting time zone.") from None
 
     _check_sherlock(instances)
+    if any(
+        pair.first_person_id > pair.second_person_id
+        for pair in instances[PAIR].values()
+    ):
+        raise GraphError("A conversation pair is out of order.")
 
     group_records = {
         (item.message_id, item.source_document_id, item.source_sha256)
@@ -928,8 +948,8 @@ def _domain(instances):
                     not in group_records
                 ):
                     raise GraphError("The group message's original source is missing.")
-            if label in {"phone.phonecallevidence", "phone.facetimeevidence"}:
-                _check_call(item)
+            if label in CALL_EVIDENCE:
+                _check_call(item, calls)
             if label == "phone.callevidenceattachment" and (
                 (item.phone_call_id is None) == (item.facetime_id is None)
                 or not (item.transcript or item.file)
@@ -957,6 +977,13 @@ def _domain(instances):
             )
             if hashlib.sha256(content).hexdigest() != item.sha256:
                 raise GraphError("A retained original no longer matches its checksum.")
+
+    for link in instances["phone.callpersonlink"].values():
+        if (
+            calls.pop(_call_party_key(link.row_id, link.role), None)
+            != link.person_id.bytes
+        ):
+            raise GraphError("A call party link does not match its retained call.")
 
     for row in instances["geo.vehiclelocationimport"].values():
         if (
@@ -998,6 +1025,13 @@ def _domain(instances):
             row.validate_provenance()
         except ValidationError:
             raise GraphError("A screenshot message has invalid provenance.") from None
+        if row.time_source_id is not None:
+            sources = instances[_typed_kind(row.time_source_kind)]
+            if (
+                row.time_source_id in sources
+                and sources[row.time_source_id].sha256 != row.time_source_sha256
+            ):
+                raise GraphError("A screenshot sent-time source checksum differs.")
     for row in instances["phone.callhistoryimport"].values():
         if row.status != "completed" or row.source_sha256 != row.document.sha256:
             raise GraphError("Call import provenance no longer matches the original.")
@@ -1108,19 +1142,29 @@ def _domain(instances):
             raise GraphError("Invalid published screenshot decisions in case package.")
 
 
-def _check_call(item):
+def _check_call(item, calls):
     if not item.import_row_id:
         if item.sender_id is None or item.recipient_id is None:
             raise GraphError("A call is missing a participant.")
         return
     row = item.import_row
     if (
-        row.kind != item.communication_kind
+        row.disposition != CallHistoryRow.Disposition.PUBLISHED
+        or row.issue
+        or row.kind != item.communication_kind
+        or row.occurred_at is None
         or row.occurred_at != item.occurred_at
         or row.duration != item.duration
         or row.batch.source_sha256 != row.batch.document.sha256
     ):
         raise GraphError("A call does not match its source row.")
+    if row.pk.bytes in calls:
+        raise GraphError("More than one call references the same source row.")
+    calls[row.pk.bytes] = b""
+    for role in CallPersonLink.Role:
+        person_id = getattr(item, f"{role}_id")
+        if person_id is not None:
+            calls[_call_party_key(row.pk, role)] = person_id.bytes
 
 
 def _check_reply(answer):
@@ -1577,6 +1621,8 @@ def insert(graph, owner, name, files):
             _publication_rows(label, instances, files, actor_ids, pair_ids),
             graph_records.get(label) if disk else None,
         )
+    if "core.analysisfinding" in graph_records:
+        materialize_catalogue_visibility(AnalysisFinding.objects.filter(case=case))
 
     def report_indexes():
         for result in instances["core.analysisresult"].values():
@@ -1590,8 +1636,7 @@ def insert(graph, owner, name, files):
     for batch in batched(report_indexes(), BATCH, strict=False):
         AnalysisReportIndex.objects.bulk_create(batch)
     # Fallible checks run before the caller records a successful receipt.
-    with connection.cursor() as cursor:
-        cursor.execute("SET CONSTRAINTS ALL IMMEDIATE")
+    connection.check_constraints()
     if _available_replies(case.pk) != graph["available_replies"]:
         raise GraphError("A retained reply changed availability during import.")
     return case

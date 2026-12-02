@@ -1,9 +1,13 @@
 """Shared, paginated presentation of complete processed vehicle trips."""
 
+from contextlib import nullcontext
+
 from django.core.paginator import Paginator
+from django.db import connection, transaction
 from django.db.models import Q
 
 from core.evidence.queries import scoped_evidence
+from geo.trip_models import VehicleTripGeneration
 from geo.trip_processing import (
     current_generations,
     format_trips,
@@ -23,7 +27,56 @@ def saved_trip_report(
     gap_page=1,
     day_bounds=None,
 ):
-    trips = saved_trips(case, vehicle_id=vehicle_id, start=start, end=end)
+    snapshot = connection.get_autocommit()
+    with transaction.atomic() if snapshot else nullcontext():
+        if snapshot:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                )
+        validated = current_generations(case, vehicle_id=vehicle_id)
+        generation_metrics = list(validated.values_list("pk", "metrics"))
+        generations = validated
+        if snapshot:
+            # These exact source checks remain valid for the whole read snapshot.
+            generations = VehicleTripGeneration.objects.filter(
+                case=case, pk__in=[key for key, _ in generation_metrics]
+            )
+        report = _report(
+            case,
+            generations,
+            generation_metrics,
+            vehicle_id=vehicle_id,
+            start=start,
+            end=end,
+            page=page,
+            page_size=page_size,
+            gap_page=gap_page,
+            day_bounds=day_bounds,
+        )
+        if snapshot:
+            # Only the materialized page belongs to this snapshot.
+            for key, kind in (("page_obj", "trip"), ("gap_page_obj", "gap")):
+                report[key].paginator.object_list = saved_trips(
+                    case, start=start, end=end, kind=kind, generations=validated
+                )
+        return report
+
+
+def _report(
+    case,
+    generations,
+    generation_metrics,
+    *,
+    vehicle_id,
+    start,
+    end,
+    page,
+    page_size,
+    gap_page,
+    day_bounds,
+):
+    trips = saved_trips(case, start=start, end=end, generations=generations)
     jump_requested = day_bounds is not None and not page
     anchor = None
     if day_bounds is not None:
@@ -41,11 +94,8 @@ def saved_trip_report(
             ).count()
             page = preceding // page_size + 1
     page_obj = Paginator(trips, page_size).get_page(page)
-    generations = current_generations(case, vehicle_id=vehicle_id)
-    vehicle_count = 0
     observations = missing_times = conflicts = incomparable = 0
-    for metrics in generations.values_list("metrics", flat=True):
-        vehicle_count += 1
+    for _, metrics in generation_metrics:
         counts = metrics.get("active", {})
         observations += counts.get("observations", 0)
         missing_times += counts.get("missing_times", 0)
@@ -55,8 +105,8 @@ def saved_trip_report(
     if vehicle_id:
         sources = sources.filter(vehicle_id=vehicle_id)
     pending = sources.exclude(vehicle_id__in=generations.values("vehicle_id")).exists()
-    readiness = trip_readiness(case, vehicle_id=vehicle_id)
-    gaps = saved_trips(case, vehicle_id=vehicle_id, start=start, end=end, kind="gap")
+    readiness = trip_readiness(case, vehicle_id=vehicle_id, complete=generations)
+    gaps = saved_trips(case, start=start, end=end, kind="gap", generations=generations)
     gap_page_obj = Paginator(gaps, 25).get_page(gap_page)
     warnings = []
     if pending:
@@ -97,7 +147,7 @@ def saved_trip_report(
         ),
         "metrics": {
             "Possible trips": page_obj.paginator.count,
-            "Vehicles in selection": vehicle_count,
+            "Vehicles in selection": len(generation_metrics),
             "Matching records": observations,
             "Selected records": observations,
             "Missing observation time": missing_times,

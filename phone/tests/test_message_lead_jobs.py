@@ -301,9 +301,14 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         self.message()
         self.approve()
         batch = self.batches.get()
+        scope = batch.scope
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "queued")
         batch.refresh_from_db()
         self.assertEqual(batch.source_cursor, first.pk)
+        self.assertEqual(
+            batch.source_checkpoint, {"time": first.created_at.isoformat()}
+        )
+        self.assertEqual(batch.scope, scope)
         deliveries = TaskDelivery.objects.filter(
             task_path="core.analysis.tasks.prepare_case_analysis",
             args_kwargs={"args": [str(batch.pk)], "kwargs": {}},

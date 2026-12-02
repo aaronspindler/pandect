@@ -12,6 +12,10 @@ from geo.models import PersonLocationEvidence, VehicleLocationEvidence
 from people.models import Person
 from phone.models import CallEvidence, CommunicationEvidence, TextMessageEvidence
 
+_DIRECT_MESSAGE_DESTINATION = Q(
+    group_source__isnull=True, recipient__case_id=F("case_id")
+)
+
 
 def same_case_evidence(queryset):
     """Exclude inconsistent related records; callers still authorize case access."""
@@ -39,7 +43,7 @@ def same_case_evidence(queryset):
         )
     elif issubclass(model, TextMessageEvidence):
         queryset = queryset.filter(sender__case_id=F("case_id")).filter(
-            Q(group_source__isnull=True, recipient__case_id=F("case_id"))
+            _DIRECT_MESSAGE_DESTINATION
             | Q(
                 recipient__isnull=True,
                 group_source__case_id=F("case_id"),
@@ -67,6 +71,12 @@ def scoped_evidence(case, kind):
     except KeyError:
         raise Http404("Evidence not found.") from None
     return same_case_evidence(model.objects.filter(case=case))
+
+
+def scoped_direct_messages(case):
+    return TextMessageEvidence.objects.filter(
+        _DIRECT_MESSAGE_DESTINATION, case=case, sender__case_id=F("case_id")
+    )
 
 
 def text_sha256(field):
