@@ -18,7 +18,7 @@ from geo.analysis.deterministic.observations import (
     observed_time,
     position_kind,
     selected_observations,
-    source_order_discrepancies,
+    source_order_coverage,
     subject_key,
 )
 from geo.coordinates import (
@@ -64,6 +64,7 @@ def normalize_addresses(sources, parameters):
                 "Address derivative",
                 "Original address is retained; normalization is a comparison aid.",
                 [source],
+                report_only=True,
                 Original=raw,
                 Normalized=parsed["normalized"],
                 Unit=parsed["unit"] or "Not identified",
@@ -122,8 +123,6 @@ def location_quality(sources, parameters):
         flags = []
         if observed is None:
             flags.append("Event time is missing or lacks an explicit timezone")
-        if position is None:
-            flags.append("No usable coordinates; spatial checks unavailable")
         if (
             source.derived_coordinates is not None
             and getattr(item, "latitude", None) is not None
@@ -139,6 +138,9 @@ def location_quality(sources, parameters):
             flags.append(
                 "Receipt precedes event time; field semantics or clocks need review"
             )
+        report_only = not flags
+        if position is None:
+            flags.append("No usable coordinates; spatial checks unavailable")
         timezone = getattr(getattr(item, "import_batch", None), "timezone", "")
         items.append(
             location_item(
@@ -146,6 +148,7 @@ def location_quality(sources, parameters):
                 "; ".join(flags)
                 or "No configured discrepancy found; source accuracy remains unknown.",
                 [source],
+                report_only=report_only,
                 **{
                     "Event time": format_observed_time(observed),
                     "Receipt time": format_observed_time(receipt),
@@ -198,15 +201,16 @@ def location_quality(sources, parameters):
                     **{"Original occurrences": len(originals)},
                 )
             )
-    items.extend(source_order_discrepancies(sources))
+    order_metrics, order_details = source_order_coverage(sources)
     return output(
         ("Review time semantics, positional interpretation and repeated observations."),
-        items=items,
+        items=items + order_details,
         metrics=observation_metrics(sources)
         | {
             "Unique original observations": len(interpretations),
             "Selected interpretations": len(sources),
-        },
+        }
+        | order_metrics,
         warnings=observation_warnings(sources)
         + [
             "Alternative versions of one original are compared deliberately here. "
@@ -228,6 +232,7 @@ def spatial_groups(sources, parameters):
                 " source anchor; not a visit or occupancy claim."
             ),
             group,
+            report_only=len(group) == 1,
             **{
                 "Observations": len(group),
                 "Anchor latitude": observation_point(group[0])[0],

@@ -42,9 +42,9 @@ def map_tile_context(request, case):
         if approval_required
         else "",
         "tile_status": (
-            "Background map needs case-owner approval."
+            "The background map provider needs case owner approval."
             if approval_required
-            else "No background map configured."
+            else "Background maps are disabled on this installation."
         ),
     }
 

@@ -15,7 +15,6 @@ from geo.analysis.deterministic.observations import (
     observation_warnings,
     observed_time,
     selected_observations,
-    source_order_discrepancies,
     subject_key,
 )
 from geo.coordinates import distance_m
@@ -167,6 +166,7 @@ def candidate_visits(sources, parameters):
                     "does not imply home or workplace."
                 ),
                 members,
+                report_only=count == 1,
                 **{
                     "Subject association": subject,
                     "Candidate visits": count,
@@ -534,6 +534,7 @@ def movement_routines(sources, parameters):
                 "Directed endpoint pattern among selected candidate journeys. Shared "
                 "endpoints do not establish a shared route or habitual role.",
                 members,
+                report_only=len(matching) == 1,
                 **{
                     "Subject association": subject,
                     "Origin group anchor coordinates": str(
@@ -580,6 +581,7 @@ def movement_routines(sources, parameters):
                         "intervals are not continuous-presence coverage. Links include "
                         "selection context when the window contains no samples.",
                         usable or selected,
+                        report_only=True,
                         **{
                             "Subject association": subject,
                             **_coverage_values(selected, bounds, parameters),
@@ -607,6 +609,7 @@ def movement_routines(sources, parameters):
                         "and their intervals do not establish "
                         "uninterrupted observation.",
                         members,
+                        report_only=True,
                         **{
                             "Subject association": subject,
                             **_coverage_values(selected, bounds, parameters),
@@ -686,10 +689,8 @@ def travel_discrepancies(sources, parameters):
                             },
                         )
                     )
-    # Only retained row order can support a chronology claim; selection order cannot.
-    items.extend(source_order_discrepancies(sources))
     return output(
-        ("Review apparently incompatible transitions and source-order discrepancies."),
+        "Review apparently incompatible transitions and sampling gaps.",
         items=items,
         metrics=observation_metrics(sources)
         | {"Reported discrepancies or gaps": len(items)},

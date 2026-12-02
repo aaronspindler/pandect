@@ -168,11 +168,12 @@ referrers and follow the provider's cache headers.
 
 Pandect checks current case access and approval on each tile request before
 sending the browser to the provider. **Revoke approval** stops new tile requests
-from an open page. Trips distinguishes an unavailable provider configuration
-from pending case-owner approval and links owners to the approval control.
-Tiles the browser already loaded can remain visible until
+from an open page. Tiles the browser already loaded can remain visible until
 the page reloads. Changing the configured URL template requires review of the
 new template. Trip paths, POIs and source links remain available with tiles off.
+Trips and trip details distinguish disabled background maps from pending
+case-owner approval and link owners directly to the provider review. After
+approval, reload an open map to load the background.
 
 Basemaps provide orientation. Use [Geographic context](analysis-geographic-context.md)
 for explicit lookups with retained responses and provenance.

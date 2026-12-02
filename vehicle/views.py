@@ -160,7 +160,8 @@ def vehicle_edit(request, case_id, vehicle_id):
             request.POST if request.method == "POST" else None, instance=vehicle
         )
         if request.method == "POST" and form.is_valid():
-            form.save(commit=False).save(force_update=True)
+            if form.has_record_changes():
+                form.save(commit=False).save(force_update=True)
             url = reverse(
                 "vehicle:detail", kwargs={"case_id": case.pk, "vehicle_id": vehicle.pk}
             )

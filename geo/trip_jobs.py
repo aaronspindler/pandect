@@ -198,6 +198,10 @@ def process_trips(generation_id, token):
 
                 process_vehicle_trips.enqueue(str(current.pk), str(current.token))
             current.save()
+            if complete:
+                from core.case_search.indexing import refresh_vehicle_trips
+
+                refresh_vehicle_trips(case, [current.vehicle_id])
             return current.status
     except SupersededTrip:
         status, code = "superseded", ""

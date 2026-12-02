@@ -2,8 +2,7 @@
 
 from django.db.models import Exists, OuterRef, Q
 
-from core.analysis.catalogue import archived_finding_sources
-from core.analysis.published import published_passages
+from core.analysis.published import archived_result_ids, published_passages
 from core.evidence.types import KINDS
 
 
@@ -20,13 +19,8 @@ def retained_passages(case, kind="", *, originals=None):
                 pk=OuterRef("evidence_id"), sha256=OuterRef("evidence_sha256")
             )
             eligible |= Q(kind=candidate) & Exists(current)
-        queryset = queryset.filter(
-            eligible,
-            ~Exists(
-                archived_finding_sources(case).filter(
-                    finding__result_id=OuterRef("result_id")
-                )
-            ),
+        queryset = queryset.filter(eligible).exclude(
+            result_id__in=archived_result_ids(case)
         )
     return queryset
 

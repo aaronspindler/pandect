@@ -4,7 +4,7 @@ from collections import defaultdict
 from urllib.parse import urlencode
 
 from django.core.paginator import Paginator
-from django.db.models import F, Q
+from django.db.models import Exists, F, OuterRef, Q
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Left
 from django.http import Http404
@@ -14,8 +14,10 @@ from core.analysis.automatic import evidence_runs
 from core.analysis.catalogue import (
     PER_PAGE,
     REPORT_OPERATIONS,
+    RUN_DETAIL_OPERATIONS,
     finding_queryset,
     is_result_detail,
+    is_run_detail,
     raw_finding_item,
     resolved_findings,
 )
@@ -29,6 +31,7 @@ from core.analysis.presentation import (
     participant_text,
 )
 from core.analysis.projection import is_ai_suggestion, is_timing_only
+from core.analysis.published import archived_result_ids, latest_successful_run_id
 from core.analysis.ranking import rank_findings
 from core.analysis.source_resolution import (
     SourceResolutionCache,
@@ -299,7 +302,10 @@ def finding_row(
         else finding.get("text", "")
     ).strip()
     ai_suggestion = is_ai_suggestion(run.operation, finding)
-    rewrite_participant_labels = ai_suggestion and run.operation != "claim_comparison"
+    rewrite_participant_labels = ai_suggestion and run.operation not in {
+        "claim_comparison",
+        "message_leads",
+    }
     if rewrite_participant_labels:
         cited = [
             source for source in sources if source.id in finding.get("source_ids", [])
@@ -341,20 +347,30 @@ def finding_row(
 
 def case_highlights(case):
     """Recent saved findings from the latest published runs per operation/source."""
+    lead_findings = AnalysisFinding.objects.filter(
+        case=case, result_id=OuterRef("result__pk"), hidden_from_catalogue=False
+    )
+    # A message scan publishes one run per focus, including runs without leads.
+    # Check equivalent runs before filtering for visible findings or applying the cap.
+    visible_lead = (
+        Q(pk=latest_successful_run_id(case, "equivalence_key"))
+        & Q(Exists(lead_findings))
+        & ~Q(result__in=archived_result_ids(case))
+    )
     recent = list(
         AnalysisRun.objects.filter(case=case, result__case=case)
         .filter(Q(previous_run__isnull=True) | Q(previous_run__case=case))
         .exclude(
             operation__in=(
                 *REPORT_OPERATIONS,
-                "native_text",
+                *RUN_DETAIL_OPERATIONS,
                 "ocr",
-                "audio_metadata",
                 "location_quality",
                 "normalize_addresses",
             )
         )
         .exclude(operation="style_change", parameters__writing_scope__version=1)
+        .filter(~Q(operation="message_leads") | visible_lead)
         .select_related("result")
         .order_by("-created_at", "pk")[:40]
     )
@@ -377,8 +393,12 @@ def case_highlights(case):
             )
             for item in run.inputs
         }
-        current = identities - seen
-        seen.update(identities)
+        if run.operation == "message_leads":
+            # A message may be a comparison in one check and the focus of another.
+            current = identities
+        else:
+            current = identities - seen
+            seen.update(identities)
         if not current or run.status not in {
             AnalysisRun.Status.COMPLETE,
             AnalysisRun.Status.PARTIAL,
@@ -467,6 +487,7 @@ def _highlight_row(finding, index, run, case, sources, selected_sources):
     if (
         source is None
         or is_result_detail(operation, finding)
+        or is_run_detail(operation, finding)
         or is_timing_only(operation, finding)
     ):
         return None

@@ -596,25 +596,16 @@ def _authorized_lookup(lookup):
         raise Http404("Trip address lookup is unavailable.")
 
 
-def _originals(case, lookup, selectors):
+def _lookup_observations(case, lookup, observation_ids):
     from geo.map_geocoding import latest_local_run
 
-    checksums = {
-        selected["evidence_id"]: selected["sha256"]
-        for selected in lookup.run.inputs
-        if selected["id"] in selectors and selected.get("kind") == "vehicle-location"
-    }
-    originals = (
+    return (
         _active_observations(case)
-        .filter(pk__in=checksums)
+        .filter(pk__in=observation_ids)
         .alias(current_lookup=latest_local_run(case, "vehicle-location"))
         .filter(current_lookup=lookup.run_id)
+        .order_by()
     )
-    return [
-        observation
-        for observation in originals
-        if checksums[str(observation.pk)] == observation.sha256
-    ]
 
 
 def _write_assessment(case, lookup, index, register_version, originals, values):
@@ -674,10 +665,10 @@ def _write_assessment(case, lookup, index, register_version, originals, values):
             TripAddressAssessmentSource(
                 assessment=assessment,
                 case=case,
-                observation=original,
-                sha256=original.sha256,
+                observation_id=observation_id,
+                sha256=sha256,
             )
-            for original in originals
+            for observation_id, sha256 in originals
         ],
         ignore_conflicts=True,
     )
@@ -783,14 +774,33 @@ def assess_lookup(lookup_id, actor_id):
             selectors = tuple(sorted(item.get("source_ids", [])))
             if selectors and item.get("values", {}).get("Lookup direction") == "search":
                 groups[selectors].append((index, item))
+        selected = {selector for selectors in groups for selector in selectors}
+        inputs = [
+            source
+            for source in lookup.run.inputs
+            if source["id"] in selected and source.get("kind") == "vehicle-location"
+        ]
+        # Read the addresses together and recheck eligibility before storing each group.
+        observations = {
+            str(pk): (sha256, address)
+            for pk, sha256, address in _lookup_observations(
+                case, lookup, {source["evidence_id"] for source in inputs}
+            ).values_list("pk", "sha256", "address")
+        }
         register_version = address_register_revision()
         for selectors, items in groups.items():
             index, first = items[0]
-            originals = _originals(case, lookup, selectors)
-            if not originals:
-                continue
-            raw = originals[0].address
-            if any(original.address != raw for original in originals):
+            checksums = {
+                source["evidence_id"]: source["sha256"]
+                for source in inputs
+                if source["id"] in selectors
+            }
+            addresses = {
+                saved[1]
+                for observation_id, sha256 in checksums.items()
+                if (saved := observations.get(observation_id)) and saved[0] == sha256
+            }
+            if len(addresses) != 1:
                 continue
             candidates = [
                 item["values"] | {"finding_index": finding_index}
@@ -798,7 +808,7 @@ def assess_lookup(lookup_id, actor_id):
                 if item["label"].startswith("Geocode candidate ")
             ]
             values = _assess(
-                raw,
+                addresses.pop(),
                 candidates,
                 register_version=register_version,
                 no_match=first["label"] == "No geocode match",
@@ -814,7 +824,13 @@ def assess_lookup(lookup_id, actor_id):
                     address_register_revision() != register_version
                 ):
                     continue
-                originals = _originals(case, lookup, selectors)
+                originals = [
+                    (pk, sha256)
+                    for pk, sha256 in _lookup_observations(
+                        case, lookup, checksums
+                    ).values_list("pk", "sha256")
+                    if checksums[str(pk)] == sha256
+                ]
                 if not originals:
                     continue
                 retry_attempt = _write_assessment(

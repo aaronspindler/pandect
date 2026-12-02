@@ -90,8 +90,10 @@ def start_added_evidence_analysis(
     case = get_case(actor, case_id, edit=True, lock=True)
     if kind == "text-message":
         from phone.daily_tasks import wake_case_daily_analysis
+        from phone.message_lead_jobs import wake_message_lead_scan
 
         wake_case_daily_analysis(case.pk)
+        wake_message_lead_scan(case.pk, added_message=evidence_id)
     submission_id = uuid5(
         NAMESPACE_URL,
         f"pandect:analysis-on-add:{case_id}:{kind}:{evidence_id}:{attachment_id}",

@@ -603,7 +603,9 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertNotIn(tile_origin, response["Content-Security-Policy"])
         self.assertContains(response, 'data-observation-map data-tile-url=""')
         self.assertContains(response, "Coordinates and sources")
-        self.assertContains(response, "Background map needs case-owner approval.")
+        self.assertContains(
+            response, "The background map provider needs case owner approval."
+        )
         self.assertTrue(response.context["position_map_available"])
 
         approve_scopes(

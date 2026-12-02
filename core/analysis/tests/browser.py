@@ -1167,7 +1167,12 @@ class AnalysisBrowserTests(BrowserTestCase):
                         )
                     ).to_be_visible()
                     expect(
-                        page.get_by_role("heading", name="Findings", exact=True)
+                        page.get_by_role("heading", name="Results", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("table", name="Observed keywords").get_by_role(
+                            "columnheader", name="Result", exact=True
+                        )
                     ).to_be_visible()
                     expect(page.locator("main")).not_to_contain_text(
                         "Processing could not finish"
@@ -1239,7 +1244,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     self.sign_in(page, self.viewer)
                     page.goto(detail_url)
                     expect(
-                        page.get_by_role("heading", name="Findings", exact=True)
+                        page.get_by_role("heading", name="Results", exact=True)
                     ).to_be_visible()
                     page.get_by_text("Details and history", exact=True).press("Enter")
                     expect(
@@ -1429,6 +1434,9 @@ class AnalysisBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page)
                 page.goto(url)
+                expect(
+                    page.get_by_role("heading", name="Results", exact=True)
+                ).to_be_visible()
                 decoded = page.get_by_role(
                     "table", name="Decoded image and metadata claims", exact=True
                 )
@@ -1474,7 +1482,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("link", name=titles[0], exact=True)
                 ).to_be_visible()
-                page.get_by_role("link", name="All findings in this result").press(
+                page.get_by_role("link", name="All entries in this result").press(
                     "Enter"
                 )
                 selected = tags.get_by_role("row").filter(has_text=makes[0])
@@ -2266,7 +2274,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 region = page.get_by_role("region", name="Observation map")
                 expect(region).to_be_visible()
                 expect(
-                    page.get_by_text("Background map needs case-owner approval.")
+                    page.get_by_text(
+                        "The background map provider needs case owner approval."
+                    )
                 ).to_be_visible()
                 marker = region.get_by_role(
                     "button", name="Reported position · Synthetic reported coordinates"

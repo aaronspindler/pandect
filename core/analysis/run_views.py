@@ -268,7 +268,18 @@ def detail(request, case_id, run_id):
         "empty",
         "complete",
     }
-    if context["source_archived"]:
+    if (
+        context["can_edit"]
+        and context["can_retry"]
+        and run.operation == "message_leads"
+        and run.error_code == "source_archived"
+    ):
+        from phone.message_lead_jobs import active_message_lead_focus
+
+        context["retry_current_messages"] = active_message_lead_focus(
+            case, run
+        ).exists()
+    if context["source_archived"] and not context.get("retry_current_messages"):
         context["can_retry"] = False
     elif context["can_edit"] and context["can_retry"]:
         try:

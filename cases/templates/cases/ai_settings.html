@@ -6,6 +6,7 @@
     {{ ai_settings_form.confirmation }}
     <p>External AI is <strong>{% if case.external_ai_enabled %}enabled{% else %}disabled{% endif %}</strong> for this case.</p>
     <p>Enabling external AI creates a private Cloudflare AI Search instance for case passages and enables Case Chat and the model destinations you approve.</p>
+    <p>Automatic message leads require their own destination approval. In Approved destinations, choose Review pending destinations when approval is needed.</p>
     {% if case.external_ai_enabled %}
       <button class="button" type="submit" name="action" value="disable">Disable external AI</button>
     {% else %}
@@ -22,12 +23,12 @@
         {% if external_analysis.destinations %}
           {% for destination in external_analysis.destinations %}
             <div class="ai-destination">
-              <h3>{{ destination.name }}</h3>
+              <h3>{% if destination.purpose_label %}{{ destination.purpose_label }} · {% endif %}{{ destination.name }}</h3>
               <p>{{ destination.material }}</p>
               <p class="muted">{{ destination.details }}{% if destination.details and destination.retention %} · {% endif %}{{ destination.retention }}</p>
               <strong>{% if destination.approved %}Approved{% else %}Approval required{% endif %}</strong>
               {% if destination.revoke_confirmation %}
-                <button class="button" form="revoke-destination" type="submit" name="confirmation" value="{{ destination.revoke_confirmation }}" aria-label="Revoke approval for {{ destination.name }} · {{ destination.material }}">Revoke approval</button>
+                <button class="button" form="revoke-destination" type="submit" name="confirmation" value="{{ destination.revoke_confirmation }}" aria-label="Revoke approval for {% if destination.purpose_label %}{{ destination.purpose_label }} · {% endif %}{{ destination.name }} · {{ destination.material }}">Revoke approval</button>
               {% endif %}
             </div>
           {% endfor %}

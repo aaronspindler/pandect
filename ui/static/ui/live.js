@@ -7,6 +7,10 @@
     source?.close();
     source = null;
   }
+  function refreshDeadline(root) {
+    const delay = root.querySelector("[data-live-refresh-after]")?.dataset.liveRefreshAfter;
+    return delay === undefined ? Infinity : performance.now() + Number(delay);
+  }
   function openStream(activity) {
     const url = activity.dataset.caseEventsUrl;
     if (!url || !window.EventSource || document.hidden) return;
@@ -55,6 +59,7 @@
     let timer, controller, failures = 0, stopped = false, forceNext = false;
     let fragmentDue = false;
     let snapshotDue = false;
+    let deadline = refreshDeadline(document);
 
     // A collection remains stable until its reader explicitly requests fresh results.
     const collection = document.querySelector("[data-collection-kind]");
@@ -117,9 +122,11 @@
       if (!stopped && !document.hidden) {
         const pending = localWork();
         const delay = pending && chatId ? 1000 : (caseBusy || pending ? 5000 : 30000);
-        if (forceNext || snapshotDue || failures || !source || source.readyState !== EventSource.OPEN) {
-          timer = setTimeout(refresh, forceNext ? 0 : snapshotDue && !failures ? 100 : delay * 2 ** failures);
-        }
+        const polling = forceNext || snapshotDue || failures || !source || source.readyState !== EventSource.OPEN;
+        const next = polling ? (forceNext ? 0 : snapshotDue && !failures ? 100 : delay * 2 ** failures) : Infinity;
+        const untilDeadline = failures ? Infinity : Math.max(0, deadline - performance.now());
+        const wait = Math.min(next, untilDeadline);
+        if (Number.isFinite(wait)) timer = setTimeout(refresh, wait);
       }
     }
     function checkAccess(response) {
@@ -194,7 +201,7 @@
     async function refresh() {
       clearTimeout(timer);
       if (controller || document.hidden || stopped) return;
-      const forced = forceNext;
+      const forced = forceNext || deadline <= performance.now();
       const loadSaved = refreshSaved;
       refreshSaved = false;
       forceNext = false;
@@ -236,6 +243,7 @@
             if (loadSaved) refreshSaved = true;
             return;
           }
+          deadline = refreshDeadline(next);
           for (const region of regions()) {
             const fresh = next.getElementById(region.id);
             if (!fresh?.hasAttribute("data-live-region")) throw Error("Missing section");

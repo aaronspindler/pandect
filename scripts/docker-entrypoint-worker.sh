@@ -20,5 +20,6 @@ except (KeyError, ValueError, RedisError, OSError):
 PY
 
 python manage.py migrate --noinput
+python manage.py queue_message_lead_scans
 printf 'PANDECT_WORKER_PREPARED %s\n' "$APP_COMMIT_SHA"
 exec python /app/scripts/run-hosted-task-worker.py

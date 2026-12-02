@@ -13,6 +13,12 @@
 {% with account_count=person.social_accounts.count %}
 {% if account_count %}<p>This person's {{ account_count }} social account{{ account_count|pluralize }} will also be permanently removed.</p>{% endif %}
 {% endwith %}
+{% with scan_count=person.sherlock_scans.count %}
+{% if scan_count %}
+<p>This person's {{ scan_count }} Sherlock scan{{ scan_count|pluralize }}, site results, and {{ sherlock_review_count }} review decision{{ sherlock_review_count|pluralize }} will also be permanently removed. This includes any citations saved with those decisions.</p>
+<p><a class="record-link" href="{% url 'socialmedia:sherlock_scans' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">View Sherlock scan history</a></p>
+{% endif %}
+{% endwith %}
 <p>This person's {{ person.points_of_interest.count }} POI{{ person.points_of_interest.count|pluralize }} and their notes will also be permanently removed.</p>
 <form method="post" class="form-layout">
   {% csrf_token %}{% include "ui/components/form_fields.html" with form=form %}

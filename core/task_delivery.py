@@ -3,10 +3,11 @@
 import json
 import logging
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime
 
-from django.db import transaction
+from django.db import OperationalError, transaction
 from django.utils import timezone
 from django.utils.module_loading import import_string
 
@@ -23,6 +24,8 @@ TASK_MODULES = {
     "phone.call_history_jobs",
     "phone.daily_tasks",
     "phone.message_import_files",
+    "phone.message_lead_jobs",
+    "socialmedia.tasks",
 }
 logger = logging.getLogger(__name__)
 
@@ -33,6 +36,7 @@ class Task:
     queue_name: str
     run_after: datetime | None = None
     priority: int = 0
+    atomic_dispatch: bool = False
 
     @property
     def module_path(self):
@@ -56,15 +60,47 @@ class Task:
         )
 
 
-def task(function=None, *, queue_name="default"):
+def task(function=None, *, queue_name="default", atomic_dispatch=False):
     def decorate(function):
-        return Task(function, queue_name)
+        return Task(function, queue_name, atomic_dispatch=atomic_dispatch)
 
     return decorate(function) if function is not None else decorate
 
 
 class TaskExecutionError(Exception):
     """A task failed. Domain records retain the operation's recovery state."""
+
+
+def _record_failure(delivery, error):
+    delivery.status = TaskStatus.FAILED
+    delivery.finished_at = timezone.now()
+    delivery.save(update_fields=["status", "finished_at"])
+    logger.warning(
+        "Task %s (%s) failed (%s).",
+        delivery.pk,
+        delivery.task_path,
+        type(error).__name__,
+    )
+
+
+def _run_claimed(delivery, definition):
+    try:
+        # A failed database-only dispatch rolls back its work before recording failure.
+        with transaction.atomic() if definition.atomic_dispatch else nullcontext():
+            value = definition.call(
+                *delivery.args_kwargs["args"], **delivery.args_kwargs["kwargs"]
+            )
+            delivery.return_value = json.loads(json.dumps(value, allow_nan=False))
+    except Exception as error:
+        if definition.atomic_dispatch and isinstance(error, OperationalError):
+            # Celery bounds retries for a transient database failure. A retry can
+            # safely claim the same row because the dispatch transaction rolls back.
+            raise
+        _record_failure(delivery, error)
+        return
+    delivery.status = TaskStatus.SUCCESSFUL
+    delivery.finished_at = timezone.now()
+    delivery.save(update_fields=["status", "finished_at", "return_value"])
 
 
 def execute_delivery(delivery_id):
@@ -80,30 +116,21 @@ def execute_delivery(delivery_id):
         delivery.status = TaskStatus.RUNNING
         delivery.started_at = timezone.now()
         delivery.save(update_fields=["status", "started_at"])
-
-    try:
-        if delivery.task_path.rpartition(".")[0] not in TASK_MODULES:
-            raise TypeError("Unknown task module.")
-        definition = import_string(delivery.task_path)
-        if not isinstance(definition, Task):
-            raise TypeError("Unknown task.")
-        value = definition.call(
-            *delivery.args_kwargs["args"], **delivery.args_kwargs["kwargs"]
-        )
-        delivery.return_value = json.loads(json.dumps(value, allow_nan=False))
-    except Exception as error:
-        delivery.status = TaskStatus.FAILED
-        delivery.finished_at = timezone.now()
-        delivery.save(update_fields=["status", "finished_at"])
-        logger.warning(
-            "Task %s (%s) failed (%s).",
-            delivery.pk,
-            delivery.task_path,
-            type(error).__name__,
-        )
+        try:
+            if delivery.task_path.rpartition(".")[0] not in TASK_MODULES:
+                raise TypeError("Unknown task module.")
+            definition = import_string(delivery.task_path)
+            if not isinstance(definition, Task):
+                raise TypeError("Unknown task.")
+        except Exception as error:
+            _record_failure(delivery, error)
+        else:
+            # Only short database-only dispatches opt in. Losing the worker before
+            # commit leaves the original delivery ready for broker redelivery.
+            if definition.atomic_dispatch:
+                _run_claimed(delivery, definition)
+    if delivery.status == TaskStatus.RUNNING:
+        _run_claimed(delivery, definition)
+    if delivery.status == TaskStatus.FAILED:
         raise TaskExecutionError("Background task failed.") from None
-
-    delivery.status = TaskStatus.SUCCESSFUL
-    delivery.finished_at = timezone.now()
-    delivery.save(update_fields=["status", "finished_at", "return_value"])
     return True

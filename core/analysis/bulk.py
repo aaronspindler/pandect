@@ -59,6 +59,10 @@ def resume_case_analysis(actor, case_id, batch_id):
     from core.analysis.tasks import prepare_case_analysis
 
     prepare_case_analysis.enqueue(str(batch.pk))
+    if batch.scope.get("type") == "message_leads":
+        from phone.message_lead_jobs import monitor_message_lead_batch
+
+        monitor_message_lead_batch(batch.pk)
     return batch, True
 
 
@@ -224,7 +228,11 @@ def prepare_case_analysis_batch(batch_id):
             grouping_phase = scope_type == "conversation_grouping" or batch.scope.get(
                 "_cursor", {}
             ).get("groupings")
-            if grouping_phase:
+            if scope_type == "message_leads":
+                from phone.message_lead_jobs import prepare_message_lead_step
+
+                has_more = prepare_message_lead_step(batch, case)
+            elif grouping_phase:
                 from phone.grouping_jobs import prepare_grouping_step
 
                 has_more = prepare_grouping_step(batch, case)

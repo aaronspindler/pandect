@@ -8,12 +8,17 @@ from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from cases.permissions import get_case, require_verified_email
-from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.models import (
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchRefresh,
+    HostedSearchSource,
+)
 from core.task_delivery import TaskDelivery, TaskStatus
 
 from .hosted import NOTICES, authorize
-from .lifecycle import changed, enqueue, reconcile, sync_index
-from .material import source_count, surfaces
+from .lifecycle import changed, enqueue, insert_sources, sync_index
+from .material import rows, source_count, surfaces
 
 CLAIM_GRACE = timedelta(minutes=5)
 
@@ -24,30 +29,108 @@ def add_sources(case_id, source, ids):
 
 
 def evidence_archive_changed(case, actor, kind, item_id, *, archived):
-    # A source can support extractions and findings with multiple dependencies.
-    reconcile(case.pk, archived_source=(kind, item_id) if archived else None)
+    from .archive import refresh_evidence
+
+    refresh_evidence(case, kind, item_id, archived=archived)
+
+
+@transaction.atomic
+def refresh_vehicle_trips(case, vehicle_ids):
+    """Reconcile searchable trips after their current generations change."""
+    from geo.trip_models import VehicleTrip
+
+    index = (
+        HostedSearchIndex.objects.select_for_update()
+        .filter(case_key=case.pk, retired=False)
+        .first()
+    )
+    if not index:
+        return
+
+    current = (
+        rows(case, "trip", "possible-trip")
+        .filter(vehicle_id__in=vehicle_ids)
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    obsolete = (
+        VehicleTrip.objects.filter(case=case, vehicle_id__in=vehicle_ids)
+        .exclude(pk__in=current)
+        .values("pk")
+    )
+    removed = (
+        HostedSearchItem.objects.filter(
+            source__index=index,
+            source__surface="trip",
+            source__kind="possible-trip",
+            source__source_key__in=obsolete,
+        )
+        .exclude(status="delete")
+        .update(status="delete")
+    )
+    has_current = False
+    for chunk in batched(current.iterator(chunk_size=500), 500, strict=False):
+        has_current = True
+        insert_sources(index, "trip", "possible-trip", chunk, refresh=False)
+    if removed and index.status == "failed":
+        index.failures = 0
+        enqueue(index)
+    elif (removed or has_current) and (
+        index.status == "ready" or index.error_code == "search_item_failed"
+    ):
+        enqueue(index)
 
 
 def result_published(result):
     if result.run.operation in ("evidence_chat", "narrative_relationships"):
         return
-    if not HostedSearchIndex.objects.filter(
-        case_key=result.case_id, retired=False
-    ).exists():
+    index_id = (
+        HostedSearchIndex.objects.filter(case_key=result.case_id, retired=False)
+        .values_list("pk", flat=True)
+        .first()
+    )
+    if index_id is None:
         return
+    from core.analysis.published import latest_successful_run_id
     from core.models import AnalysisResult
 
     # A newer successful result can supersede an older version of this analysis.
-    related = AnalysisResult.objects.filter(
+    obsolete_results = AnalysisResult.objects.filter(
         case_id=result.case_id,
         run__case_id=result.case_id,
         run__equivalence_key=result.run.equivalence_key,
-    )
+    ).exclude(run_id=latest_successful_run_id(result.case, "run__equivalence_key"))
     changed(result.case_id, "report", "", [result.pk])
-    for surface, relation in (("finding", "findings"), ("passage", "passages")):
-        ids = related.exclude(**{relation + "__isnull": True}).values_list(
-            relation + "__pk", flat=True
+    current_findings = (
+        rows(result.case, "finding", "")
+        .filter(result=result)
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    obsolete_findings = (
+        HostedSearchSource.objects.filter(
+            index_id=index_id,
+            surface="finding",
+            kind="",
+            hostedsearchitem__isnull=False,
+            source_key__in=obsolete_results.filter(
+                findings__case_id=result.case_id
+            ).values("findings__pk"),
         )
+        .order_by()
+        .values_list("source_key", flat=True)
+    )
+    # Earlier extractions remain retained and independently searchable.
+    passages = (
+        rows(result.case, "passage", "")
+        .filter(result=result)
+        .order_by()
+        .values_list("pk", flat=True)
+    )
+    for surface, ids in (
+        ("finding", current_findings.union(obsolete_findings)),
+        ("passage", passages),
+    ):
         for chunk in batched(ids.iterator(chunk_size=500), 500, strict=False):
             changed(result.case_id, surface, "", chunk)
 
@@ -84,6 +167,7 @@ def search_index_status(case, *, count_passages=True):
             counts["preparing"] = status == "queued" and (
                 index.phase < len(surfaces())
                 or HostedSearchSource.objects.filter(index=index, dirty=True).exists()
+                or HostedSearchRefresh.objects.filter(index=index).exists()
             )
         else:
             counts["passages"] = int(items.filter(indexed).exists())
@@ -144,6 +228,33 @@ def nudge_case_search(case, actor, token):
     HostedSearchItem.objects.filter(source__index=index, status="queued").update(
         status="recover"
     )
+    enqueue(index)
+    return True
+
+
+@transaction.atomic
+def resume_case_search(case, actor):
+    """Retry failed receipts and continue discovery from its saved position."""
+    case = get_case(actor, case.pk, edit=True, lock=True)
+    require_verified_email(actor)
+    index = (
+        HostedSearchIndex.objects.select_for_update()
+        .filter(
+            case_key=case.pk,
+            retired=False,
+            revision=case.external_ai_revision,
+            status="failed",
+        )
+        .first()
+    )
+    if not index or not case.external_ai_enabled:
+        return False
+    authorize(case, index)
+    errors = HostedSearchItem.objects.filter(source__index=index, status="error")
+    retry_at = timezone.now()
+    errors.filter(remote_id="").update(status="recover", available_at=retry_at)
+    errors.update(status="queued", available_at=retry_at)
+    index.failures, index.error_code = 0, ""
     enqueue(index)
     return True
 

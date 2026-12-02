@@ -115,6 +115,9 @@ class ComposeSmokeCommandTests(TestCase):
             self.assertIn("POSTGRES_DB=pandect_smoke", entry["environment_content"])
             self.assertIn("POSTGRES_PORT=0", entry["environment_content"])
             self.assertIn("PANDECT_WEB_PORT=0", entry["environment_content"])
+            self.assertIn("PANDECT_FLOWER_PORT=0", entry["environment_content"])
+            profile = entry["args"].index("--profile")
+            self.assertEqual(entry["args"][profile + 1], "monitoring")
             self.assertIn(
                 "PANDECT_CELERY_BROKER_URL=redis://redis:6379/0",
                 entry["environment_content"],

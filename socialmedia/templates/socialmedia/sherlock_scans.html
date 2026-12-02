@@ -1,0 +1,44 @@
+{% extends 'ui/base.html' %}
+{% block title %}Sherlock scans · {{ person }} · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout">
+  <a class="back-link" href="{{ person_url }}">Back to {{ person }}</a>
+  <header class="page-header">
+    <div><h1>Sherlock scans</h1><p>{{ person }}</p></div>
+  </header>
+  {% if can_edit %}
+  <form method="post" action="{{ scans_url }}" class="form-layout" novalidate>
+    {% csrf_token %}
+    {% include 'ui/components/form_errors.html' %}
+    {% if form.saved_username %}
+    <div class="field-grid">
+      {% include 'ui/components/form_field.html' with field=form.saved_username only %}
+      {% include 'ui/components/form_field.html' with field=form.new_username only %}
+    </div>
+    {% else %}
+    {% include 'ui/components/form_field.html' with field=form.new_username only %}
+    {% endif %}
+    <p class="help-text" id="scan-disclosure">Sherlock sends the username to all supported public sites, including adult sites. A match is a lead to review.</p>
+    <div class="form-actions"><button class="button button-primary" type="submit" aria-describedby="scan-disclosure">Run scan</button></div>
+  </form>
+  {% else %}
+  <p class="notice">You have viewer access and can open saved scans.</p>
+  {% endif %}
+  <section class="content-section" aria-labelledby="scan-history">
+    <h2 id="scan-history" tabindex="-1">Scan history</h2>
+    {% if scans.object_list %}
+    <ul class="record-list">
+      {% for scan in scans %}
+      <li class="record-row">
+        <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk scan.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{{ scan.username }} <span class="visually-hidden"> · {{ scan.created_at|date:'j M Y, H:i T' }}</span></a>
+        <div class="actions"><span class="badge">{{ scan.display_status }}</span><time class="muted" datetime="{{ scan.created_at|date:'c' }}">{{ scan.created_at|date:'j M Y, H:i T' }}</time></div>
+      </li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=scans label='Scan history pages' query=request.GET parameter='scan_page' anchor='scan-history' only %}
+    {% else %}
+    <p class="muted">No Sherlock scans for this person yet.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

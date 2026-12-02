@@ -20,7 +20,12 @@ from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 from core.task_delivery import TaskDelivery, TaskStatus
+from geo.models import VehicleLocationEvidence
+from geo.tests.testing import LOCAL_GEOCODER
+from geo.trip_jobs import prepare_addresses, process_trips
+from geo.trip_processing import invalidate_vehicle_trips, prepare_case_trips
 from text.models import TextEvidence
+from vehicle.models import Vehicle
 
 
 class HostedIndexDeliveryTests(TransactionTestCase):
@@ -73,6 +78,124 @@ class HostedIndexDeliveryTests(TransactionTestCase):
     @staticmethod
     def response(item, status="completed"):
         return {"key": item.filename, "id": item.remote_id, "status": status}
+
+    def publish_trip(self, label):
+        vehicle = Vehicle.objects.create(case=self.case, model=label)
+        start = timezone.now() - timedelta(hours=1)
+        for number in (0, 1):
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title=f"Synthetic observation {number}",
+                address=f"{10 + number} Example Street",
+                observed_at=start + timedelta(minutes=number),
+            )
+        (generation,) = prepare_case_trips(
+            self.owner, self.case.pk, vehicle_ids=[vehicle.pk]
+        )
+        return generation, self.finish_trip_generation(generation)
+
+    def finish_trip_generation(self, generation):
+        for _ in range(3):
+            if generation.status != "queued":
+                break
+            process_trips(generation.pk, generation.token)
+            generation.refresh_from_db()
+        self.assertEqual(generation.status, "complete", generation.error_code)
+        return generation.trips.get(kind="trip")
+
+    def complete_passage(self, source_key):
+        source = HostedSearchSource.objects.get(index=self.index, source_key=source_key)
+        lifecycle.prepare_window(self.case, source)
+        item = self.items.get(source=source)
+        item.status, item.remote_id = "completed", item.pk.hex
+        item.save(update_fields=["status", "remote_id"])
+        return item
+
+    def mark_index_ready(self):
+        self.index.refresh_from_db()
+        self.index.status, self.index.phase = "ready", len(material.surfaces())
+        self.index.save(update_fields=["status", "phase"])
+
+    def assert_passage_preserved(self, item, offset):
+        self.assertEqual(
+            self.items.filter(pk=item.pk)
+            .values_list("remote_id", "status", "source__dirty", "source__offset")
+            .get(),
+            (item.remote_id, "completed", False, offset),
+        )
+
+    @patch("core.case_search.cloudflare.request")
+    def test_trip_address_progress_preserves_existing_search_passages(self, request):
+        with self.settings(**LOCAL_GEOCODER):
+            generation, _ = self.publish_trip("Address preparation vehicle")
+            (original,) = self.create_sources(1)
+            existing = self.complete_passage(original.pk)
+            offset = existing.source.offset
+            self.mark_index_ready()
+            before = (self.index.token, self.index.phase, self.index.status)
+
+            for _ in range(2):
+                if generation.geocode_status != "queued":
+                    break
+                prepare_addresses(generation.pk, generation.token)
+                generation.refresh_from_db()
+
+        self.assertEqual(
+            generation.geocode_status, "complete", generation.geocode_error_code
+        )
+        self.assertEqual(generation.geocode_cursor, 2)
+        self.index.refresh_from_db()
+        self.assertEqual(
+            (self.index.token, self.index.phase, self.index.status), before
+        )
+        self.assert_passage_preserved(existing, offset)
+        request.assert_not_called()
+
+    @patch("core.case_search.cloudflare.request")
+    def test_trip_replacement_only_refreshes_the_affected_vehicle(self, request):
+        with self.settings(PANDECT_GEOCODER_LOCAL=False):
+            generation, old_trip = self.publish_trip("First synthetic vehicle")
+            _, other_trip = self.publish_trip("Second synthetic vehicle")
+            (original,) = self.create_sources(1)
+            old = self.complete_passage(old_trip.pk)
+            preserved = [
+                (item, item.source.offset)
+                for item in (
+                    self.complete_passage(other_trip.pk),
+                    self.complete_passage(original.pk),
+                )
+            ]
+            self.mark_index_ready()
+
+            (replacement,) = invalidate_vehicle_trips(
+                self.owner, self.case, [generation.vehicle_id]
+            )
+            self.index.refresh_from_db()
+            for _ in range(3):
+                if not self.items.filter(pk=old.pk).exists():
+                    break
+                self.deliver()
+            self.assertFalse(self.items.filter(pk=old.pk).exists())
+            request.assert_called_once()
+            self.assertEqual(
+                request.call_args.args[1:], ("DELETE", f"/items/{old.remote_id}")
+            )
+
+            new_trip = self.finish_trip_generation(replacement)
+
+        self.assertNotEqual(new_trip.pk, old_trip.pk)
+        self.assertTrue(
+            HostedSearchSource.objects.filter(
+                index=self.index, source_key=new_trip.pk, surface="trip", dirty=True
+            ).exists()
+        )
+        self.index.refresh_from_db()
+        self.assertEqual(self.index.phase, len(material.surfaces()))
+        for item, offset in preserved:
+            self.assert_passage_preserved(item, offset)
+        request.assert_called_once()
 
     @patch("core.case_search.cloudflare.request")
     def test_nudge_recovers_a_missing_delivery_and_looks_up_its_upload_by_key(

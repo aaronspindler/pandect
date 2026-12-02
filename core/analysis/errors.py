@@ -33,6 +33,10 @@ MODEL_VALIDATION_MESSAGES = {
 
 
 ERROR_MESSAGES = {
+    "message_lead_interrupted": (
+        "The message lead check stopped before it saved a result. "
+        "Review its latest attempt in Processing."
+    ),
     "chat_agent_not_configured": (
         "Ask the operator to configure the Cloudflare investigation Worker."
     ),

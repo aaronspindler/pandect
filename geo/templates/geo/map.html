@@ -52,7 +52,7 @@
   {% endpartialdef %}
   <div class="trip-overview">
 {% endif %}
-<section class="case-map-section" aria-labelledby="map-heading" data-case-map data-live-group="trip-results" {% if can_edit %}data-poi-create-url="{{ poi_create_url }}"{% endif %} data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}" data-map-tile-status="{{ tile_status }}">
+<section class="case-map-section" aria-labelledby="map-heading" data-case-map data-live-group="trip-results" {% if can_edit %}data-poi-create-url="{{ poi_create_url }}"{% endif %} data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
   <div class="section-header">
     <h2 id="map-heading" tabindex="-1">Trip map</h2>
     <div class="actions">
@@ -62,8 +62,8 @@
   </div>
   {% include 'geo/map_preview.html' %}
   <noscript><p class="muted">The trip history and observation sources below are available without the interactive map.</p></noscript>
-  {% if tile_approval_required and is_owner %}<p class="map-approval"><a class="record-link" href="{{ tile_approval_url }}">Review background map provider</a></p>{% endif %}
-  <p role="status" data-map-status>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
+  <p role="status" data-map-status{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
+  {% if tile_approval_required and is_owner %}<p class="map-approval"><a class="record-link" href="{{ tile_approval_url }}" data-workspace-document>Review background map provider</a></p>{% endif %}
   <p role="status" data-trip-status></p>
   <div id="investigation-map" class="case-map" tabindex="0" role="region" aria-label="Interactive trip map" aria-describedby="map-help" hidden></div>
   <p class="muted map-interpretation">Lines connect observations. Travel between them, the driver, and distance travelled remain unverified.</p>

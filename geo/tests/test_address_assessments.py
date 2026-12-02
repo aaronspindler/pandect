@@ -9,6 +9,7 @@ from uuid import UUID
 from django.apps import apps
 from django.db import connection
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -280,6 +281,73 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
 
         AnalysisRun.objects.create(**lookup_run, inputs=[second], status="failed")
         self.assertFalse(current_address_assessments(self.case).exists())
+
+    def test_assessment_batches_preflight_but_keeps_address_groups_separate(self):
+        observations = list(
+            VehicleLocationEvidence.objects.filter(case=self.case, vehicle=self.vehicle)
+            .order_by("observed_at")
+            .values_list("pk", flat=True)
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "geocode_locations",
+            [{"kind": "vehicle-location", "id": str(pk)} for pk in observations],
+            parameters={"reverse": False},
+        )
+        with patch.object(Geocoder, "lookup", return_value=[]):
+            process_run(str(run.pk))
+        lookup = run.result
+
+        with CaptureQueriesContext(connection) as queries:
+            self.assertEqual(assess_lookup(lookup.pk, self.owner.pk), "complete")
+
+        observation_reads = [
+            query["sql"]
+            for query in queries
+            if query["sql"].startswith('SELECT "geo_vehiclelocationevidence"."id"')
+        ]
+        self.assertEqual(len(observation_reads), 3)
+        self.assertEqual(
+            sum(
+                '"geo_vehiclelocationevidence"."address"' in sql
+                for sql in observation_reads
+            ),
+            1,
+        )
+        self.assertCountEqual(
+            [
+                set(assessment.sources.values_list("observation_id", flat=True))
+                for assessment in TripAddressAssessment.objects.filter(lookup=lookup)
+            ],
+            [set(observations[:2]), {observations[2]}],
+        )
+
+    def test_assessment_rechecks_for_lookup_superseded_during_preflight(self):
+        lookup = self.lookup([candidate()])
+        superseded, current = lookup.run.inputs
+
+        def supersede_first_observation(*args, **kwargs):
+            AnalysisRun.objects.create(
+                case=self.case,
+                requested_by=self.owner,
+                operation=lookup.run.operation,
+                method_version=lookup.run.method_version,
+                parameters=lookup.run.parameters,
+                inputs=[superseded],
+                status="failed",
+            )
+            return _assess(*args, **kwargs)
+
+        with patch(
+            "geo.address_assessments._assess", side_effect=supersede_first_observation
+        ):
+            self.assertEqual(assess_lookup(lookup.pk, self.owner.pk), "complete")
+
+        assessment = TripAddressAssessment.objects.get(lookup=lookup)
+        self.assertEqual(
+            str(assessment.sources.get().observation_id), current["evidence_id"]
+        )
 
     def test_current_lookup_breaks_equal_creation_times_by_run_id(self):
         lookup = self.lookup([candidate()])

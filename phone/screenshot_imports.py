@@ -586,8 +586,11 @@ def _published_revision(draft, run, actor, revision):
 
 def _queue_checks(actor, case, run, revision, published):
     from phone.daily_tasks import wake_case_daily_analysis
+    from phone.message_lead_jobs import wake_message_lead_scan
 
     wake_case_daily_analysis(case.pk)
+    first = min(published, key=lambda message: (message.created_at, message.pk))
+    wake_message_lead_scan(case.pk, added_message=first.pk)
     start_case_analysis(
         actor,
         case.pk,

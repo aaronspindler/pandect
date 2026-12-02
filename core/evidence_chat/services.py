@@ -5,14 +5,14 @@ from uuid import UUID, uuid4
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.paginator import Paginator
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, OuterRef, Q
+from django.db.models import Q
 from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
 from cases.permissions import get_case, require_verified_email
-from core.analysis.catalogue import archived_finding_sources
 from core.analysis.errors import AnalysisError
+from core.analysis.published import archived_result_ids
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisResult, ChatMatch, ChatTurn, EvidenceChat
@@ -250,11 +250,10 @@ def inspect_turn(turn, *, read=None):
             & originals
             & (Q(result_id__isnull=True) | Q(result_id__in=results.values("pk")))
         )
-        archived_dependencies = archived_finding_sources(turn.case).filter(
-            finding__result_id=OuterRef("result_id")
-        )
         manifest = turn.sources.exclude(status="context")
-        if manifest.exclude(available & ~Exists(archived_dependencies)).exists():
+        if manifest.exclude(
+            available & ~Q(result_id__in=archived_result_ids(turn.case))
+        ).exists():
             return None
     if run_id := turn.plan.get("saved_extraction"):
         if not AnalysisResult.objects.filter(

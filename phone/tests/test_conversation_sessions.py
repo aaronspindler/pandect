@@ -185,7 +185,7 @@ class ConversationSessionTests(EvidenceViewTestMixin, TestCase):
             ', "phone_textmessageevidence"."body",', str(many.captured_queries)
         )
 
-    def test_distinct_group_preview_overflow_links_to_the_exact_session_catalogue(self):
+    def test_distinct_group_preview_overflow_links_to_conversation_instances(self):
         shared, *others = [self.message(i) for i in range(27)]
         oldest = self.publish([shared, others[0]])
         for other in others[1:25]:
@@ -204,10 +204,17 @@ class ConversationSessionTests(EvidenceViewTestMixin, TestCase):
             any(str(oldest.run_id) in group["url"] for group in shared.session_groups)
         )
         self.login("viewer")
-        catalogue = self.client.get(shared.session_more_url)
-        self.assertEqual(catalogue.context["filters"]["method"], "sessions")
-        self.assertEqual(catalogue.context["filters"]["kind"], "text-message")
-        self.assertEqual(catalogue.context["filters"]["evidence"], shared.pk)
-        self.assertEqual(catalogue.context["page_obj"].paginator.count, 27)
-        second_page = self.client.get(shared.session_more_url + "&page=2")
-        self.assertContains(second_page, str(oldest.run_id))
+        reader = self.client.get(shared.session_more_url)
+        self.assertTrue(reader.context["instances_tab"])
+        self.assertEqual(reader.context["instance_query"]["contains"], str(shared.pk))
+        page = reader.context["page_obj"]
+        self.assertEqual(page.paginator.count, 26)
+        rows = list(page)
+        for number in range(2, page.paginator.num_pages + 1):
+            rows.extend(
+                self.client.get(f"{shared.session_more_url}&page={number}").context[
+                    "page_obj"
+                ]
+            )
+        self.assertTrue(all(shared.pk in row["member_ids"] for row in rows))
+        self.assertTrue(any(str(oldest.run_id) in row["url"] for row in rows))

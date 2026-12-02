@@ -23,7 +23,12 @@ from .chat import (
 from .evidence import DeletionReview, Evidence, FileEvidence, PendingFileDeletion
 from .important import ImportantItem, ImportantNote
 from .relationships import NarrativeRelationship
-from .search import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from .search import (
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchRefresh,
+    HostedSearchSource,
+)
 from .search_budget import CloudflareSearchRateLimit
 from .selection import SavedSelection
 from .task_delivery import TaskDelivery
@@ -48,6 +53,7 @@ __all__ = [
     "AnalysisRun",
     "HostedSearchIndex",
     "HostedSearchItem",
+    "HostedSearchRefresh",
     "HostedSearchSource",
     "CloudflareSearchRateLimit",
     "CaseAnalysisBatch",

@@ -99,6 +99,7 @@ def scope_description(scope):
             "retention": "The destination’s retention policy applies.",
         }
     name = PROVIDER_NAMES.get(scope["provider"], scope["provider"])
+    message_leads = scope.get("use") == "message_leads"
     if scope["url"]:
         details = f"Direct connection · {scope['url']}"
     else:
@@ -109,8 +110,14 @@ def scope_description(scope):
         details += " · Cloudflare credits enabled"
     return {
         "name": name,
+        "purpose_label": "Automatic message leads" if message_leads else "",
         "details": details,
-        "material": TRANSFER_CONTENT[scope["purpose"]],
+        "material": (
+            "Pandect checks existing and newly retained messages in the background. "
+            "It sends message text, reported times and participant references."
+            if message_leads
+            else TRANSFER_CONTENT[scope["purpose"]]
+        ),
         "retention": (
             "The provider’s retention policy applies."
             if scope["retention"] == "provider-policy"
@@ -138,6 +145,8 @@ def _saved_scopes(case):
         return []
     scopes = [grant["scope"] for grant in approval.get("grants", [])]
     for operation, execution in approval.get("executions", {}).items():
+        if operation == "message_leads":
+            continue
         scope = transfer_scope(operation, execution)
         if scope and scope not in scopes:
             scopes.append(scope)

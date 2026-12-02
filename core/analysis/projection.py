@@ -44,6 +44,7 @@ def is_ai_suggestion(operation, finding):
     if operation in {
         "narrative_relationships",
         "content_events",
+        "message_leads",
         "session_summaries",
         "text_topics",
         "conversation_link",

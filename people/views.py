@@ -3,6 +3,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.db.models.deletion import RestrictedError
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
@@ -17,6 +18,7 @@ from core.analysis.catalogue import catalogue_page
 from core.evidence.collection import collection_context
 from people.forms import PersonDeleteForm, PersonForm
 from people.models import Person
+from socialmedia.models import SherlockReview
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
 from ui.navigation import list_query
@@ -73,12 +75,22 @@ def person_detail(request, case_id, person_id):
     related_findings = catalogue_page(
         case, finding_params, person=person, page_parameter="findings_page"
     )
+    attachment = SherlockReview.objects.filter(
+        candidate__social_account_id=OuterRef("pk"),
+        candidate__person=person,
+        scan__person=person,
+        decision="attached",
+    )
     return render(
         request,
         "people/detail.html",
         {
             **context,
-            "social_accounts": person.social_accounts.all(),
+            "social_accounts": person.social_accounts.annotate(
+                sherlock_scan_id=Subquery(attachment.values("scan_id")[:1]),
+                sherlock_candidate_id=Subquery(attachment.values("candidate_id")[:1]),
+            ),
+            "has_sherlock_scans": person.sherlock_scans.exists(),
             "related_evidence": related_evidence,
             "related_findings": related_findings,
             "related_evidence_url": evidence_url,
@@ -142,7 +154,8 @@ def person_edit(request, case_id, person_id):
             request.POST if request.method == "POST" else None, instance=person
         )
         if request.method == "POST" and form.is_valid():
-            form.save(commit=False).save(force_update=True)
+            if form.has_record_changes():
+                form.save(commit=False).save(force_update=True)
             url = reverse(
                 "people:detail", kwargs={"case_id": case.pk, "person_id": person.pk}
             )
@@ -208,6 +221,13 @@ def person_delete(request, case_id, person_id):
             "person": person,
             "form": form,
             "related": related,
+            "sherlock_review_count": (
+                SherlockReview.objects.filter(
+                    candidate__person=person, scan__person=person
+                ).count()
+                if not related["rows"]
+                else 0
+            ),
             "list_query": list_query(request),
         },
         status=400 if request.method == "POST" else 200,

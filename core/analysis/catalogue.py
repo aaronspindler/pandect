@@ -1,5 +1,6 @@
 """Complete, case-scoped browsing of retained finding projections."""
 
+import re
 from itertools import batched
 from urllib.parse import urlencode
 
@@ -25,7 +26,11 @@ from core.analysis.navigation import citation_context_links, retained_finding_ur
 from core.analysis.operations import OPERATIONS
 from core.analysis.presentation import participant_names, participant_text
 from core.analysis.projection import finding_values, is_timing_only
-from core.analysis.published import SUCCESSFUL, latest_successful_run_id
+from core.analysis.published import (
+    SUCCESSFUL,
+    archived_result_ids,
+    latest_successful_run_id,
+)
 from core.analysis.ranking import rank_findings
 from core.analysis.review_signals import classify_review_signal_v1
 from core.case_search.discovery import discover
@@ -80,6 +85,123 @@ REPORT_DETAIL_LABELS = {
     ),
 }
 ADJACENCY_BASIS = "temporal adjacency; lexical overlap is a separate weak content cue"
+RUN_DETAIL_OPERATIONS = ("audio_metadata", "native_text", "sessions")
+RUN_DETAIL_LABELS = {
+    "claim_comparison": (
+        "Source claim",
+        "Same original as claim source",
+        "Exact copy of claim source",
+    ),
+    "entities": ("Date candidate", "Amount candidate"),
+    "geocode_locations": (
+        "Lookup unavailable",
+        "Lookup unsupported",
+        "No geocode match",
+    ),
+    "image_metadata": ("Interpreted XMP attributes",),
+    "location_quality": ("Source-row ordering discrepancy",),
+    "movement_routines": (
+        "Period A observation coverage",
+        "Period B observation coverage",
+        "Selected calendar-month coverage",
+    ),
+    "normalize_addresses": ("Address derivative",),
+    "ocr": ("All pages have native text", "Recognition limit reached", "OCR coverage"),
+    "plate_ocr": ("Plate search coverage",),
+    "transcription": ("Digital-zero recording interval",),
+    "travel_discrepancies": ("Source-row ordering discrepancy",),
+}
+OBSERVATION_COVERAGE = (
+    "No configured discrepancy found; source accuracy remains unknown.",
+    "No usable coordinates; spatial checks unavailable",
+)
+BLANK_RUN_DETAILS = {
+    "claim_comparison": "Unresolved",
+    "ocr": "",
+    "plate_ocr": "",
+}
+SINGLETON_RUN_DETAILS = {
+    "spatial_groups": (re.compile(r"^Spatial group [0-9]+$"), "Observations"),
+    "candidate_visits": (
+        re.compile(r"^Place [0-9]+ visit frequency$"),
+        "Candidate visits",
+    ),
+    "movement_routines": (
+        re.compile(r"^Place [0-9]+ → place [0-9]+$"),
+        "Candidate journeys",
+    ),
+}
+
+
+def is_run_detail(operation, item):
+    """Recognize saved context that does not belong in Findings."""
+    label = item.get("label", "")
+    text = item.get("text", "").strip()
+    if rule := SINGLETON_RUN_DETAILS.get(operation):
+        pattern, measure = rule
+        if pattern.fullmatch(label) and item.get("values", {}).get(measure) == 1:
+            return True
+    return (
+        operation in RUN_DETAIL_OPERATIONS
+        or label == "Unsupported retained input"
+        or label in RUN_DETAIL_LABELS.get(operation, ())
+        or operation == "image_metadata"
+        and label.startswith("Raw metadata · ")
+        or operation == "location_quality"
+        and label == "Observation quality"
+        and text in OBSERVATION_COVERAGE
+        or operation in BLANK_RUN_DETAILS
+        and (not BLANK_RUN_DETAILS[operation] or label == BLANK_RUN_DETAILS[operation])
+        and not text
+        or operation == "plate_ocr"
+        and item.get("values", {}).get("Weak plate region") is True
+    )
+
+
+def run_detail_projections():
+    """Match known legacy output without loading canonical result payloads."""
+    details = (
+        Q(result__run__operation__in=RUN_DETAIL_OPERATIONS)
+        | Q(label="Unsupported retained input")
+        | Q(
+            result__run__operation="image_metadata", label__startswith="Raw metadata · "
+        )
+        | Q(
+            result__run__operation="location_quality",
+            label="Observation quality",
+            preview__in=OBSERVATION_COVERAGE,
+        )
+        | Q(result__run__operation="plate_ocr", weak=True)
+        | Q(
+            result__run__operation="claim_comparison",
+            label="Unresolved",
+            search_text__startswith="Unresolved\n\nText basis: ",
+            search_text__contains=(
+                "\nReason: No relevant passage was identified in this source."
+            ),
+        )
+        | Q(
+            result__run__operation="ocr",
+            label__endswith=" · candidate text",
+            search_text__regex=r"^[^\n]+\n[[:blank:]\r]*\n",
+        )
+        | Q(
+            result__run__operation="plate_ocr",
+            label__startswith="Possible plate · region ",
+            search_text__regex=(
+                r"^[^\n]+\n\nRecognition status: No plate-length text recognized\n"
+            ),
+        )
+    )
+    for operation, labels in RUN_DETAIL_LABELS.items():
+        details |= Q(result__run__operation=operation, label__in=labels)
+    for operation, (pattern, measure) in SINGLETON_RUN_DETAILS.items():
+        details |= Q(
+            result__run__operation=operation,
+            label__regex=pattern.pattern,
+            search_text__regex=rf"\n{measure}: 1(\n|$)",
+        )
+    return details
 
 
 def is_result_detail(operation, item):
@@ -168,6 +290,13 @@ def project_result(result):
         (index, item)
         for index, item in enumerate(result.data.get("items", []))
         if not (is_result_detail(operation, item) or is_timing_only(operation, item))
+        # Chronology and conversation groups read these exact source projections.
+        and (
+            operation == "sessions"
+            or operation == "entities"
+            and item.get("label") == "Date candidate"
+            or not is_run_detail(operation, item)
+        )
     )
     for chunk in batched(items, 500, strict=False):
         findings = [
@@ -230,16 +359,35 @@ class FindingScopeForm(forms.Form):
 class CatalogueForm(FindingScopeForm):
     q = forms.CharField(label="Search findings", required=False, max_length=200)
     method = forms.ChoiceField(label="Method", required=False)
+    sort = forms.ChoiceField(label="Sort by", required=False)
     weak = forms.ChoiceField(
         label="Timing-only findings",
         required=False,
         choices=[("", "Hide"), ("1", "Show")],
         widget=forms.HiddenInput,
     )
-    field_order = ("q", "method", "kind", "evidence", "person", "history", "weak")
+    field_order = (
+        "q",
+        "method",
+        "kind",
+        "evidence",
+        "person",
+        "history",
+        "sort",
+        "weak",
+    )
 
     def __init__(self, data, *, case):
         super().__init__(data, case=case)
+        self.fields["sort"].choices = [
+            (
+                "",
+                "Evidence review order"
+                if self.data.get("evidence")
+                else "Newest first",
+            ),
+            ("value", "Highest value first"),
+        ]
         methods = set(
             AnalysisRun.objects.filter(case=case)
             .exclude(operation__in=OPERATIONS)
@@ -247,7 +395,7 @@ class CatalogueForm(FindingScopeForm):
             .values_list("operation", flat=True)
             .distinct()
         )
-        methods.update(OPERATIONS)
+        methods.update(OPERATIONS.keys() - {*REPORT_OPERATIONS, *RUN_DETAIL_OPERATIONS})
         self.fields["method"].choices = [
             ("", "All methods"),
             *sorted(
@@ -260,28 +408,9 @@ class CatalogueForm(FindingScopeForm):
         ]
 
 
-def archived_finding_sources(case):
-    matches = Q(pk__in=[])
-    for kind in KINDS:
-        matches |= Q(
-            kind=kind,
-            evidence_id__in=scoped_evidence(case, kind)
-            .filter(is_archived=True)
-            .values("pk"),
-        )
-    return AnalysisFindingSource.objects.filter(matches, case=case)
-
-
-def exclude_archived_findings(queryset, case):
-    # The archive set is case-wide. Let PostgreSQL compute it independently of
-    # the outer findings, including when ranking nests this filter in a subquery.
-    archived_results = (
-        archived_finding_sources(case).order_by().values("finding__result_id")
-    )
-    return queryset.exclude(result_id__in=archived_results)
-
-
-def finding_queryset(case, filters, *, person=None, labels=None):
+def finding_queryset(
+    case, filters, *, person=None, labels=None, include_run_details=False
+):
     """Return filtered items before pagination."""
     queryset = (
         AnalysisFinding.objects.filter(
@@ -297,6 +426,8 @@ def finding_queryset(case, filters, *, person=None, labels=None):
         )
         .exclude(result_detail_projections())
     )
+    if not include_run_details:
+        queryset = queryset.exclude(run_detail_projections())
     if filters.get("history") != "all":
         queryset = queryset.filter(
             result__run_id=latest_successful_run_id(
@@ -333,7 +464,7 @@ def finding_queryset(case, filters, *, person=None, labels=None):
                 )
             sources = sources.filter(related)
         queryset = queryset.filter(Exists(sources))
-    return exclude_archived_findings(queryset, case).order_by(
+    return queryset.exclude(result_id__in=archived_result_ids(case)).order_by(
         "-result__run__created_at", "-result__run_id", "item_index", "pk"
     )
 
@@ -558,8 +689,9 @@ def catalogue_page(
         if show_timing_only or not valid
         else all_findings.exclude(TIMING_ONLY_FINDINGS)
     )
-    if filters.get("evidence"):
-        queryset = rank_findings(queryset, case)
+    by_value = filters.get("sort") == "value"
+    if by_value or filters.get("evidence"):
+        queryset = rank_findings(queryset, case, by_value=by_value)
     queryset = queryset.annotate(
         excerpt=F("preview"),
         run_id=F("result__run_id"),
@@ -613,6 +745,6 @@ def catalogue_page(
         "next_url": prefix + str(page.next_page_number()) if page.has_next() else "",
         "evidence_title": evidence_title,
         "advanced_filters": any(
-            filters.get(key) for key in ("method", "kind", "person", "history")
+            filters.get(key) for key in ("method", "kind", "person", "history", "sort")
         ),
     }

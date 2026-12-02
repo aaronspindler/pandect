@@ -136,9 +136,12 @@ def invalidate_vehicle_trips(actor, case, vehicle_ids):
     vehicles = list(_vehicles(case, vehicle_ids).order_by("pk"))
     can_process = _verified_editor(actor, case)
     generations = []
+    changed_vehicles = []
     for vehicle in vehicles:
         state = _locked_state(case, vehicle)
         scoped_generations = state_generations(state)
+        if state.current_generation_id is not None:
+            changed_vehicles.append(vehicle.pk)
         state.revision += 1
         state.current_generation = None
         state.save(update_fields=("revision", "current_generation"))
@@ -176,6 +179,10 @@ def invalidate_vehicle_trips(actor, case, vehicle_ids):
             generations.append(waiting)
         elif can_process:
             generations.append(_enqueue(actor, state))
+    if changed_vehicles:
+        from core.case_search.indexing import refresh_vehicle_trips
+
+        refresh_vehicle_trips(case, changed_vehicles)
     return generations
 
 

@@ -41,6 +41,7 @@ RESULT_VIEWS = {
             "sessions",
             "comm_patterns",
             "conversation_link",
+            "message_leads",
             "session_summaries",
             "conversation_import",  # Read retained HTML results; no import operation.
             "imessage_import",

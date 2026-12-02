@@ -8,6 +8,7 @@ from django.urls import reverse
 from django.utils.http import urlencode
 
 from core.analysis.address_estimates import address_estimate
+from core.analysis.catalogue import is_result_detail, is_run_detail
 from core.analysis.findings import finding_row
 from core.analysis.important import has_available_citations
 from core.analysis.navigation import (
@@ -22,6 +23,7 @@ from core.analysis.projection import is_timing_only
 from core.analysis.ranking import rank_findings, review_context
 from core.analysis.result_views import focused_finding_context, result_view
 from core.evidence.citation_navigation import citation_navigation_context
+from core.evidence.source_clocks import message_event_time, reported_message_day
 from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
@@ -54,6 +56,12 @@ def retained_result_context(
         if is_timing_only(run.operation, finding)
     }
     weak_indices = weak_plate_indices | timing_only_indices
+    has_run_details = any(
+        is_result_detail(run.operation, finding)
+        or is_run_detail(run.operation, finding)
+        for index, finding in indexed_findings
+        if index not in weak_indices
+    )
     try:
         selected_index = int(request.GET.get("finding", "")) - 1
     except ValueError:
@@ -283,6 +291,13 @@ def retained_result_context(
         )(result.data.get("metrics", {})),
         "items": items,
         "focused_finding": focused,
+        "has_run_details": has_run_details,
+        "result_pages_label": "Result pages" if has_run_details else "Finding pages",
+        "result_end_pages_label": (
+            "Result pages at end of results"
+            if has_run_details
+            else "Finding pages at end of results"
+        ),
         "metadata_result": run.operation in {"image_metadata", "audio_metadata"},
         "finding_page": finding_page,
         "show_weak_regions": show_weak and bool(weak_plate_indices),
@@ -333,6 +348,7 @@ def _finding_detail(
         "copied_text",
         "text_topics",
         "content_events",
+        "message_leads",
         "session_summaries",
         "conversation_link",
     } or (focused and run.operation == "question_synthesis")
@@ -424,6 +440,21 @@ def _finding_detail(
                     "observed_at": getattr(source.item, "observed_at", None),
                 }
             )
+            if (
+                focused
+                and run.operation == "message_leads"
+                and source.kind == "text-message"
+            ):
+                message = source.item
+                sent_at = message_event_time(message)
+                links[-1].update(
+                    reported_sender=str(message.sender),
+                    reported_destination=str(message.recipient)
+                    if message.recipient_id
+                    else f"Group export · {message.group_source.title}",
+                    sent_at=sent_at,
+                    reported_day=None if sent_at else reported_message_day(message),
+                )
             if (
                 source.kind == "audio" or (source.attachment and source.attachment.file)
             ) and (interval is not None or "Decoded duration (seconds)" in values):

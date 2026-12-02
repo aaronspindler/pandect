@@ -41,7 +41,10 @@
 <section class="content-section" aria-labelledby="social-accounts">
   <div class="section-header">
     <h2 id="social-accounts">Social accounts</h2>
+    <div class="actions">
+    {% if can_edit or has_sherlock_scans %}<a class="button button-secondary" href="{% url 'socialmedia:sherlock_scans' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{% if can_edit %}Sherlock scans{% else %}View Sherlock scans{% endif %}</a>{% endif %}
     {% if can_edit %}<a class="button button-secondary" href="{% url 'socialmedia:social_account_create' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Add social account</a>{% endif %}
+    </div>
   </div>
   {% if social_accounts %}
   <p class="muted">Reported associations</p>
@@ -52,6 +55,7 @@
         <strong>{{ account.username }}</strong>
         <p class="muted">{{ account.platform }}</p>
         {% if account.source %}<dl><dt>Source / citation</dt><dd>{{ account.source }}</dd></dl>{% endif %}
+        {% if account.sherlock_scan_id and account.sherlock_candidate_id %}<a class="record-link" href="{% url 'socialmedia:sherlock_history' case.pk person.pk account.sherlock_scan_id account.sherlock_candidate_id %}?results=all{% if list_query %}&amp;{{ list_query }}{% endif %}" aria-label="Sherlock profile and review for {{ account.platform }} {{ account.username }}">Sherlock profile and review</a>{% endif %}
       </div>
       {% if can_edit %}<a class="button button-secondary" aria-label="Edit social account for {{ account.platform }} {{ account.username }}" href="{% url 'socialmedia:social_account_edit' case.pk person.pk account.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit</a>{% endif %}
     </li>

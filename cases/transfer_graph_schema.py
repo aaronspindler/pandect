@@ -19,6 +19,18 @@ FIELDS = {
     "socialmedia.socialaccount": (
         "id person_id platform username source created_at updated_at"
     ),
+    "socialmedia.sherlockscan": (
+        "id person_id requested_by_id status username sherlock_version catalogue "
+        "error_code created_at started_at finished_at"
+    ),
+    "socialmedia.sherlockcandidate": (
+        "id person_id site username profile_url status social_account_id"
+    ),
+    "socialmedia.sherlocksiteresult": "id scan_id site status candidate_id is_new",
+    "socialmedia.sherlockreview": (
+        "id candidate_id scan_id reviewed_by_id reviewed_at decision evidence_kind "
+        "evidence_id evidence_title evidence_sha256"
+    ),
     "audio.audioevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "
@@ -241,6 +253,7 @@ RESET_FIELDS = {
         "daily_reports_enabled external_analysis_approval external_analysis_models "
         "external_analysis_efforts external_ai_enabled external_ai_revision"
     ),
+    "socialmedia.sherlockscan": "expires_at",
     "geo.vehiclelocationimport": ("job_token"),
     "phone.callhistoryimport": ("attempt_id is_running"),
     "core.caseanalysisbatch": ("source_cursor"),
@@ -268,6 +281,7 @@ OMIT = {
     "core.gatewayrequest",
     "core.hostedsearchindex",
     "core.hostedsearchitem",
+    "core.hostedsearchrefresh",
     "core.hostedsearchsource",
     "core.pendingfiledeletion",
     "phone.messageimportfile",

@@ -106,7 +106,7 @@ services:
     command:
       - sh
       - -c
-      - python manage.py migrate --noinput && exec gunicorn --config config/gunicorn.py config.asgi:application
+      - python manage.py migrate --noinput && python manage.py queue_message_lead_scans && exec gunicorn --config config/gunicorn.py config.asgi:application
     ports:
       - "127.0.0.1:${PANDECT_WEB_PORT:-8000}:8000"
     volumes:
@@ -126,10 +126,10 @@ services:
       start_period: 10s
   worker: &background_worker
     image: ${COMPOSE_PROJECT_NAME:-pandect}-app
-    environment:
+    environment: &background_environment
       <<: *app_environment
       PANDECT_CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
-    command: ["celery", "-A", "config.celery:app", "worker", "--pool", "prefork", "--queues", "default,analysis", "--concurrency", "${PANDECT_CELERY_CONCURRENCY:-2}"]
+    command: ["celery", "-A", "config.celery:app", "worker", "--events", "--pool", "prefork", "--queues", "default,analysis", "--concurrency", "${PANDECT_CELERY_CONCURRENCY:-2}"]
     restart: unless-stopped
     stop_grace_period: 15m
     networks:
@@ -144,6 +144,9 @@ services:
         condition: service_started
   task-publisher:
     <<: *background_worker
+    environment:
+      <<: *background_environment
+      PANDECT_CELERY_TASK_SEND_SENT_EVENT: "true"
     command: ["python", "manage.py", "publish_task_deliveries"]
     init: true
     stop_grace_period: 30s
@@ -153,10 +156,38 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+  flower:
+    image: mher/flower:2.2.0@sha256:1424cf19a9183b505123411b3ecccf74c0a625d15b216f568f4d111b2817c349
+    profiles: [monitoring]
+    restart: unless-stopped
+    environment:
+      CELERY_BROKER_URL: ${PANDECT_CELERY_BROKER_URL:-redis://redis:6379/0}
+    command: ["celery", "flower", "--conf=/etc/pandect-flower.py"]
+    ports:
+      - "127.0.0.1:${PANDECT_FLOWER_PORT:-5555}:5555"
+    networks:
+      - broker
+      - monitoring
+    configs:
+      - source: flower_config
+        target: /etc/pandect-flower.py
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5555/healthcheck', timeout=3)"]
+      interval: 3s
+      timeout: 5s
+      retries: 10
+
+configs:
+  flower_config:
+    file: ./scripts/flowerconfig.py
 
 networks:
   broker:
     internal: true
+  monitoring:
 
 volumes:
   postgres_data:

@@ -11,9 +11,10 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
-from core.analysis.approval import revoke_case_execution
+from core.analysis.approval import approve_scopes, revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
+from core.analysis.execution import snapshot_execution, transfer_scope
 from core.analysis.services import start_run
 from core.analysis.sources import Source
 from core.analysis.tests.test_gateway import CONFIG
@@ -89,8 +90,17 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
     def test_import_runs_rules_and_one_ai_check_on_the_selected_external_backend(self):
         self.select_external_ai()
+        lead_route = snapshot_execution("message_leads", {}, case=self.case)
+        approve_scopes(
+            self.case, self.case.owner, [transfer_scope("message_leads", lead_route)]
+        )
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
+        leads = CaseAnalysisBatch.objects.get(
+            case=self.case, scope__type="message_leads"
+        )
+        self.drain(leads)
+        self.assertEqual(leads.runs.filter(operation="message_leads").count(), 6)
         self.drain(batch)
         self.assertEqual(batch.runs.filter(operation="entities").count(), 1)
         self.assertEqual(batch.conversation_groupings.get().sessions.count(), 1)
@@ -144,7 +154,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_destination_drift_does_not_switch_to_private_ai(self):
         self.select_external_ai()
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         with self.settings(PANDECT_AI_GATEWAY=CONFIG | {"models": {"text": "changed"}}):
             self.drain(batch)
         self.assertFalse(batch.runs.filter(parameters__has_key="_execution").exists())
@@ -156,7 +166,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_gateway_failure_preserves_import_and_allows_approved_retry(self):
         grant = self.select_external_ai()
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(batch)
         run = batch.runs.get(operation="content_events")
         with patch(
@@ -378,7 +388,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_every_model_operation_publishes_validated_suggestions(self):
         self.select_external_ai()
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(batch)
 
         def infer(prompt, schema):
@@ -441,7 +451,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_mocked_model_failure_and_retry_keep_independent_results(self):
         self.select_external_ai()
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(batch)
         run = batch.runs.get(operation="content_events")
         with (
@@ -510,7 +520,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_archiving_an_input_stops_queued_external_analysis_before_transfer(self):
         self.select_external_ai()
         self.publish()
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(batch)
         run = batch.runs.get(operation="content_events", external_processing=True)
         message = TextMessageEvidence.objects.get(pk=run.inputs[0]["evidence_id"])
@@ -728,7 +738,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
     def test_approval_revocation_stops_import_ai_without_fallback(self):
         self.select_external_ai()
         final = self.publish()
-        initial_batch = CaseAnalysisBatch.objects.get()
+        initial_batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(initial_batch)
         run = initial_batch.runs.get(operation="content_events")
         self.assertTrue(run.external_processing)
@@ -741,7 +751,9 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
             "core:analysis:import_checks", args=[self.case.pk, "messages", final.pk]
         )
         response = self.client.post(endpoint, {"submission_id": uuid4()})
-        latest = CaseAnalysisBatch.objects.exclude(pk=initial_batch.pk).get()
+        latest = CaseAnalysisBatch.objects.exclude(pk=initial_batch.pk).get(
+            scope__type="messages"
+        )
         status_url = reverse(
             "phone:imessage_analysis_status", args=[self.case.pk, latest.pk]
         )
@@ -774,7 +786,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
         retry.refresh_from_db()
         self.assertEqual(retry.status, "complete", retry.error_code)
         self.assertEqual(TextMessageEvidence.objects.count(), 6)
-        batch = CaseAnalysisBatch.objects.get()
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
         self.drain(batch)
         self.assertTrue(batch.runs.filter(external_processing=True).exists())
         self.assertTrue(batch.runs.filter(operation="entities").exists())

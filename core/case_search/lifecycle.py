@@ -16,7 +16,12 @@ from django.utils import timezone
 
 from cases.models import Case, CaseActivity
 from cases.permissions import get_case_for_verified_user
-from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.models import (
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchRefresh,
+    HostedSearchSource,
+)
 from core.task_delivery import task
 
 from . import cloudflare, material
@@ -55,6 +60,7 @@ def retire(index):
     index.error_code = ""
     # Keep only the cleanup destination when the owner withdraws consent.
     HostedSearchSource.objects.filter(index=index).delete()
+    HostedSearchRefresh.objects.filter(index=index).delete()
     enqueue(index)
 
 
@@ -126,6 +132,8 @@ def insert_sources(index, surface, kind, ids, *, refresh):
 
 @transaction.atomic
 def changed(case_id, surface, kind, ids):
+    if not ids:
+        return False
     index = (
         HostedSearchIndex.objects.select_for_update()
         .filter(case_key=case_id, retired=False)
@@ -140,29 +148,30 @@ def changed(case_id, surface, kind, ids):
 
 
 @transaction.atomic
-def reconcile(case_id, *, archived_source=None):
+def remove_source(case_id, surface, kind, source_key):
+    """Retire existing receipts, including an upload whose response was lost."""
     index = (
         HostedSearchIndex.objects.select_for_update()
         .filter(case_key=case_id, retired=False)
         .first()
     )
-    if index:
-        index.phase, index.cursor = 0, None
-        HostedSearchSource.objects.filter(index=index).update(dirty=True, offset=0)
-        if archived_source:
-            index.failures = 0
-            kind, source_key = archived_source
-            HostedSearchItem.objects.filter(
-                source__index=index,
-                source__surface="original",
-                source__kind=kind,
-                source__source_key=source_key,
-            ).update(status="delete")
-        if index.status == "ready" or (archived_source and index.status == "failed"):
-            index.failures = 0
-            enqueue(index)
-        else:
-            index.save(update_fields=["phase", "cursor", "failures"])
+    if not index:
+        return
+    source = HostedSearchSource.objects.filter(
+        index=index, surface=surface, kind=kind, source_key=source_key
+    ).first()
+    if not source:
+        return
+    pending = HostedSearchItem.objects.filter(source=source)
+    removed = pending.exclude(status="delete").update(status="delete")
+    if source.dirty:
+        source.dirty = False
+        source.save(update_fields=["dirty"])
+    if index.status == "failed" and (removed or pending.exists()):
+        index.failures = 0
+        enqueue(index)
+    elif index.status == "ready" and removed:
+        enqueue(index)
 
 
 def prepare_window(case, source):
@@ -445,7 +454,15 @@ def discover_sources(index, case):
         index.cursor = None
 
 
-def advance_passages(index, case):
+def sources_with_receipts(index):
+    sources = HostedSearchSource.objects.filter(index=index)
+    receipts = HostedSearchItem.objects.filter(source_id=OuterRef("pk"))
+    return sources.filter(Exists(receipts.exclude(status="queued")), offset=0)
+
+
+def advance_passages(index, case, *, refresh_page=None):
+    from .archive import apply_refresh
+
     sources = HostedSearchSource.objects.filter(index=index)
     items = HostedSearchItem.objects.filter(source__index=index)
     if item := items.filter(status="delete").order_by("pk").first():
@@ -453,11 +470,9 @@ def advance_passages(index, case):
         return 0
     # Recheck existing remote material before polling or uploading unrelated work.
     # Only the first window needs to decide which earlier receipts are obsolete.
-    with_remote_material = sources.filter(
-        Exists(items.filter(source_id=OuterRef("pk")).exclude(status="queued")),
-        offset=0,
-    )
-    if prepare_passages(case, with_remote_material):
+    if prepare_passages(case, sources_with_receipts(index)):
+        return 0
+    if apply_refresh(index, case, refresh_page):
         return 0
     # When the oldest check is due, reconcile neighboring receipts in the same
     # request so recently submitted items do not each trigger their own poll.
@@ -497,7 +512,7 @@ def advance_passages(index, case):
     return None
 
 
-def step(index):
+def step(index, *, refresh_page=None):
     if index.retired:
         cloudflare.request(index, "DELETE", missing_ok=True)
         if cloudflare.request(index, "GET", missing_ok=True) is not None:
@@ -510,7 +525,7 @@ def step(index):
         cloudflare.ensure_instance(index, lambda: active(index))
         index.provisioned = True
     else:
-        delay = advance_passages(index, case)
+        delay = advance_passages(index, case, refresh_page=refresh_page)
         if delay is None:
             index.status = (
                 "failed"
@@ -533,6 +548,14 @@ def step(index):
 
 @task
 def sync_index(index_id, token):
+    from .archive import plan_refresh
+
+    # Graph discovery can touch older run manifests. Do that read before taking
+    # the index lock, then confirm the index and refresh rows before writing.
+    try:
+        refresh_page = plan_refresh(index_id, token)
+    except DELIVERY_ERRORS:
+        refresh_page = None  # The ordinary step rechecks access and records retries.
     # Serialize delivery with disable and deletion. A timeout can replay only the
     # same instance or immutable item key, including after a process crash.
     with transaction.atomic():
@@ -544,7 +567,7 @@ def sync_index(index_id, token):
         if index is None:
             return "superseded"
         try:
-            progress_changed = step(index)
+            progress_changed = step(index, refresh_page=refresh_page)
         except DELIVERY_ERRORS as exc:
             progress_changed = True
             index.error_code = getattr(exc, "code", "search_disabled")

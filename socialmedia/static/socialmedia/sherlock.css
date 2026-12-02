@@ -1,0 +1,28 @@
+.sherlock-review .section-header h2 { margin: 0; }
+.sherlock-run-status { margin-block: .75rem; }
+.sherlock-profile { align-items: flex-start; }
+.sherlock-profile-details { flex: 1 1 22rem; }
+.sherlock-profile-url { font-weight: 400; }
+.sherlock-profile-actions {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: .25rem;
+}
+.sherlock-review-meta { font-size: .875rem; }
+.sherlock-coverage {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(7rem, 1fr));
+  gap: .75rem 1rem;
+  margin-block: .75rem 1.5rem;
+}
+.sherlock-coverage > div { border-block-start: 1px solid var(--divider); padding-block-start: .5rem; }
+.sherlock-coverage dd { font-size: 1.25rem; font-weight: 600; }
+.sherlock-evidence-choices { padding: 0; margin: 0; border: 0; min-inline-size: 0; }
+.sherlock-evidence-choice { display: flex; align-items: center; gap: .75rem; min-height: 44px; }
+.sherlock-evidence-choice input { flex: none; }
+
+@media (max-width: 48rem) {
+  .sherlock-profile-actions { align-items: flex-start; }
+}

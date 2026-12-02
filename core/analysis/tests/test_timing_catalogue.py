@@ -263,21 +263,22 @@ class TimingCatalogueTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertIn("weak=1", shown.context["related_findings_url"])
 
-    def test_plate_catalogue_visibility_is_unchanged(self):
-        self.publish(
-            [
-                {
-                    "label": "Plate",
-                    "text": "ABC123",
-                    "values": {"Weak plate region": True},
-                }
-            ],
-            operation="plate_ocr",
-        )
+    def test_plate_catalogue_excludes_legacy_weak_regions(self):
+        with patch("core.analysis.catalogue.is_run_detail", return_value=False):
+            result = self.publish(
+                [
+                    {
+                        "label": "Plate",
+                        "text": "ABC123",
+                        "values": {"Weak plate region": True},
+                    }
+                ],
+                operation="plate_ocr",
+            )
+        self.assertTrue(result.findings.filter(weak=True).exists())
         page = catalogue_page(self.case, QueryDict())
-        self.assertEqual(page["page_obj"].paginator.count, 1)
+        self.assertEqual(page["page_obj"].paginator.count, 0)
         self.assertEqual(page["timing_only_count"], 0)
-        self.assertEqual(page["rows"][0]["weak_label"], "Weak plate region")
 
     def test_migration_backfills_in_batches_reversibly_without_replacing_retained_data(
         self,

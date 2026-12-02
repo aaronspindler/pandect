@@ -10,7 +10,14 @@ from kombu import Queue
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 app = Celery("pandect", include=["core.celery_tasks"])
-app.config_from_object("django.conf:settings", namespace="CELERY")
+# Worker inspection uses Celery's native setting names to redact broker credentials.
+app.config_from_object(
+    {
+        key.removeprefix("CELERY_").lower(): getattr(settings, key)
+        for key in dir(settings)
+        if key.startswith("CELERY_")
+    }
+)
 app.conf.update(
     task_queues=(Queue("default"), Queue("analysis")),
     task_create_missing_queues=False,

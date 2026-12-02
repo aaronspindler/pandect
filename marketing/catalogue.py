@@ -433,6 +433,24 @@ ANALYSES = {
             "A request to cancel leaves open whether dispatch changed the assignment."
         ),
     },
+    "message_leads": {
+        "label": "Find message leads",
+        "description": (
+            "Review possible conflicts between two direct accounts or a request "
+            "for secrecy in a direct message or group. Open the cited wording."
+        ),
+        "example": (
+            "One sender gives two people different locations for the same pickup. "
+            "The finding links both accounts for review."
+        ),
+        "setup": (
+            "Automatic checks use the case’s approved text model and retained messages."
+        ),
+        "limit": (
+            "Only direct messages to two known individual recipients qualify for "
+            "a conflict. A request to switch to a call can have many explanations."
+        ),
+    },
     "claim_comparison": {
         "label": "Compare a quoted claim with other sources",
         "description": (

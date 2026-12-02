@@ -1,0 +1,118 @@
+{% extends 'ui/base.html' %}
+{% load history_actors l10n static %}
+{% block title %}Sherlock results · {{ scan.username }} · {{ case.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'socialmedia/sherlock.css' %}">{% endblock %}
+{% block content %}
+<div class="detail-layout sherlock-review">
+  <a class="back-link" href="{{ scans_url }}">Back to Sherlock scans</a>
+  <header class="page-header">
+    <div><h1>Sherlock results</h1><p><a href="{{ person_url }}">{{ person }}</a> · {{ scan.username }}</p></div>
+    {% if scan_running %}{% include 'ui/components/live_updates.html' %}{% endif %}
+  </header>
+  {% partial live %}
+</div>
+{% endblock %}
+
+{% partialdef live %}
+<div id="sherlock-scan-live" data-live-region data-live-poll="{{ scan_running|yesno:'true,false' }}"{% if scan_running %} data-live-refresh-after="{{ scan_refresh_ms|unlocalize }}"{% else %} data-live-outcome="Sherlock scan {{ scan_state_label|lower }}."{% endif %}>
+  <div class="actions sherlock-run-status">
+    <span class="badge">{{ scan_state_label }}</span>
+    <span class="muted">Requested <time datetime="{{ scan.created_at|date:'c' }}">{{ scan.created_at|date:'j M Y, H:i T' }}</time></span>
+  </div>
+  {% if scan_running %}
+  <p>{% if scan_state == 'queued' %}This scan is waiting to start.{% else %}Sherlock is checking the username across public sites.{% endif %} You can return from Scan history.</p>
+  {% elif scan_state == 'failed' %}
+  <p class="notice">{% if scan_error_code == 'access_removed' %}The requester no longer has access to run this scan.{% elif scan_error_code == 'interrupted' %}The scan was interrupted before results were saved.{% else %}Sherlock could not finish this scan.{% endif %}</p>
+  {% if can_edit and scan_can_retry %}
+  <form method="post" action="{% url 'socialmedia:sherlock_retry' case.pk person.pk scan.pk %}{% querystring %}">
+    {% csrf_token %}<button class="button button-primary" type="submit">Retry scan</button>
+  </form>
+  {% endif %}
+  {% else %}
+  <section class="content-section" aria-labelledby="profiles">
+    <div class="section-header">
+      <h2 id="profiles" tabindex="-1">Profiles</h2>
+      <nav class="actions" aria-label="Profile results">
+        <a class="nav-link" href="{{ request.path }}{% querystring results=None result_page=None %}#profiles"{% if not show_all %} aria-current="page"{% endif %}>Needs review ({{ pending_hits }})</a>
+        <a class="nav-link" href="{{ request.path }}{% querystring results='all' result_page=None %}#profiles"{% if show_all %} aria-current="page"{% endif %}>All results ({{ total_hits }})</a>
+      </nav>
+    </div>
+    {% if total_hits %}<p class="help-text">A username match alone cannot establish who owns the account.</p>{% endif %}
+    {% if results.object_list %}
+    <ul class="record-list">
+      {% for row in results %}
+      {% with candidate=row.candidate %}
+      <li class="record-row sherlock-profile" id="profile-{{ candidate.pk }}">
+        <div class="sherlock-profile-details">
+          <div class="actions sherlock-profile-title">
+            <strong>{{ candidate.site }} · {{ candidate.username }}</strong>
+            {% if candidate.status == 'attached' and not candidate.social_account_id %}<span class="badge">Association removed</span>
+            {% elif candidate.status == 'attached' %}<span class="badge">Attached</span>
+            {% elif candidate.status == 'dismissed' %}<span class="badge">Dismissed</span>
+            {% elif row.is_new and not row.review %}<span class="badge">New</span>
+            {% else %}<span class="badge">Undecided</span>{% endif %}
+          </div>
+          {% if row.profile_url %}
+          <a class="record-link sherlock-profile-url" href="{{ row.profile_url }}" target="_blank" rel="noopener noreferrer">{{ row.profile_url }}<span class="visually-hidden"> (opens in a new tab)</span></a>
+          {% else %}<p class="muted">Profile URL unavailable.</p>{% endif %}
+          {% if row.review %}
+          <div class="sherlock-review-meta">
+            {% include 'socialmedia/sherlock_review_summary.html' with review=row.review case=case only %}
+            <a class="record-link" href="{% url 'socialmedia:sherlock_history' case.pk person.pk scan.pk candidate.pk %}{% querystring %}" aria-label="Review history for {{ candidate.site }} {{ candidate.username }}">Review history</a>
+          </div>
+          {% endif %}
+        </div>
+        {% if can_edit and not candidate.social_account_id %}
+        <div class="sherlock-profile-actions">
+          <form class="actions" method="post" action="{% url 'socialmedia:sherlock_decide' case.pk person.pk scan.pk candidate.pk %}{% querystring %}">
+            {% csrf_token %}
+            <input type="hidden" name="expected_status" value="{{ candidate.status }}">
+            <input type="hidden" name="expected_review_id" value="{{ row.review.pk|default_if_none:'' }}">
+            {% if candidate.status == 'dismissed' %}
+            <button class="button button-secondary" type="submit" name="decision" value="pending" aria-label="Reopen {{ candidate.site }} {{ candidate.username }}">Reopen for review</button>
+            {% else %}
+            <button class="button button-primary" type="submit" name="decision" value="attached" aria-label="Attach {{ candidate.site }} {{ candidate.username }} to person">Attach to person</button>
+            {% if candidate.status == 'pending' %}
+            <button class="button button-secondary" type="submit" name="decision" value="dismissed" aria-label="Dismiss {{ candidate.site }} {{ candidate.username }}">Dismiss</button>
+            {% endif %}
+            {% endif %}
+          </form>
+          {% if candidate.status != 'dismissed' %}
+          <a class="record-link" href="{% url 'socialmedia:sherlock_attach' case.pk person.pk scan.pk candidate.pk %}{% querystring %}" aria-label="Attach {{ candidate.site }} {{ candidate.username }} with evidence">Attach with evidence</a>
+          {% endif %}
+        </div>
+        {% endif %}
+      </li>
+      {% endwith %}
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=results label='Profile result pages' query=request.GET parameter='result_page' anchor='profiles' only %}
+    {% elif total_hits %}
+    <p class="muted">No profiles need review. Earlier decisions are in All results.</p>
+    {% else %}
+    <p class="muted">Sherlock found no profiles. See site coverage for checks it could not complete.</p>
+    {% endif %}
+  </section>
+  <section class="content-section" aria-labelledby="site-coverage">
+    <h2 id="site-coverage">Site coverage</h2>
+    <dl class="sherlock-coverage">
+      {% for group in coverage %}<div><dt>{{ group.label }}</dt><dd>{{ group.count }}</dd></div>{% endfor %}
+    </dl>
+    <details class="disclosure">
+      <summary>Sites and scan details</summary>
+      <div class="disclosure-body">
+        {% for group in coverage %}
+        {% if group.sites %}<p><strong>{{ group.label }}</strong> · {{ group.sites|join:', ' }}</p>{% endif %}
+        {% endfor %}
+        <dl class="metadata-grid">
+          {% if scan.finished_at %}<div><dt>Finished</dt><dd><time datetime="{{ scan.finished_at|date:'c' }}">{{ scan.finished_at|date:'j M Y, H:i T' }}</time></dd></div>{% endif %}
+          {% if scan.requested_by %}<div><dt>Requested by</dt><dd>{{ scan.requested_by|history_name:case }}</dd></div>{% endif %}
+          <div><dt>Sherlock version</dt><dd>{{ scan.sherlock_version }}</dd></div>
+          <div><dt>Site catalogue</dt><dd>{{ scan.catalogue }}</dd></div>
+        </dl>
+      </div>
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% endpartialdef %}

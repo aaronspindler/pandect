@@ -33,7 +33,7 @@ from geo.analysis.external.geocoding import (
     GeocodingError,
     geocode_locations,
 )
-from geo.analysis.presentation import map_points
+from geo.analysis.presentation import map_points, present
 from geo.analysis_forms import GeoAnalysisForm
 from geo.coordinates import distance_m
 
@@ -68,6 +68,43 @@ def source(index, *, point=(43.65, -79.38), minute=0, kind="person-location", **
 
 
 class LocationOperationTests(SimpleTestCase):
+    def test_lookup_groups_collect_interleaved_alternatives_with_exact_links(self):
+        lookup = {
+            "Lookup direction": "search",
+            "Lookup query": "1 Main St, Toronto",
+            "Lookup time": START.isoformat(),
+        }
+        rows = [
+            {
+                "index": index,
+                "url": f"/analysis/lookup/?finding={index + 1}#finding-{index + 1}",
+                "source_ids": source_ids,
+                "measurements": [{"label": "Address"}],
+                "values": values,
+                "can_select_estimate": True,
+                "estimate_in_use": index == 4,
+            }
+            for index, source_ids, values in (
+                (4, ["first"], lookup),
+                (10, ["second"], lookup),
+                (11, ["legacy-1"], {}),
+                (8, ["first"], lookup),
+                (14, ["second"], lookup),
+                (15, ["legacy-2"], {"Lookup query": "Other address"}),
+            )
+        ]
+        groups = present("geocode_locations", rows, None)
+        self.assertEqual(
+            [group["items"] for group in groups],
+            [[rows[0], rows[3]], [rows[1], rows[4]], [rows[2]], [rows[5]]],
+        )
+        self.assertEqual(groups[0]["title"], "Address lookup · 1 Main St, Toronto")
+        self.assertNotIn("title", groups[-2])
+        self.assertNotIn("title", groups[-1])
+        self.assertTrue(rows[0]["can_select_estimate"])
+        self.assertTrue(rows[0]["estimate_in_use"])
+        self.assertIn("finding=5#finding-5", rows[0]["url"])
+
     def test_utc_form_fields_ignore_active_timezone_for_parse_and_display(self):
         expected = datetime(2025, 3, 9, 2, 30, tzinfo=UTC)
         with timezone.override("America/Toronto"):
@@ -162,7 +199,9 @@ class LocationOperationTests(SimpleTestCase):
             x for x in result["items"] if x["label"] == "Candidate equivalent wording"
         ]
         self.assertEqual(len(matches), 1)
+        self.assertFalse(matches[0].get("report_only"))
         self.assertEqual(matches[0]["source_ids"], [source(1).id, source(2).id])
+        self.assertTrue(result["items"][0]["report_only"])
         self.assertEqual(
             result["items"][0]["values"]["Original"], "  1 Main St., Toronto  "
         )
@@ -182,8 +221,10 @@ class LocationOperationTests(SimpleTestCase):
         self.assertEqual(result["metrics"]["Unlinked observations"], 3)
         self.assertTrue(any("no usable" in x for x in result["warnings"]))
         self.assertEqual(len(result["items"][0]["anchors"]), 2)
+        self.assertFalse(result["items"][0].get("report_only"))
+        self.assertTrue(result["items"][1]["report_only"])
 
-    def test_quality_separates_times_and_detects_original_row_order(self):
+    def test_quality_keeps_receipt_conflicts_and_summarizes_newest_first_exports(self):
         batch = SimpleNamespace(timezone="America/Toronto")
         first = source(
             1,
@@ -201,46 +242,68 @@ class LocationOperationTests(SimpleTestCase):
             import_batch=batch,
         )
         missing = source(3, minute=None, point=None)
-        result = location_quality([first, second, missing], {})
+        address_only = source(4, minute=25, point=None)
+        result = location_quality([first, second, missing, address_only], {})
         self.assertIn("Receipt precedes event time", result["items"][0]["text"])
+        self.assertFalse(result["items"][0].get("report_only"))
         self.assertEqual(
             result["items"][0]["values"]["Export timezone"], "America/Toronto"
         )
         self.assertEqual(
             result["items"][0]["values"]["Collection time"], "Not recorded"
         )
-        self.assertTrue(
-            any(
-                x["label"] == "Source-row ordering discrepancy" for x in result["items"]
-            )
+        self.assertEqual(
+            result["metrics"]["Selected import and subject groups · Newest first"], 1
         )
+        self.assertEqual(
+            [item["label"] for item in result["items"]], ["Observation quality"] * 4
+        )
+        self.assertTrue(result["items"][1]["report_only"])
         self.assertIn("Event time is missing", result["items"][2]["text"])
+        self.assertFalse(result["items"][2].get("report_only"))
+        self.assertTrue(result["items"][3]["report_only"])
 
-    def test_travel_chronology_uses_original_subject_and_export_boundaries(self):
+    def test_mixed_export_order_is_reported_once_with_citations_for_both_directions(
+        self,
+    ):
         batch = uuid4()
         observations = [
-            source(1, minute=10, point=None, import_batch_id=batch, source_row=1),
-            source(2, minute=5, point=None, import_batch_id=batch, source_row=2),
-            source(3, minute=0, point=None, import_batch_id=uuid4(), source_row=3),
+            source(1, minute=10, point=None, import_batch_id=batch, source_row=2),
+            source(2, minute=5, point=None, import_batch_id=batch, source_row=3),
+            source(3, minute=25, point=None, import_batch_id=batch, source_row=6),
+            source(4, minute=0, point=None, import_batch_id=batch, source_row=7),
             source(
-                4,
+                5,
                 minute=0,
                 point=None,
                 import_batch_id=batch,
                 source_row=4,
                 person_id=uuid4(),
             ),
+            source(6, minute=0, point=None, import_batch_id=uuid4(), source_row=5),
         ]
-        quality = location_quality(observations, {})
+        quality = location_quality(list(reversed(observations)), {})
         travel = travel_discrepancies(observations, {})
-        expected = [
+        reports = [
             item
             for item in quality["items"]
-            if item["label"] == "Source-row ordering discrepancy"
+            if item["label"] == "Mixed export row order"
         ]
-        self.assertEqual(len(expected), 1)
-        self.assertEqual(travel["items"], expected)
-        self.assertEqual(expected[0]["source_ids"], [s.id for s in observations[:2]])
+        self.assertEqual(len(reports), 1)
+        self.assertTrue(reports[0]["report_only"])
+        self.assertEqual(reports[0]["source_ids"], [s.id for s in observations[:3]])
+        self.assertEqual(
+            reports[0]["values"],
+            {
+                "Selected timed rows": 4,
+                "Transitions to earlier times": 2,
+                "Transitions to later times": 1,
+            },
+        )
+        self.assertEqual(
+            quality["metrics"]["Selected import and subject groups · Mixed"], 1
+        )
+        self.assertEqual(travel["items"], [])
         self.assertEqual(travel["outcome"], "insufficient")
 
     def test_reported_position_and_reviewed_address_position_remain_competing(self):
@@ -344,7 +407,16 @@ class LocationOperationTests(SimpleTestCase):
         counts = [x for x in result["items"] if x["label"].endswith("visit frequency")]
         self.assertEqual(counts[0]["values"]["Candidate visits"], 3)
         self.assertEqual(counts[0]["values"]["Observed samples"], 7)
+        self.assertFalse(counts[0].get("report_only"))
         self.assertEqual(result["items"][0]["values"]["Observed span (seconds)"], 600)
+
+    def test_single_visit_remains_linkable_with_frequency_in_the_report(self):
+        result = candidate_visits([source(1), source(2, minute=5)], {})
+        visit, frequency = result["items"]
+        self.assertEqual(visit["label"], "Candidate visit to place 1")
+        self.assertFalse(visit.get("report_only"))
+        self.assertEqual(frequency["values"]["Candidate visits"], 1)
+        self.assertTrue(frequency["report_only"])
 
     def test_unlinked_missing_time_and_stationary_data_do_not_become_a_journey(self):
         unlinked = [
@@ -392,6 +464,8 @@ class LocationOperationTests(SimpleTestCase):
         result = movement_routines(observations, {})
         self.assertEqual(result["metrics"]["Directed place pairs"], 2)
         self.assertTrue(any("reporting density" in x for x in result["warnings"]))
+        for item in result["items"]:
+            self.assertTrue(item["report_only"])
 
     def test_visit_and_journey_gaps_link_actual_excluded_interval_endpoints(self):
         observations = [
@@ -564,6 +638,7 @@ class LocationOperationTests(SimpleTestCase):
             for item in result["items"]
             if item["label"] == "Period B observation coverage"
         )
+        self.assertTrue(coverage["report_only"])
         self.assertEqual(coverage["values"]["Usable timed positions"], 0)
         self.assertEqual(
             coverage["values"]["Largest sampling interval (seconds)"], "Unknown"
@@ -602,6 +677,7 @@ class LocationOperationTests(SimpleTestCase):
             if item["label"] == "Selected calendar-month coverage"
         ]
         self.assertEqual(len(coverage), 1)
+        self.assertTrue(coverage[0]["report_only"])
         self.assertEqual(
             coverage[0]["values"]["Window duration denominator (seconds)"], 31 * 86400
         )

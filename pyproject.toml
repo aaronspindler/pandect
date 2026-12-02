@@ -20,7 +20,10 @@ dependencies = [
     "psycopg[binary]>=3.3.9,<4",
     "pypdf>=7.2.0,<8",
     "pypdfium2==5.15.2",
+    "requests>=2.34,<3",
     "shapely>=2,<3",
+    "sherlock-project==0.16.2",
+    "urllib3>=2.7,<3",
     "whitenoise>=6.12,<7",
 ]
 

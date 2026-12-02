@@ -33,6 +33,10 @@ class PersonAdmin(CaseScopedAdmin):
         ),
     )
 
+    def save_model(self, request, obj, form, change):
+        if not change or form.has_changed():
+            super().save_model(request, obj, form, change)
+
     def get_fieldsets(self, request, obj=None):
         fieldsets = super().get_fieldsets(request, obj)
         if obj is not None and obj.notes:

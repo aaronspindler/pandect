@@ -157,7 +157,8 @@ window.PandectPage((signal) => {
   function move(pane, row, inset = 0) {
     if (!row || !desktop.matches) return;
     pane.scroll.scrollTop += row.getBoundingClientRect().top - viewportTop(pane) - inset;
-    pane.expectedScroll = pane.scroll.scrollTop;
+    // A user scroll back can arrive before the browser reports this movement.
+    pane.previousTop = pane.expectedScroll = pane.scroll.scrollTop;
     if (pane === left) leftAnchor = row.dataset.messageKey;
   }
 

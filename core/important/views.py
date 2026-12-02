@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, OuterRef, Q
+from django.db.models import Count, Q
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -16,8 +16,9 @@ from django.views.decorators.http import (
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.analysis.catalogue import archived_finding_sources, raw_finding_item
+from core.analysis.catalogue import raw_finding_item
 from core.analysis.important import finding_target
+from core.analysis.published import archived_result_ids
 from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
@@ -131,13 +132,7 @@ def index(request, case_id):
     items = (
         ImportantItem.objects.filter(case=case, marked_at__isnull=False)
         .exclude(archived)
-        .filter(
-            ~Exists(
-                archived_finding_sources(case).filter(
-                    finding__result_id=OuterRef("finding_result_id"),
-                )
-            )
-        )
+        .exclude(finding_result_id__in=archived_result_ids(case))
         .select_related("marked_by", "chat_turn__chat", RESULT_RELATION)
         .defer(
             "finding_result__data",

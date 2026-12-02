@@ -29,6 +29,7 @@ def person_accounts_url(request, person):
 @require_http_methods(["GET", "POST"])
 def social_account_save(request, case_id, person_id, account_id=None):
     latest_account = None
+    original_identity = None
     with transaction.atomic():
         case = get_case(request.user, case_id, edit=True, lock=request.method == "POST")
         person = get_object_or_404(Person, case=case, pk=person_id)
@@ -39,17 +40,32 @@ def social_account_save(request, case_id, person_id, account_id=None):
             if request.method == "POST":
                 accounts = accounts.select_for_update()
             account = get_object_or_404(accounts, pk=account_id)
+            original_identity = (account.platform, account.username)
         form = SocialAccountForm(
             request.POST if request.method == "POST" else None, instance=account
         )
         if request.method == "POST" and form.is_valid():
-            form.save(commit=False).save(
-                force_insert=account_id is None, force_update=account_id is not None
-            )
+            if account_id is None or form.has_record_changes():
+                account = form.save(commit=False)
+                account.save(
+                    force_insert=account_id is None, force_update=account_id is not None
+                )
             messages.success(
                 request,
                 "Social account saved." if account_id else "Social account added.",
             )
+            if original_identity and original_identity != (
+                account.platform,
+                account.username,
+            ):
+                detached = account.sherlock_candidates.filter(person=person).update(
+                    social_account=None
+                )
+                if detached:
+                    messages.info(
+                        request,
+                        "The previous Sherlock review is still in scan history.",
+                    )
             return redirect(person_accounts_url(request, person))
         if form.stale:
             latest_account = person.social_accounts.get(pk=account_id)

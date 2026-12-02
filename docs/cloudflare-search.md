@@ -85,7 +85,9 @@ vehicles, points of interest, reported social accounts and saved possible trips.
 Legacy notes on person, vehicle and place records can be indexed. Dated
 [Important](cases.md#important-items) notes aren't part of this scope. Binary
 originals stay in Pandect during indexing. External analysis has separate
-approved payloads.
+approved payloads. Run diagnostics stay with their saved results. The app checks
+current finding eligibility before returning indexed matches, including when an
+older receipt is still present at the provider.
 
 Each UTF-8 receipt contains up to 2,048 Unicode characters from one source
 version. Its filename is opaque. Typed metadata supplies record kind, surface,
@@ -124,10 +126,17 @@ indexing**. Pandect resumes interrupted background work from its last saved
 position. Work already queued or underway continues on its existing schedule.
 Allow time for Cloudflare to finish indexing passages it has already received.
 
-Archiving evidence queues the removal of its indexed passages and rechecks
-indexed derivatives before unrelated uploads. Archiving also restarts a failed
-active index. Canonical verification excludes archived originals during cleanup.
-Owners and editors can resume an index if bounded recovery still fails.
+Archiving evidence queues removal of its indexed passages in the archive
+transaction. The index worker rechecks affected derivatives in pages before
+unrelated uploads. Restoring evidence queues the same background reconciliation
+against current case records. Archiving also restarts a failed active index.
+Canonical verification excludes archived originals during cleanup. Renaming a
+person or vehicle refreshes records that render that label. Saving unchanged
+record details preserves their existing search passages.
+Publishing or invalidating saved trips refreshes only the affected vehicles'
+trip passages. Local address-lookup progress leaves the search index alone.
+Owners and editors can select **Resume indexing** if bounded recovery fails.
+It retries failed passages and continues from the saved indexing position.
 Search and upload usage records contain transferred byte counts and status.
 A lost worker delivery retains its cursor and token. Inspect and recover a
 single delivery from the application environment with:
@@ -138,9 +147,11 @@ python manage.py prepare_case_search --case CASE_UUID --retry
 python manage.py prepare_case_search --case CASE_UUID --confirm-interrupted DELIVERY_TOKEN
 ```
 
-After upgrading a case with previously indexed date-only messages, run the
-command with `--retry` once the current delivery settles. Pandect replaces
-outdated receipts and withholds their matches until verified.
+The command with `--retry` performs a full reconciliation. Use it if the private
+instance was removed outside Pandect, or after upgrading a case with previously
+indexed date-only messages or findings now treated as run diagnostics. Wait for
+any current delivery to settle first. Pandect checks or recreates the instance,
+reconciles outdated receipts, and restores missing items.
 
 Use `--confirm-interrupted` after confirming the worker stopped. A superseded
 delivery cannot publish against a later case approval. Upload retries use the

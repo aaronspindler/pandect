@@ -7,11 +7,12 @@ from django.test import TestCase
 from django.urls import reverse
 
 from audio.models import AudioEvidence
-from core.analysis.catalogue import project_result
+from core.analysis.catalogue import finding_queryset, project_result
 from core.analysis.navigation import finding_url
 from core.analysis.operations import get_operation
 from core.analysis.projection import finding_values
 from core.analysis.source_selection import snapshot_sources
+from core.evidence.retention import set_evidence_archive
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
@@ -19,6 +20,7 @@ from core.models import (
     AnalysisRun,
 )
 from core.tests.testing import EvidenceViewTestMixin
+from geo.models import LocationEvidence
 from phone.models import TextMessageEvidence
 
 
@@ -218,6 +220,191 @@ class FindingPublicationTests(EvidenceViewTestMixin, TestCase):
             response.context["items"][0]["text"], "The delivery date was corrected."
         )
         self.assertEqual(result.findings.count(), 1)
+
+    def test_location_diagnostics_leave_findings_but_keep_exact_saved_links(self):
+        location = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Synthetic address-only observation",
+            address="10 Example Street",
+        )
+        entries = [
+            {"label": "Source-row ordering discrepancy", "text": "Newest first."},
+            {
+                "label": "Observation quality",
+                "text": "No usable coordinates; spatial checks unavailable",
+            },
+            {
+                "label": "Observation quality",
+                "text": (
+                    "Receipt precedes event time; field semantics or clocks need review"
+                ),
+            },
+        ]
+        self.login("viewer")
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                result = self.publish(
+                    "location_quality", "location", location, entries, legacy=legacy
+                )
+                self.assertEqual(result.findings.count(), 3 if legacy else 1)
+                for history in ("", "all"):
+                    eligible = finding_queryset(self.case, {"history": history})
+                    self.assertEqual(
+                        list(
+                            eligible.filter(result=result).values_list(
+                                "item_index", flat=True
+                            )
+                        ),
+                        [2],
+                    )
+                run_url = reverse(
+                    "core:analysis:detail", args=[self.case.pk, result.run_id]
+                )
+                run_view = self.client.get(run_url)
+                self.assertContains(
+                    run_view, 'id="analysis-findings-heading" tabindex="-1">Results'
+                )
+                self.assertContains(run_view, "3 result entries")
+                exact = self.client.get(finding_url(self.case.pk, result.run_id, 1))
+                self.assertContains(exact, entries[1]["text"])
+
+    def test_only_unresolved_claims_with_a_passage_enter_findings(self):
+        entries = [
+            {"label": "Source claim", "text": "The delivery is on Tuesday."},
+            {
+                "label": "Unresolved",
+                "values": {
+                    "Text basis": "Retained text",
+                    "Interpretation": "AI suggestion",
+                    "Reason": "No relevant passage was identified in this source.",
+                },
+            },
+            {"label": "Unresolved", "text": "\nDelivery may have been on Tuesday."},
+        ]
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                result = self.publish(
+                    "claim_comparison", "text", self.text(), entries, legacy=legacy
+                )
+                eligible = finding_queryset(self.case, {}).filter(result=result)
+                self.assertEqual(
+                    list(eligible.values_list("item_index", flat=True)), [2]
+                )
+
+    def test_archived_run_input_without_projection_excludes_result(self):
+        amount = self.text()
+        identifier = self.text()
+        inputs = snapshot_sources(
+            self.case,
+            [{"kind": "text", "id": note.pk} for note in (amount, identifier)],
+        )
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.users["owner"],
+            operation="entities",
+            method_version=get_operation("entities").version,
+            inputs=inputs,
+            status="complete",
+        )
+        result = AnalysisResult.objects.create(
+            case=self.case,
+            run=run,
+            data={
+                "items": [
+                    {
+                        "label": label,
+                        "text": value,
+                        "source_ids": [source["id"]],
+                    }
+                    for (label, value), source in zip(
+                        (
+                            ("Amount candidate", "$12"),
+                            ("Identifier candidate", "CASE-100"),
+                        ),
+                        inputs,
+                        strict=True,
+                    )
+                ],
+            },
+        )
+        project_result(result)
+        self.assertFalse(
+            AnalysisFindingSource.objects.filter(evidence_id=amount.pk).exists()
+        )
+        findings = finding_queryset(self.case, {}).filter(result=result)
+        for archived, count in ((False, 1), (True, 0), (False, 1)):
+            set_evidence_archive(
+                self.users["owner"], self.case.pk, "text", amount.pk, archived=archived
+            )
+            self.assertEqual(findings.count(), count)
+
+    def test_legacy_empty_ocr_is_filtered_independent_of_metadata_order(self):
+        result = self.publish(
+            "ocr",
+            "text",
+            self.text(),
+            [
+                {
+                    "label": "OCR coverage",
+                    "values": {"Recognition status": "No text recognized"},
+                },
+                {
+                    "label": "Image · candidate text",
+                    "text": " ",
+                    "values": {"Coverage": "Uncertain", "Input SHA-256": "a" * 64},
+                },
+                {
+                    "label": "Page 1 · candidate text",
+                    "text": "Delivery on Friday.",
+                    "values": {"Coverage": "Candidate transcription"},
+                },
+            ],
+            legacy=True,
+        )
+        eligible = finding_queryset(self.case, {}).filter(result=result)
+        self.assertEqual(list(eligible.values_list("item_index", flat=True)), [2])
+
+    def test_legacy_singleton_counts_leave_real_observations_in_findings(self):
+        location = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Synthetic location",
+            address="10 Example Street",
+        )
+        for operation, label, measure, observation in (
+            ("spatial_groups", "Spatial group 1", "Observations", "Spatial group 2"),
+            (
+                "candidate_visits",
+                "Place 1 visit frequency",
+                "Candidate visits",
+                "Candidate visit to place 1",
+            ),
+            (
+                "movement_routines",
+                "Place 1 → place 2",
+                "Candidate journeys",
+                "Candidate journey",
+            ),
+        ):
+            with self.subTest(operation=operation):
+                result = self.publish(
+                    operation,
+                    "location",
+                    location,
+                    [
+                        {"label": label, "values": {measure: 1}},
+                        {"label": label, "values": {measure: 10}},
+                        {"label": observation, "values": {measure: 2}},
+                    ],
+                    legacy=True,
+                )
+                eligible = finding_queryset(self.case, {"history": "all"}).filter(
+                    result=result
+                )
+                self.assertEqual(
+                    list(eligible.values_list("item_index", flat=True)), [1, 2]
+                )
 
     def test_topic_reports_stay_out_of_catalogue_and_keep_exact_links(self):
         evidence = self.text()

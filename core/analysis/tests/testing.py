@@ -23,6 +23,7 @@ def approve_case_execution(case, owner, executions):
             else route
         )
         for op, route in executions.items()
+        if op != "message_leads"
     }
     case.external_ai_enabled = True
     case.external_analysis_approval = {
@@ -39,6 +40,8 @@ def external_grant_kwargs(case, operation):
     from core.analysis.execution import configured_external_executions
 
     executions = configured_external_executions(case)
+    # Message-lead tests approve their distinct disclosure through approve_scopes.
+    executions.pop("message_leads", None)
     if case.external_analysis_approval.get("executions") != executions:
         approve_case_execution(case, case.owner, executions)
     return {

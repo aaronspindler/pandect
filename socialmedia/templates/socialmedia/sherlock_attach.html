@@ -1,0 +1,56 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}Attach with evidence · {{ person }} · {{ case.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'socialmedia/sherlock.css' %}">{% endblock %}
+{% block content %}
+<div class="detail-layout">
+  <a class="back-link" href="{{ scan_url }}">Back to Sherlock results</a>
+  <header class="page-header">
+    <div><h1>Attach with evidence</h1><p>{{ person }} · {{ candidate.site }} · {{ candidate.username }}</p></div>
+  </header>
+  <p>Choose an existing source that supports this association.</p>
+  {% include 'ui/components/form_errors.html' %}
+  <form method="get" class="form-layout" role="search" aria-label="Filter case evidence">
+    {% for key,value in picker_query %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+    <div class="field-grid">
+      <div class="field"><label for="evidence-query">Evidence title</label><input id="evidence-query" name="evidence_q" type="search" maxlength="200" value="{{ evidence_query }}"></div>
+      <div class="field"><label for="evidence-type">Evidence type</label><select id="evidence-type" name="evidence_type"><option value="">All types</option>{% for value,label in evidence_types %}<option value="{{ value }}"{% if evidence_kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+    </div>
+    <div class="form-actions">
+      <button class="button button-secondary" type="submit">Filter evidence</button>
+      {% if evidence_query or evidence_kind %}<a class="record-link" href="{{ request.path }}{% querystring evidence_q=None evidence_type=None evidence_page=None %}">Clear filters</a>{% endif %}
+    </div>
+  </form>
+  <section class="content-section" aria-labelledby="case-evidence-heading">
+    <h2 id="case-evidence-heading" tabindex="-1">Case evidence</h2>
+    {% if evidence.object_list %}
+    <form method="post" action="{{ request.path }}{% querystring %}">
+      {% csrf_token %}
+      <input type="hidden" name="expected_status" value="{{ candidate.status }}">
+      <input type="hidden" name="expected_review_id" value="{{ latest_review_id|default_if_none:'' }}">
+      <fieldset class="sherlock-evidence-choices" id="id_evidence" tabindex="-1">
+        <legend class="visually-hidden">Supporting evidence</legend>
+        <ul class="record-list">
+          {% for row in evidence %}
+          <li class="record-row">
+            <label class="sherlock-evidence-choice">
+              <input type="radio" name="evidence" value="{{ row.ref }}" required{% if form.evidence.value == row.ref %} checked{% endif %}>
+              <span>{{ row.title }} <small class="muted">{{ row.label }}</small></span>
+            </label>
+            <a class="record-link" href="{{ row.url }}" target="_blank" rel="noopener" aria-label="Open {{ row.title }} in a new tab">Open evidence</a>
+          </li>
+          {% endfor %}
+        </ul>
+      </fieldset>
+      <div class="form-actions">
+        <button class="button button-primary" type="submit">Attach to person</button>
+        <a class="record-link" href="{{ scan_url }}">Cancel</a>
+      </div>
+    </form>
+    {% include 'ui/components/pagination.html' with page=evidence label='Case evidence pages' query=request.GET parameter='evidence_page' anchor='case-evidence-heading' only %}
+    {% else %}
+    <p class="muted">{% if evidence_query or evidence_kind %}No active evidence matches your filters.{% else %}There’s no active evidence in this case.{% endif %}</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

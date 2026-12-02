@@ -118,6 +118,14 @@ class SavedTripFixtures(MapCaseFixtures):
 
 @override_settings(PANDECT_MAP_TILE_URL="", PANDECT_MAP_TILE_ORIGIN="")
 class InvestigationMapTests(SavedTripFixtures, TestCase):
+    def test_background_map_status_when_provider_is_unconfigured(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(self.url)
+        self.assertContains(
+            response, "Background maps are disabled on this installation."
+        )
+        self.assertNotContains(response, "Review background map provider")
+
     def test_poi_actions_keep_the_selected_trip_and_its_filters(self):
         self.client.force_login(self.editor)
         filters = {
@@ -652,12 +660,25 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         approval_url = reverse("cases:case_external_analysis", args=(self.case.pk,))
         origin = "https://maps.example.test"
         template = f"{origin}/{{z}}/{{x}}/{{y}}.png"
-        self.client.force_login(self.owner)
-        map_response = self.client.get(self.url)
-        self.assertContains(map_response, 'data-tile-url=""')
-        self.assertContains(map_response, "Background map needs case-owner approval.")
-        self.assertContains(map_response, "destinations=1#tile-approval-heading")
-        self.assertNotIn(origin, self.client.get(self.url)["Content-Security-Policy"])
+        for user in (self.viewer, self.editor, self.owner):
+            self.client.force_login(user)
+            for url in (self.url, self.detail_url):
+                response = self.client.get(url)
+                self.assertContains(response, 'data-tile-url=""')
+                self.assertContains(
+                    response, "The background map provider needs case owner approval."
+                )
+                self.assertContains(
+                    response,
+                    "Review background map provider",
+                    count=int(user == self.owner),
+                )
+                self.assertContains(
+                    response,
+                    "destinations=1#tile-approval-heading",
+                    count=int(user == self.owner),
+                )
+                self.assertNotIn(origin, response["Content-Security-Policy"])
         settings_response = self.client.get(settings_url)
         self.assertContains(settings_response, "Approve background map provider")
         self.assertContains(settings_response, template)
@@ -666,9 +687,6 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         ]
         approval = {"action": "approve_tiles", "confirmation": confirmation}
         self.client.force_login(self.editor)
-        self.assertNotContains(
-            self.client.get(self.url), "Review background map provider"
-        )
         self.assertEqual(self.client.post(approval_url, approval).status_code, 403)
         self.client.force_login(self.owner)
         with override_settings(

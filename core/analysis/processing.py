@@ -4,10 +4,22 @@ from collections import Counter
 from uuid import UUID, uuid4
 
 from django.core.paginator import Paginator
-from django.db.models import Count, Exists, F, OuterRef, Q, TextField
+from django.db.models import (
+    Case,
+    CharField,
+    Count,
+    Exists,
+    F,
+    OuterRef,
+    Q,
+    TextField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast
 from django.http import Http404
+from django.utils import timezone
 from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
@@ -32,6 +44,12 @@ from phone.daily_conversations import (
 )
 from phone.models import CallHistoryImport
 from phone.screenshot_imports import pending_screenshot_reviews
+from socialmedia.models import SherlockScan
+from socialmedia.sherlock_jobs import (
+    ACTIVE_SCAN_STATUSES,
+    expired_scans,
+    scan_refresh_ms,
+)
 from ui.live import render_live
 
 ACTIVE_RUNS = ("queued", "running")
@@ -103,8 +121,8 @@ def _run_counts(case_runs):
     )
 
 
-def _status_counts(work):
-    return dict(work.values_list("status").annotate(count=Count("*")).order_by())
+def _status_counts(work, field="status"):
+    return dict(work.values_list(field).annotate(count=Count("*")).order_by())
 
 
 def _processing_summary(
@@ -170,7 +188,7 @@ def _processing_summary(
     ]
 
 
-def _work_pages(request, *, runs, reports, imports, calls, trips, pending):
+def _work_pages(request, *, runs, reports, imports, calls, trips, scans, pending):
     status = "queued" if pending else "running"
     pages = {
         "checks": (
@@ -197,6 +215,7 @@ def _work_pages(request, *, runs, reports, imports, calls, trips, pending):
             ),
             "active_trips_page" if pending else "running_trips_page",
         ),
+        "sherlock": (scans.filter(effective_status=status), f"{status}_sherlock_page"),
     }
     return {
         key: {
@@ -366,7 +385,10 @@ def index(request, case_id):
             scope__people=OuterRef("scope__people"),
             scope__instances=OuterRef("scope__instances"),
         )
-        | Q(scope__type="failed_retries", scope__type__exact=OuterRef("scope__type"))
+        | Q(
+            scope__type__in=("failed_retries", "message_leads"),
+            scope__type__exact=OuterRef("scope__type"),
+        )
     )
     failed_batches = list(
         all_batches.filter(status="failed")
@@ -504,6 +526,34 @@ def index(request, case_id):
         .only("id", "chat_id", "question", "status", "total", "reviewed", "mode")
     )
     chat_counts = _status_counts(chat_turns)
+    scan_as_of = timezone.now()
+    scans = (
+        SherlockScan.objects.filter(person__case=case)
+        .select_related("person")
+        .annotate(
+            effective_status=Case(
+                When(expired_scans(scan_as_of), then=Value("failed")),
+                default="status",
+                output_field=CharField(),
+            )
+        )
+    )
+    scan_counts = _status_counts(scans, "effective_status")
+    scan_deadline = None
+    if any(scan_counts.get(status) for status in ACTIVE_SCAN_STATUSES):
+        scan_deadline = (
+            scans.filter(effective_status__in=ACTIVE_SCAN_STATUSES)
+            .order_by("expires_at")
+            .values_list("expires_at", flat=True)
+            .first()
+        )
+    completed_scans = scans.filter(effective_status="complete")
+    failed_scans = scans.filter(effective_status="failed")
+    scan_history = scans.exclude(effective_status__in=ACTIVE_RUNS)
+    if completed_only:
+        scan_history = completed_scans
+    elif failed_only:
+        scan_history = failed_scans
     active_work = {}
     for state in ("pending", "processing"):
         pending = state == "pending"
@@ -514,6 +564,7 @@ def index(request, case_id):
             imports=imports_in_progress,
             calls=active_call_imports,
             trips=trip_generations,
+            scans=scans,
             pending=pending,
         )
         chat_status = "queued" if pending else "running"
@@ -521,7 +572,7 @@ def index(request, case_id):
         work["more_chat"] = chat_counts.get(chat_status, 0) > 10
         work["present"] = bool(work["chat"]) or any(
             work[group]["page"].paginator.count
-            for group in ("checks", "daily", "imports", "calls", "trips")
+            for group in ("checks", "daily", "imports", "calls", "trips", "sherlock")
         )
         active_work[state] = work
     displayed_runs = [
@@ -564,7 +615,7 @@ def index(request, case_id):
     address_failures = failure_pages.get_page(request.GET.get("address_failures_page"))
     address_pending_count = address_counts["queued"]
     summary = _processing_summary(
-        run_counts + Counter(chat_counts) + daily_counts,
+        run_counts + Counter(chat_counts) + daily_counts + Counter(scan_counts),
         all_batches,
         imports,
         call_import_counts,
@@ -608,6 +659,14 @@ def index(request, case_id):
             "completed_imports": completed_imports[:COMPLETED_PREVIEW_LIMIT],
             "completed_calls": completed_calls[:COMPLETED_PREVIEW_LIMIT],
             "completed_trips": completed_trips[:COMPLETED_PREVIEW_LIMIT],
+            "completed_scans": completed_scans[:COMPLETED_PREVIEW_LIMIT],
+            "failed_scans": failed_scans[:NEEDS_ATTENTION_LIMIT],
+            "scan_refresh_ms": scan_refresh_ms(scan_deadline)
+            if scan_deadline
+            else None,
+            "scan_history": Paginator(scan_history, 10).get_page(
+                request.GET.get("sherlock_page")
+            ),
             "completed_chat": chat_turns.filter(status="complete")[
                 :COMPLETED_PREVIEW_LIMIT
             ],
@@ -634,7 +693,10 @@ def index(request, case_id):
             "live_pending": bool(
                 run_counts["queued"]
                 or run_counts["running"]
-                or any(chat_counts.get(s) or daily_counts.get(s) for s in ACTIVE_RUNS)
+                or any(
+                    chat_counts.get(s) or daily_counts.get(s) or scan_counts.get(s)
+                    for s in ACTIVE_RUNS
+                )
                 or address_pending_count
                 or active_batches.paginator.count
                 or any(
