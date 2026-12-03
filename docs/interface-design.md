@@ -313,8 +313,16 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
 **Trips** keeps **Vehicle** and **Jump to date** visible above the trip map and
 history. A date jump previews the first overlapping trip in the displayed
 timezone. If there are no matches, the investigator can preview another trip
-from the retained history. The map follows the filters on narrow screens.
-Trip history, coverage gaps and POIs paginate separately. See
+from the retained history. Show the selected trip’s source-linked endpoints
+beside the map on wide screens and above it on narrow screens. Use a full-width
+comparison table for history, with labeled, stacked rows on phones. Trip
+history, coverage gaps and POIs paginate separately.
+
+**By day** pairs a stationary map with a chronological list for one local date.
+Match each trip’s number and color on both surfaces. Keep the current map area
+while the reader changes dates or filters, provide **Only this trip** for shared
+routes and **Fit day** to bring the selection into view. On small screens pin
+the map above the list only when the reader still has room to use both. See
 [Trips and the investigation map](maps.md).
 
 ## Collaboration and request behavior

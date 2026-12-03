@@ -13,10 +13,12 @@ from text.analysis.attributed_sources import source_batches
 from text.analysis.deterministic import (
     ABBREVIATIONS,
     SPELLING_VARIANTS,
-    VERSION,
+    WRITING_SAMPLE_REQUIREMENT,
+    WRITING_VERSION,
     _exclusion_spans,
     _style_examples,
     _usable_ranges,
+    has_sufficient_writing,
 )
 from text.analysis.shared import FUNCTION_WORDS, WORD
 
@@ -166,15 +168,8 @@ class Sample:
                 100 * self.punctuation.total(), self.words, 2
             ),
             "vocabulary_ratio": ratio(distinct_words, self.words, 4) or 0,
-            "method": VERSION,
+            "method": WRITING_VERSION,
         }
-
-    def adequate(self, distinct_words):
-        return (
-            self.words >= 30
-            and distinct_words >= 12
-            and distinct_words / self.words >= 0.1
-        )
 
     def coverage(self):
         return {
@@ -284,10 +279,6 @@ def _profile(sample, metrics, adequate, originals, database):
         "variants are observed forms.",
         "Examples are limited. Counts cover all usable messages in the selection.",
     ]
-    if not adequate:
-        warnings.append(
-            "The usable sample does not meet the descriptive display threshold."
-        )
     if not sample.usable:
         return output(
             "The selected messages contain no usable writing.",
@@ -343,9 +334,7 @@ def _profile(sample, metrics, adequate, originals, database):
         for example in sample.details[label]
     )
     return output(
-        "Descriptive writing profile."
-        if adequate
-        else "The writing sample is too short or repetitive for a descriptive profile.",
+        "Descriptive writing profile." if adequate else WRITING_SAMPLE_REQUIREMENT,
         items=items,
         metrics=metrics,
         warnings=warnings,
@@ -509,10 +498,10 @@ def _comparison(samples, metrics, adequacy, originals, database):
     return output(
         "Compared descriptive writing features."
         if adequate
-        else "At least one period is too short or repetitive to assess change.",
+        else WRITING_SAMPLE_REQUIREMENT,
         items=items,
         metrics={
-            "method": VERSION,
+            "method": WRITING_VERSION,
             "group_a_sources": earlier.selected,
             "group_b_sources": later.selected,
             "sources_selected": earlier.selected + later.selected,
@@ -585,10 +574,7 @@ def analyze_attributed_writing(case, run, scope, update_progress):
         metrics = [
             sample.metrics(counts.get(group, 0)) for group, sample in enumerate(samples)
         ]
-        adequacy = [
-            sample.adequate(counts.get(group, 0))
-            for group, sample in enumerate(samples)
-        ]
+        adequacy = [has_sufficient_writing(period) for period in metrics]
         if len(samples) == 1:
             return _profile(samples[0], metrics[0], adequacy[0], originals, database)
         return _comparison(samples, metrics, adequacy, originals, database)

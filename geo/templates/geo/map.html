@@ -6,6 +6,7 @@
 <link rel="stylesheet" href="{% static 'geo/vendor/leaflet/leaflet.css' %}">
 <link rel="stylesheet" href="{% static 'geo/map.css' %}">
 <link rel="stylesheet" href="{% static 'geo/trips.css' %}">
+{% if not detail %}<link rel="stylesheet" href="{% static 'geo/trip-history.css' %}">{% endif %}
 <script data-workspace-document src="{% static 'geo/vendor/leaflet/leaflet.js' %}" defer></script>
 <script src="{% static 'geo/map-tiles.js' %}" defer></script>
 <script src="{% static 'geo/map.js' %}" defer></script>
@@ -14,8 +15,14 @@
 {% if detail %}
 {% include 'geo/trip_outcome.html' %}
 {% else %}
-<header class="page-header">
-  <h1>Trips</h1>
+<header class="page-header trips-header">
+  <div class="trip-view-heading">
+    <h1>Trips</h1>
+    <nav class="section-nav trip-view-nav" aria-label="Trip views">
+      <a href="{{ map_url }}{% querystring map_params %}" aria-current="page">Overview</a>
+      <a href="{{ day_view_url }}">By day</a>
+    </nav>
+  </div>
   <nav class="actions trip-jump-links" aria-label="On this page">
     <a class="record-link" href="#map-heading">View map</a>
     <a class="record-link" href="#trip-list">Trip history</a>
@@ -40,6 +47,7 @@
     {% elif form.vehicle_id.value or form.errors %}
     <a class="record-link" href="{{ clear_trip_url }}">Clear selection</a>
     {% endif %}
+    {% if can_edit %}<a class="button trip-import" href="{{ import_locations_url }}">Import vehicle locations</a>{% endif %}
   </form>
 {% endif %}
 {% if pending or failed or needs_prepare or address_pending or address_failed or prepare_vehicle_id %}{% include 'ui/components/live_updates.html' %}{% endif %}
@@ -50,84 +58,50 @@
     {% if needs_prepare %}{% include 'geo/prepare_trips.html' with return_query=map_params %}{% endif %}
   </div>
   {% endpartialdef %}
-  <div class="trip-overview">
 {% endif %}
-<section class="case-map-section" aria-labelledby="map-heading" data-case-map data-live-group="trip-results" {% if can_edit %}data-poi-create-url="{{ poi_create_url }}"{% endif %} data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
-  <div class="section-header">
-    <h2 id="map-heading" tabindex="-1">Trip map</h2>
-    <div class="actions">
-      <button type="button" class="button button-secondary" data-map-fit-trip hidden>Fit trip</button>
-      <button type="button" class="button button-secondary" data-map-fit hidden>Show all</button>
+<section class="case-map-section{% if not detail %} trips-map{% endif %}" aria-labelledby="map-heading" data-case-map data-live-group="trip-results" {% if can_edit %}data-poi-create-url="{{ poi_create_url }}"{% endif %} data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
+  <div class="map-layout">
+    {% include 'geo/map_preview.html' %}
+    <div class="map-plot">
+      <div class="section-header">
+        <h2 id="map-heading" tabindex="-1">Trip map</h2>
+        <div class="actions">
+          <button type="button" class="button button-secondary" data-map-fit-trip hidden>Fit trip</button>
+          <button type="button" class="button button-secondary" data-map-fit hidden>Show all</button>
+        </div>
+      </div>
+      <noscript><p class="muted">The trip history and observation sources below are available without the interactive map.</p></noscript>
+      <p role="status" data-map-status{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
+      {% if tile_approval_required and is_owner %}<p class="map-approval"><a class="record-link" href="{{ tile_approval_url }}" data-workspace-document>Review background map provider</a></p>{% endif %}
+      <p role="status" data-trip-status></p>
+      <div id="investigation-map" class="case-map" tabindex="0" role="region" aria-label="Interactive trip map" aria-describedby="map-help" hidden></div>
     </div>
   </div>
-  {% include 'geo/map_preview.html' %}
-  <noscript><p class="muted">The trip history and observation sources below are available without the interactive map.</p></noscript>
-  <p role="status" data-map-status{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
-  {% if tile_approval_required and is_owner %}<p class="map-approval"><a class="record-link" href="{{ tile_approval_url }}" data-workspace-document>Review background map provider</a></p>{% endif %}
-  <p role="status" data-trip-status></p>
-  <div id="investigation-map" class="case-map" tabindex="0" role="region" aria-label="Interactive trip map" aria-describedby="map-help" hidden></div>
-  <p class="muted map-interpretation">Lines connect observations. Travel between them, the driver, and distance travelled remain unverified.</p>
-  {% if poi_page %}<p class="muted map-summary">{{ poi_mapped_count }} of {{ poi_page|length }} POIs on this page can be shown on the map.</p>{% endif %}
-  <div class="trip-map-legend" data-trip-legend hidden>
-    <p class="muted">Arrows follow observation order. Line color and pattern show reported speed at the next observation.</p>
-    <ul class="trip-speed-key" role="list" aria-label="Reported speed in kilometres per hour">
-      <li class="trip-speed-slow">Under 30 km/h</li>
-      <li class="trip-speed-medium">30 to under 60 km/h</li>
-      <li class="trip-speed-fast">60 km/h or more</li>
-      <li class="trip-speed-unknown">Unavailable</li>
-    </ul>
+  <div class="map-notes">
+    <p class="muted map-interpretation">A and B mark the first and last mapped observations. Lines connect observations. Travel between them, the driver, and distance travelled remain unverified.</p>
+    {% if poi_page %}<p class="muted map-summary">{{ poi_mapped_count }} of {{ poi_page|length }} POIs on this page can be shown on the map.</p>{% endif %}
+    <div class="trip-map-legend" data-trip-legend hidden>
+      <p class="muted">Arrows follow observation order. Line color and pattern show reported speed at the next observation.</p>
+      <ul class="trip-speed-key" role="list" aria-label="Reported speed in kilometres per hour">
+        <li class="trip-speed-slow">Under 30 km/h</li>
+        <li class="trip-speed-medium">30 to under 60 km/h</li>
+        <li class="trip-speed-fast">60 km/h or more</li>
+        <li class="trip-speed-unknown">Unavailable</li>
+      </ul>
+    </div>
+    {% if tile_url %}<p class="help-text">The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
+    <details class="map-details"><summary>Map details</summary>
+      {% if can_edit %}<p>Choose a spot to add a point of interest, or enter coordinates using Add POI.</p>{% endif %}
+      <p>R marks an isolated reported position, E marks an isolated address estimate, and ! marks a flagged estimate. Missing and flagged positions break the line. First and last observations do not verify departure or arrival.</p>
+      {% if tile_url %}<p>The background map provider does not receive evidence files, titles, or source details.</p>{% endif %}
+      <p>Address lookup sends only addresses to the configured private geocoder.</p>
+      <p>P markers are investigator points of interest. The map includes points on the current POI page and all drawable positions for the selected trip.</p>
+      <p id="map-help">Focus the map to pan with arrow keys and zoom with + or −, or use the zoom buttons.</p>
+    </details>
   </div>
-  {% if tile_url %}<p class="help-text">The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
-  <details class="map-details"><summary>Map details</summary>
-    {% if can_edit %}<p>Choose a spot to add a point of interest, or enter coordinates using Add POI.</p>{% endif %}
-    <p>R marks an isolated reported position, E marks an isolated address estimate, and ! marks a flagged estimate. Missing and flagged positions break the line. First and last observations do not verify departure or arrival.</p>
-    {% if tile_url %}<p>The background map provider does not receive evidence files, titles, or source details.</p>{% endif %}
-    <p>Address lookup sends only addresses to the configured private geocoder.</p>
-    <p>P markers are investigator points of interest. The map includes points on the current POI page and all drawable positions for the selected trip.</p>
-    <p id="map-help">Focus the map to pan with arrow keys and zoom with + or −, or use the zoom buttons.</p>
-  </details>
 </section>
 {% if not detail %}
-  {% partialdef trips inline %}
-  <div class="trip-results" id="map-trips" data-live-region data-live-saved="false" data-live-group="trip-results" data-live-poll="false">
-    <section class="content-section" aria-labelledby="trip-list">
-      <div class="section-header"{% if not form.errors and not day_trip and not trip_report.day_not_found %} id="trip-day-result" tabindex="-1"{% endif %}>
-        <h2 id="trip-list" tabindex="-1">Possible trips</h2>{% if trip_report %}<span class="muted">{{ trip_report.summary }}</span>{% endif %}
-      </div>
-      {% if trip_report %}
-      {% if trip_report.day_not_found %}<p class="notice" id="trip-day-result" tabindex="-1" role="status">No trips overlap this date. The vehicle history is still shown below.</p>{% endif %}
-      <p class="muted">{{ trip_report.coverage }}</p>
-      {% for warning in trip_report.warnings %}<p class="notice">{{ warning }}</p>{% endfor %}
-      {% endif %}
-      {% if trips %}
-      <ol class="trip-list">
-        {% for trip in trips %}
-        <li class="trip-row{% if trip.id == selected_trip.id %} trip-row-selected{% endif %}" id="trip-{{ trip.id }}" tabindex="-1">
-          <div class="trip-heading"{% if trip == day_trip %} id="trip-day-result" tabindex="-1"{% endif %}>
-            <h3><a class="record-link" href="{{ trip.detail_url }}">{{ trip.vehicle }} · <time datetime="{{ trip.start.time|date:'c' }}">{{ trip.start.time|date:'j M Y, H:i T' }}</time></a></h3>
-            <span class="muted">{{ trip.minutes|floatformat:'-1' }} min elapsed</span>
-          </div>
-          {% include 'geo/trip_route.html' with trip=trip only %}
-          <div class="trip-row-footer">
-            <p class="muted">{{ trip.source_count }} observations · {{ trip.basis }}</p>
-            {% if trip.id == selected_trip.id %}<a class="record-link" href="#map-heading">On map</a>{% else %}<a class="record-link" href="{{ trip.preview_url }}" aria-label="Preview on map · {{ trip.vehicle }} · {{ trip.start.time|date:'j M Y, H:i T' }}">Preview on map</a>{% endif %}
-          </div>
-        </li>
-        {% endfor %}
-      </ol>
-      {% include 'ui/components/pagination.html' with page=page_obj label='Trip pages' query=trip_pages_params anchor='trip-list' item_label='trips' only %}
-      {% else %}
-      <div class="empty-state compact-empty">
-        <h3>{% if form.errors %}Check the trip selection{% elif pending %}Trips are being prepared{% elif failed %}Trips are unavailable{% elif form.vehicle_id.value %}No trips for this vehicle{% else %}No trips yet{% endif %}</h3>
-        <p>{% if form.errors %}Correct the highlighted fields to see trips.{% elif pending %}New trips will appear here when processing finishes.{% elif failed %}Open Processing above to review the failure and recovery options.{% else %}A possible trip needs timed observations showing a change of place for the same vehicle.{% endif %}</p>
-        {% if can_edit and not pending and not failed and not form.errors %}<div class="actions"><a class="record-link" href="{{ import_locations_url }}">Import vehicle locations</a><a class="record-link" href="{{ add_location_url }}">Add a vehicle location</a></div>{% elif not form.errors %}<a class="record-link" href="{% url 'core:evidence:list' case.pk %}?type=vehicle-location">View vehicle location evidence</a>{% endif %}
-      </div>
-      {% endif %}
-      {% if trip_report %}{% include 'geo/trip_coverage.html' %}{% endif %}
-    </section>
-  </div>
-  {% endpartialdef %}
-  </div>
+  {% include 'geo/trip_history.html' %}
 {% endif %}
 {% block trip_detail %}{% endblock %}
 {% if form or poi_page or query or can_edit %}
@@ -151,4 +125,4 @@
 {{ points|json_script:'case-map-points' }}
 {% endblock %}
 
-{% partialdef live %}{% partial progress %}{% include 'geo/map_preview.html' %}{% partial trips %}{% endpartialdef %}
+{% partialdef live %}{% partial progress %}{% include 'geo/map_preview.html' %}{% include 'geo/trip_history.html' %}{% endpartialdef %}

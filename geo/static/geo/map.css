@@ -16,7 +16,7 @@
 .case-map-section [data-map-status]:empty,
 .case-map-section [data-trip-status]:empty { display:none; }
 .case-map-section [data-map-status], .case-map-section [data-trip-status],
-.map-approval, .map-interpretation, .trip-map-selection { margin-block:.45rem; }
+.map-approval, .map-interpretation { margin-block:.45rem; }
 .map-interpretation { font-size:.875rem; }
 .map-summary { margin-bottom:0; }
 .trip-map-legend p { margin-bottom:.25rem; }
@@ -77,9 +77,3 @@
 .observation-map .observation-marker-candidate span { border-radius:0; rotate:45deg; }
 .observation-map .observation-marker-candidate b { rotate:-45deg; }
 .observation-map .observation-marker-group span { border-style:double; border-width:4px; }
-
-.trip-overview { display:grid; align-items:start; gap:1.5rem; }
-.trip-results { min-width:0; }
-@media (min-width:70rem) {
-  .trip-overview { grid-template-columns:minmax(0, 1.15fr) minmax(0, 1fr); }
-}

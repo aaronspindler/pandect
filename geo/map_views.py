@@ -21,6 +21,7 @@ from geo.map_navigation import current_map_trip, map_query, trip_query
 from geo.map_tiles import map_tile_context
 from geo.models import PointOfInterest
 from geo.report_forms import TripMapForm
+from geo.trip_day import trip_day
 from geo.trip_geometry import (
     GEOMETRY_CHUNK_SIZE,
     TRIP_SOURCE_PAGE_SIZE,
@@ -145,6 +146,8 @@ def _map_preview(request, case, trip, *, record=None, no_match=False):
 @require_safe
 def case_map(request, case_id):
     case = get_case(request.user, case_id)
+    if request.GET.get("mode") == "day":
+        return trip_day(request, case)
     form = TripMapForm(request.GET, case=case)
     params = map_query(request.GET)
     trip_report = None
@@ -205,6 +208,16 @@ def case_map(request, case_id):
         **_map_preview(request, case, selected, record=record, no_match=no_match),
         form=form,
         map_url=map_url,
+        day_view_url=reverse(
+            "geo:case_map",
+            args=(case.pk,),
+            query={"mode": "day"}
+            | {
+                key: value
+                for key, value in form.cleaned_data.items()
+                if key in {"vehicle_id", "day"} and value
+            },
+        ),
         map_params=params,
         trip_pages_params={
             key: value for key, value in params.items() if key != "preview"

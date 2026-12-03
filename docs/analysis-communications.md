@@ -136,12 +136,17 @@ Mixed/unknown labels remain visible; attribution can describe shared accounts.
 Topic, genre, channel, audience, autocorrect, dictation, editing, translation,
 OCR and transcription can change features without changing writer.
 
-Useful profiles require at least 30 usable words, 12 distinct words and a vocabulary
-ratio of 0.1 or more. These conservative display rules are not validated attribution thresholds.
-Short/repetitive/heavily excluded selections retain counts with **insufficient
-evidence**, without conclusions. Profiles infer no identity, personality, protected
-traits, truthfulness, intent or mental state; see
+Each sample needs at least 30 usable words, including 12 distinct words, after
+exclusions. A comparison applies these minimums to each group separately. The
+vocabulary ratio measures distinct words divided by total usable words. It can
+fall as a sample grows and has no minimum. Samples below either word-count
+minimum retain their counts with **insufficient evidence**. Profiles infer no
+identity, personality, protected traits, truthfulness, intent or mental state; see
 [style/topic/genre research](https://aclanthology.org/C18-1238/).
+
+Writing runs saved under method version 2 used a 10% minimum vocabulary ratio.
+To apply the current rule to the same selection, open the saved run and choose
+**Start another run with these inputs** under **Run again**.
 
 `style_change` compares disjoint `group_a`/`group_b` source lists, reusing prepared
 text/counts/exclusions and exposing coverage. Feature examples show supporting,

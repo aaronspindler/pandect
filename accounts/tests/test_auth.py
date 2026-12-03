@@ -243,6 +243,7 @@ class AuthenticationTests(TestCase):
             "match": "2",
             "compare": f"{first},{second}",
             "sources_page": "3",
+            "mode": "day",
             "document_page": "4",
             "passage": "10-19",
             "audio_interval": "0.5,1.0",
@@ -256,7 +257,8 @@ class AuthenticationTests(TestCase):
                 [case_id, first, second],
                 ("message", "instance", "match", "compare"),
             ),
-            ("geo:trip_detail", [case_id, first], ("sources_page",)),
+            ("geo:case_map", [case_id], ("mode",)),
+            ("geo:trip_detail", [case_id, first], ("sources_page", "mode")),
             ("core:evidence:detail", [case_id, "document", first], ("document_page",)),
             ("core:evidence:detail", [case_id, "text", first], ("passage",)),
             (

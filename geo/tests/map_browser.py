@@ -176,6 +176,285 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
 
         context.route("**/*", serve)
 
+    def test_day_map_keeps_viewport_and_distinguishes_trips(self):
+        vehicle = Vehicle.objects.create(case=self.case, make="Harbour shuttle")
+        stops = (
+            "Ferry terminal",
+            "East pier",
+            "Repair yard",
+            "Dock office",
+            "West gate",
+        )
+        start = datetime(2026, 11, 1, 14, tzinfo=UTC)
+        records = []
+        # Tomorrow's two trips have identical geometry, far from today's routes.
+        for index, stop in enumerate((*stops, "Northern depot", "Northern depot")):
+            if index < len(stops):
+                departure = start + timedelta(minutes=90 * index)
+                latitude = Decimal("43.64") + index * Decimal(".003")
+                longitude = Decimal("-79.38") + index * Decimal(".002")
+            else:
+                departure = start + timedelta(days=1, minutes=90 * (index - len(stops)))
+                latitude, longitude = Decimal("45.52"), Decimal("-75.69")
+            for point, offset in enumerate((0, 2, 1)):
+                record = VehicleLocationEvidence(
+                    case=self.case,
+                    vehicle=vehicle,
+                    uploaded_by=self.owner,
+                    title=f"{stop} observation {point + 1}",
+                    address=f"{point + 1} {stop}",
+                    latitude=latitude + point * Decimal(".001"),
+                    longitude=longitude + offset * Decimal(".002"),
+                    observed_at=departure + timedelta(minutes=point),
+                    speed_kmh=25,
+                )
+                record._prepare_original()
+                records.append(record)
+        VehicleLocationEvidence.objects.bulk_create(records)
+        self.build_trips(vehicle_ids=[vehicle.pk])
+
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with self.subTest(engine=engine):
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context(
+                        viewport={"width": 1440, "height": 900}, reduced_motion="reduce"
+                    )
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    # Observe the public Leaflet viewport without adding test
+                    # instrumentation to the application.
+                    context.add_init_script("""document.addEventListener("load", e => {
+                        if (!e.target.src?.endsWith("/leaflet.js")) return;
+                        L.Map.addInitHook(function () {
+                            if (this.getContainer().id === "day-map") {
+                                window.testDayMap = this;
+                            }
+                        });
+                    }, true)""")
+                    page = context.new_page()
+                    page.goto(self.map_url)
+                    page.get_by_role("link", name="By day", exact=True).press("Enter")
+                    day = page.get_by_label(re.compile(r"^Date"))
+                    expect(day).to_have_value("2026-11-02")
+                    rows = page.locator(".day-trip")
+                    expect(rows).to_have_count(2)
+                    browse = page.get_by_role(
+                        "navigation", name="Browse dates", exact=True
+                    )
+                    browse.get_by_role("link", name="Previous day").press("Enter")
+                    expect(day).to_have_value("2026-11-01")
+                    expect(rows).to_have_count(6)
+                    shown = rows.locator('[data-day-toggle][aria-pressed="true"]')
+                    expect(shown).to_have_count(6)
+
+                    canvas = page.locator("#day-map")
+                    map_element = canvas.element_handle()
+                    paths = canvas.locator(".trip-day-path")
+                    self.assertEqual(
+                        paths.evaluate_all(
+                            "paths => new Set(paths.map(p => "
+                            "getComputedStyle(p).stroke)).size"
+                        ),
+                        6,
+                    )
+                    first_marker = canvas.get_by_role(
+                        "button", name="Trip 1, first mapped observation", exact=True
+                    )
+                    second_marker = canvas.get_by_role(
+                        "button", name="Trip 2, first mapped observation", exact=True
+                    )
+                    expect(first_marker).to_be_visible()
+                    expect(second_marker).to_be_visible()
+                    toggle = rows.first.locator("[data-day-toggle]")
+                    toggle.press("Enter")
+                    expect(first_marker).to_have_count(0)
+                    expect(second_marker).to_be_visible()
+                    toggle.press("Enter")
+                    expect(first_marker).to_be_visible()
+
+                    fit = page.get_by_role("button", name="Fit day")
+                    fit.press("Enter")
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        fit.press("Enter")
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), width
+                        )
+                        self.capture(page, engine, f"trip-day-{width}x{height}")
+                        if (width, height) in ((1440, 900), (390, 844)):
+                            control = rows.last.locator("[data-day-toggle]")
+                            control.focus()
+                            expect(control).to_be_in_viewport(ratio=1)
+                            expect(canvas).to_be_in_viewport(ratio=1)
+                            if width == 390:
+                                panel = page.locator("[data-day-map]").bounding_box()
+                                self.assertGreaterEqual(
+                                    control.bounding_box()["y"],
+                                    panel["y"] + panel["height"],
+                                )
+                                page.screenshot(
+                                    path=self.artifacts
+                                    / f"{engine}-trip-day-mobile-scrolled.png"
+                                )
+                    page.set_viewport_size({"width": 1440, "height": 900})
+                    canvas.get_by_role("button", name="Zoom in").press("Enter")
+                    canvas.focus()
+                    page.keyboard.press("ArrowRight")
+                    expect(
+                        page.locator(".leaflet-pan-anim, .leaflet-zoom-anim")
+                    ).to_have_count(0)
+                    viewport = """() => {
+                        const center = testDayMap.getCenter();
+                        return [center.lat, center.lng, testDayMap.getZoom()];
+                    }"""
+                    before = page.evaluate(viewport)
+                    page.get_by_role(
+                        "navigation", name="Browse dates after trip list"
+                    ).get_by_role("link", name="Next day").press("Enter")
+                    expect(day).to_have_value("2026-11-02")
+                    expect(rows).to_have_count(2)
+                    expect(shown).to_have_count(2)
+                    self.assertTrue(
+                        canvas.evaluate(
+                            "(el, previous) => el === previous", map_element
+                        )
+                    )
+                    self.assertEqual(page.evaluate(viewport), before)
+                    status = page.locator("[data-day-status]")
+                    offscreen = "outside this map area"
+                    expect(status).to_contain_text(offscreen)
+                    fit.press("Enter")
+                    fitted = page.evaluate(viewport)
+                    self.assertGreater(fitted[0], 45)
+                    expect(status).not_to_contain_text(offscreen)
+                    expect(paths).to_have_count(2)
+                    self.assertEqual(
+                        paths.first.get_attribute("d"), paths.last.get_attribute("d")
+                    )
+                    rows.first.locator("[data-day-only]").press("Enter")
+                    expect(shown).to_have_count(1)
+                    expect(first_marker).to_be_visible()
+                    expect(second_marker).to_have_count(0)
+                    expect(paths).to_have_count(1)
+                    page.locator("[data-day-all]").press("Enter")
+                    expect(paths).to_have_count(2)
+                    expect(second_marker).to_be_visible()
+                    self.assertEqual(page.evaluate(viewport), fitted)
+                    self.capture(page, engine, "trip-day-next-date")
+                    page.go_back()
+                    expect(day).to_have_value("2026-11-01")
+                    expect(rows).to_have_count(6)
+                    day.fill("2026-11-03")
+                    page.get_by_role("button", name="Show day").press("Enter")
+                    expect(rows).to_have_count(0)
+                    expect(paths).to_have_count(0)
+                    self.assertTrue(
+                        canvas.evaluate(
+                            "(el, previous) => el === previous", map_element
+                        )
+                    )
+                    page.get_by_role("link", name="Account", exact=True).press("Enter")
+                    page.get_by_role("link", name="Back to case", exact=True).press(
+                        "Enter"
+                    )
+                    expect(day).to_have_value("2026-11-03")
+                    expect(rows).to_have_count(0)
+                    context.close()
+                    browser.close()
+
+    def test_day_map_keeps_sources_after_geometry_failure_and_without_javascript(self):
+        vehicle = Vehicle.objects.create(case=self.case, make="Long harbour trip")
+        records = []
+        for index in range(2001):
+            record = VehicleLocationEvidence(
+                case=self.case,
+                uploaded_by=self.owner,
+                vehicle=vehicle,
+                title=f"Harbour reading {index}",
+                latitude="43.64",
+                longitude=Decimal("-79.38") + Decimal(index) / 100000,
+                observed_at=datetime(2026, 11, 2, 12, tzinfo=UTC)
+                + timedelta(seconds=index),
+                speed_kmh=25,
+            )
+            record._prepare_original()
+            records.append(record)
+        VehicleLocationEvidence.objects.bulk_create(records)
+        self.build_trips(vehicle_ids=[vehicle.pk])
+        long_trip = saved_trips(self.case, vehicle_id=vehicle.pk).get()
+        url = f"{self.map_url}?mode=day&day=2026-11-01"
+        with sync_playwright() as playwright:
+            for engine in self.engines():
+                with self.subTest(engine=engine):
+                    browser = getattr(playwright, engine).launch()
+                    context = browser.new_context()
+                    self.authenticate(context)
+                    self.mock_tiles(context, [])
+                    page = context.new_page()
+                    page.route(
+                        re.compile(r"[?&]cursor=[1-9]"),
+                        lambda route: route.fulfill(status=503),
+                    )
+                    page.goto(url)
+                    row = page.locator(".day-trip")
+                    status = row.locator("[data-day-trip-status]")
+                    expect(status).to_contain_text(
+                        re.compile(r"could not|unavailable|failed", re.I)
+                    )
+                    expect(
+                        page.locator(".trip-day-path, .trip-day-marker")
+                    ).to_have_count(0)
+                    expect(row.locator("[data-day-detail]")).to_be_visible()
+                    geometry_requests = []
+                    page.on(
+                        "request",
+                        lambda request, seen=geometry_requests: seen.append(
+                            request.url
+                        ),
+                    )
+                    page.locator("#day-next").press("Enter")
+                    expect(status).to_contain_text("Reported endpoints only")
+                    expect(page.locator(".trip-day-marker")).to_have_count(2)
+                    expect(page.locator(".trip-day-path")).to_have_count(0)
+                    self.assertFalse(
+                        any(
+                            str(long_trip.pk) in request
+                            for request in geometry_requests
+                        )
+                    )
+                    context.close()
+
+                    fallback = browser.new_context(java_script_enabled=False)
+                    self.authenticate(fallback)
+                    page = fallback.new_page()
+                    page.goto(url)
+                    row = page.locator(".day-trip")
+                    row.locator("[data-day-detail]").press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Possible trip", exact=True)
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to trips").press("Enter")
+                    expect(
+                        row.get_by_role("link", name="0 Example Street")
+                    ).to_be_visible()
+                    expect(page).to_have_url(re.compile(r"mode=day"))
+                    page.locator("#day-next").press("Enter")
+                    expect(row).to_contain_text("Long harbour trip")
+                    page.locator("#day-next").press("Enter")
+                    expect(page.locator(".day-trip")).to_have_count(0)
+                    expect(page.get_by_label(re.compile(r"^Date"))).to_have_value(
+                        "2026-11-03"
+                    )
+                    fallback.close()
+                    browser.close()
+
     def test_trip_preparation_shows_pending_request_and_recovers_after_failure(self):
         prepare_url = self.live_server_url + reverse(
             "geo:prepare_trips", args=(self.case.pk,)
@@ -1190,7 +1469,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 uploaded_by=self.owner,
                 vehicle=vehicle,
                 title=f"Synthetic coverage source {index}",
-                address=f"{10 + index} Example Pier Drive",
+                address=(
+                    "16 Example Pier Drive, HarbourMaintenanceAndDispatchBuilding"
+                    if index == 6
+                    else f"{10 + index} Example Pier Drive"
+                ),
                 latitude=latitude,
                 longitude=longitude,
                 observed_at=datetime(2026, 11, 2, 12, tzinfo=UTC)
@@ -1290,6 +1573,49 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     self.capture(page, engine, "trip-isolated-positions")
                     page.keyboard.press("Escape")
                     expect(estimate).to_be_focused()
+                    page.goto(f"{self.map_url}?preview={self.trip.pk}")
+                    row = page.locator(f"#trip-{trip.pk}")
+                    row.get_by_role("link", name=re.compile("^Preview on map")).press(
+                        "Enter"
+                    )
+                    current = row.get_by_role(
+                        "link", name="Selected preview", exact=True
+                    )
+                    expect(current).to_have_attribute(
+                        "aria-current", re.compile(r"^(true|location)$")
+                    )
+                    preview = page.locator("#map-preview")
+                    for record in (records[0], records[-1]):
+                        expect(
+                            preview.get_by_role("link", name=record.address, exact=True)
+                        ).to_have_attribute(
+                            "href",
+                            reverse(
+                                "core:evidence:detail",
+                                args=(self.case.pk, "vehicle-location", record.pk),
+                            ),
+                        )
+                    expect(page.locator("[data-trip-status]")).to_contain_text(
+                        "4 of 7 observations mapped"
+                    )
+                    self.capture(page, engine, "trip-history-selection")
+                    page.set_viewport_size({"width": 320, "height": 844})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), 320
+                    )
+                    page.get_by_role("link", name="View map", exact=True).press("Enter")
+                    expect(
+                        page.get_by_role("button", name="Fit trip")
+                    ).to_be_in_viewport()
+                    expect(page.locator("#investigation-map")).to_be_in_viewport(
+                        ratio=0.5
+                    )
+                    current.press("Enter")
+                    expect(preview).to_be_in_viewport()
+                    preview.get_by_role("link", name="Open trip").press("Enter")
+                    page.get_by_role("link", name="Back to trips").press("Enter")
+                    expect(page).to_have_url(re.compile(f"#trip-{trip.pk}$"))
+                    expect(current).to_be_visible()
                     context.close()
                     browser.close()
 

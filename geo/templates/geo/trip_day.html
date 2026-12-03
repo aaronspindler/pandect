@@ -1,0 +1,119 @@
+{% extends "ui/base.html" %}
+{% load static tz l10n %}
+{% block title %}Trips by day · {{ case.name }}{% endblock %}
+{% block extra_head %}
+<link rel="stylesheet" href="{% static 'geo/vendor/leaflet/leaflet.css' %}">
+<link rel="stylesheet" href="{% static 'geo/map.css' %}">
+<link rel="stylesheet" href="{% static 'geo/trips.css' %}">
+<link rel="stylesheet" href="{% static 'geo/trip-day.css' %}">
+<script data-workspace-document src="{% static 'geo/vendor/leaflet/leaflet.js' %}" defer></script>
+<script src="{% static 'geo/map-tiles.js' %}" defer></script>
+<script src="{% static 'geo/trip-day-map.js' %}" defer></script>
+<script src="{% static 'geo/trip-day-navigation.js' %}" defer></script>
+{% endblock %}
+{% block content %}
+<div id="day-browser">
+  <header class="page-header trips-header">
+    <div class="trip-view-heading">
+      <h1>Trips</h1>
+      <nav class="section-nav trip-view-nav" aria-label="Trip views">
+        <a id="day-overview" href="{{ history_url }}">Overview</a>
+        <a href="{% url 'geo:case_map' case.pk %}{% querystring day_params %}" aria-current="page">By day</a>
+      </nav>
+    </div>
+    <nav class="actions trip-jump-links" aria-label="On this page">
+      <a class="record-link" href="#map-heading">View map</a>
+      <a class="record-link" href="#trip-list">Trip list</a>
+    </nav>
+  </header>
+
+  <div class="day-toolbar" id="day-controls">
+    {% include 'ui/components/form_errors.html' %}
+    <form method="get" action="{{ map_url }}" class="map-filters trip-filters" aria-label="Choose day and vehicle">
+      <input type="hidden" name="mode" value="day">
+      {% for field in form %}
+        <div class="field{% if field.errors %} field-error{% endif %}">
+          <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+          {{ field }}{{ field.errors }}
+        </div>
+      {% endfor %}
+      <button id="day-submit" class="button button-primary" type="submit">Show day</button>
+    </form>
+    {% if previous_day_url or next_day_url %}
+      <nav class="day-step" aria-label="Browse dates">
+        {% if previous_day_url %}<a id="day-previous" class="button" href="{{ previous_day_url }}">{% include 'ui/components/icon.html' with name='chevron-left' %} Previous day</a>{% endif %}
+        {% if next_day_url %}<a id="day-next" class="button" href="{{ next_day_url }}">Next day {% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% endif %}
+      </nav>
+    {% endif %}
+  </div>
+  <p id="day-navigation-status" class="sr-only" role="status"></p>
+
+  <div class="day-workspace">
+    <section class="day-map-panel case-map-section" aria-labelledby="map-heading" data-day-map data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
+      <div class="day-panel-heading">
+        <h2 id="map-heading" tabindex="-1">Day map</h2>
+        <div class="day-map-actions">
+          <button type="button" class="button" data-day-all hidden>Show all trips</button>
+          <button type="button" class="button" data-day-fit hidden>Fit day</button>
+        </div>
+      </div>
+      <div id="day-map" class="case-map" data-day-canvas role="region" aria-label="Interactive day map" aria-describedby="day-map-help" tabindex="0" hidden></div>
+      <noscript><p>Open a trip in the list to read its observations without the interactive map.</p></noscript>
+      <div class="day-map-caption">
+        <p data-day-status role="status"></p>
+        <p>Numbers and colors match the trip list. Lines connect observations. Travel between them is unverified.</p>
+        <p data-map-status role="status"{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
+        {% if tile_approval_required and is_owner %}<a class="record-link" href="{{ tile_approval_url }}" data-workspace-document>Review background map provider</a>{% endif %}
+        {% if tile_url %}<p>The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
+      </div>
+    </section>
+
+    <section id="day-results" class="day-results" aria-labelledby="trip-list">
+      <div class="day-list-heading">
+        <h2 id="trip-list" tabindex="-1">{% if day %}<time datetime="{{ day|date:'Y-m-d' }}">{{ day|date:'l, j F Y' }}</time>{% else %}Trips for this day{% endif %}</h2>
+        {% if page_obj %}<p>{{ page_obj.paginator.count }} possible trip{{ page_obj.paginator.count|pluralize }}{% if page_obj.has_other_pages %} · Showing {{ page_obj.start_index }}–{{ page_obj.end_index }}{% endif %}. Includes whole trips that overlap this day.</p>{% endif %}
+      </div>
+      {% if trips %}
+        <ol class="day-trips" role="list" start="{{ page_obj.start_index }}">
+        {% for trip in trips %}
+          {% with start=trip.start.time|localtime end=trip.end.time|localtime %}
+          <li class="day-trip trip-day-color-{{ trip.day_color }}" id="trip-{{ trip.id }}" tabindex="-1" data-day-trip="{{ trip.id }}" data-day-number="{{ trip.day_number }}" data-day-color="{{ trip.day_color }}" data-source-count="{{ trip.source_count }}">
+            <div class="day-trip-heading">
+              <h3><span class="day-number"><span class="sr-only">Trip </span>{{ trip.day_number }}</span><span>{{ trip.vehicle }}</span></h3>
+              <div class="day-trip-actions">
+                <button type="button" class="day-toggle" data-day-toggle aria-label="Show Trip {{ trip.day_number }} on map" hidden>Show on map</button>
+                <button type="button" class="button" data-day-only aria-label="Show only Trip {{ trip.day_number }} on map" hidden>Only this trip</button>
+              </div>
+            </div>
+            <dl class="day-endpoints">
+              <div><dt>First observation</dt><dd><a href="{{ trip.start.url }}" data-day-edge="first" data-latitude="{{ trip.start.latitude|default_if_none:''|unlocalize }}" data-longitude="{{ trip.start.longitude|default_if_none:''|unlocalize }}">{{ trip.start.place }}</a><time datetime="{{ start|date:'c' }}">{% if start.date != day %}{{ start|date:'j M Y' }}, {% endif %}{{ start|date:'H:i:s T' }}</time></dd></div>
+              <div><dt>Last observation</dt><dd><a href="{{ trip.end.url }}" data-day-edge="last" data-latitude="{{ trip.end.latitude|default_if_none:''|unlocalize }}" data-longitude="{{ trip.end.longitude|default_if_none:''|unlocalize }}">{{ trip.end.place }}</a><time datetime="{{ end|date:'c' }}">{% if end.date != day %}{{ end|date:'j M Y' }}, {% endif %}{{ end|date:'H:i:s T' }}</time></dd></div>
+            </dl>
+            <div class="day-trip-footer"><p class="day-trip-meta">{{ trip.minutes|floatformat:'-1' }} min elapsed · {{ trip.source_count }} observation{{ trip.source_count|pluralize }} · {{ trip.basis }}</p><a class="record-link" href="{{ trip.detail_url }}" data-day-detail>Open trip</a></div>
+            <p data-day-trip-status></p>
+          </li>
+          {% endwith %}
+        {% endfor %}
+        </ol>
+        {% include 'ui/components/pagination.html' with page=page_obj label='Day trip pages' query=day_params anchor='trip-list' item_label='trips' only %}
+        {% if trips|length > 2 %}
+        <nav class="day-step day-list-step" aria-label="Browse dates after trip list">
+          {% if previous_day_url %}<a id="day-previous-footer" class="button" href="{{ previous_day_url }}#trip-list">Previous day</a>{% endif %}
+          {% if next_day_url %}<a id="day-next-footer" class="button" href="{{ next_day_url }}#trip-list">Next day</a>{% endif %}
+        </nav>
+        {% endif %}
+      {% else %}
+        <div class="empty-state compact-empty">
+          <h3>{% if form.errors %}Check the day and vehicle{% else %}No saved possible trips for this day{% endif %}</h3>
+          <p>{% if form.errors %}Correct the highlighted fields to see trips.{% else %}Choose another date or open the overview to see the vehicle history and preparation status.{% endif %}</p>
+          <a class="record-link" href="{{ history_url }}">Open trip overview</a>
+        </div>
+      {% endif %}
+    </section>
+  </div>
+  <details class="disclosure day-guide"><summary>Reading the day map</summary>
+    <p>Trips that cross midnight appear on each day they overlap. Each entry links to the whole trip and its sources. Open a trip to inspect reported speed and individual address checks.</p>
+    <p id="day-map-help">Use the arrow keys to pan and + or − to zoom. Change days to compare the same map area, or use Fit day to bring the visible trips into view.</p>
+  </details>
+</div>
+{% endblock %}

@@ -2,11 +2,36 @@
 
 **Case Tools → Trips** brings saved possible trips, location coverage gaps, and
 the map together for all case roles. Owners and editors can also **Add POI**.
-The vehicle and date controls stay above the map and history. On wide screens,
-the map and history sit side by side. On narrow screens the map follows the
-filters. Use **View map**, **Trip history**, or **Points of interest** to jump
-between sections. Existing Vehicle trips report links redirect here with
+The vehicle and date controls sit above the selected trip. Its summary links to
+the first and last observations beside the map, or above it on narrow screens.
+The full-width history below compares vehicles, observed places and times,
+elapsed time, and source counts. **Selected preview** returns to the current
+summary. **Coverage gaps** opens the gap records. Use **View map**, **Trip
+history**, or **Points of interest** to jump between sections. Existing Vehicle trips report links redirect here with
 supported filters.
+
+## Browse trips by day
+
+Choose **By day** to see the most recent date with saved trips for the selected
+vehicle or all vehicles. If there are none, the view opens on today. **Show day**,
+**Previous day**, and **Next day** use the displayed timezone. Each day includes
+whole possible trips that overlap it, so an overnight trip can appear on both
+dates. The first and last observation times include their dates when needed.
+
+The list runs from earliest to latest, with up to 12 trips per page. Each trip
+has a number and color shared by its list entry and map markers and lines.
+The map stays beside the scrolling list, or above it on phones when there is
+room. Changing the date, vehicle, page, or visible trips preserves pan and zoom.
+Use **Fit day** to bring the currently displayed trips into view. **Only this
+trip** isolates overlapping routes. **Show all trips** restores the page’s
+mapped trips. **Show day** reloads the current selection if case records change.
+
+Lines connect observations in order. Missing positions and flagged estimates
+leave gaps. The map labels coverage for each trip. Trips with more than 2,000
+observations show their drawable reported endpoints only, without a line
+between them. **Open trip** shows the full trip map, speed readings, sources,
+and address checks. **Back to trips** returns to the originating day and page.
+The dated list and its source links also work without JavaScript.
 
 ## Person points of interest
 
@@ -52,7 +77,8 @@ Trip findings cite one or more observations in the selected trip. The findings
 cover the full trip, even when its observation list spans multiple pages.
 Raw Location, Person location, and Vehicle
 location observations remain in Evidence rather than the map's main display.
-Editors can open vehicle CSV intake or add a vehicle observation from an empty map.
+Owners and editors can **Import vehicle locations** from the filter toolbar.
+An empty history also offers **Add a vehicle location**.
 
 The **Vehicle** and **Jump to date** controls stay visible above the trip list.
 Select a vehicle and use **Show trips** to see its history. Choose a date in the
@@ -80,6 +106,9 @@ request is pending. If the request cannot be confirmed, **Prepare trips** is
 available to retry. Follow the link to **Processing** for status and recovery.
 GET never enqueues work.
 
+The summary links to the first and last observations in the saved trip. Map
+markers **A** and **B** identify the first and last mappable observations.
+These can fall inside the trip when endpoint positions are missing or flagged.
 Lines connect reported positions or usable address estimates in time order.
 An isolated reported position or estimate has its own marker with source links.
 Flagged address pins are visible and leave breaks in the line, as do missing

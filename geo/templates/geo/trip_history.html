@@ -1,0 +1,73 @@
+{% load tz %}
+<div id="map-trips" class="trip-history" data-live-region data-live-saved="false" data-live-group="trip-results" data-live-poll="false">
+  <section aria-labelledby="trip-list">
+    <div class="trip-history-heading"{% if not form.errors and not day_trip and not trip_report.day_not_found %} id="trip-day-result" tabindex="-1"{% endif %}>
+      <h2 id="trip-list" tabindex="-1">Possible trips</h2>
+      {% if trip_report %}<span class="trip-history-count">({{ page_obj.paginator.count }})</span>{% endif %}
+      {% if trip_report.gaps %}<a class="record-link" href="{% querystring gap_page=1 %}#coverage-gaps">Coverage gaps ({{ trip_report.gap_page_obj.paginator.count }})</a>{% endif %}
+    </div>
+    {% if trip_report %}
+      {% if trip_report.day_not_found %}<p class="notice" id="trip-day-result" tabindex="-1" role="status">No trips overlap this date. The vehicle history is still shown below.</p>{% endif %}
+      <p class="trip-history-coverage muted">{{ trip_report.coverage }}</p>
+      {% for warning in trip_report.warnings %}<p class="notice">{{ warning }}</p>{% endfor %}
+    {% endif %}
+    {% if trips %}
+      <table class="trip-list trip-history-table" aria-labelledby="trip-list" role="table">
+        <thead role="rowgroup"><tr role="row">
+          <th scope="col" role="columnheader">Open trip</th>
+          <th scope="col" role="columnheader">First observation</th>
+          <th scope="col" role="columnheader">Last observation</th>
+          <th scope="col" role="columnheader">Trip details</th>
+          <th scope="col" role="columnheader">Map</th>
+        </tr></thead>
+        <tbody role="rowgroup">
+        {% for trip in trips %}
+          {% with start=trip.start.time|localtime end=trip.end.time|localtime %}
+          <tr role="row" id="trip-{{ trip.id }}" tabindex="-1"{% if trip.id == selected_trip.id %} class="trip-history-current"{% endif %}>
+            <th scope="row" role="rowheader"{% if trip == day_trip %} id="trip-day-result" tabindex="-1"{% endif %}>
+              <a class="trip-history-record" href="{{ trip.detail_url }}">
+                <span><span class="sr-only">Open trip for </span>{{ trip.vehicle }}</span>
+                <time datetime="{{ start|date:'c' }}">{{ start|date:'j M Y, H:i T' }}</time>
+              </a>
+            </th>
+            <td role="cell">
+              <span class="trip-history-label" aria-hidden="true">First observation</span>
+              <a class="trip-history-record" href="{{ trip.start.url }}">
+                <span>{{ trip.start.place }}</span>
+                <time datetime="{{ start|date:'c' }}">{{ start|date:'H:i:s T' }}</time>
+              </a>
+            </td>
+            <td role="cell">
+              <span class="trip-history-label" aria-hidden="true">Last observation</span>
+              <a class="trip-history-record" href="{{ trip.end.url }}">
+                <span>{{ trip.end.place }}</span>
+                <time datetime="{{ end|date:'c' }}">{% if start.date != end.date %}{{ end|date:'j M Y' }}, {% endif %}{{ end|date:'H:i:s T' }}</time>
+              </a>
+            </td>
+            <td role="cell" class="trip-history-metadata">
+              <strong>{{ trip.minutes|floatformat:'-1' }} min elapsed</strong>
+              <span>{{ trip.source_count }} observation{{ trip.source_count|pluralize }} · {{ trip.basis }}</span>
+            </td>
+            <td role="cell" class="trip-history-action">
+              {% if trip.id == selected_trip.id %}
+                <a class="record-link" href="#map-preview" aria-current="true">Selected preview</a>
+              {% else %}
+                <a class="record-link" href="{{ trip.preview_url }}" aria-label="Preview on map · {{ trip.vehicle }} · {{ start|date:'j M Y, H:i:s T' }}">Preview on map</a>
+              {% endif %}
+            </td>
+          </tr>
+          {% endwith %}
+        {% endfor %}
+        </tbody>
+      </table>
+      {% include 'ui/components/pagination.html' with page=page_obj label='Trip pages' query=trip_pages_params anchor='trip-list' item_label='trips' only %}
+    {% else %}
+      <div class="empty-state compact-empty">
+        <h3>{% if form.errors %}Check the trip selection{% elif pending %}Trips are being prepared{% elif failed %}Trips are unavailable{% elif form.vehicle_id.value %}No trips for this vehicle{% else %}No trips yet{% endif %}</h3>
+        <p>{% if form.errors %}Correct the highlighted fields to see trips.{% elif pending %}New trips will appear here when processing finishes.{% elif failed %}Open Processing above to review the failure and recovery options.{% else %}A possible trip needs timed observations showing a change of place for the same vehicle.{% endif %}</p>
+        {% if can_edit and not pending and not failed and not form.errors %}<a class="record-link" href="{{ add_location_url }}">Add a vehicle location</a>{% elif not form.errors %}<a class="record-link" href="{% url 'core:evidence:list' case.pk %}?type=vehicle-location">View vehicle location evidence</a>{% endif %}
+      </div>
+    {% endif %}
+    {% if trip_report %}<div class="trip-history-notes">{% include 'geo/trip_coverage.html' %}</div>{% endif %}
+  </section>
+</div>

@@ -33,6 +33,8 @@ def poi_list_query(values):
 
 def map_query(values):
     params = poi_list_query(values)
+    if values.get("mode") == "day":
+        params["mode"] = "day"
     for key in ("vehicle_id", "preview"):
         value = values.get(key, "")
         if len(value) == 36:

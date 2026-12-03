@@ -15,6 +15,10 @@ from text.analysis.shared import FUNCTION_WORDS, STOPWORDS, WORD, bounded_source
 
 VERSION = "text-rules-v1"
 ENTITY_VERSION = "entity-rules-v3"
+WRITING_VERSION = "writing-rules-v3"
+WRITING_SAMPLE_REQUIREMENT = (
+    "Each writing sample needs at least 30 usable words, including 12 distinct words."
+)
 QUOTATION_LIMIT_REASON = "Original excluded: too many quotation spans"
 RELATIVE_DATES = ("today", "tomorrow", "yesterday")
 NUMERIC_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}")
@@ -273,6 +277,10 @@ def _exclusion_spans(source, parameters):
     return sorted(validated)
 
 
+def has_sufficient_writing(metrics):
+    return metrics["words"] >= 30 and metrics["unique_words"] >= 12
+
+
 def _profile_data(sources, parameters):
     sources = bounded_sources(sources)
     supported = [
@@ -339,8 +347,6 @@ def _profile_data(sources, parameters):
         for s, _ in usable
     )
     unique_ratio = len(counts) / len(words) if words else 0
-    # This is a disclosed product adequacy guard, never an attribution-accuracy claim.
-    adequate = len(words) >= 30 and len(counts) >= 12 and unique_ratio >= 0.1
     metrics = {
         "sources_selected": len(sources),
         "sources_usable": len(usable),
@@ -368,7 +374,7 @@ def _profile_data(sources, parameters):
         if words
         else None,
         "vocabulary_ratio": round(unique_ratio, 4),
-        "method": VERSION,
+        "method": WRITING_VERSION,
     }
     features = {
         "Punctuation": dict(
@@ -392,7 +398,7 @@ def _profile_data(sources, parameters):
         },
         "Supplied language context": dict(language_labels),
     }
-    return usable, exclusions, metrics, features, adequate
+    return usable, exclusions, metrics, features, has_sufficient_writing(metrics)
 
 
 def style_profile(sources, parameters):
@@ -530,19 +536,7 @@ def style_profile(sources, parameters):
             "sequences. Spelling variants are observed forms, not "
             "spelling-error diagnoses."
         ),
-        (
-            "Adequacy guard: at least 30 usable words, 12 distinct "
-            "words, and 0.1 vocabulary ratio. This is a "
-            "conservative display rule, not a validated authorship "
-            "threshold."
-        ),
     ]
-    if not adequate:
-        warnings.append(
-            "Insufficient evidence for a useful descriptive "
-            "profile; counts remain inspectable without a "
-            "comparison conclusion."
-        )
     if metrics["sources_usable"] < metrics["sources_selected"]:
         warnings.append(
             "Only original Text/Text message samples were included;"
@@ -550,9 +544,7 @@ def style_profile(sources, parameters):
             "samples were excluded."
         )
     return output(
-        "Descriptive writing profile."
-        if adequate
-        else "Insufficient usable writing evidence.",
+        "Descriptive writing profile." if adequate else WRITING_SAMPLE_REQUIREMENT,
         items=items,
         metrics=metrics,
         warnings=warnings,
@@ -960,10 +952,10 @@ def style_changes(sources, parameters, *, case=None):
     return output(
         "Compared descriptive writing features."
         if comparable
-        else "Insufficient evidence in one or both groups; no change conclusion.",
+        else WRITING_SAMPLE_REQUIREMENT,
         items=items,
         metrics={
-            "method": VERSION,
+            "method": WRITING_VERSION,
             "group_a_sources": len(groups[0]),
             "group_b_sources": len(groups[1]),
             "adequate_groups": sum(profile[4] for profile in profiles),

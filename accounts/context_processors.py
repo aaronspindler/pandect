@@ -141,6 +141,7 @@ def _reader_selectors(route):
         selectors.update(EVIDENCE_SELECTION.get(route.kwargs["kind"], {}))
     elif route.view_name in {"geo:case_map", "geo:trip_detail"}:
         selectors["preview"] = UUID
+        selectors["mode"] = "day"
     return selectors
 
 

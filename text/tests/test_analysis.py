@@ -57,6 +57,34 @@ class AttributedWritingTests(SimpleTestCase):
         ):
             return analyze_attributed_writing(self, run, scope, Mock())
 
+    def test_profile_word_minimums_apply_to_both_writing_selections(self):
+        vocabulary = (
+            "the red parcel will arrive at our front door early next week".split()
+        )
+        for total, distinct, outcome in (
+            (29, 12, "insufficient"),
+            (30, 11, "insufficient"),
+            (30, 12, "complete"),
+            (240, 12, "complete"),
+        ):
+            messages = [
+                source(
+                    " ".join(vocabulary[: min(distinct, total - start)]),
+                    kind="text-message",
+                )
+                for start in range(0, total, distinct)
+            ]
+            for selection, result in (
+                ("attributed", self.analyze(messages)),
+                ("selected", style_profile(messages, {})),
+            ):
+                with self.subTest(selection=selection, total=total, distinct=distinct):
+                    self.assertEqual(result["outcome"], outcome)
+                    self.assertEqual(
+                        result["metrics"]["vocabulary_ratio"],
+                        round(distinct / total, 4),
+                    )
+
     def test_profile_phrase_anchors_use_the_actual_punctuated_words(self):
         unrelated = source("Entirely separate message.", kind="text-message")
         repeated = source("One, two three. One, two three.", kind="text-message")
@@ -74,12 +102,13 @@ class AttributedWritingTests(SimpleTestCase):
         )
 
     def test_comparison_retains_original_for_wholly_excluded_examples(self):
-        earlier = source(SAMPLE, kind="text-message", occurred_at=None)
+        earlier = source((SAMPLE + " ") * 20, kind="text-message", occurred_at=None)
         excluded = source(
             '"This passage is quoted."', kind="text-message", occurred_at=None
         )
         later = source(SAMPLE.upper(), kind="text-message", occurred_at=None)
         result = self.analyze([earlier, excluded, later], period_split=2)
+        self.assertEqual(result["outcome"], "complete")
         item = next(
             item for item in result["items"] if item["label"] == "Group A coverage"
         )
@@ -324,7 +353,7 @@ class TextAnalysisTests(SimpleTestCase):
         self.assertEqual(result["items"], [])
 
     def test_style_comparison_retains_groups_and_exclusions(self):
-        a = source(SAMPLE)
+        a = source((SAMPLE + " ") * 20)
         b = source(SAMPLE.upper())
         result = style_changes(
             [a, b],
@@ -342,6 +371,7 @@ class TextAnalysisTests(SimpleTestCase):
             {"group_a": [a.id], "group_b": ["small"]},
         )
         self.assertEqual(result["outcome"], "insufficient")
+        self.assertEqual(result["metrics"]["adequate_groups"], 1)
         self.assertTrue(
             all(
                 x["values"].get("difference_b_minus_a") is None

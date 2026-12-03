@@ -15,6 +15,14 @@ def _vehicle_choices(case):
     ]
 
 
+def trip_day_bounds(day):
+    zone = timezone.get_current_timezone()
+    return (
+        datetime.combine(day, time.min, zone).astimezone(UTC),
+        datetime.combine(day + timedelta(days=1), time.min, zone).astimezone(UTC),
+    )
+
+
 class VehicleReportForm(BaseReportForm):
     vehicle_id = forms.ChoiceField(required=False, label="Vehicle")
 
@@ -31,23 +39,20 @@ class TripMapForm(forms.Form):
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
-    def __init__(self, *args, case, **kwargs):
+    def __init__(self, *args, case, day_view=False, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["vehicle_id"].choices = _vehicle_choices(case)
         zone_name = timezone.get_current_timezone_name()
-        self.fields["day"].label = f"Jump to date ({zone_name})"
+        label = "Date" if day_view else "Jump to date"
+        self.fields["day"].label = f"{label} ({zone_name})"
+        self.fields["day"].required = day_view and "day" in self.data
         self.day_bounds = None
 
     def clean_day(self):
         day = self.cleaned_data["day"]
         if day is not None:
-            zone = timezone.get_current_timezone()
             try:
-                next_day = day + timedelta(days=1)
-                self.day_bounds = (
-                    datetime.combine(day, time.min, zone).astimezone(UTC),
-                    datetime.combine(next_day, time.min, zone).astimezone(UTC),
-                )
+                self.day_bounds = trip_day_bounds(day)
             except OverflowError as error:
                 raise forms.ValidationError(
                     "Choose a date with a valid start and end in this timezone."

@@ -1,6 +1,6 @@
 """Shared, paginated presentation of complete processed vehicle trips."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from django.core.paginator import Paginator
 from django.db import connection, transaction
@@ -15,6 +15,35 @@ from geo.trip_processing import (
     trip_readiness,
 )
 
+DAY_PAGE_SIZE = 12
+
+
+@contextmanager
+def _read_snapshot():
+    snapshot = connection.get_autocommit()
+    with transaction.atomic() if snapshot else nullcontext():
+        if snapshot:
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
+                )
+        yield snapshot
+
+
+def saved_trip_day(case, *, vehicle_id, day_bounds, page):
+    start, end = day_bounds
+    with _read_snapshot():
+        trips = saved_trips(case, vehicle_id=vehicle_id).order_by("start_at", "pk")
+        # A timezone can skip an entire calendar day.
+        trips = (
+            trips.filter(end_at__gte=start, start_at__lt=end)
+            if start < end
+            else trips.none()
+        )
+        page_obj = Paginator(trips, DAY_PAGE_SIZE).get_page(page)
+        page_obj.object_list = format_trips(case, page_obj)
+        return page_obj
+
 
 def saved_trip_report(
     case,
@@ -27,13 +56,7 @@ def saved_trip_report(
     gap_page=1,
     day_bounds=None,
 ):
-    snapshot = connection.get_autocommit()
-    with transaction.atomic() if snapshot else nullcontext():
-        if snapshot:
-            with connection.cursor() as cursor:
-                cursor.execute(
-                    "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"
-                )
+    with _read_snapshot() as snapshot:
         validated = current_generations(case, vehicle_id=vehicle_id)
         generation_metrics = list(validated.values_list("pk", "metrics"))
         generations = validated

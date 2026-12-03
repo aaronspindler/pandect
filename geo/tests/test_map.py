@@ -602,10 +602,12 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         unmatched = self.client.get(self.url, filters)
         self.assertContains(unmatched, "No trips overlap this date")
         self.assertContains(unmatched, "Preview on map")
+        self.assertContains(unmatched, "No trip selected for this date")
         self.assertFalse(unmatched.context.get("geometry_url"))
         explicit = self.client.get(self.url, filters | {"preview": self.trip.pk})
         self.assertEqual(explicit.context["geometry_url"], self.detail_url)
         self.assertContains(explicit, "No trips overlap this date")
+        self.assertNotContains(explicit, "No trip selected for this date")
         self.assertContains(explicit, "Open trip")
         history_href = explicit.context["selected_trip"]["detail_url"]
         detail = self.client.get(history_href)
