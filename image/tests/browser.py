@@ -1,4 +1,4 @@
-"""Inspect a hosted plate reading with its prepared crop and original image."""
+"""Browser journeys for image previews, original downloads, and plate readings."""
 
 import re
 from pathlib import Path
@@ -7,11 +7,12 @@ from urllib.parse import urljoin
 from uuid import UUID
 
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
 from playwright.sync_api import expect
 
 from cases.models import Case
-from config.tests.browser_base import BrowserTestCase
+from config.tests.browser_base import BrowserTestCase, CaseBrowserTestCase
 from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
@@ -216,3 +217,132 @@ class PlateBrowserTests(BrowserTestCase):
                     ).first.click()
                 self.assertEqual(Path(waiting.value.path()).read_bytes(), self.original)
         self.assertTrue(self.gateway.called)
+
+
+class ImagePreviewBrowserTests(CaseBrowserTestCase):
+    def test_image_evidence_preview_and_download(self):
+        import io
+
+        from PIL import Image, ImageDraw
+
+        buffer = io.BytesIO()
+        with Image.new("RGB", (1280, 720), "#dce9ef") as image:
+            drawing = ImageDraw.Draw(image)
+            drawing.rectangle((0, 390, 1280, 720), fill="#497d96")
+            drawing.rectangle((160, 220, 700, 390), fill="#caad8a")
+            drawing.polygon(((120, 220), (430, 80), (740, 220)), fill="#775c54")
+            drawing.rectangle((360, 270, 470, 390), fill="#584d4a")
+            drawing.rectangle((820, 440, 1180, 470), fill="#dcc8a6")
+            drawing.line((900, 390, 900, 580), fill="#655449", width=12)
+            drawing.line((1100, 390, 1100, 580), fill="#655449", width=12)
+            with Image.new("RGB", (32, 24), "gray") as auxiliary:
+                image.save(buffer, format="MPO", append_images=[auxiliary])
+        original = buffer.getvalue()
+        retained = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic harbour photograph",
+            source="Synthetic interface fixture",
+            description="Illustration used to validate the image evidence preview.",
+            file=SimpleUploadedFile(
+                "harbour.jpeg", original, content_type="image/jpeg"
+            ),
+        )
+        unavailable = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Unsupported image",
+            file=SimpleUploadedFile("unsupported.svg", b"<svg/>", "image/svg+xml"),
+        )
+        url = self.url(
+            "core:evidence:detail",
+            case_id=self.case.pk,
+            kind="image",
+            evidence_id=retained.pk,
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine, javascript=False),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(url)
+                preview = page.get_by_role(
+                    "img", name="Image preview of Synthetic harbour photograph"
+                )
+                expect(preview).to_be_visible()
+                # Playwright can inspect DOM properties even with page scripts disabled.
+                self.assertTrue(
+                    preview.evaluate("img => img.complete && img.naturalWidth > 0")
+                )
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.assertLessEqual(preview.bounding_box()["width"], width)
+                    page.screenshot(
+                        path=str(
+                            self.artifacts
+                            / f"{engine}-image-preview-{width}x{height}.png"
+                        ),
+                        full_page=width < 1280,
+                        animations="disabled",
+                    )
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 1441
+                )
+                self.capture(page, engine, "image-preview-200-percent-text")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "image-preview-dark")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "image-preview-forced-colors")
+                    page.emulate_media(forced_colors="none")
+                download = page.get_by_role(
+                    "link", name="Download original", exact=True
+                ).first
+                download.focus()
+                expect(download).to_be_focused()
+                self.assertNotEqual(
+                    download.evaluate("node => getComputedStyle(node).outlineStyle"),
+                    "none",
+                )
+                with page.expect_download() as saved:
+                    download.press("Enter")
+                self.assertEqual(Path(saved.value.path()).read_bytes(), original)
+
+            with (
+                self.subTest(engine=engine, javascript=True),
+                self.browser_page(engine) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(url)
+                expect(page.locator("#image-preview-caption")).to_have_text(
+                    "Resized preview. Download the original for full detail."
+                )
+                page.goto(
+                    self.url(
+                        "core:evidence:detail",
+                        case_id=self.case.pk,
+                        kind="image",
+                        evidence_id=unavailable.pk,
+                    )
+                )
+                expect(page.locator("#image-preview-caption")).to_have_text(
+                    "Image preview unavailable. Download the original to inspect it."
+                )
+                expect(page.locator("[data-image-preview] img")).to_be_hidden()
+                expect(
+                    page.get_by_role("link", name="Download original", exact=True).first
+                ).to_be_visible()
+                self.capture(page, engine, "image-preview-unavailable")

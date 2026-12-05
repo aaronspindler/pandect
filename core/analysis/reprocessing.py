@@ -30,7 +30,9 @@ from core.analysis.history import (
 )
 from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
-from core.analysis.source_selection import snapshot_sources
+from core.analysis.source_limits import check_material_size
+from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
+from core.analysis.source_selection import snapshot_source_references
 from core.analysis.sources import source_id
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, KINDS, LOCATION_KINDS
@@ -224,7 +226,7 @@ def _next_page(batch, case):
                 case=case,
                 created_at__lte=batch.created_at,
                 **{f"{parent}__in": originals.values("pk")},
-            ).select_related(parent)
+            )
         else:
             queryset = originals
         time_field = _source_time_field(kind, additions)
@@ -233,9 +235,11 @@ def _next_page(batch, case):
                 moment = retained_cursor_time(batch)
             else:
                 model = CallEvidenceAttachment if additions else KINDS[kind]
-                previous = model.objects.filter(
-                    case=case, pk=batch.source_cursor
-                ).first()
+                previous = (
+                    model.objects.filter(case=case, pk=batch.source_cursor)
+                    .only(time_field)
+                    .first()
+                )
                 if previous is None:
                     raise AnalysisError("source_unavailable")
                 moment = getattr(previous, time_field)
@@ -250,7 +254,12 @@ def _next_page(batch, case):
                     | Q(**{f"{time_field}__isnull": True})
                 )
         limit = min(25, settings.PANDECT_ANALYSIS_MAX_SOURCES)
-        rows = list(queryset.order_by(F(time_field).asc(nulls_last=True), "pk")[:limit])
+        fields = ("pk", time_field, parent) if additions else ("pk", time_field)
+        rows = list(
+            queryset.only(*fields).order_by(F(time_field).asc(nulls_last=True), "pk")[
+                :limit
+            ]
+        )
         if rows:
             batch.source_kind = phase
             return kind, bool(additions), rows
@@ -272,7 +281,25 @@ def _error(batch, kind, evidence_id, code, *, operation=""):
         )
 
 
-def _queue(batch, operation, choices, parameters=None, *, marker="", previous_run=None):
+def _preparation_error_code(error):
+    if isinstance(error, AnalysisError) or (
+        isinstance(error, ValidationError)
+        and getattr(error, "code", "") == "source_material_limit"
+    ):
+        return error.code
+    return "source_unavailable"
+
+
+def _queue(
+    batch,
+    operation,
+    choices,
+    parameters=None,
+    *,
+    marker="",
+    previous_run=None,
+    source_cache=None,
+):
     if not choices:
         return
     if OPERATIONS[operation].context_required:
@@ -311,6 +338,7 @@ def _queue(batch, operation, choices, parameters=None, *, marker="", previous_ru
             batch=batch,
             previous_run=previous_run,
             prepared=True,
+            source_cache=source_cache,
             approved_execution=route,
             external_grant_revision=batch_grant_revision(batch.scope, operation),
         )
@@ -319,7 +347,7 @@ def _queue(batch, operation, choices, parameters=None, *, marker="", previous_ru
             batch,
             choices[0]["kind"],
             choices[0]["id"],
-            error.code if isinstance(error, AnalysisError) else "source_unavailable",
+            _preparation_error_code(error),
             operation=operation,
         )
     else:
@@ -327,7 +355,14 @@ def _queue(batch, operation, choices, parameters=None, *, marker="", previous_ru
 
 
 def _model_checks(
-    batch, operation, choices, parameters=None, *, marker="", previous_run=None
+    batch,
+    operation,
+    choices,
+    parameters=None,
+    *,
+    marker="",
+    previous_run=None,
+    source_cache=None,
 ):
     parameters = parameters or {}
     if (
@@ -342,6 +377,7 @@ def _model_checks(
         parameters | {"backend": "gateway"},
         marker=marker,
         previous_run=previous_run,
+        source_cache=source_cache,
     )
 
 
@@ -371,9 +407,22 @@ def _text_checks(
     marker="",
     previous_run=None,
     history=None,
+    source_cache=None,
 ):
-    queue = partial(_queue, batch, marker=marker, previous_run=previous_run)
-    models = partial(_model_checks, batch, marker=marker, previous_run=previous_run)
+    queue = partial(
+        _queue,
+        batch,
+        marker=marker,
+        previous_run=previous_run,
+        source_cache=source_cache,
+    )
+    models = partial(
+        _model_checks,
+        batch,
+        marker=marker,
+        previous_run=previous_run,
+        source_cache=source_cache,
+    )
     limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
     local_checks = batch.scope.get("mode") != "external"
     for choices in _groups(entries, count=limit, characters=1_000_000):
@@ -464,7 +513,7 @@ def _history_communication(
     return combined, comparison_parameters(choices, combined, parameters)
 
 
-def _communication_checks(batch, case, kind, rows, choices):
+def _communication_checks(batch, case, kind, rows, choices, source_cache):
     paired = [
         (row, choice)
         for row, choice in zip(rows, choices, strict=True)
@@ -509,7 +558,9 @@ def _communication_checks(batch, case, kind, rows, choices):
         selection, parameters = _history_communication(
             batch, combined, {"time_window_minutes": 10}, history, minutes=10
         )
-        _queue(batch, "conversation_link", selection, parameters)
+        _queue(
+            batch, "conversation_link", selection, parameters, source_cache=source_cache
+        )
     if not _has_model_route(batch, "conversation_link"):
         return
     # Model bounds apply to whole originals; never truncate message bodies.
@@ -535,7 +586,9 @@ def _communication_checks(batch, case, kind, rows, choices):
             minutes=10,
             model=True,
         )
-        _model_checks(batch, "conversation_link", selection, parameters)
+        _model_checks(
+            batch, "conversation_link", selection, parameters, source_cache=source_cache
+        )
 
 
 def prepare_reprocessing(batch, case):
@@ -547,9 +600,9 @@ def prepare_reprocessing(batch, case):
     kind, additions, rows = _next_page(batch, case)
     if not rows:
         return False
-    _prepare_sources(batch, case, kind, additions, rows)
-    batch.processed_sources += len(rows)
-    save_source_cursor(batch, rows[-1], _source_time_field(kind, additions))
+    processed = _prepare_sources(batch, case, kind, additions, rows)
+    batch.processed_sources += processed
+    save_source_cursor(batch, rows[processed - 1], _source_time_field(kind, additions))
     return True
 
 
@@ -558,13 +611,15 @@ def prepare_added_evidence(batch, case):
     evidence_id = batch.scope["id"]
     attachment_id = batch.scope.get("attachment_id")
     try:
-        original = get_evidence(case, kind, evidence_id)
+        original = get_evidence(case, kind, evidence_id, identity_only=True)
         if original.is_archived:
             raise AnalysisError("source_archived")
         if attachment_id:
-            attachment = original.attachments.filter(
-                case=case, pk=attachment_id
-            ).first()
+            attachment = (
+                original.attachments.filter(case=case, pk=attachment_id)
+                .only("pk", "phone_call", "facetime")
+                .first()
+            )
             if attachment is None:
                 raise Http404
     except (AnalysisError, Http404) as error:
@@ -582,14 +637,14 @@ def prepare_added_evidence(batch, case):
             if batch.source_cursor:
                 additions = additions.filter(pk__gt=batch.source_cursor)
             rows = list(
-                additions.order_by("pk")[
+                additions.only("pk", "phone_call", "facetime").order_by("pk")[
                     : min(25, settings.PANDECT_ANALYSIS_MAX_SOURCES)
                 ]
             )
             if rows:
-                _prepare_sources(batch, case, kind, True, rows)
-                batch.processed_sources += len(rows)
-                batch.source_cursor = rows[-1].pk
+                processed = _prepare_sources(batch, case, kind, True, rows)
+                batch.processed_sources += processed
+                batch.source_cursor = rows[processed - 1].pk
             return bool(rows)
         _prepare_sources(
             batch,
@@ -627,18 +682,17 @@ def prepare_vehicle_import(batch, case):
         )
     limit = min(25, settings.PANDECT_ANALYSIS_MAX_SOURCES)
     rows = list(
-        observations.order_by(
+        observations.only("pk", "vehicle", "observed_at").order_by(
             "vehicle_id", F("observed_at").asc(nulls_last=True), "pk"
         )[:limit]
     )
     if not rows:
         return False
     batch.source_kind = kind
-    _prepare_sources(batch, case, kind, False, rows)
-    batch.processed_sources += len(rows)
-    save_source_cursor(
-        batch, rows[-1], "observed_at", vehicle_id=str(rows[-1].vehicle_id)
-    )
+    processed = _prepare_sources(batch, case, kind, False, rows)
+    batch.processed_sources += processed
+    last = rows[processed - 1]
+    save_source_cursor(batch, last, "observed_at", vehicle_id=str(last.vehicle_id))
     return True
 
 
@@ -647,30 +701,37 @@ def _prepare_sources(batch, case, kind, additions, rows):
     local_checks = batch.scope.get("mode") != "external"
     valid, choices, entries = [], [], []
     text_rows = {}
+    source_cache = SourceResolutionCache(case, active_only=True)
+    queue = partial(_queue, batch, source_cache=source_cache)
+    models = partial(_model_checks, batch, source_cache=source_cache)
+    material = processed = 0
     for row in rows:
-        item = (
-            getattr(row, "phone_call" if kind == "phone-call" else "facetime")
+        item_id = (
+            (row.phone_call_id if kind == "phone-call" else row.facetime_id)
             if additions
-            else row
+            else row.pk
         )
-        choice = {"kind": kind, "id": str(item.pk)}
+        choice = {"kind": kind, "id": str(item_id)}
         if additions:
             choice["attachment_id"] = str(row.pk)
         try:
-            snapshot_sources(case, [choice])
+            size = check_material_size(case, [choice])
+            if material + size > settings.PANDECT_ANALYSIS_MAX_BYTES:
+                # This source fits on its own. Resume with it on the next step.
+                break
+            material += size
+            snapshots = snapshot_source_references(case, [choice])
+            (source,) = resolve_snapshots(snapshots, case, cache=source_cache)
         except (AnalysisError, ValidationError, Http404) as error:
-            _error(
-                batch,
-                kind,
-                item.pk,
-                error.code
-                if isinstance(error, AnalysisError)
-                else "source_unavailable",
-            )
+            _error(batch, kind, item_id, _preparation_error_code(error))
+            processed += 1
             continue
+        processed += 1
+        item = source.item
+        row = source.attachment if additions else item
         valid.append(row)
         choices.append(choice)
-        text = row.transcript if additions else getattr(row, "body", "")
+        text = source.text
         if text.strip():
             entries.append((choice, len(text)))
             text_rows[source_id(choice)] = (item, text)
@@ -688,23 +749,22 @@ def _prepare_sources(batch, case, kind, additions, rows):
                         batch, kind, row.pk, "source_unavailable", operation=operation
                     )
                     continue
-            _queue(batch, operation, [choice], {"automatic_followup": True})
+            queue(operation, [choice], {"automatic_followup": True})
             if versioned and operation == "native_text" and header.startswith(b"%PDF-"):
-                _model_checks(batch, "ocr", [choice], {"automatic_followup": True})
+                models("ocr", [choice], {"automatic_followup": True})
         elif kind == "image":
             if local_checks:
-                _queue(batch, "image_metadata", [choice])
-            _model_checks(batch, "plate_ocr", [choice])
-            _model_checks(batch, "ocr", [choice], {"automatic_followup": True})
+                queue("image_metadata", [choice])
+            models("plate_ocr", [choice])
+            models("ocr", [choice], {"automatic_followup": True})
         elif kind == "audio" or (additions and row.file):
             if local_checks:
-                _queue(batch, "audio_metadata", [choice])
+                queue("audio_metadata", [choice])
             parameters = {"automatic_followup": True}
             if versioned:
                 identity = f"transcript:{kind}:{item.pk}:{row.pk if additions else ''}"
                 parameters["_transcript_group"] = str(uuid5(batch.pk, identity))
-            _model_checks(
-                batch,
+            models(
                 "transcription",
                 [choice],
                 parameters,
@@ -725,9 +785,10 @@ def _prepare_sources(batch, case, kind, additions, rows):
             ),
             communications=additions,
             history=(case, text_rows) if batch.scope["type"] == "added" else None,
+            source_cache=source_cache,
         )
     if kind in COMMUNICATION_KINDS and not additions:
-        _communication_checks(batch, case, kind, valid, choices)
+        _communication_checks(batch, case, kind, valid, choices, source_cache)
     if kind in LOCATION_KINDS:
         if local_checks:
             for operation in (
@@ -749,7 +810,7 @@ def _prepare_sources(batch, case, kind, additions, rows):
                         case, batch, kind, choices, valid, operation
                     )
                     parameters = comparison_parameters(choices, selection, {})
-                _queue(batch, operation, selection, parameters)
+                queue(operation, selection, parameters)
         addresses = choices
         positions = choices
         if versioned:
@@ -773,9 +834,10 @@ def _prepare_sources(batch, case, kind, additions, rows):
                 from geo.map_geocoding import unused_local_forward_choices
 
                 addresses = unused_local_forward_choices(case, kind, addresses, route)
-        _queue(batch, "geocode_locations", addresses)
-        _queue(batch, "geographic_context", positions)
-        _queue(batch, "geocode_locations", positions, {"reverse": True})
+        queue("geocode_locations", addresses)
+        queue("geographic_context", positions)
+        queue("geocode_locations", positions, {"reverse": True})
+    return processed
 
 
 def follow_up_reprocessing(run, result, *, batch_id=None):

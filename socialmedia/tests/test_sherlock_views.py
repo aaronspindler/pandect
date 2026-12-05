@@ -95,6 +95,39 @@ class SherlockViewTests(TestCase):
             fetch_redirect_response=False,
         )
 
+    def test_scan_and_candidate_review_keep_the_originating_history_page(self):
+        self.client.force_login(self.owner)
+        SherlockScan.objects.bulk_create(
+            [
+                SherlockScan(
+                    person=self.person,
+                    requested_by=self.owner,
+                    username=f"later-{i}",
+                    status="complete",
+                )
+                for i in range(25)
+            ]
+        )
+        history = self.url("scans") + "?scan_page=2"
+        scan = self.url("scan", self.scan.pk) + "?scan_page=2"
+        self.assertContains(self.client.get(history), f'href="{scan}"')
+        self.assertEqual(self.client.get(scan).context["scans_url"], history)
+
+        review_query = "?scan_page=2&results=all&result_page=1"
+        for view in ("attach", "history"):
+            response = self.client.get(
+                self.url(view, self.scan.pk, self.candidate.pk) + review_query
+            )
+            self.assertEqual(response.context["scans_url"], history)
+            self.assertEqual(
+                response.context["scan_url"],
+                self.url("scan", self.scan.pk) + review_query + "#profiles",
+            )
+            if view == "attach":
+                self.assertContains(
+                    response, '<input type="hidden" name="scan_page" value="2">'
+                )
+
     def test_viewer_sees_results_and_has_no_review_or_launch_controls(self):
         self.client.force_login(self.viewer)
         list_url = self.url("scans")

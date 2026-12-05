@@ -372,9 +372,6 @@ def _draft_review(turn):
             turn.plan["question"],
             windows,
         )
-        from .investigation import _supported
-
-        draft = _supported(turn, draft, used)
         authorize_turn(turn, used)
         turn.plan["draft"] = draft
         turn.plan["examples"] = len(used)

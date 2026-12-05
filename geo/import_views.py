@@ -5,6 +5,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import F
+from django.forms import CheckboxInput
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
@@ -139,13 +140,6 @@ def vehicle_import_review(request, case_id, import_id):
     initial = {"confirm_duplicates": batch.duplicates_confirmed}
     if request.method == "GET":
         initial.update(request.session.pop(draft_key, {}))
-    if batch.completed_at:
-        if request.method == "POST":
-            messages.success(
-                request,
-                "This import was already completed. No observations were added again.",
-            )
-            return redirect(review_url)
     if (
         context["can_edit"]
         and batch.status == "review"
@@ -161,17 +155,18 @@ def vehicle_import_review(request, case_id, import_id):
             vehicle_mapping=batch.vehicle_mapping,
             initial=initial,
         )
-    if request.method == "POST" and not batch.completed_at:
+    if request.method == "POST":
         try:
-            if batch.document.is_archived:
+            if batch.document.is_archived and not batch.completed_at:
                 raise ValidationError(ERROR_MESSAGES["source_archived"])
-            if request.POST.get("action") == "prepare":
+            action = request.POST.get("action")
+            if action == "prepare":
                 enqueue_preparation(request.user, case.pk, batch.pk)
                 messages.success(
                     request, "The review is being prepared in the background."
                 )
                 return redirect(review_url)
-            if request.POST.get("action") == "retry":
+            if action == "retry":
                 retry_import(
                     request.user,
                     case.pk,
@@ -182,17 +177,7 @@ def vehicle_import_review(request, case_id, import_id):
                     request, "The import has been queued for another attempt."
                 )
                 return redirect(review_url)
-            if batch.phase == "publish" and batch.status in {"queued", "running"}:
-                messages.success(
-                    request,
-                    "This import is already queued. No observations were added again.",
-                )
-                return redirect(review_url)
-            if (
-                request.POST.get("action") == "add_vehicle"
-                and form
-                and not batch.invalid_count
-            ):
+            if action == "add_vehicle" and form and not batch.invalid_count:
                 # Temporarily carry unfinished choices through the vehicle form.
                 # Confirmation still requires reviewing and submitting the import.
                 draft = {}
@@ -210,23 +195,38 @@ def vehicle_import_review(request, case_id, import_id):
                         query=trips_query,
                     )
                 )
+            mapping = None
             if form and form.is_valid() and not batch.invalid_count:
                 mapping = {
                     str(index): form.cleaned_data[f"vehicle_{index}"]
                     for index in range(len(batch.groups))
                 }
-                enqueue_completion(
+                duplicates = form.cleaned_data.get("confirm_duplicates", False)
+            elif not action and (batch.completed_at or batch.phase == "publish"):
+                # A late submission may reference a vehicle since removed. The
+                # locked service compares it to the saved choices.
+                checkbox = CheckboxInput()
+                if checkbox.value_from_datadict(request.POST, {}, "confirm"):
+                    mapping = {
+                        str(index): request.POST.get(f"vehicle_{index}")
+                        for index in range(len(batch.groups))
+                    }
+                    duplicates = checkbox.value_from_datadict(
+                        request.POST, {}, "confirm_duplicates"
+                    )
+            if mapping is not None:
+                confirmed = enqueue_completion(
                     request.user,
                     case.pk,
                     batch.pk,
                     mapping,
-                    confirm_duplicates=form.cleaned_data.get(
-                        "confirm_duplicates", False
-                    ),
+                    confirm_duplicates=duplicates,
                 )
                 messages.success(
                     request,
-                    "Vehicle locations queued for import. Follow progress below.",
+                    "This import was already completed."
+                    if confirmed.completed_at
+                    else "Vehicle location confirmation saved. See the status below.",
                 )
                 return redirect(review_url)
             status = 400
@@ -244,6 +244,8 @@ def vehicle_import_review(request, case_id, import_id):
             status = 400
             error_message = " ".join(error.messages)
             batch.refresh_from_db()
+            if batch.status != "review":
+                form = None
     rows_page = None
     observations_page = None
     trips_url = ""

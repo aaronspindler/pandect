@@ -260,9 +260,8 @@ def resume_case_search(case, actor):
     authorize(case, index)
     items = HostedSearchItem.objects.filter(source__index=index)
     errors = items.filter(status="error")
-    retry_at = timezone.now()
-    errors.filter(remote_id="").update(status="recover", available_at=retry_at)
-    errors.update(status="queued", available_at=retry_at)
+    errors.filter(remote_id="").update(status="recover", attempt_started_at=None)
+    errors.update(status="queued", attempt_started_at=None)
     reset_delete_retries(items)
     index.failures, index.error_code = 0, ""
     enqueue(index)
@@ -289,9 +288,7 @@ def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
         return False
     if retry or interrupted_token or index.status == "ready":
         items = HostedSearchItem.objects.filter(source__index=index)
-        items.filter(status="error").update(
-            status="queued", available_at=timezone.now()
-        )
+        items.filter(status="error").update(status="queued", attempt_started_at=None)
         items.filter(status="completed").update(status="check")
         reset_delete_retries(items)
         if interrupted_token:

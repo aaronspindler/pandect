@@ -443,7 +443,10 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
             process_run(run.pk)
         reading = self.client.get(queued.url)
         source_url = self.url("detail", call, kind="phone-call")
-        self.assertContains(reading, f'href="{source_url}#attachment-{attachment.pk}"')
+        self.assertContains(
+            reading,
+            f'href="{source_url}?audio_attachment={attachment.pk}#attachment-{attachment.pk}"',
+        )
 
     def test_retry_retains_exact_inputs_after_private_service_failure(self):
         self.assertEqual(self.confirm(self.prepare()).status_code, 302)

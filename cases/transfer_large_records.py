@@ -74,6 +74,12 @@ class _ValidationKeys:
     def __init__(self, index):
         self._index = index
 
+    def __bool__(self):
+        with closing(
+            self._index.execute("SELECT 1 FROM validation_keys LIMIT 1")
+        ) as rows:
+            return rows.fetchone() is not None
+
     def __contains__(self, key):
         with closing(
             self._index.execute("SELECT 1 FROM validation_keys WHERE key = ?", (key,))
@@ -82,6 +88,11 @@ class _ValidationKeys:
 
     def __setitem__(self, key, value):
         self._index.execute("INSERT INTO validation_keys VALUES (?, ?)", (key, value))
+
+    def setdefault(self, key, value):
+        self._index.execute(
+            "INSERT OR IGNORE INTO validation_keys VALUES (?, ?)", (key, value)
+        )
 
     def pop(self, key, default):
         with closing(

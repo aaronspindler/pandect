@@ -269,30 +269,24 @@ def queue_lookup_assessment(result, actor_id):
         assess_trip_address_lookup.enqueue(str(result.pk), str(actor_id))
 
 
-def queue_saved_assessments(case, actor, rows):
-    """Reuse exact retained results in the existing bounded trip preparation pass."""
-    from geo.map_geocoding import latest_local_run
-
-    address_rows = {str(row["id"]): row for row in rows if row["latitude"] is None}
+def queue_saved_assessments(case, actor, rows, latest_runs):
+    """Queue assessments of the retained lookups and identify any legacy refreshes."""
+    address_rows = {row["id"]: row for row in rows if latest_runs[row["id"]]}
     run_members = defaultdict(list)
-    current_lookups = (
-        _active_observations(case)
-        .filter(pk__in=address_rows)
-        .annotate(lookup_run=latest_local_run(case, "vehicle-location"))
-        .values_list("pk", "lookup_run")
-    )
-    for observation_id, run_id in current_lookups:
-        if run_id:
-            run_members[run_id].append(address_rows[str(observation_id)])
+    current_ids = _active_observations(case).filter(pk__in=address_rows)
+    for observation_id in current_ids.values_list("pk", flat=True):
+        run_members[latest_runs[observation_id]].append(address_rows[observation_id])
     results = AnalysisResult.objects.filter(
         case=case, run__case=case, run_id__in=run_members
     )
-    for result in results.select_related("run"):
-        _refresh_legacy_addresses(result, run_members[result.run_id])
+    refresh = set()
+    for result in results.select_related("run").iterator(chunk_size=1):
+        refresh.update(_legacy_addresses_to_refresh(result, run_members[result.run_id]))
         queue_lookup_assessment(result, actor.pk)
+    return refresh
 
 
-def _refresh_legacy_addresses(result, rows):
+def _legacy_addresses_to_refresh(result, rows):
     """Old display labels without usable civic fields get one original lookup."""
     candidates = defaultdict(list)
     for item in result.data.get("items", []):
@@ -315,7 +309,7 @@ def _refresh_legacy_addresses(result, rows):
             and len(_matching_candidates(raw, address, values)) != 1
             and _register_point(lookup_address(address)) is None
         ):
-            row.setdefault("geocode", {})["new"] = True
+            yield row["id"]
 
 
 def _candidate_address(candidate):

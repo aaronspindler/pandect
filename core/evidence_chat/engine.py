@@ -215,10 +215,24 @@ def representative_answer(turn, authorize, question, windows, *, history=()):
         ANSWER,
         windows,
     )
-    return validated_answer(reply, used), used
+    return verified_answer(turn, authorize, reply, used), used
 
 
-def validated_answer(reply, used):
+def _answer_claim(claim, windows):
+    if (
+        not isinstance(claim, dict)
+        or not isinstance(claim.get("citations"), list)
+        or not 1 <= len(claim["citations"]) <= 10
+    ):
+        raise AnalysisError("model_suggestion_citations")
+    return {
+        "text": _string(claim.get("text"), 1600, required=True),
+        "citations": [_citation(value, windows) for value in claim["citations"]],
+    }
+
+
+def verified_answer(turn, authorize, reply, windows):
+    """Verify exact quotations and semantic support independently for each claim."""
     clarification = _string(reply.get("clarification"), 500)
     lead = _string(reply.get("lead"), 500)
     claims = reply.get("claims")
@@ -231,22 +245,52 @@ def validated_answer(reply, used):
         raise AnalysisError("model_result_structure")
     result = empty_answer(clarification=clarification, lead=lead)
     for claim in claims:
-        if (
-            not isinstance(claim, dict)
-            or not isinstance(claim.get("citations"), list)
-            or not 1 <= len(claim["citations"]) <= 10
-        ):
-            raise AnalysisError("model_suggestion_citations")
-        result["claims"].append(
-            {
-                "text": _string(claim.get("text"), 1600, required=True),
-                "citations": [_citation(value, used) for value in claim["citations"]],
-            }
-        )
+        try:
+            result["claims"].append(_answer_claim(claim, windows))
+        except AnalysisError:
+            result["summary"] = "Claims with unverifiable quotations were withheld."
     if not claims and not clarification:
-        result["summary"] = "The reviewed material does not establish an answer."
-        if not used:
+        if not windows:
             return no_sources_answer()
+        result["summary"] = "The reviewed material does not establish an answer."
+    claims = result["claims"]
+    if not claims:
+        return result
+
+    # Authorize all windows whose quotations are in the support payload, even
+    # if sizing the provider request trims the accompanying context windows.
+    verdicts, _ = _request(
+        turn,
+        lambda _, **kw: authorize(windows, **kw),
+        "Return one boolean per claim in order. True only if its own cited "
+        "quotations support every factual part, attribution and certainty in "
+        "context. Reject inferences of identity, corroboration, or conduct "
+        "from speculation, forwards or silence.",
+        {
+            "claims": [
+                {
+                    "text": claim["text"],
+                    "quotations": [r["quote"] for r in claim["citations"]],
+                }
+                for claim in claims
+            ]
+        },
+        _object(supported=_array({"type": "boolean"})),
+        windows,
+    )
+    checks = verdicts.get("supported")
+    if (
+        not isinstance(checks, list)
+        or len(checks) != len(claims)
+        or any(type(v) is not bool for v in checks)
+    ):
+        raise AnalysisError("model_result_structure")
+    result["claims"] = [c for c, ok in zip(claims, checks, strict=True) if ok]
+    if not all(checks):
+        result["summary"] = (
+            result["summary"]
+            + " Claims with insufficient support in their cited passages were withheld."
+        ).strip()
     return result
 
 

@@ -54,8 +54,11 @@ administrator's storage check.
 ## Recordings
 
 Audio evidence and call recordings offer native playback without prior analysis.
-When a call attachment has audio and a transcript, its player and audio download
-appear before the transcript.
+The call reader shows ten additions per page and previews long transcripts.
+**Info** shows checksums and attachment-record downloads for the current
+recordings and transcripts page.
+Open a recording's audio preview to validate and play that recording. Attachment
+citations open the cited addition directly, including audio intervals.
 Supported inputs for playback, metadata and transcription are intact,
 uncompressed signed 16-bit little-endian PCM WAV or AAC in M4A with one audio
 stream and no video. Both support mono or stereo at 8–48 kHz. Duration must be
@@ -69,8 +72,10 @@ Invalid/multiple ranges return `416`. The bounded parser validates the entire
 recording before returning bytes. Each range request rechecks access and integrity.
 M4A decoding uses PyAV and its wheel's FFmpeg libraries in the isolated parser.
 Metadata and transcription use decoded PCM while retaining the original-byte
-checksum and source timeline. M4A timestamps must be continuous from zero;
-ambiguous timelines remain unsupported.
+checksum and source timeline. Each transcription run decodes a selected
+recording once in the isolated parser, then sends authorized chunks of at most
+30 seconds. M4A timestamps must be continuous from zero. Ambiguous timelines
+remain unsupported.
 
 ## Privacy and validation
 

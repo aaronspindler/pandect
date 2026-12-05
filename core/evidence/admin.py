@@ -4,7 +4,7 @@ import json
 from collections import Counter
 
 from django.conf import settings
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
 from django.contrib.admin.widgets import AdminTextareaWidget
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -15,8 +15,10 @@ from django.template.response import TemplateResponse
 from django.urls import reverse
 
 from cases.admin_access import CaseScopedAdmin
+from cases.deletion import deletion_records
 from cases.permissions import get_case
 from core.analysis.automatic import start_added_evidence_analysis
+from core.evidence import deletion
 from core.evidence.deletion import (
     CHANGED,
     deletion_manifest_response,
@@ -70,7 +72,10 @@ class EvidenceAdmin(CaseScopedAdmin):
             .get_queryset(request)
             .select_related("case", "uploaded_by", "archive_changed_by")
         )
-        return same_case_evidence(queryset)
+        queryset = same_case_evidence(queryset)
+        if getattr(request, "evidence_deletion_review", False):
+            queryset = deletion_records(queryset.select_related(None), "title")
+        return queryset
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name in ("person", "vehicle", "sender", "recipient"):
@@ -217,9 +222,19 @@ class EvidenceAdmin(CaseScopedAdmin):
         if not settings.DEBUG or not self.has_delete_permission(request):
             raise PermissionDenied
         confirming = request.POST.get("post") == "yes"
+        row_limit = deletion.DELETION_ROW_LIMIT
+        byte_limit = deletion.DELETION_BYTE_LIMIT
+        locked_cases = set()
         # Lock cases in a stable order before rebuilding the complete inventory.
         if confirming:
-            for case_id in sorted(set(queryset.values_list("case_id", flat=True))):
+            case_ids = list(queryset.values_list("case_id", flat=True)[: row_limit + 1])
+            if len(case_ids) > row_limit:
+                self.message_user(
+                    request, deletion.DELETION_TOO_LARGE, level=messages.ERROR
+                )
+                return None
+            locked_cases = set(case_ids)
+            for case_id in sorted(locked_cases):
                 get_case(request.user, case_id, lock=True)
             queryset = queryset.select_for_update(of=("self",))
         # Review/logging need identities and titles, not original bodies. Keep
@@ -228,16 +243,33 @@ class EvidenceAdmin(CaseScopedAdmin):
         if self.file_evidence:
             fields.append("file")
         items = list(
-            queryset.select_related(None).only(*fields).order_by("case_id", "pk")
+            queryset.select_related(None)
+            .only(*fields)
+            .order_by("case_id", "pk")[: row_limit + 1]
         )
+        if len(items) > row_limit:
+            self.message_user(
+                request, deletion.DELETION_TOO_LARGE, level=messages.ERROR
+            )
+            return None
         groups = {}
         for item in items:
             groups.setdefault(item.case_id, []).append(item)
-        plans = [plan_deletions(group, self.kind) for group in groups.values()]
+        plans = []
+        for group in groups.values():
+            plan = plan_deletions(
+                group, self.kind, row_limit=row_limit, byte_limit=byte_limit
+            )
+            plans.append(plan)
+            if plan.blocker:
+                break
+            row_limit = plan.collector.rows_left
+            byte_limit -= plan.inventory_bytes
         blockers = {plan.blocker for plan in plans if plan.blocker}
         revisions = request.POST.getlist("revision")
         changed = bool(revisions or confirming) and (
-            len(revisions) != len(plans)
+            (confirming and not groups.keys() <= locked_cases)
+            or len(revisions) != len(plans)
             or any(
                 not plan.matches(revision, request.user)
                 for plan, revision in zip(plans, revisions, strict=False)
@@ -352,6 +384,7 @@ class EvidenceAdmin(CaseScopedAdmin):
         return response
 
     def delete_view(self, request, object_id, extra_context=None):
+        request.evidence_deletion_review = True
         if request.method == "GET" and request.GET.get("download") == "manifest":
             obj = self.get_object(request, object_id)
             if obj is None or not self.has_delete_permission(request, obj):

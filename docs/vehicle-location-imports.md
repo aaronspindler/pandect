@@ -168,7 +168,9 @@ limits.
 Preparation/publication use the [PostgreSQL worker](background-tasks.md) with
 atomic domain/queue insertion. Publication locks case/import and rechecks edit
 access, integrity, and mappings before committing inserts/completion together.
-Repeated delivery/confirmation cannot duplicate rows or expose partial publication.
+Repeated delivery and matching confirmation cannot duplicate rows or expose
+partial publication. Submitting different vehicle associations or a different
+duplicate choice after a confirmation reports a conflict with the saved choices.
 
 Keep the worker running; stopped workers leave jobs queued safely. Sanitized
 failures allow three attempts per phase. Fix the cause before retrying; malformed

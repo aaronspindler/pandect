@@ -1,3 +1,4 @@
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from django.core.paginator import Paginator
@@ -84,12 +85,33 @@ def reader_context(
     native_reply_page=None,
     source_context_id=None,
     source_page=None,
+    attachment_page=None,
+    attachment_id=None,
+    citation_url=None,
 ):
     context = {}
     if kind in CALL_KINDS:
-        context["attachments"] = item.attachments.filter(case=case).select_related(
-            "uploaded_by"
+        attachments = item.attachments.filter(case=case).select_related(
+            "uploaded_by__historical_attribution"
         )
+        if attachment_id is None and attachment_page is None and citation_url:
+            fragment = urlsplit(citation_url).fragment
+            if fragment.startswith("attachment-"):
+                attachment_id = fragment.removeprefix("attachment-")
+        if attachment_id:
+            try:
+                selected = attachments.filter(pk=UUID(attachment_id)).first()
+            except ValueError:
+                selected = None
+            if selected:
+                selected.transcript_preview = selected.transcript
+            context["selected_call_attachment"] = True
+            context["attachments"] = [selected] if selected else []
+        else:
+            previews = attachments.defer("transcript").annotate(
+                transcript_preview=Substr("transcript", 1, 1201)
+            )
+            context["attachments"] = Paginator(previews, 10).get_page(attachment_page)
         if item.import_row_id:
             context["call_import_row"] = item.import_row
             context["reported_sender"], context["reported_recipient"] = (

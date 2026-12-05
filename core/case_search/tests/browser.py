@@ -1,5 +1,7 @@
 """Keyboard and narrow-screen access to case search without configured providers."""
 
+from urllib.parse import parse_qs, urlsplit
+
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
@@ -165,3 +167,43 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         )
                         expect(page).to_have_url(search_url)
                         expect(result).to_be_visible()
+
+    def test_quick_case_search_match_returns_to_query_after_marking_important(self):
+        self.owner = self.make_user("quick-return-owner")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                case = self.db(
+                    Case.objects.create, owner=self.owner, name="Quick match"
+                )
+                record = self.db(
+                    TextEvidence.objects.create,
+                    case=case,
+                    uploaded_by=self.owner,
+                    title="Witness interview",
+                    body="The harbour office closed at noon.",
+                )
+                self.db(
+                    self.enterContext, indexed(case, [("original", "text", record.pk)])
+                )
+                self.sign_in(page)
+                page.goto(self.url("core:evidence:list", case_id=case.pk))
+                query = page.get_by_role("combobox", name="Search this case")
+                query.fill("harbour office")
+                expect(
+                    page.get_by_role("option", name="Witness interview")
+                ).to_be_visible()
+                query.press("ArrowDown")
+                query.press("Enter")
+                expect(page.locator("#cited-passage")).to_contain_text("harbour office")
+                page.get_by_role("button", name="Mark important", exact=True).click()
+                expect(
+                    page.get_by_role("link", name="Add note", exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to case search").click()
+                expect(
+                    page.get_by_role("heading", name="Ranked passages")
+                ).to_be_visible()
+                expect(query).to_have_value("harbour office")
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query), {"q": ["harbour office"]}
+                )

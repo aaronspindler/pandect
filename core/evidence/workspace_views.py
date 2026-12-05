@@ -1,5 +1,7 @@
 """Read the case evidence collection, originals, and their saved findings."""
 
+from uuid import UUID
+
 from django.http import Http404, HttpResponse
 from django.urls import reverse
 from django.views.decorators.http import (
@@ -188,6 +190,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         "thread_page",
         "reply_page",
         "conversation_list_page",
+        "attachment_page",
     ):
         page = request.GET.get(key, "")
         if len(page) <= 9 and page.isascii() and page.isdecimal():
@@ -195,6 +198,17 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
     passage = request.GET.get("passage", "")
     if len(passage) <= 32 and kind == "text" and passage:
         reader_params["passage"] = passage
+    reader_fragment = (
+        "cited-passage" if "passage" in reader_params else "evidence-reader"
+    )
+    if kind in CALL_KINDS and (attachment := request.GET.get("audio_attachment")):
+        try:
+            attachment_id = str(UUID(attachment))
+        except ValueError:
+            pass
+        else:
+            reader_params["audio_attachment"] = attachment_id
+            reader_fragment = f"attachment-{attachment_id}"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
@@ -209,9 +223,7 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 "core:evidence:detail",
                 args=[case.pk, kind, item.pk],
                 query=reader_params,
-                fragment="cited-passage"
-                if "passage" in reader_params
-                else "evidence-reader",
+                fragment=reader_fragment,
             ),
         )
     )
@@ -237,6 +249,9 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 native_reply_page=request.GET.get("reply_page"),
                 source_context_id=request.GET.get("source_context"),
                 source_page=request.GET.get("source_page"),
+                attachment_id=request.GET.get("audio_attachment"),
+                attachment_page=request.GET.get("attachment_page"),
+                citation_url=context.get("citation_reader_url"),
             )
         )
     if kind == "document":

@@ -142,9 +142,11 @@ CSV and row. Linked positions take precedence over address estimates.
 Address-only trips process without geocoding. The trip map names pending or
 failed address preparation and links to Processing. After publication, the worker
 can queue missing private-geocoder lookups in batches of 25 distinct addresses.
-Batches continue across eligible trip history. Failed lookups have a deliberate
-retry in Processing and leave trip summaries available. Addresses over the lookup
-limit stay readable in the original and are labeled as unsupported for lookup.
+Batches continue across eligible trip history. Preparation identifies saved
+lookups by observation and checksum, and queues assessments from their results.
+Failed lookups can be retried in Processing while trip summaries remain available.
+Addresses over the lookup limit stay readable in the original and are labeled as
+unsupported for lookup.
 
 When a saved trip still needs address checks, an owner or editor can open it
 to start the background work. Pandect reuses compatible retained lookups. Older

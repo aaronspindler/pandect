@@ -3,13 +3,17 @@
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
-from core.evidence.deletion import execute_deletion, plan_deletion
+from core.evidence.deletion import execute_deletion, plan_deletion, plan_deletions
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from geo.models import (
     VehicleLocationEvidence,
+    VehicleLocationImport,
     VehicleTripGeneration,
     VehicleTripInput,
     VehicleTripState,
@@ -21,6 +25,7 @@ from geo.trip_processing import (
     prepare_case_trips,
     saved_trips,
 )
+from vehicle.models import Vehicle
 
 
 class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
@@ -112,6 +117,128 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(saved_trips(self.case).exists())
         self.build()
         self.assertTrue(saved_trips(self.case).exists())
+
+    def test_viewer_superuser_deletes_archived_input_without_hiding_current_trips(self):
+        self.source(0, "10 Example Street")
+        self.source(5, "20 Example Street")
+        archived = self.source(10, "30 Example Street")
+        obsolete = self.build()
+        self.login("editor")
+        response = self.client.post(self.url("archive", archived, "vehicle-location"))
+        self.assertEqual(response.status_code, 302)
+        current = self.build()
+        trips = list(saved_trips(self.case).values_list("pk", flat=True))
+        self.assertTrue(trips)
+
+        actor = self.users["viewer"]
+        actor.is_superuser = True
+        actor.save(update_fields=("is_superuser",))
+        self.login("viewer")
+        url = self.url("delete", archived, "vehicle-location")
+        review = self.client.get(url)
+        self.assertEqual(review.status_code, 200)
+        manifest = self.client.get(url, {"download": "manifest"})
+        inventory = b"".join(manifest.streaming_content).decode()
+        self.assertIn(str(obsolete.pk), inventory)
+        self.assertNotIn(str(current.pk), inventory)
+        response = self.client.post(
+            url, {"confirm": "on", "revision": review.context["deletion_revision"]}
+        )
+
+        self.assertEqual(response.status_code, 302)
+        self.assertFalse(
+            VehicleLocationEvidence.objects.filter(pk=archived.pk).exists()
+        )
+        self.assertFalse(VehicleTripGeneration.objects.filter(pk=obsolete.pk).exists())
+        state = VehicleTripState.objects.get(vehicle=self.vehicle)
+        self.assertEqual(state.current_generation_id, current.pk)
+        self.assertEqual(state.revision, current.revision)
+        self.assertEqual(
+            list(saved_trips(self.case).values_list("pk", flat=True)), trips
+        )
+
+    def test_archived_input_still_linked_to_current_generation_queues_rebuild(self):
+        self.source(0, "10 Example Street")
+        self.source(5, "20 Example Street")
+        archived = self.source(10, "30 Example Street")
+        current = self.build()
+        actor = self.users["owner"]
+        actor.is_superuser = True
+        actor.save(update_fields=("is_superuser",))
+        # An out-of-band archive leaves the retained generation dependency intact.
+        VehicleLocationEvidence.objects.filter(pk=archived.pk).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=actor,
+        )
+
+        plan = plan_deletion(archived, "vehicle-location")
+        self.assertFalse(plan.blocker)
+        self.assertIn(str(current.pk), {entry["id"] for entry in plan.entries})
+        execute_deletion(plan, actor)
+
+        state = VehicleTripState.objects.get(vehicle=self.vehicle)
+        replacement = state.generations.get()
+        self.assertIsNone(state.current_generation_id)
+        self.assertEqual(state.revision, current.revision + 1)
+        self.assertEqual(replacement.status, "queued")
+        self.assertEqual(replacement.total_sources, 2)
+        self.assertEqual(self.build().pk, replacement.pk)
+
+    def test_bulk_import_deletion_preserves_unrelated_pending_trip_processing(self):
+        owner = self.users["owner"]
+        other_vehicle = Vehicle.objects.create(case=self.case, model="Other vehicle")
+        documents = []
+        for vehicle, archived in ((self.vehicle, True), (other_vehicle, False)):
+            document = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=owner,
+                title="Synthetic vehicle export",
+                file=SimpleUploadedFile("vehicle.csv", b"Address\n30 Example Street\n"),
+            )
+            batch = VehicleLocationImport.objects.create(
+                case=self.case, uploaded_by=owner, document=document, timezone="UTC"
+            )
+            self.source(
+                10,
+                "30 Example Street",
+                vehicle=vehicle,
+                import_batch=batch,
+                source_row=2,
+                raw_row={"Address": "30 Example Street"},
+                is_archived=archived,
+                archive_changed_at=timezone.now() if archived else None,
+                archive_changed_by=owner if archived else None,
+            )
+            documents.append(document)
+        self.source(0, "10 Example Street")
+        self.source(5, "20 Example Street")
+        pending = {
+            row.vehicle_id: row for row in prepare_case_trips(owner, self.case.pk)
+        }
+        unrelated, affected = pending[self.vehicle.pk], pending[other_vehicle.pk]
+        actor = self.users["viewer"]
+        actor.is_superuser = True
+        actor.save(update_fields=("is_superuser",))
+
+        plan = plan_deletions(documents, "document")
+        self.assertFalse(plan.blocker)
+        execute_deletion(plan, actor)
+
+        self.assertFalse(VehicleLocationImport.objects.exists())
+        self.assertFalse(
+            VehicleLocationEvidence.objects.filter(import_batch__isnull=False).exists()
+        )
+        affected.refresh_from_db()
+        self.assertEqual(affected.status, "superseded")
+        self.assertEqual(
+            process_trips(str(unrelated.pk), str(unrelated.token)), "queued"
+        )
+        unrelated.refresh_from_db()
+        self.assertEqual(
+            process_trips(str(unrelated.pk), str(unrelated.token)), "complete"
+        )
+        self.assertTrue(saved_trips(self.case).filter(generation=unrelated).exists())
 
     def test_processing_trip_recovery_refuses_stale_work_and_requires_confirmation(
         self,

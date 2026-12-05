@@ -46,7 +46,7 @@ PARSER_MODULES = {
     "image_preview": "image.parsers",
     "audio": "audio.parsers",
     "audio_preview": "audio.parsers",
-    "audio_chunk": "audio.parsers",
+    "audio_transcription": "audio.parsers",
     "geographic_context": "geo.parsers",
 }
 
@@ -130,7 +130,7 @@ def read_source(source, *, maximum=None):
 
 
 def run_parser(operation, content, *, options=None):
-    """Keep risky decoding outside the worker and bound wall time and output."""
+    """Run isolated decoding. Transcription also returns bounded PCM frame bytes."""
     from core.analysis.errors import AnalysisError
 
     if operation not in PARSER_MODULES:
@@ -149,7 +149,15 @@ def run_parser(operation, content, *, options=None):
             raise AnalysisError("parser_unavailable") from None
         _run_child(operation, content, options, output, scratch)
         output.seek(0)
-        stdout = output.read(MAX_OUTPUT + 1)
+        if operation == "audio_transcription":
+            # One metadata line followed by raw PCM avoids base64 overhead for
+            # the full recording. Keep the metadata and PCM limits independent.
+            stdout = output.readline(MAX_OUTPUT + 1).removesuffix(b"\n")
+            pcm = output.read(MAX_BYTES + 1)
+            if len(pcm) > MAX_BYTES:
+                raise AnalysisError("parser_resource_limit")
+        else:
+            stdout = output.read(MAX_OUTPUT + 1)
     if len(stdout) > MAX_OUTPUT:
         raise AnalysisError("parser_resource_limit")
     try:
@@ -160,7 +168,7 @@ def run_parser(operation, content, *, options=None):
         raise AnalysisError("parser_failed")
     if "error" in value:
         raise AnalysisError(value["error"])
-    return value
+    return (value, pcm) if operation == "audio_transcription" else value
 
 
 def _run_child(operation, content, options, output, scratch):
@@ -238,15 +246,18 @@ def _run_child(operation, content, options, output, scratch):
 def _child():
     import resource
 
+    operation = sys.argv[1]
+    has_pcm = operation == "audio_transcription"
+    file_limit = MAX_OUTPUT + 1 + MAX_BYTES if has_pcm else MAX_OUTPUT
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_OUTPUT, MAX_OUTPUT))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     if sys.platform == "linux":
         resource.setrlimit(resource.RLIMIT_AS, (1024**3, 1024**3))
     logging.disable(logging.CRITICAL)
+    pcm = b""
     try:
-        operation = sys.argv[1]
         module_name = PARSER_MODULES.get(operation)
         if module_name is None:
             raise ParserFailure("unsupported_parser")
@@ -266,16 +277,24 @@ def _child():
             raise ParserFailure("input_limit")
         parser = import_module(module_name)
         value = parser.parse(operation, content, json.loads(sys.argv[2]))
+        if has_pcm:
+            value, pcm = value
         result = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
-        if len(result) > MAX_OUTPUT:
+        if len(result) > MAX_OUTPUT or len(pcm) > MAX_BYTES:
             raise ParserFailure("parser_output_limit")
     except ParserFailure as error:
         result = json.dumps({"error": str(error)}).encode()
+        pcm = b""
     except MemoryError:
         result = b'{"error":"parser_resource_limit"}'
+        pcm = b""
     except Exception:
         result = b'{"error":"malformed_input"}'
+        pcm = b""
     sys.stdout.buffer.write(result)
+    if has_pcm:
+        sys.stdout.buffer.write(b"\n")
+        sys.stdout.buffer.write(pcm)
 
 
 if __name__ == "__main__":

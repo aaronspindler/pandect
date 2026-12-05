@@ -5,6 +5,14 @@ TEST_SETTINGS ?= config.tests.settings
 BROWSER_TEST = $(RUN) python manage.py test --noinput --settings=$(TEST_SETTINGS)
 BROWSER_GROUP_1 = \
 	config.tests.browser \
+	accounts.tests.preferences_browser \
+	cases.tests.collaboration_browser \
+	geo.tests.vehicle_import_browser \
+	geo.tests.records_browser \
+	people.tests.social_accounts_browser \
+	core.evidence.tests.reader_browser \
+	core.evidence.tests.intake_browser \
+	core.evidence.tests.deletion_browser \
 	cases.tests.transfer_browser \
 	marketing.tests.browser \
 	core.case_search.tests.browser \
