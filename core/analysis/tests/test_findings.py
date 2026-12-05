@@ -420,7 +420,8 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(
                 {row["source_url"] for row in rows},
                 {
-                    self.url("detail", call, "phone-call") + f"#attachment-{a.pk}"
+                    self.url("detail", call, "phone-call")
+                    + f"?audio_attachment={a.pk}#attachment-{a.pk}"
                     for a in additions
                 },
             )

@@ -1,6 +1,7 @@
 """Source bounds and token rules shared by text and communication analysis."""
 
 import re
+from itertools import islice
 
 from django.core.exceptions import ValidationError
 
@@ -19,6 +20,36 @@ FUNCTION_WORDS = set(
 STOPWORDS = FUNCTION_WORDS | set(
     "will would can could should may might also just very".split()
 )
+
+
+def phrase_spans(text, ranges):
+    """Yield case-folded three-word phrases and exact contiguous source spans."""
+    for start, end in ranges:
+        words = []
+        for word in WORD.finditer(text, start, end):
+            words.append(word)
+            if len(words) == 3:
+                yield (
+                    " ".join(match.group().casefold() for match in words),
+                    words[0].start(),
+                    words[-1].end(),
+                )
+                del words[0]
+
+
+def phrase_examples(source, text, ranges, terms, limit):
+    if not terms:
+        return []
+    return list(
+        islice(
+            (
+                source.anchor(start=start, end=end)
+                for term, start, end in phrase_spans(text, ranges)
+                if term in terms
+            ),
+            limit,
+        )
+    )
 
 
 def bounded_sources(sources):

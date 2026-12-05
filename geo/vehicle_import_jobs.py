@@ -199,21 +199,26 @@ def enqueue_completion(
     actor, case_id, import_id, vehicle_mapping, confirm_duplicates=False
 ):
     _, batch = _locked_batch(actor, case_id, import_id)
-    if batch.completed_at:
-        return batch
-    _validate_mapping(batch, vehicle_mapping)
-    if batch.phase == "publish" and batch.status in {"queued", "running"}:
-        if batch.vehicle_mapping != vehicle_mapping:
+    confirm_duplicates = bool(confirm_duplicates)
+    if batch.completed_at or (
+        batch.phase == "publish" and batch.status in {"queued", "running", "failed"}
+    ):
+        if (
+            batch.vehicle_mapping != vehicle_mapping
+            or batch.duplicates_confirmed != confirm_duplicates
+        ):
             raise ValidationError(
-                "This import is already queued with different vehicle choices."
+                "This import already has different vehicle associations or "
+                "duplicate handling saved. Review the current import status."
             )
         return batch
     if batch.status != "review" or batch.invalid_count or not batch.row_count:
         raise ValidationError(
             "Wait for a valid CSV review before importing observations."
         )
+    _validate_mapping(batch, vehicle_mapping)
     batch.vehicle_mapping = vehicle_mapping
-    batch.duplicates_confirmed = bool(confirm_duplicates)
+    batch.duplicates_confirmed = confirm_duplicates
     batch.phase = "publish"
     batch.attempts = 0
     return _enqueue(batch, actor)

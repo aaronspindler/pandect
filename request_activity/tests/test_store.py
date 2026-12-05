@@ -290,6 +290,23 @@ class RequestStorePostgreSQLTests(TestCase):
         )
         self.assertEqual(report.latest_record_at, second)
 
+    def test_ingest_charges_capacity_once_per_batch(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        writer.verify()
+        now = datetime.now(UTC)
+        events = [self.event(now) for _ in range(4)]
+        with writer.connection.transaction():
+            writer.write(events[:1])
+            count_updates = (
+                "SELECT n_tup_upd FROM pg_stat_xact_user_tables "
+                "WHERE relid = 'request_activity.capacity'::regclass"
+            )
+            before = writer.connection.execute(count_updates).fetchone()["n_tup_upd"]
+            writer.write(events)
+            after = writer.connection.execute(count_updates).fetchone()["n_tup_upd"]
+            self.assertEqual(after - before, 1)
+
     def test_existing_schema_upgrade_bounds_ingestion_even_without_retention(self):
         # The disposable schema can represent a version one store with history.
         with psycopg.connect(TEST_DSN) as connection:

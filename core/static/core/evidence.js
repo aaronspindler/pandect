@@ -26,6 +26,17 @@ window.PandectPage((signal) => {
   };
   revealInfoAnchor();
   window.addEventListener("hashchange", revealInfoAnchor, {signal});
+  const openLegacyAttachment = () => {
+    const attachments = document.querySelector("[data-call-attachments]");
+    const match = /^#attachment-([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.exec(location.hash);
+    if (!attachments || attachments.hasAttribute("data-selected-call-attachment") || !match) return;
+    const url = new URL(location.href);
+    if (url.searchParams.has("audio_attachment")) return;
+    url.searchParams.set("audio_attachment", match[1]);
+    location.replace(url);
+  };
+  openLegacyAttachment();
+  window.addEventListener("hashchange", openLegacyAttachment, {signal});
   const records = document.querySelector(".evidence-records");
   if (records) {
     const selected = records.querySelector('[aria-current="true"]');

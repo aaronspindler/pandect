@@ -74,6 +74,7 @@ def hits(
     authorize_transfer=None,
     deadline=None,
     omit_record_notes=False,
+    chat_scope=False,
 ):
     query = query.strip()
     if not query or len(query) > 2000 or not 1 <= limit <= 50:
@@ -187,7 +188,12 @@ def hits(
             continue
         if item_id not in materials:
             materials[item_id] = material.read(
-                case, item.source, item.start, through=through, filters=filters
+                case,
+                item.source,
+                item.start,
+                through=through,
+                filters=filters,
+                chat_scope=chat_scope,
             )
         found = materials[item_id]
         if (
@@ -238,6 +244,7 @@ def search(
     filters=None,
     authorize_transfer=None,
     omit_record_notes=False,
+    chat_scope=False,
 ):
     return [
         (found.locator, start)
@@ -251,5 +258,6 @@ def search(
             authorize_transfer=authorize_transfer,
             records=True,
             omit_record_notes=omit_record_notes,
+            chat_scope=chat_scope,
         )
     ]

@@ -146,7 +146,8 @@ requires a receiving version that supports those attachment links.
 least four times the configured package limit. A standard export reserves two
 times that limit and an import reserves four times. A version 2 attempt also
 reserves space for the full expanded metadata limit and a 256 MiB disk-backed
-record index. For example, with a 512 MiB package limit, budget at least
+index shared by record offsets and relationship validation. For example, with a
+512 MiB package limit, budget at least
 4.25 GiB for one version 2 import. Increase the
 budget for concurrent or unexpired attempts. Allow free disk space for request
 spooling, private staging, and final copies.

@@ -37,6 +37,15 @@ class SourceResolutionCache:
         self.finding_dependency_heights = {}
         self.finding_dependency_stack = set()
 
+    def for_prepared_run(self):
+        """Share checked originals without retaining a run's additional sources."""
+        cache = SourceResolutionCache(self.case, active_only=True)
+        cache.originals = self.originals.copy()
+        cache.attachments = self.attachments.copy()
+        cache.validated_originals = self.validated_originals.copy()
+        cache.file_availability = self.file_availability.copy()
+        return cache
+
     def prepare(self, selections):
         by_kind = {}
         for selected in selections:
@@ -189,11 +198,12 @@ def resolve_active_inputs(
     )
 
 
-def resolve_processing_inputs(run, case, *, material_checked=False):
+def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):
     sighting = run.operation == "sighting_group"
-    sources = resolve_active_inputs(
+    sources = resolve_inputs(
         run,
         case,
+        cache=cache or SourceResolutionCache(case, active_only=True),
         require_current_review=not sighting,
         material_checked=material_checked,
     )

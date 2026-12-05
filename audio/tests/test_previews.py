@@ -1,15 +1,19 @@
 """Original recording access, format validation, and byte-range seeking."""
 
+from unittest.mock import patch
+
 from allauth.account.models import EmailAddress
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.urls import reverse
 
 from audio.models import AudioEvidence
+from audio.previews import inspect_recording
 from audio.tests.testing import m4a_bytes
 from cases.models import CaseMembership
 from core.analysis.services import start_run
 from core.analysis.tests.testing import wav_bytes
+from core.evidence.citation_navigation import citation_link
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 
@@ -192,6 +196,94 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         EmailAddress.objects.filter(user=self.users["owner"]).update(verified=False)
         self.assertEqual(self.client.get(url).status_code, 302)
 
+    def test_call_reader_paginates_additions_and_only_inspects_the_selected_recording(
+        self,
+    ):
+        call = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Call with recordings",
+            sender=self.person,
+            recipient=self.person,
+        )
+        content = wav_bytes()
+        transcript = "One repeated word. " * 100 + "End of supplied transcript."
+        attachments = [
+            CallEvidenceAttachment.objects.create(
+                case=self.case,
+                phone_call=call,
+                uploaded_by=self.users["owner"],
+                transcript=transcript,
+                file=SimpleUploadedFile(f"call-{index}.wav", content),
+            )
+            for index in range(11)
+        ]
+        selected = attachments[-1]
+        detail_url = self.url("detail", call, kind="phone-call")
+        other = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Another call",
+            sender=self.person,
+            recipient=self.person,
+        )
+        self.login("viewer")
+        with patch(
+            "audio.templatetags.audio_reader.inspect_recording",
+            wraps=inspect_recording,
+        ) as inspect:
+            first_page = self.client.get(detail_url)
+            self.assertEqual(len(first_page.context["attachments"]), 10)
+            self.assertNotContains(first_page, "call-10.wav")
+            self.assertNotContains(first_page, "End of supplied transcript.")
+            self.assertContains(first_page, "attachment_page=2#call-content-heading")
+            page_two = self.client.get(detail_url, {"attachment_page": 2})
+            self.assertContains(
+                page_two, f"audio_attachment={selected.pk}#attachment-{selected.pk}"
+            )
+            self.assertContains(page_two, "Read full supplied transcript")
+            self.assertNotContains(page_two, "call-0.wav")
+            self.assertNotContains(page_two, "<audio")
+            self.assertContains(
+                self.client.get(
+                    self.url("detail", other, kind="phone-call"),
+                    {"audio_attachment": selected.pk},
+                ),
+                "This recording or transcript is unavailable.",
+            )
+            inspect.assert_not_called()
+            response = self.client.get(
+                detail_url,
+                {"audio_attachment": selected.pk, "audio_interval": "0,0.5"},
+            )
+            self.assertContains(response, 'id="attachment-' + str(selected.pk) + '"')
+            self.assertContains(response, "#t=0,0.5")
+            self.assertContains(response, "End of supplied transcript.")
+            self.assertNotContains(response, "call-0.wav")
+            self.assertContains(response, "Browse all recordings and transcripts")
+            inspect.assert_called_once()
+            self.assertEqual(inspect.call_args.kwargs["attachment"].pk, selected.pk)
+
+        run, _ = start_run(
+            self.users["owner"],
+            self.case.pk,
+            "audio_metadata",
+            [
+                {
+                    "kind": "phone-call",
+                    "id": str(call.pk),
+                    "attachment_id": str(selected.pk),
+                }
+            ],
+        )
+        signed = citation_link(
+            detail_url + f"#attachment-{selected.pk}",
+            reverse("core:analysis:detail", args=[self.case.pk, run.pk]),
+            self.case.pk,
+            "Back to finding",
+        )
+        self.assertContains(self.client.get(signed), "End of supplied transcript.")
+
     def test_call_recording_checks_exact_parent_and_audio_hash(self):
         call = PhoneCallEvidence.objects.create(
             case=self.case,
@@ -223,8 +315,10 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         url = reverse("phone:attachment_play", kwargs=kwargs)
         self.login("viewer")
         self.assertEqual(self.client.get(url).content, wav_bytes())
+        reader = self.url("detail", call, kind="phone-call")
+        self.assertNotContains(self.client.get(reader), url)
         self.assertContains(
-            self.client.get(self.url("detail", call, kind="phone-call")), url
+            self.client.get(reader, {"audio_attachment": attachment.pk}), url
         )
         self.assertEqual(
             self.client.get(

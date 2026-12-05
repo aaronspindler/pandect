@@ -1,12 +1,15 @@
 """Bounded transcription with source attribution and explicit inference routing."""
 
+import base64
+import io
 import math
+import wave
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.analysis.sources import source_item as _item
 from core.analysis.sources import unsupported_source as _unsupported
-from core.parser_contract import MAX_TEXT
+from core.parser_contract import MAX_AUDIO_SECONDS, MAX_TEXT
 from core.parsers import read_source, run_parser
 
 from .sources import _audio_input
@@ -74,6 +77,16 @@ def _segments(response, duration, *, tail_rounding=0):
     return text, _phrases(segments) if response.get("word_timing") is True else segments
 
 
+def _wav_chunk(pcm, rate, channels):
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as chunk:
+        chunk.setnchannels(channels)
+        chunk.setsampwidth(2)
+        chunk.setframerate(rate)
+        chunk.writeframes(pcm)
+    return base64.b64encode(buffer.getvalue()).decode("ascii")
+
+
 def transcription(sources, parameters, *, client):
     items, warnings = [], []
     unsupported = partial = supported = 0
@@ -96,27 +109,40 @@ def transcription(sources, parameters, *, client):
             )
             continue
         content, checksum = read_source(source)
-        metadata = run_parser("audio", content)
+        metadata, pcm = run_parser("audio_transcription", content)
         if metadata["status"] == "unsupported":
             unsupported += 1
             items.append(_unsupported(source, metadata["reason"]))
             continue
         supported += 1
-        rate, frames = metadata["sample_rate"], metadata["frames"]
+        rate, frames = metadata.get("sample_rate"), metadata.get("frames")
+        channels = metadata.get("channels")
+        if (
+            metadata["status"] != "complete"
+            or type(rate) is not int
+            or not 8000 <= rate <= 48000
+            or type(frames) is not int
+            or not 0 < frames <= rate * MAX_AUDIO_SECONDS
+            or type(channels) is not int
+            or channels not in {1, 2}
+            or metadata.get("sample_width_bytes") != 2
+            or len(pcm) != frames * channels * 2
+        ):
+            raise AnalysisError("parser_failed")
+        frame_width = channels * 2
+        samples = memoryview(pcm)
         for start_frame in range(0, frames, rate * 30):
             if len(items) >= 5000:
                 raise AnalysisError("result_limit")
             frame_count = min(rate * 30, frames - start_frame)
-            chunk = run_parser(
-                "audio_chunk",
-                content,
-                options={"start_frame": start_frame, "frame_count": frame_count},
-            )
-            offset, duration = chunk["start_seconds"], chunk["duration_seconds"]
+            offset, duration = start_frame / rate, frame_count / rate
             interval = source.anchor(
                 start_seconds=offset, end_seconds=offset + duration
             )
-            if chunk["digital_zero"]:
+            chunk = samples[
+                start_frame * frame_width : (start_frame + frame_count) * frame_width
+            ]
+            if not any(chunk):
                 items.append(
                     _item(
                         source,
@@ -133,7 +159,7 @@ def transcription(sources, parameters, *, client):
             response = client.request(
                 "transcription",
                 {
-                    "audio": chunk["audio"],
+                    "audio": _wav_chunk(chunk, rate, channels),
                     "task": "transcribe",
                     "language": language,
                     "vad_filter": False,

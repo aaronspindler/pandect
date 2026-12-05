@@ -18,7 +18,9 @@ from django.urls import reverse
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect, sync_playwright
 
+from cases.models import Case
 from config.tests.browser_artifacts import artifact_directory
+from text.models import TextEvidence
 
 
 class _DrainableBrowserServer(ThreadedWSGIServer):
@@ -225,4 +227,37 @@ class BrowserTestCase(StaticLiveServerTestCase):
             expect(logo).not_to_have_js_property("naturalWidth", 0)
         page.screenshot(
             path=str(self.artifacts / f"{engine}-{name}.png"), animations="disabled"
+        )
+
+
+class CaseBrowserTestCase(BrowserTestCase):
+    def setUp(self):
+        super().setUp()
+        self.owner = self.make_user("browser-owner")
+        self.case = Case.objects.create(
+            owner=self.owner,
+            name="Harbour records",
+            description="Synthetic browser investigation; no real evidence.",
+        )
+
+    def make_text_record(self, title="Interview notes"):
+        return TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title=title,
+            body=(
+                "Synthetic source excerpt for interface validation.\n\n"
+                "The harbour office was closed at 16:30. This statement "
+                "is a synthetic observation, not a verified conclusion."
+            ),
+            source_description="Synthetic interview",
+            description="Investigator context is separate from the original.",
+        )
+
+    def evidence_url(self, record, *, case=None):
+        return self.url(
+            "core:evidence:detail",
+            case_id=(case or self.case).pk,
+            kind="text",
+            evidence_id=record.pk,
         )

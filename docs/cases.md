@@ -158,9 +158,11 @@ the destination also stops new requests. See [Daily breakdown](evidence.md#daily
 
 The Account link opens email, password, and timezone settings. When you open it
 from a case, **Back to case** restores its filters and page, including the current
-page of a Processing history section or report. Readers also retain a
-selected conversation message or search match, a trip observation page, a
-document page, a cited text passage, or a recording interval. From a
+page of a Processing history section or report. Call reports retain the selected
+participants, and vehicle reports retain the selected duplicate row. Sherlock
+scans restore the results filter, results page, and scan history page. Readers
+also retain a selected conversation message or search match, a trip observation
+page, a document page, a cited text passage, or a recording interval. From a
 filtered case list, **Back to all cases** restores the list filters and page.
 **Sign out**
 opens a separate confirmation. Verified secondary

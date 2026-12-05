@@ -49,15 +49,18 @@
 </section>
 {% endif %}
 {% if is_call %}
-<section aria-labelledby="call-content-heading">
-  <div class="section-header"><h3 id="call-content-heading">Recordings and transcripts</h3>{% if can_edit and not item.is_archived %}<a data-collection-context class="button button-secondary" href="{% url 'phone:add_attachment' case_id=case.pk kind=kind evidence_id=item.pk %}{{ list_suffix }}">Add transcript or audio</a>{% endif %}</div>
+<section aria-labelledby="call-content-heading" data-call-attachments{% if selected_call_attachment %} data-selected-call-attachment{% endif %}>
+  <div class="section-header"><h3 id="call-content-heading" tabindex="-1" data-workspace-anchor-focus>Recordings and transcripts</h3>{% if can_edit and not item.is_archived %}<a data-collection-context class="button button-secondary" href="{% url 'phone:add_attachment' case_id=case.pk kind=kind evidence_id=item.pk %}{{ list_suffix }}">Add transcript or audio</a>{% endif %}</div>
+  {% if selected_call_attachment %}<p><a class="record-link" href="{% querystring audio_attachment=None audio_interval=None attachment_page=request.GET.attachment_page|default:'1' %}#call-content-heading">Browse all recordings and transcripts</a></p>{% endif %}
   {% for attachment in attachments %}
   <article class="description-section" id="attachment-{{ attachment.pk }}" aria-labelledby="attachment-heading-{{ attachment.pk }}">
     <h4 id="attachment-heading-{{ attachment.pk }}">{% if attachment.file %}{{ attachment.original_filename }}{% else %}Supplied transcript{% endif %}</h4>
-    {% if attachment.file %}<p>{{ attachment.byte_size|filesizeformat }} · {{ attachment.declared_content_type|default:"Content type not supplied" }}</p>{% audio_reader item attachment %}<p><a class="button button-secondary" href="{% url 'phone:attachment_download' case_id=case.pk kind=kind evidence_id=item.pk attachment_id=attachment.pk component='audio' %}">Download audio</a></p>{% endif %}
-    {% if attachment.transcript %}{% if attachment.file %}<h5>Supplied transcript</h5>{% endif %}<div class="original-text">{{ attachment.transcript }}</div><p><a href="{% url 'phone:attachment_download' case_id=case.pk kind=kind evidence_id=item.pk attachment_id=attachment.pk component='transcript' %}">Download transcript</a></p>{% endif %}
+    {% if attachment.file %}<p>{{ attachment.byte_size|filesizeformat }} · {{ attachment.declared_content_type|default:"Content type not supplied" }}</p>{% if selected_call_attachment %}{% audio_reader item attachment %}{% endif %}<div class="actions">{% if not selected_call_attachment %}<a class="button button-secondary" href="{% querystring audio_attachment=attachment.pk audio_interval=None %}#attachment-{{ attachment.pk }}" aria-label="Open audio preview for {{ attachment.original_filename }}">Open audio preview</a>{% endif %}<a class="button button-secondary" href="{% url 'phone:attachment_download' case_id=case.pk kind=kind evidence_id=item.pk attachment_id=attachment.pk component='audio' %}">Download audio</a></div>{% endif %}
+    {% if attachment.transcript_preview %}{% if attachment.file %}<h5>Supplied transcript</h5>{% endif %}<div class="original-text">{% if selected_call_attachment %}{{ attachment.transcript_preview }}{% else %}{{ attachment.transcript_preview|truncatechars:1200 }}{% endif %}</div>
+    <p>{% if not selected_call_attachment and attachment.transcript_preview|length > 1200 %}<a class="record-link" href="{% querystring audio_attachment=attachment.pk audio_interval=None %}#attachment-{{ attachment.pk }}">Read full supplied transcript</a> · {% endif %}<a href="{% url 'phone:attachment_download' case_id=case.pk kind=kind evidence_id=item.pk attachment_id=attachment.pk component='transcript' %}">Download transcript</a></p>{% endif %}
 
   </article>
-  {% empty %}<p class="notice">No transcript or audio.</p>{% endfor %}
+  {% empty %}<p class="notice">{% if selected_call_attachment %}This recording or transcript is unavailable.{% else %}No transcript or audio.{% endif %}</p>{% endfor %}
+  {% if not selected_call_attachment %}{% include 'ui/components/pagination.html' with page=attachments label='Recordings and transcripts pages' parameter='attachment_page' query=request.GET anchor='call-content-heading' only %}{% endif %}
 </section>
 {% endif %}

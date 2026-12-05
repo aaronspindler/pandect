@@ -159,6 +159,46 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
         with self.assertRaisesMessage(ValidationError, "already in progress"):
             self.start(submission_id=batch.submission_id, role="editor")
 
+    @override_settings(PANDECT_ANALYSIS_MAX_BYTES=240)
+    def test_material_budget_splits_page_and_hydrates_each_valid_body_once(self):
+        first, second, oversized, last = [
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                title=f"Retained source {index}",
+                body=body,
+            )
+            for index, body in enumerate(("é" * 100, "x" * 100, "z" * 250, "a" * 100))
+        ]
+        batch, _ = self.start()
+        hydrated = []
+        original = TextEvidence.from_db
+
+        def record_body_fetch(cls, db, fields, values):
+            if "body" in fields:
+                hydrated.append(values[fields.index("id")])
+            return original(db, fields, values)
+
+        with patch.object(TextEvidence, "from_db", classmethod(record_body_fetch)):
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "queued")
+            batch.refresh_from_db()
+            self.assertEqual(batch.source_cursor, first.pk)
+            self.assertEqual(batch.processed_sources, 1)
+            self.drain(batch)
+        self.assertCountEqual(hydrated, [first.pk, second.pk, last.pk])
+        self.assertEqual(batch.processed_sources, 4)
+        self.assertEqual(batch.unavailable_sources, 1)
+        self.assertEqual(batch.preparation_errors[0]["evidence_id"], str(oversized.pk))
+        self.assertIn("exceeds", batch.preparation_errors[0]["message"])
+        self.assertCountEqual(
+            [
+                entry["evidence_id"]
+                for run in batch.runs.filter(operation="entities")
+                for entry in run.inputs
+            ],
+            [str(first.pk), str(second.pk), str(last.pk)],
+        )
+
     @override_settings(PANDECT_ANALYSIS_MAX_SOURCES=1)
     def test_deleted_cursor_source_does_not_stop_already_requested_preparation(self):
         earlier = self.text()

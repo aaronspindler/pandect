@@ -15,7 +15,7 @@
       <li class="record-row">
         <div><strong>{% if review.decision == 'pending' %}Reopened{% else %}{{ review.get_decision_display }}{% endif %}</strong>
           {% include 'socialmedia/sherlock_review_summary.html' with review=review case=case only %}
-          <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk review.scan_id %}?results=all{% if list_query %}&amp;{{ list_query }}{% endif %}"><span>Scan · <time datetime="{{ review.scan.created_at|date:'c' }}">{{ review.scan.created_at|date:'j M Y, H:i T' }}</time></span></a>
+          <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk review.scan_id %}{% querystring scan_list_params results='all' %}"><span>Scan · <time datetime="{{ review.scan.created_at|date:'c' }}">{{ review.scan.created_at|date:'j M Y, H:i T' }}</time></span></a>
         </div>
       </li>
       {% endfor %}

@@ -77,7 +77,7 @@ def file_limit(match):
 
         return min(settings.PANDECT_MAX_FILE_BYTES, MAX_BYTES)
     if match.view_name in {"phone:imessage_upload", "phone:imessage_html_upload"}:
-        from phone.analysis.deterministic.imessage import import_file_limit
+        from phone.message_csv import import_file_limit
 
         return import_file_limit()
     if match.view_name == "phone:call_history_upload":

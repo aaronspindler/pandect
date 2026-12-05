@@ -14,7 +14,7 @@ from audio.tests.testing import m4a_bytes
 from core.analysis.errors import AnalysisError
 from core.analysis.tests.testing import file_source
 from core.parser_contract import ParserFailure
-from core.parsers import run_parser
+from core.parsers import _run_child, run_parser
 
 
 class M4AAudioTests(SimpleTestCase):
@@ -58,7 +58,10 @@ class M4AAudioTests(SimpleTestCase):
             }
 
         client.request.side_effect = response
-        result = transcription([source], {}, client=client)
+        with patch("core.parsers._run_child", wraps=_run_child) as decode:
+            result = transcription([source], {}, client=client)
+        self.assertEqual(decode.call_count, 1)
+        self.assertEqual(decode.call_args.args[0], "audio_transcription")
         self.assertEqual(result["outcome"], "complete")
         self.assertEqual(durations, [30, 1])
         self.assertEqual(

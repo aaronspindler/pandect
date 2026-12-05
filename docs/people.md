@@ -85,6 +85,8 @@ to the profile to review the latest decision.
 Repeat scans open on new and undecided profiles. **All results** shows earlier
 decisions and citations, including profiles you have dismissed. A repeat hit
 does not create another social account or replace an existing source citation.
+**Back to Sherlock scans** returns to the history page where you opened the scan,
+including after you review a profile or attach evidence.
 Removing an account or changing its platform or username detaches the profile
 and preserves its review history. Editing the source citation keeps the profile
 attached. Viewers can inspect scan results and saved decisions.

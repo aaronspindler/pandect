@@ -10,7 +10,7 @@ from django.forms.models import ModelChoiceIterator
 from core.evidence.forms import validate_file
 from document.models import DocumentEvidence
 from people.models import Person
-from phone.analysis.deterministic.imessage import import_file_limit
+from phone.message_csv import import_file_limit
 
 CREATE_PERSON = "create"
 

@@ -248,6 +248,13 @@ class AuthenticationTests(TestCase):
             "passage": "10-19",
             "audio_interval": "0.5,1.0",
             "audio_attachment": str(second),
+            "attachment_page": "2",
+            "participant_id": str(first),
+            "other_participant_id": str(second),
+            "duplicate_row": str(first),
+            "scan_page": "3",
+            "results": "all",
+            "result_page": "2",
             "source_return": "opaque",
             "next": "//other.example",
         }
@@ -264,9 +271,22 @@ class AuthenticationTests(TestCase):
             (
                 "core:evidence:detail",
                 [case_id, "phone-call", first],
-                ("audio_interval", "audio_attachment"),
+                ("audio_interval", "audio_attachment", "attachment_page"),
             ),
             ("core:evidence:detail", [case_id, "audio", first], ("audio_interval",)),
+            (
+                "core:analysis:report",
+                [case_id, "calls"],
+                ("participant_id", "other_participant_id"),
+            ),
+            ("core:analysis:report", [case_id, "vehicle-coverage"], ("duplicate_row",)),
+            ("core:analysis:report", [case_id, "vehicle-speed"], ("duplicate_row",)),
+            ("core:analysis:report", [case_id, "duplicates"], ()),
+            (
+                "socialmedia:sherlock_scan",
+                [case_id, first, second],
+                ("scan_page", "results", "result_page"),
+            ),
             ("core:analysis:index", [case_id], ()),
         ):
             with self.subTest(route=route, args=args):
@@ -294,6 +314,12 @@ class AuthenticationTests(TestCase):
         for route, args, pager in (
             ("core:analysis:processing", (case_id,), "batches_page"),
             ("core:analysis:processing", (case_id,), "imports_page"),
+            ("core:analysis:processing", (case_id,), "sherlock_page"),
+            ("core:analysis:processing", (case_id,), "queued_sherlock_page"),
+            ("core:analysis:processing", (case_id,), "running_sherlock_page"),
+            ("core:analysis:processing", (case_id,), "address_reviews_page"),
+            ("core:analysis:processing", (case_id,), "address_failures_page"),
+            ("socialmedia:sherlock_scans", (case_id, record), "scan_page"),
             ("core:analysis:report", (case_id, "calls"), "pair_page"),
             ("core:evidence:chronology", (case_id,), "originals_page"),
             ("core:evidence:detail", (case_id, "text-message", record), "thread_page"),

@@ -4,6 +4,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from difflib import SequenceMatcher
+from heapq import nsmallest
 from itertools import combinations
 from urllib.parse import urlsplit
 
@@ -11,7 +12,14 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.sources import output
 from core.evidence.source_clocks import date_only_message_dates
-from text.analysis.shared import FUNCTION_WORDS, STOPWORDS, WORD, bounded_sources
+from text.analysis.shared import (
+    FUNCTION_WORDS,
+    STOPWORDS,
+    WORD,
+    bounded_sources,
+    phrase_examples,
+    phrase_spans,
+)
 
 VERSION = "text-rules-v1"
 ENTITY_VERSION = "entity-rules-v3"
@@ -337,7 +345,11 @@ def _profile_data(sources, parameters):
         s for text in texts for s in re.split(r"[.!?]+(?:\s|$)", text) if WORD.search(s)
     ]
     symbols = Counter(c for c in all_text if unicodedata.category(c) == "So")
-    phrase_counts, _ = _phrase_occurrences(usable, exclusions)
+    phrase_counts = Counter(
+        term
+        for source, text in usable
+        for term, _, _ in phrase_spans(text, _usable_ranges(source, exclusions))
+    )
     language_labels = Counter(
         str(
             contexts.get(str(s.id), {}).get("language")
@@ -391,14 +403,46 @@ def _profile_data(sources, parameters):
         "Function words": {w: counts[w] for w in sorted(FUNCTION_WORDS) if counts[w]},
         "Abbreviations": {w: counts[w] for w in sorted(ABBREVIATIONS) if counts[w]},
         "Emoji and other Unicode symbols": dict(symbols.most_common(20)),
-        "Repeated three-word phrases": {
-            phrase: count
-            for phrase, count in phrase_counts.most_common(20)
-            if count > 1
-        },
+        "Repeated three-word phrases": phrase_counts,
         "Supplied language context": dict(language_labels),
     }
     return usable, exclusions, metrics, features, has_sufficient_writing(metrics)
+
+
+def _profile_examples(source, text, ranges, label, values, remaining):
+    if not values:
+        return []
+    limit = min(remaining, 3)
+    if label == "Repeated three-word phrases":
+        return phrase_examples(source, text, ranges, values, limit)
+    if label == "Capitalization":
+        matches = (
+            match
+            for match in re.finditer(r"\S", text)
+            if match.group().isalpha() and match.group().isupper()
+        )
+    elif label == "Supplied language context":
+        matches = WORD.finditer(text)
+        limit = 1
+    elif label == "Punctuation":
+        matches = (
+            match for match in re.finditer(r"\S", text) if match.group() in values
+        )
+    elif label == "Emoji and other Unicode symbols":
+        matches = (
+            match for term in values for match in re.finditer(re.escape(term), text)
+        )
+    else:
+        matches = (
+            match for match in WORD.finditer(text) if match.group().casefold() in values
+        )
+    anchors = []
+    for match in matches:
+        if any(start <= match.start() < match.end() <= end for start, end in ranges):
+            anchors.append(source.anchor(start=match.start(), end=match.end()))
+            if len(anchors) == limit:
+                break
+    return anchors
 
 
 def style_profile(sources, parameters):
@@ -421,49 +465,33 @@ def style_profile(sources, parameters):
             ],
             outcome="insufficient",
         )
+    features["Repeated three-word phrases"] = {
+        phrase: count
+        for phrase, count in features["Repeated three-word phrases"].most_common(20)
+        if count > 1
+    }
     items = []
     for label, values in features.items():
         examples = []
         for source, text in usable:
-            if not text.strip():
-                continue
-            terms = list(values)
-            if label == "Capitalization":
-                matches = [m for m in re.finditer(r"\S", text) if m.group().isupper()][
-                    :3
-                ]
-            elif label == "Supplied language context":
-                matches = [next(WORD.finditer(text), None)]
-            elif label == "Punctuation":
-                matches = [
-                    m for m in re.finditer(r"[^\w\s]", text) if m.group() in values
-                ][:3]
-            else:
-                matches = [
-                    m
-                    for term in terms
-                    for m in re.finditer(
-                        re.escape(term)
-                        if label == "Emoji and other Unicode symbols"
-                        else r"(?<!\w)" + re.escape(term) + r"(?!\w)",
-                        text,
-                        re.I,
-                    )
-                ][:3]
-            for match in matches:
-                if match and any(
-                    start <= match.start() <= match.end() <= end
-                    for start, end in _usable_ranges(source, exclusions)
-                ):
-                    examples.append(source.anchor(start=match.start(), end=match.end()))
-            if len(examples) >= 6:
+            examples.extend(
+                _profile_examples(
+                    source,
+                    text,
+                    _usable_ranges(source, exclusions),
+                    label,
+                    values,
+                    6 - len(examples),
+                )
+            )
+            if len(examples) == 6:
                 break
         items.append(
             {
                 "label": label,
                 "text": "Counts describe the selected usable text.",
                 "source_ids": [str(s.id) for s, _ in usable],
-                "anchors": examples[:6],
+                "anchors": examples,
                 "values": values,
             }
         )
@@ -570,21 +598,17 @@ def _usable_ranges(source, exclusions):
     return ranges
 
 
-def _phrase_occurrences(usable, exclusions):
-    counts = Counter()
-    examples = defaultdict(list)
-    for source, text in usable:
-        for start, end in _usable_ranges(source, exclusions):
-            words = list(WORD.finditer(text, start, end))
-            for index in range(len(words) - 2):
-                selected = words[index : index + 3]
-                phrase = " ".join(word.group().casefold() for word in selected)
-                counts[phrase] += 1
-                if len(examples[phrase]) < 4:
-                    examples[phrase].append(
-                        source.anchor(start=selected[0].start(), end=selected[-1].end())
-                    )
-    return counts, examples
+def _collect_comparison_phrase_examples(source, text, ranges, remaining, examples):
+    if not remaining:
+        return
+    for phrase, start, end in phrase_spans(text, ranges):
+        if phrase in remaining:
+            examples[phrase].append(source.anchor(start=start, end=end))
+            remaining[phrase] -= 1
+            if remaining[phrase] == 0:
+                del remaining[phrase]
+                if not remaining:
+                    break
 
 
 def _sample_measurement(text, feature):
@@ -627,7 +651,7 @@ def _style_examples(profile, feature, group):
                     (
                         (index, index + 1)
                         for index in range(start, end)
-                        if text[index].isupper()
+                        if text[index].isalpha() and text[index].isupper()
                     ),
                     None,
                 )
@@ -866,32 +890,43 @@ def style_changes(sources, parameters, *, case=None):
                 | {"excluded_spans": profile[1]},
             }
         )
-    phrase_groups = [
-        _phrase_occurrences(profile[0], profile[1]) for profile in profiles
-    ]
-    phrases = sorted(
-        set(phrase_groups[0][0]) | set(phrase_groups[1][0]),
-        key=lambda phrase: (
-            -(phrase_groups[0][0][phrase] + phrase_groups[1][0][phrase]),
-            phrase,
-        ),
+    group_a_counts, group_b_counts = (
+        profile[3]["Repeated three-word phrases"] for profile in profiles
     )
-    for phrase in [
-        phrase
-        for phrase in phrases
-        if sum(row[0][phrase] for row in phrase_groups) >= 2
-    ][:20]:
-        counts = [row[0][phrase] for row in phrase_groups]
-        anchors = [anchor for row in phrase_groups for anchor in row[1].get(phrase, [])]
+    phrases = nsmallest(
+        20,
+        (
+            phrase
+            for phrase in group_a_counts.keys() | group_b_counts.keys()
+            if group_a_counts[phrase] + group_b_counts[phrase] >= 2
+        ),
+        key=lambda phrase: (-(group_a_counts[phrase] + group_b_counts[phrase]), phrase),
+    )
+    phrase_anchors = []
+    for (usable, exclusions, *_), counts in zip(
+        profiles, (group_a_counts, group_b_counts), strict=True
+    ):
+        remaining = {
+            phrase: min(counts[phrase], 4) for phrase in phrases if counts[phrase]
+        }
+        examples = defaultdict(list)
+        for source, text in usable:
+            if not remaining:
+                break
+            _collect_comparison_phrase_examples(
+                source, text, _usable_ranges(source, exclusions), remaining, examples
+            )
+        phrase_anchors.append(examples)
+    for phrase in phrases:
         items.append(
             {
                 "label": "Recurring wording comparison",
                 "text": phrase,
                 "source_ids": sorted(groups[0] | groups[1]),
-                "anchors": anchors,
+                "anchors": phrase_anchors[0][phrase] + phrase_anchors[1][phrase],
                 "values": {
-                    "group_a_occurrences": counts[0],
-                    "group_b_occurrences": counts[1],
+                    "group_a_occurrences": group_a_counts[phrase],
+                    "group_b_occurrences": group_b_counts[phrase],
                     "basis": (
                         "Three-word sequence in contiguous usable source "
                         "ranges; case-folded comparison with original spans"

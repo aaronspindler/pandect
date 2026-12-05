@@ -25,6 +25,7 @@ from phone.models import (
     TextMessageEvidence,
 )
 from phone.saved_sessions import valid_sessions
+from ui.navigation import call_attachment_url
 
 
 class CallAttachmentInline(admin.StackedInline):
@@ -84,18 +85,15 @@ class CallAttachmentInline(admin.StackedInline):
 
     @admin.display(description="Private evidence workflow")
     def inspect(self, obj):
-        url = reverse(
-            "core:evidence:detail",
-            kwargs={
-                "case_id": obj.case_id,
-                "kind": "phone-call" if obj.phone_call_id else "facetime",
-                "evidence_id": obj.phone_call_id or obj.facetime_id,
-            },
+        url = call_attachment_url(
+            obj.case_id,
+            "phone-call" if obj.phone_call_id else "facetime",
+            obj.phone_call_id or obj.facetime_id,
+            obj.pk,
         )
         return format_html(
-            '<a href="{}#attachment-{}">Inspect or add retained material</a>',
+            '<a href="{}">Inspect or add retained material</a>',
             url,
-            obj.pk,
         )
 
 

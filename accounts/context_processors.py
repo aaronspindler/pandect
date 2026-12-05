@@ -11,7 +11,9 @@ from django.urls.converters import UUIDConverter
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from config.privacy import private_session
-from ui.navigation import AUDIO_INTERVAL_PATTERN, PASSAGE_PATTERN
+from core.analysis.navigation import ProcessingPage
+from socialmedia.navigation import SHERLOCK_SELECTORS
+from ui.navigation import AUDIO_INTERVAL_PATTERN, PAGE_PATTERN, PASSAGE_PATTERN
 
 CASE_RETURN_FILTERS = (
     "q",
@@ -41,7 +43,6 @@ CASE_RETURN_FILTERS = (
 
 # These selectors are interpreted by the destination reader. Send the same
 # patterns to the browser so an in-place selection and a full visit agree.
-PAGE = r"[0-9]{1,9}"
 # Common list positions can travel with records through several case screens.
 COMMON_PAGES = (
     "page",
@@ -60,23 +61,7 @@ COMMON_PAGES = (
     "results_page",
 )
 ROUTE_PAGES = {
-    "core:analysis:processing": (
-        "active_daily_page",
-        "active_imports_page",
-        "active_page",
-        "active_trips_page",
-        "batches_page",
-        "call_imports_page",
-        "call_reviews_page",
-        "imports_page",
-        "pending_call_imports_page",
-        "preparing_page",
-        "running_call_imports_page",
-        "running_daily_page",
-        "running_imports_page",
-        "running_page",
-        "running_trips_page",
-    ),
+    "core:analysis:processing": tuple(ProcessingPage),
     "core:analysis:report": ("pair_page",),
     "core:analysis:detail": ("source_page", "layout_page"),
     "core:analysis:create": (
@@ -113,15 +98,19 @@ CONVERSATION_SELECTION = {
     **dict.fromkeys(
         ("message", "focus", "instance", "contains", "full_summary", "copies"), UUID
     ),
-    "match": PAGE,
+    "match": PAGE_PATTERN,
     "compare": f"{UUID},{UUID}",
     "weak": "1",
 }
 AUDIO_SELECTION = {"audio_interval": AUDIO_INTERVAL_PATTERN}
+CALL_SELECTION = AUDIO_SELECTION | {
+    "audio_attachment": UUID,
+    "attachment_page": PAGE_PATTERN,
+}
 EVIDENCE_SELECTION = {
     "audio": AUDIO_SELECTION,
-    "phone-call": AUDIO_SELECTION | {"audio_attachment": UUID},
-    "facetime": AUDIO_SELECTION | {"audio_attachment": UUID},
+    "phone-call": CALL_SELECTION,
+    "facetime": CALL_SELECTION,
     "document": {"document_page": r"(?:[1-9][0-9]?|100)"},
     "text": {"passage": PASSAGE_PATTERN},
     "image": {"message_region": UUID, "message_time_region": UUID},
@@ -130,12 +119,22 @@ EVIDENCE_SELECTION = {
 
 def _reader_selectors(route):
     selectors = dict.fromkeys(
-        (*COMMON_PAGES, *ROUTE_PAGES.get(route.view_name, ())), PAGE
+        (*COMMON_PAGES, *ROUTE_PAGES.get(route.view_name, ())), PAGE_PATTERN
     )
     if route.view_name == "phone:conversation_detail":
         selectors.update(CONVERSATION_SELECTION)
     elif route.view_name == "core:analysis:processing":
         selectors.update(PROCESSING_SELECTION)
+    elif route.view_name == "core:analysis:report":
+        name = route.kwargs["name"]
+        if name == "calls":
+            selectors.update(
+                dict.fromkeys(("participant_id", "other_participant_id"), UUID)
+            )
+        elif name in {"vehicle-coverage", "vehicle-speed"}:
+            selectors["duplicate_row"] = UUID
+    elif route.view_name in SHERLOCK_SELECTORS:
+        selectors.update(SHERLOCK_SELECTORS[route.view_name])
     elif route.view_name == "core:evidence:detail":
         selectors["info"] = "1"
         selectors.update(EVIDENCE_SELECTION.get(route.kwargs["kind"], {}))

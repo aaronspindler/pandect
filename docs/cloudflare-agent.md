@@ -45,8 +45,10 @@ Explicit type and date filters apply to ordinary turns' context, lookups and
 citations. A filtered turn leaves out prior reply prose and aggregate reports
 whose full scope cannot be verified. Legacy entity notes stay out of new Chat
 context. Previously published replies retain their saved provenance.
-Each claim is checked against its quoted passage and assessed separately for
-support. Claims that fail verification are withheld. Usage and search limits
+Each claim in an ordinary reply or a population review's representative summary
+is checked against its quoted passages and assessed separately for support.
+Claims that fail verification are withheld. The population review still retains
+its full record of verified matches and gaps. Usage and search limits
 produce a coverage-limited reply. Pandect starts a population review only when
 the investigator explicitly requests it. The Agent can ask for confirmation
 when bounded search cannot support a population-wide answer. An authorized

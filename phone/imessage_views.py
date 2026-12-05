@@ -28,7 +28,6 @@ from core.models import AnalysisRun, CaseAnalysisBatch
 from phone.analysis.deterministic.imessage import (
     MAX_READY_ROWS,
     MAX_SOURCE_ROWS,
-    import_file_limit,
     message_import_roles,
     read_import_page,
 )
@@ -45,7 +44,7 @@ from phone.imessage_html_batch import (
     html_manifest_url,
 )
 from phone.imessage_imports import confirm_import, preview_source, start_preview
-from phone.message_csv import IMPORT_FORMAT_LABELS
+from phone.message_csv import IMPORT_FORMAT_LABELS, import_file_limit
 from phone.message_import_files import (
     ATTACHMENT_FILE_REJECTED,
     attachment_manifest_sha256,

@@ -63,6 +63,7 @@ def start_run(
     require_retained_inputs=False,
     reuse_published_extraction=False,
     prepared=False,
+    source_cache=None,
 ):
     case = get_case(actor, case_id, edit=True, lock=True)
     if previous_run and previous_run.case_id != case.pk:
@@ -77,6 +78,9 @@ def start_run(
         )
     ):
         raise ValidationError("Choose an analysis batch requested by you in this case.")
+    # This cache belongs to one preparation step under the current case lock.
+    # Recheck permissions and fresh source references before using its bodies.
+    cache = source_cache.for_prepared_run() if source_cache is not None else None
     specification = get_operation(operation)
     parameters = {} if parameters is None else parameters
     try:
@@ -167,7 +171,9 @@ def start_run(
             resolve_processing_inputs(existing, case)
         else:
             resolve_snapshots(
-                snapshots, case, cache=SourceResolutionCache(case, active_only=True)
+                snapshots,
+                case,
+                cache=cache or SourceResolutionCache(case, active_only=True),
             )
         return existing, False
     if (
@@ -201,7 +207,9 @@ def start_run(
         batch=batch,
     )
     if not attributed:
-        resolved = resolve_processing_inputs(run, case, material_checked=True)
+        resolved = resolve_processing_inputs(
+            run, case, material_checked=True, cache=cache
+        )
         from .extraction_reuse import reuse_run
 
         if reused := reuse_run(run, resolved, published=reuse_published_extraction):

@@ -145,7 +145,7 @@ use the same command and isolated database setup:
 
 ```sh
 uv run --locked --env-file .env python manage.py test --settings=config.tests.settings image.tests.test_previews --noinput
-uv run --locked --env-file .env python manage.py test --settings=config.tests.settings config.tests.browser.CoreInterfaceBrowserTests.test_image_evidence_preview_and_download --noinput
+uv run --locked --env-file .env python manage.py test --settings=config.tests.settings image.tests.browser.ImagePreviewBrowserTests.test_image_evidence_preview_and_download --noinput
 ```
 
 When changing isolation boundaries, verify with synthetic records in separate

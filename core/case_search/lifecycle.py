@@ -226,7 +226,7 @@ def prepare_passages(case, sources):
     return True
 
 
-def receipt(item, value):
+def receipt(item, value, *, attempted_at=None):
     if (
         not isinstance(value, dict)
         or value.get("key") != item.filename
@@ -251,12 +251,16 @@ def receipt(item, value):
         "skipped": "error",
         "outdated": "error",
     }.get(status, status)
-    if item.status == "poll" and item.available_at < timezone.now() - timedelta(days=1):
+    now = timezone.now()
+    # Older receipts and recovered uploads with no recorded attempt get a
+    # polling deadline from their first confirmed remote status.
+    item.attempt_started_at = attempted_at or item.attempt_started_at or now
+    if item.status == "poll" and item.attempt_started_at < now - timedelta(days=1):
         item.status = "error"
     if value.get("warnings"):
         item.status = "error"
-    item.checked_at = timezone.now()
-    item.save(update_fields=["remote_id", "status", "checked_at"])
+    item.checked_at = now
+    item.save(update_fields=["remote_id", "status", "attempt_started_at", "checked_at"])
 
 
 def remote_item(index, item):
@@ -390,14 +394,15 @@ def send_file_in_thread(index, file, usage):
         connections.close_all()
 
 
-def finish_upload(item, response):
+def finish_upload(item, response, attempted_at):
     try:
-        receipt(item, response())
+        receipt(item, response(), attempted_at=attempted_at)
     except DELIVERY_ERRORS as exc:
         if not getattr(exc, "retry_at", None):
             # Either peer may have reached Cloudflare before an error was observed.
             item.status = "recover"
-            item.save(update_fields=["status"])
+            item.attempt_started_at = attempted_at
+            item.save(update_fields=["status", "attempt_started_at"])
         return exc
     return None
 
@@ -406,9 +411,10 @@ def send_passages(index, pending):
     files = [(item, file) for item in pending if (file := upload_file(index, item))]
     if not files:
         return
+    attempted_at = timezone.now()
     if len(files) == 1:
         item, file = files[0]
-        if error := finish_upload(item, lambda: send_file(index, file)):
+        if error := finish_upload(item, lambda: send_file(index, file), attempted_at):
             raise error
         return
     errors = []
@@ -419,7 +425,7 @@ def send_passages(index, pending):
             future = pool.submit(send_file_in_thread, index, file, usage)
             uploads.append((item, future, usage))
         for item, future, usage in uploads:
-            if error := finish_upload(item, future.result):
+            if error := finish_upload(item, future.result, attempted_at):
                 errors.append(error)
             for record in usage:
                 transaction.on_commit(record)
