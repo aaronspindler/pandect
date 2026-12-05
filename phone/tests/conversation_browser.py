@@ -986,7 +986,17 @@ class ConversationBrowserTests(BrowserTestCase):
                 metadata.press("Enter")
                 expect(page.locator(".evidence-info")).to_have_attribute("open", "")
                 expect(page.locator(".evidence-info")).to_contain_text("synthetic-52")
-                page.get_by_role("link", name="View in conversation").press("Enter")
+                # Let the metadata page finish focusing its fragment before
+                # moving keyboard focus to the return link.
+                page.wait_for_load_state("load")
+                return_link = page.get_by_role(
+                    "link", name="View in conversation", exact=True
+                )
+                return_url = return_link.get_attribute("href")
+                return_link.focus()
+                expect(return_link).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(page).to_have_url(self.live_server_url + return_url)
                 expect(target_link).to_have_attribute("aria-current", "true")
                 panel.get_by_role("link", name="Open evidence", exact=False).click()
                 expect(page).to_have_url(
