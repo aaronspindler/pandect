@@ -17,7 +17,15 @@ from core.models import (
 from core.task_delivery import TaskDelivery, TaskStatus
 
 from .hosted import NOTICES, authorize
-from .lifecycle import changed, enqueue, insert_sources, sync_index
+from .lifecycle import (
+    ITEM_FAILURES,
+    changed,
+    enqueue,
+    exhausted_deletions,
+    insert_sources,
+    reset_delete_retries,
+    sync_index,
+)
 from .material import rows, source_count, surfaces
 
 CLAIM_GRACE = timedelta(minutes=5)
@@ -76,7 +84,7 @@ def refresh_vehicle_trips(case, vehicle_ids):
         index.failures = 0
         enqueue(index)
     elif (removed or has_current) and (
-        index.status == "ready" or index.error_code == "search_item_failed"
+        index.status == "ready" or index.error_code in ITEM_FAILURES
     ):
         enqueue(index)
 
@@ -155,14 +163,14 @@ def search_index_status(case, *, count_passages=True):
         if count_passages:
             sources_in_scope = source_count(case)
             # These are local passage receipts. Discovery may still add to them.
-            counts = items.exclude(status="delete").aggregate(
+            counts = items.aggregate(
                 documents=Count("source_id", filter=indexed, distinct=True),
                 passages=Count("pk", filter=indexed),
                 awaiting_upload=Count("pk", filter=Q(status__in=("queued", "recover"))),
                 indexing=Count("pk", filter=Q(status="poll")),
                 rechecking=Count("pk", filter=Q(status="check")),
-                failed=Count("pk", filter=Q(status="error")),
-                checked_at=Max("checked_at"),
+                failed=Count("pk", filter=Q(status="error") | exhausted_deletions()),
+                checked_at=Max("checked_at", filter=~Q(status="delete")),
             )
             counts["preparing"] = status == "queued" and (
                 index.phase < len(surfaces())
@@ -250,10 +258,12 @@ def resume_case_search(case, actor):
     if not index or not case.external_ai_enabled:
         return False
     authorize(case, index)
-    errors = HostedSearchItem.objects.filter(source__index=index, status="error")
+    items = HostedSearchItem.objects.filter(source__index=index)
+    errors = items.filter(status="error")
     retry_at = timezone.now()
     errors.filter(remote_id="").update(status="recover", available_at=retry_at)
     errors.update(status="queued", available_at=retry_at)
+    reset_delete_retries(items)
     index.failures, index.error_code = 0, ""
     enqueue(index)
     return True
@@ -278,16 +288,14 @@ def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
     if index.status == "queued" and not interrupted_token:
         return False
     if retry or interrupted_token or index.status == "ready":
-        HostedSearchItem.objects.filter(source__index=index, status="error").update(
+        items = HostedSearchItem.objects.filter(source__index=index)
+        items.filter(status="error").update(
             status="queued", available_at=timezone.now()
         )
-        HostedSearchItem.objects.filter(source__index=index, status="completed").update(
-            status="check"
-        )
+        items.filter(status="completed").update(status="check")
+        reset_delete_retries(items)
         if interrupted_token:
-            HostedSearchItem.objects.filter(
-                source__index=index, status="queued"
-            ).update(status="recover")
+            items.filter(status="queued").update(status="recover")
         HostedSearchSource.objects.filter(index=index).update(dirty=True, offset=0)
         index.provisioned = False
         index.phase, index.cursor, index.failures, index.error_code = 0, None, 0, ""

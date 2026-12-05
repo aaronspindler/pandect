@@ -25,6 +25,7 @@ from core.evidence_chat import (
     engine,
     history,
     hosted_agent,
+    investigation,
     jobs,
     services,
 )
@@ -67,6 +68,16 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             chat_id=chat_id,
         )
         return self.claim(turn)
+
+    @patch("core.case_search.hosted.search")
+    def test_cleanup_failure_allows_partial_evidence_chat(self, search):
+        turn = self.ask()
+        search.side_effect = hosted.HostedSearchError("search_delete_failed")
+
+        self.assertEqual(
+            investigation._search(turn, "Have any trips been verified?"), []
+        )
+        self.assertTrue(turn.plan["search_preparing"])
 
     def test_partial_usage_settles_at_dispatch_prices_and_marks_unpriced_calls(self):
         turn = self.ask()

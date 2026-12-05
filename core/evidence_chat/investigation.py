@@ -137,6 +137,7 @@ def _windows(turn, pairs):
 
 def _search(turn, query):
     from core.case_search.hosted import HostedSearchError, search
+    from core.case_search.lifecycle import ITEM_FAILURES
 
     try:
         pairs = search(
@@ -150,8 +151,8 @@ def _search(turn, query):
             omit_record_notes=True,
         )
     except HostedSearchError as exc:
-        # Partial backfills are usable. An outage or disabled grant fails closed.
-        if exc.code in ("search_preparing", "search_item_failed"):
+        # Partial indexing is usable. An outage or disabled grant fails closed.
+        if exc.code == "search_preparing" or exc.code in ITEM_FAILURES:
             turn.plan["search_preparing"] = True
             return []
         raise AnalysisError(exc.code) from None

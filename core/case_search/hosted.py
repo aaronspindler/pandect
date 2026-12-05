@@ -25,6 +25,7 @@ NOTICES = {
     "search_instance_private": "The private search instance settings need review.",
     "search_response_invalid": "Cloudflare returned an unreadable search response.",
     "search_item_failed": "Cloudflare could not index some passages. See Processing.",
+    "search_delete_failed": "Cloudflare could not remove all passages.",
 }
 
 

@@ -2,6 +2,7 @@ from datetime import timedelta
 from threading import Event
 from time import monotonic
 from unittest.mock import MagicMock, patch
+from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 from uuid import uuid4
@@ -39,7 +40,24 @@ from socialmedia.models import SocialAccount
 from text.models import TextEvidence
 
 
-class SearchTransportDeadlineTests(SimpleTestCase):
+class SearchTransportTests(SimpleTestCase):
+    @patch.object(cloudflare, "build_opener")
+    def test_exact_item_get_distinguishes_missing_result_from_absence(self, builder):
+        request = Request("https://example.invalid/items/synthetic")
+        opener = builder.return_value
+        response = opener.open.return_value.__enter__.return_value
+        response.read.return_value = b'{"success": true, "result": null}'
+
+        with self.assertRaisesMessage(
+            cloudflare.HostedSearchError, "search_response_invalid"
+        ):
+            cloudflare.exchange(request, True, False)
+
+        opener.open.side_effect = HTTPError(
+            request.full_url, 404, "Item not found", None, None
+        )
+        self.assertEqual(cloudflare.exchange(request, True, False), (None, 0))
+
     def test_stalled_headers_and_body_cannot_hold_the_page_open(self):
         for phase in ("headers", "body"):
             with self.subTest(phase=phase):

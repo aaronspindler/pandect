@@ -141,8 +141,13 @@ person or vehicle refreshes records that render that label. Saving unchanged
 record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
-Owners and editors can select **Resume indexing** if bounded recovery fails.
-It retries failed passages and continues from the saved indexing position.
+
+If Cloudflare marks a passage for deletion and the request fails to finish,
+Pandect retries that passage while other removals and indexing continue. If
+cleanup still needs attention after the retries, the Processing panel reports
+it. Owners and editors can select **Resume indexing** to retry pending cleanup
+and failed passages from the saved indexing position.
+
 Search and upload usage records contain transferred byte counts and status.
 A lost worker delivery retains its cursor and token. Inspect and recover a
 single delivery from the application environment with:
