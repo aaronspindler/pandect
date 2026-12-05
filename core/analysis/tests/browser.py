@@ -927,9 +927,16 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(evidence).to_be_visible()
                 evidence.press("Enter")
                 expect(page).to_have_url(re.compile(r"#evidence-findings-heading$"))
+                # The navigation rail also exists on the outgoing result page.
+                expect(page.locator("#evidence-findings-heading")).to_be_visible()
                 navigation.get_by_role("link", name="Case Tools", exact=True).press(
                     "Enter"
                 )
+                expect(page).to_have_url(index_url)
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
+                expect(explore).to_be_visible()
                 methods = page.get_by_role("region", name="Analysis methods")
                 tool_links = directory.get_by_role("link").or_(
                     methods.get_by_role("link")

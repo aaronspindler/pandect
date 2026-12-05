@@ -146,10 +146,9 @@ class SherlockBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Sherlock scans").press("Enter")
                 self.capture(page, engine, "scan-start-desktop")
                 page.get_by_label("Username", exact=True).fill(username)
+                queued = page.get_by_text("This scan is waiting to start.", exact=False)
                 page.get_by_role("button", name="Run scan").press("Enter")
-                expect(
-                    page.get_by_text("This scan is waiting to start.", exact=False)
-                ).to_be_visible()
+                expect(queued).to_be_visible()
                 self.capture(page, engine, "scan-queued-desktop")
                 scan_id = urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1]
                 self.db(self.complete_scan, scan_id, username)
@@ -198,6 +197,7 @@ class SherlockBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Back to Sherlock scans").press("Enter")
                 page.get_by_label("Saved username").select_option(username)
                 page.get_by_role("button", name="Run scan").press("Enter")
+                expect(queued).to_be_visible()
                 repeat_id = urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1]
                 self.assertNotEqual(repeat_id, scan_id)
                 self.db(self.complete_scan, repeat_id, username)
