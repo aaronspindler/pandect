@@ -3,6 +3,7 @@ import importlib.util
 import io
 import itertools
 import os
+import re
 from contextlib import redirect_stdout
 from email.message import Message
 from http.client import IncompleteRead
@@ -29,8 +30,10 @@ ENVIRONMENT = {
     "GITHUB_API_URL": "https://api.github.com",
     "GITHUB_SERVER_URL": "https://github.com",
     "GITHUB_RUN_ID": "456",
+    "GITHUB_RUN_ATTEMPT": "2",
     "GITHUB_TOKEN": "synthetic-github-token",
     "CI_RUN_ID": "123",
+    "CI_RUN_ATTEMPT": "1",
     "PANDECT_PRODUCTION_DATABASE_BASELINE": "domain-apps-v1-celery",
     "DOKPLOY_URL": "https://deploy.example.test",
     "DOKPLOY_API_KEY": "synthetic-dokploy-key",
@@ -39,6 +42,19 @@ ENVIRONMENT = {
     "DOKPLOY_WORKER_APPLICATION_ID": "worker-id",
     "PANDECT_IMAGE": IMAGE,
 }
+ROLLOUT_OUTPUT = "deployed=true\ndeployment_id=77\ndeployment_attempt=2\n"
+WORKER_MARKER = f"PANDECT_WORKER_READY {SHA} default,analysis"
+
+
+def applications(role, application_id):
+    return {
+        "name": role,
+        "applicationId": application_id,
+        "appName": f"pandect-{role}",
+        "environmentId": "environment",
+        "sourceType": "docker",
+        "serverId": "production",
+    }
 
 
 class DeploymentCommandTests(TestCase):
@@ -67,6 +83,15 @@ class DeploymentCommandTests(TestCase):
         history = patch.object(deploy, "eligible_release", return_value=True)
         history.start()
         self.addCleanup(history.stop)
+        self.enterContext(
+            patch.object(deploy, "previous_rollout", return_value=({}, {}))
+        )
+        self.enterContext(patch.object(deploy, "confirm_schema"))
+        self.enterContext(
+            patch.object(deploy, "worker_marker", return_value=WORKER_MARKER)
+        )
+        self.enterContext(patch.object(deploy, "check_targets"))
+        self.enterContext(patch.object(deploy, "current_task", return_value="task-id"))
 
     def test_helper_parses_on_the_cd_runners_python_312(self):
         ast.parse(SCRIPT.read_text(), feature_version=(3, 12))
@@ -168,8 +193,9 @@ class DeploymentCommandTests(TestCase):
     def test_worker_is_verified_before_web_activation(self):
         self.output.write_text("existing=retained\n")
 
-        def verify(application_id, image, sha, service):
+        def verify(application_id, image, sha, service, marker=None):
             self.assertEqual(self.output.read_text(), "existing=retained\n")
+            return "task-id"
 
         with (
             patch.object(deploy, "api", return_value={"object": {"sha": SHA}}),
@@ -179,11 +205,36 @@ class DeploymentCommandTests(TestCase):
         self.assertEqual(
             activate.call_args_list,
             [
-                call("worker-id", IMAGE, SHA, "worker"),
+                call("worker-id", IMAGE, SHA, "worker", WORKER_MARKER),
                 call("web-id", IMAGE, SHA, "web"),
             ],
         )
-        self.assertEqual(self.output.read_text(), "existing=retained\ndeployed=true\n")
+        self.assertEqual(
+            self.output.read_text(), "existing=retained\n" + ROLLOUT_OUTPUT
+        )
+
+    def test_reattempt_resumes_only_the_checkpointed_worker(self):
+        record = {
+            "sha": SHA,
+            "payload": {**deploy.rollout_payload(IMAGE), "cd_run_attempt": "1"},
+        }
+        status = {
+            "state": "failure",
+            "description": deploy.worker_checkpoint("verified-task"),
+        }
+        for task in ("verified-task", "different-task"):
+            samples = [task] * 3 if task == "verified-task" else [task, "new-task"]
+            with (
+                self.subTest(task=task),
+                patch.object(deploy, "previous_rollout", return_value=(record, status)),
+                patch.object(deploy, "current_task", side_effect=samples),
+                patch.object(deploy, "deploy", return_value="new-task") as activate,
+            ):
+                deploy.main()
+            expected = ["web"] if task == "verified-task" else ["worker", "web"]
+            self.assertEqual(
+                [entry.args[3] for entry in activate.call_args_list], expected
+            )
 
     def test_missing_output_blocks_deployment(self):
         del os.environ["GITHUB_OUTPUT"]
@@ -249,7 +300,7 @@ class DeploymentCommandTests(TestCase):
         ):
             deploy.main()
         self.assertEqual(activate.call_count, 1)
-        self.assertEqual(activate.call_args.args[-1], "worker")
+        self.assertEqual(activate.call_args.args[3], "worker")
         self.assertEqual(self.output.read_text(), "")
 
     def test_failed_web_prevents_release(self):
@@ -432,6 +483,15 @@ class RolloutMarkerTests(TestCase):
         history = patch.object(deploy, "eligible_release", side_effect=self.eligible)
         history.start()
         self.addCleanup(history.stop)
+        self.enterContext(
+            patch.object(deploy, "previous_rollout", return_value=({}, {}))
+        )
+        self.enterContext(patch.object(deploy, "confirm_schema"))
+        self.enterContext(
+            patch.object(deploy, "worker_marker", return_value=WORKER_MARKER)
+        )
+        self.enterContext(patch.object(deploy, "check_targets"))
+        self.enterContext(patch.object(deploy, "current_task", return_value="task-id"))
 
     def eligible(self, sha):
         self.events.append("history")
@@ -457,11 +517,12 @@ class RolloutMarkerTests(TestCase):
             return {"id": len(self.accepted_statuses), "state": data["state"]}
         self.fail("Unexpected API endpoint")
 
-    def activate(self, application_id, image, sha, service):
+    def activate(self, application_id, image, sha, service, marker=None):
         self.assertEqual(image, IMAGE)
         self.assertEqual(sha, SHA)
         self.assertEqual(self.output.read_text(), "")
         self.events.append(service)
+        return "task-id"
 
     def test_creation_binds_actual_tested_sha_and_image_without_extra_checks(self):
         with patch.object(deploy, "api", return_value=self.record) as request:
@@ -479,7 +540,15 @@ class RolloutMarkerTests(TestCase):
                     "required_contexts": [],
                     "production_environment": True,
                     "transient_environment": False,
-                    "payload": {"ci_run_id": "123", "image": IMAGE, "version": VERSION},
+                    "payload": {
+                        "ci_run_id": "123",
+                        "ci_run_attempt": "1",
+                        "cd_run_id": "456",
+                        "cd_run_attempt": "2",
+                        "image": IMAGE,
+                        "version": VERSION,
+                        "schema_checked": True,
+                    },
                 },
             ),
         )
@@ -528,7 +597,7 @@ class RolloutMarkerTests(TestCase):
             {
                 "state": "in_progress",
                 "auto_inactive": False,
-                "log_url": "https://github.com/example/pandect/actions/runs/456",
+                "log_url": "https://github.com/example/pandect/actions/runs/456/attempts/2",
             },
         )
 
@@ -546,11 +615,12 @@ class RolloutMarkerTests(TestCase):
                 "in_progress",
                 "history",
                 "worker",
+                "in_progress",
                 "web",
                 "success",
             ],
         )
-        self.assertEqual(self.output.read_text(), "deployed=true\n")
+        self.assertEqual(self.output.read_text(), ROLLOUT_OUTPUT)
 
     def test_creation_or_pending_status_failure_blocks_all_runtime_mutations(self):
         for creation_failure in (True, False):
@@ -626,9 +696,142 @@ class RolloutMarkerTests(TestCase):
             self.assertRaises(deploy.DeploymentError),
         ):
             deploy.main()
-        self.assertEqual(self.events[-3:], ["worker", "web", "success"])
-        self.assertEqual(self.accepted_statuses, ["in_progress"])
+        self.assertEqual(self.events[-4:], ["worker", "in_progress", "web", "success"])
+        self.assertEqual(self.accepted_statuses, ["in_progress", "in_progress"])
         self.assertEqual(self.output.read_text(), "")
+
+    def test_worker_replacement_during_web_rollout_blocks_publication(self):
+        with (
+            patch.object(deploy, "api", side_effect=self.request),
+            patch.object(deploy, "deploy", side_effect=self.activate),
+            patch.object(deploy, "current_task", return_value="replacement-task"),
+            self.assertRaisesRegex(deploy.DeploymentError, "worker task changed"),
+        ):
+            deploy.main()
+        self.assertEqual(
+            self.accepted_statuses, ["in_progress", "in_progress", "failure"]
+        )
+        self.assertEqual(self.output.read_text(), "")
+
+
+class RolloutPreMutationTests(TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, ENVIRONMENT, clear=True))
+        self.worker = applications("worker", "worker-id")
+        self.web = applications("web", "web-id")
+        self.web_deployments = []
+
+    def request(self, route, **query):
+        if route == "application.one":
+            return self.worker if query["applicationId"] == "worker-id" else self.web
+        if route == "deployment.all":
+            return self.web_deployments if query["applicationId"] == "web-id" else []
+        self.fail("Target checks must use only the existing read API.")
+
+    def test_targets_are_checked_together_before_mutation(self):
+        with patch.object(deploy, "dokploy", side_effect=self.request) as request:
+            self.assertEqual(deploy.check_targets("worker-id", "web-id"), self.worker)
+            self.assertEqual(
+                request.call_args_list,
+                [
+                    call("application.one", applicationId="worker-id"),
+                    call("application.one", applicationId="web-id"),
+                    call("deployment.all", applicationId="worker-id"),
+                    call("deployment.all", applicationId="web-id"),
+                ],
+            )
+            self.web_deployments = [{"status": "queued"}]
+            with self.assertRaisesRegex(deploy.DeploymentError, "active"):
+                deploy.check_targets("worker-id", "web-id")
+
+    def test_swapped_or_misplaced_targets_block_rollout(self):
+        for change in (
+            {"name": "worker"},
+            {"environmentId": "staging"},
+            {"serverId": "separate"},
+            {"placementSwarm": {"Constraints": ["node.role==worker"]}},
+        ):
+            with (
+                self.subTest(change=change),
+                patch.dict(self.web, change),
+                patch.object(deploy, "dokploy", side_effect=self.request),
+                self.assertRaises(deploy.DeploymentError),
+            ):
+                deploy.check_targets("worker-id", "web-id")
+
+    def test_schema_checkpoint_must_match_the_exact_digest(self):
+        with self.assertRaisesRegex(deploy.DeploymentError, IMAGE):
+            deploy.confirm_schema(SHA, IMAGE, {}, {})
+        with patch.dict(os.environ, {"PANDECT_PRODUCTION_MIGRATED_IMAGE": IMAGE}):
+            deploy.confirm_schema(SHA, IMAGE, {}, {})
+            with self.assertRaises(deploy.DeploymentError):
+                deploy.confirm_schema(SHA, IMAGE[:-1] + "c", {}, {})
+
+    def test_checkpoint_reuses_the_same_staged_image_after_failure(self):
+        record = {"sha": SHA, "payload": deploy.rollout_payload(IMAGE)}
+        deploy.confirm_schema(SHA, IMAGE, record, {"state": "failure"})
+        with self.assertRaises(deploy.DeploymentError):
+            deploy.confirm_schema(SHA, IMAGE[:-1] + "c", record, {"state": "failure"})
+
+    def test_changed_migrations_require_manual_confirmation(self):
+        previous = "b" * 40
+        with patch.object(
+            deploy,
+            "git",
+            side_effect=[f"{SHA}\n{previous}\n".encode(), b"app/migrations/0001.py\0"],
+        ):
+            with self.assertRaisesRegex(deploy.DeploymentError, "Schema verification"):
+                deploy.confirm_schema(
+                    SHA, IMAGE, {"sha": previous}, {"state": "success"}
+                )
+
+    def test_development_lock_update_keeps_verified_schema(self):
+        previous = "b" * 40
+        django = (
+            b'[[package]]\nname = "django"\nversion = "6.0"\n'
+            b'[[package]]\nname = "django-allauth"\nversion = "65.0"\n'
+        )
+        tblib = b'[[package]]\nname = "tblib"\nversion = "3.2.2"\n'
+        with patch.object(
+            deploy,
+            "git",
+            side_effect=[previous.encode(), b"uv.lock\0", django, django + tblib],
+        ):
+            deploy.confirm_schema(SHA, IMAGE, {"sha": previous}, {"state": "success"})
+        with patch.object(
+            deploy,
+            "git",
+            side_effect=[
+                previous.encode(),
+                b"uv.lock\0",
+                django,
+                django.replace(b"6.0", b"6.1"),
+            ],
+        ):
+            with self.assertRaises(deploy.DeploymentError):
+                deploy.confirm_schema(
+                    SHA, IMAGE, {"sha": previous}, {"state": "success"}
+                )
+
+    def test_only_the_known_legacy_worker_can_use_the_pre_start_marker(self):
+        startup = b"python manage.py migrate --check --noinput\n"
+        with patch.object(
+            deploy,
+            "git",
+            side_effect=[startup, deploy.LEGACY_WORKER_ENTRYPOINT.encode()],
+        ):
+            self.assertEqual(
+                deploy.worker_marker(SHA), f"PANDECT_WORKER_PREPARED {SHA}"
+            )
+        with patch.object(deploy, "git", side_effect=[startup, b"b" * 40]):
+            self.assertEqual(deploy.worker_marker(SHA), WORKER_MARKER)
+        with (
+            patch.object(
+                deploy, "git", side_effect=[b"python manage.py migrate", b"c" * 40]
+            ),
+            self.assertRaisesRegex(deploy.DeploymentError, "schema readiness"),
+        ):
+            deploy.worker_marker(SHA)
 
 
 class DeploymentPreflightTests(TestCase):
@@ -682,11 +885,13 @@ class DeploymentPreflightTests(TestCase):
                 "Investigator journeys (chromium)",
                 "Investigator journeys (webkit)",
                 "Locked Python dependency audit",
+                "Compose smoke (amd64)",
+                "Compose smoke (arm64)",
             )
         ]
         self.required_jobs[1]["steps"] = [
             {
-                "name": "Require successful application checks",
+                "name": "Require successful application and Compose smoke checks",
                 "status": "completed",
                 "conclusion": "success",
             }
@@ -730,6 +935,45 @@ class DeploymentPreflightTests(TestCase):
             request.call_args.args[0].endswith("/attempts/1/jobs?per_page=100")
         )
 
+    def test_full_ci_can_explicitly_skip_only_the_rollout(self):
+        self.required_jobs[1]["steps"][0]["name"] = deploy.CI_NO_ROLLOUT
+        _, output, history = self.preflight(self.run, self.jobs(*self.required_jobs))
+        self.assertEqual(self.output.read_text(), f"deploy=false\nsource={SHA}\n")
+        self.assertIn("Django runtime image", output)
+        history.assert_not_called()
+        with self.assertRaisesRegex(deploy.DeploymentError, "required checks"):
+            self.preflight(self.run, self.jobs(*self.required_jobs[:-1]))
+
+    def test_current_workflow_declares_the_names_preflight_reads(self):
+        workflow = SCRIPT.parents[1] / ".github" / "workflows" / "ci.yml"
+        source = workflow.read_text()
+        job_sections = re.split(r"(?m)^  [a-z_]+:\n(?=    name:)", source)[1:]
+        reported_names = set()
+        for job in job_sections:
+            name = job.splitlines()[0].removeprefix("    name: ")
+            if "${{ matrix.architecture }}" in name:
+                architectures = re.findall(r"(?m)^\s*- architecture: ([a-z0-9]+)$", job)
+                reported_names.update(
+                    name.replace("${{ matrix.architecture }}", arch)
+                    for arch in architectures
+                )
+            elif "${{ matrix.engine }}" in name:
+                engines = re.search(r"(?m)^\s+engine: \[([a-z, ]+)\]$", job)
+                self.assertIsNotNone(engines)
+                reported_names.update(
+                    name.replace("${{ matrix.engine }}", engine.strip())
+                    for engine in engines[1].split(",")
+                )
+            else:
+                reported_names.add(name)
+            if name == "CI status":
+                decisions = re.findall(r"'(Require [^']+)'", job)
+                self.assertCountEqual(
+                    decisions,
+                    (deploy.CI_RELEASE, deploy.CI_NO_ROLLOUT, deploy.CI_DOCS_ONLY),
+                )
+        self.assertEqual(reported_names, deploy.CI_FULL_JOBS)
+
     def test_explicit_skip_disables_deployment_and_release(self):
         self.skip_application()
         summary = self.output.with_name("github-summary")
@@ -739,6 +983,7 @@ class DeploymentPreflightTests(TestCase):
                 self.jobs(
                     *self.required_jobs[:2],
                     {"name": "Test and validate", "conclusion": "skipped"},
+                    {"name": "Compose smoke", "conclusion": "skipped"},
                     {"name": "Investigator journeys", "conclusion": "skipped"},
                 ),
             )
@@ -772,7 +1017,7 @@ class DeploymentPreflightTests(TestCase):
                 self.preflight(self.run, self.jobs(*jobs))
             self.assertEqual(self.output.read_text(), "")
 
-    def test_full_validation_requires_both_architectures_and_browsers(self):
+    def test_full_validation_requires_every_application_and_smoke_job(self):
         for missing in self.required_jobs[2:]:
             jobs = [job for job in self.required_jobs if job is not missing]
             with (
@@ -781,6 +1026,18 @@ class DeploymentPreflightTests(TestCase):
             ):
                 self.preflight(self.run, self.jobs(*jobs))
             self.assertEqual(self.output.read_text(), "")
+
+    def test_legacy_runs_include_smoke_in_the_native_test_jobs(self):
+        self.required_jobs[1]["steps"][0]["name"] = (
+            "Require successful application checks"
+        )
+        jobs = [
+            job
+            for job in self.required_jobs
+            if not job["name"].startswith("Compose smoke")
+        ]
+        self.preflight(self.run, self.jobs(*jobs))
+        self.assertEqual(self.output.read_text(), f"deploy=true\nsource={SHA}\n")
 
     def test_untrusted_or_mismatching_run_cannot_enable_deployment(self):
         for change in (
@@ -882,6 +1139,18 @@ class DeploymentPreflightTests(TestCase):
             [call.args[0].split("/attempts/")[1] for call in request.call_args_list],
             ["3", "3/jobs?per_page=100", "2/jobs?per_page=100"],
         )
+
+    def test_partial_rerun_cannot_reuse_a_success_over_a_failed_smoke_job(self):
+        os.environ["CI_RUN_ATTEMPT"] = "2"
+        self.run["run_attempt"] = 2
+        failed_smoke = {**self.required_jobs[-1], "conclusion": "failure"}
+        with self.assertRaisesRegex(deploy.DeploymentError, "required checks"):
+            self.preflight(
+                self.run,
+                self.jobs(self.required_jobs[1], failed_smoke),
+                self.jobs(*self.required_jobs),
+            )
+        self.assertEqual(self.output.read_text(), "")
 
     def test_newer_attempt_cannot_replace_triggering_attempt_identity(self):
         self.run["run_attempt"] = 2
@@ -1048,13 +1317,14 @@ class ReleaseReadinessTests(TestCase):
         if path == "deployment.all":
             return [{"deploymentId": "new", "title": "release", "status": "done"}]
         if path == "application.one":
-            return {"appName": "app"}
+            return applications(self.service, "app")
         if path == "application.readLogs":
-            return f"2026-11-06T00:00:00Z PANDECT_WORKER_PREPARED {SHA}\n"
+            return f"2026-11-06T00:00:00Z {WORKER_MARKER}\n"
         self.fail(f"Unexpected API path: {path}")
 
     def wait(self, service="web"):
-        deploy.wait_ready("app", IMAGE, SHA, "release", {"old"}, 0, service)
+        self.service = service
+        return deploy.wait_ready("app", IMAGE, SHA, "release", {"old"}, 0, service)
 
     def test_current_image_and_both_public_routes_must_remain_ready(self):
         with (
@@ -1089,13 +1359,42 @@ class ReleaseReadinessTests(TestCase):
 
     def test_worker_requires_release_marker_and_stable_task(self):
         with (
-            patch.object(deploy, "dokploy", side_effect=self.request),
+            patch.object(deploy, "dokploy", side_effect=self.request) as remote,
             patch.object(deploy, "current_task", return_value="task") as task,
             patch.object(deploy, "api") as public,
         ):
-            self.wait("worker")
+            self.assertEqual(self.wait("worker"), "task")
+        self.assertEqual(
+            [query.args[0] for query in remote.call_args_list],
+            ["deployment.all", "application.one", "application.readLogs"],
+        )
         self.assertGreaterEqual(task.call_count, 2)
         public.assert_not_called()
+
+    def test_transient_read_restarts_the_stability_window(self):
+        with (
+            patch.object(deploy, "dokploy", side_effect=self.request),
+            patch.object(deploy, "current_task", return_value="task") as task,
+        ):
+            self.wait("worker")
+        baseline = task.call_count
+        samples = itertools.chain(
+            ["task", deploy.TransientReadError("Unknown state")],
+            itertools.repeat("task"),
+        )
+        with (
+            patch.object(deploy, "dokploy", side_effect=self.request) as remote,
+            patch.object(deploy, "current_task", side_effect=samples) as task,
+        ):
+            self.wait("worker")
+        self.assertGreater(task.call_count, baseline)
+        self.assertEqual(
+            sum(
+                query.args[0] == "application.readLogs"
+                for query in remote.call_args_list
+            ),
+            1,
+        )
 
     def test_replaced_task_cannot_pass_stability_check(self):
         with (
@@ -1132,7 +1431,10 @@ class ReleaseReadinessTests(TestCase):
     def test_worker_without_current_release_marker_times_out(self):
         def request(path, data=None, **query):
             if path == "application.readLogs":
-                return "PANDECT_WORKER_PREPARED older-commit\n"
+                return (
+                    f"PANDECT_WORKER_PREPARED {SHA}\n"
+                    f"PANDECT_WORKER_READY {SHA} default\n"
+                )
             return self.request(path, data, **query)
 
         with (

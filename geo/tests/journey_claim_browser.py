@@ -70,7 +70,7 @@ class JourneyClaimBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 reader_url = (
                     self.url(
                         "core:evidence:detail",
@@ -92,9 +92,14 @@ class JourneyClaimBrowserTests(BrowserTestCase):
                 choose.press("Enter")
                 self.capture_screen(page, engine, "choose")
                 page.get_by_label("Find statement sources").fill("correspondence")
-                page.get_by_role(
+                search = page.get_by_role(
                     "region", name="Statements and time references"
-                ).get_by_role("button", name="Search", exact=True).press("Enter")
+                ).get_by_role("button", name="Search", exact=True)
+                # The native POST returns to the same URL with a replacement form.
+                with page.expect_event(
+                    "framenavigated", lambda frame: frame == page.main_frame
+                ):
+                    search.press("Enter")
                 for title in (self.claim.title, self.observation.title):
                     checkbox = page.get_by_role("checkbox", name=title, exact=False)
                     checkbox.focus()

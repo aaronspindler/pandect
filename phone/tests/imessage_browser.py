@@ -11,6 +11,7 @@ from django.test import override_settings
 from playwright.sync_api import expect
 
 from cases.models import Case
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.services import start_run
@@ -697,7 +698,8 @@ class IMessageImportBrowserTests(BrowserTestCase):
                     )
                     self.capture(page, engine, f"ready-{width}-{height}")
                     if (width, height) in ((1440, 900), (390, 844)):
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts
                                 / f"{engine}-ready-{width}-{height}-full.png"

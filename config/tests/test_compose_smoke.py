@@ -43,6 +43,8 @@ elif args[0] == "inspect":
         print("sha256:" + "b" * 64)
     else:
         print(os.environ.get("SMOKE_RUNNING_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
+elif args[0] == "logs" and not os.environ.get("SMOKE_MISSING_READY"):
+    print("PANDECT_WORKER_READY unknown default,analysis")
 elif args[0] == "compose":
     command = args[args.index("--env-file") + 2:]
     if command[:1] == ["config"]:
@@ -59,6 +61,10 @@ elif args[0] == "compose":
         }))
     elif command[:1] == ["ps"] and "--status" not in command:
         print(command[-1])
+    elif command == ["exec", "-T", "web", "printenv", "APP_COMMIT_SHA"]:
+        print("unknown")
+    elif command[-1:] == ["/app/scripts/docker-entrypoint-worker.sh"]:
+        print("synthetic-hosted-worker")
 """
 
 
@@ -131,6 +137,15 @@ class ComposeSmokeCommandTests(TestCase):
             self.compose_commands(entries)[-1],
             ["down", "--volumes", "--remove-orphans"],
         )
+
+    def test_missing_worker_readiness_marker_fails_after_successful_queue_probes(self):
+        result, entries = self.run_smoke(SMOKE_MISSING_READY="1")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(
+            {"args": ["logs", "--tail", "100", "synthetic-hosted-worker"]},
+            entries,
+        )
+        self.assert_isolated_and_cleaned(entries)
 
     def test_default_builds_once_and_preserves_isolation_on_restarts(self):
         result, entries = self.run_smoke()

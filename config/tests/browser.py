@@ -29,6 +29,7 @@ from playwright.sync_api import expect
 
 from audio.models import AudioEvidence
 from cases.models import Case, CaseInvitation, CaseMembership
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.case_search.tests.fixtures import indexed
@@ -491,7 +492,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                         page.evaluate("document.documentElement.scrollWidth"), width + 1
                     )
                     self.assertLessEqual(preview.bounding_box()["width"], width)
-                    page.screenshot(
+                    capture_png(
+                        page,
                         path=str(
                             self.artifacts
                             / f"{engine}-image-preview-{width}x{height}.png"
@@ -1195,7 +1197,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                             width + 1,
                         )
                         if kind != "facetime":
-                            page.screenshot(
+                            capture_png(
+                                page,
                                 path=str(
                                     self.artifacts / f"{engine}-{kind}-form-{width}.png"
                                 ),
@@ -1326,7 +1329,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                             page.evaluate("document.documentElement.scrollWidth"),
                             width + 1,
                         )
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts / f"{engine}-{kind}-original-{width}.png"
                             ),
@@ -2168,7 +2172,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                             page.evaluate("document.documentElement.scrollWidth"),
                             width + 1,
                         )
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts
                                 / f"{engine}-{kind}-form-{width}x{height}.png"
@@ -2763,7 +2768,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     self.assertLessEqual(
                         page.evaluate("document.documentElement.scrollWidth"), width + 1
                     )
-                    page.screenshot(
+                    capture_png(
+                        page,
                         path=str(
                             self.artifacts / f"{engine}-duplicate-review-{width}.png"
                         ),
@@ -3191,7 +3197,8 @@ class CoreInterfaceBrowserTests(BrowserTestCase):
                     )
                     self.capture(page, engine, f"bulk-files-{width}-{height}")
                     if width == 390:
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(self.artifacts / f"{engine}-bulk-files-full.png"),
                             full_page=True,
                         )

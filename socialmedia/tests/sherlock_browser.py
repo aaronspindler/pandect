@@ -56,7 +56,7 @@ class SherlockBrowserTests(BrowserTestCase):
             for screen in ("detail", "processing"):
                 with (
                     self.subTest(engine=engine, screen=screen),
-                    self.browser_page(engine) as (_, page),
+                    self.browser_page(engine, use_event_source=True) as (_, page),
                 ):
                     self.sign_in(page)
                     page.add_init_script(

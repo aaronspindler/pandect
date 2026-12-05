@@ -2,8 +2,10 @@
 
 import os
 import sys
+from collections import defaultdict
+from contextlib import contextmanager
 from itertools import pairwise
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -11,7 +13,11 @@ from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
 
-from config.tests.browser_artifacts import artifact_directory
+from config.tests.browser_artifacts import (
+    artifact_directory,
+    capture_browser_failure,
+    capture_png,
+)
 from core.evidence.types import KINDS
 from marketing.catalogue import ANALYSES, IMPORTS, REPORTS
 from marketing.safety_notice import safety_notice_pdf
@@ -59,20 +65,26 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         self.assertEqual(undersized, [], f"Small controls on {page.url}")
 
     def check_local_links(self, page, links):
+        documents = defaultdict(set)
         for href in sorted(links):
             target = urlsplit(href)
-            response = page.context.request.get(self.live_server_url + href)
-            self.assertLess(response.status, 400, href)
-            if target.fragment and "text/html" in response.headers.get(
-                "content-type", ""
-            ):
-                page.goto(self.live_server_url + href)
-                self.assertTrue(
-                    page.evaluate(
-                        "id => !!document.getElementById(id)", unquote(target.fragment)
-                    ),
-                    href,
+            document = urlunsplit(target._replace(fragment=""))
+            anchors = documents[document]
+            if target.fragment:
+                anchors.add(unquote(target.fragment))
+        for document, anchors in documents.items():
+            url = self.live_server_url + document
+            response = page.context.request.get(url)
+            self.assertLess(response.status, 400, document)
+            if anchors and "text/html" in response.headers.get("content-type", ""):
+                missing = page.evaluate(
+                    """([html, ids]) => {
+                        const page = new DOMParser().parseFromString(html, 'text/html');
+                        return ids.filter(id => !page.getElementById(id));
+                    }""",
+                    [response.text(), sorted(anchors)],
                 )
+                self.assertEqual(missing, [], f"Missing anchors in {document}")
 
     def check_layouts(self, page, engine, artifacts):
         links = set()
@@ -132,13 +144,14 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
                             "el.getBoundingClientRect().height > 0)"
                         )
                     )
-                page.screenshot(
+                capture_png(
+                    page,
                     path=artifacts / f"{engine}-{name}-{width}x{height}.png",
                     full_page=name not in ("evidence", "features-communications"),
                 )
             page.locator("html").evaluate("el => el.style.fontSize = '200%'")
             self.assert_reflow(page)
-            page.screenshot(path=artifacts / f"{engine}-{name}-text-200.png")
+            capture_png(page, path=artifacts / f"{engine}-{name}-text-200.png")
             page.locator("html").evaluate("el => el.style.removeProperty('font-size')")
             if name in ("home", "evidence", "investigations", "self_hosting"):
                 # Space available at 400% zoom on a 1440 × 900 display.
@@ -167,7 +180,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
                 self.assert_reflow(page)
                 if appearance == "forced-colors":
                     expect(page.locator("header .wordmark-fallback")).to_be_visible()
-                page.screenshot(path=artifacts / f"{engine}-{name}-{appearance}.png")
+                capture_png(page, path=artifacts / f"{engine}-{name}-{appearance}.png")
         page.emulate_media(
             color_scheme="light", reduced_motion="no-preference", forced_colors="none"
         )
@@ -274,7 +287,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
                     and other["top"] < box["bottom"],
                     "Footer links overlap on a narrow screen",
                 )
-        footer.screenshot(path=artifacts / f"{engine}-footer-320.png")
+        capture_png(footer, path=artifacts / f"{engine}-footer-320.png")
         footer.get_by_role("link", name="Browse examples").press("Enter")
         expect(page).to_have_url(self.live_server_url + "/investigations/")
         path = INVESTIGATION_GUIDES["guide_property_claims"]
@@ -510,7 +523,12 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         expect(opener).to_be_focused()
         page.go_forward()
         expect(dialog.get_by_role("img")).to_have_attribute("src", source_image)
-        page.keyboard.press("Escape")
+        # Escape closes the dialog before its close handler finishes going Back.
+        with page.expect_event(
+            "framenavigated", lambda frame: frame == page.main_frame
+        ):
+            page.keyboard.press("Escape")
+        self.assertFalse(page.evaluate("() => history.state?.marketingImage"))
         expect(dialog).not_to_be_visible()
         if nested:
             expect(source).to_have_attribute("open", "")
@@ -573,7 +591,7 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         self.assert_reflow(page)
         self.assert_control_sizes(page)
 
-    def test_public_pages_and_optional_image_viewer(self):
+    def engines(self):
         engines = tuple(
             name.strip()
             for name in os.environ.get(
@@ -582,46 +600,65 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
             if name.strip()
         )
         self.assertTrue(engines and not set(engines) - {"chromium", "webkit"})
+        return engines
+
+    @contextmanager
+    def journey_page(self, engine, **options):
+        artifacts = artifact_directory("marketing-browser")
+        with sync_playwright() as playwright:
+            browser = getattr(playwright, engine).launch()
+            try:
+                page = browser.new_page(**options)
+                failure = artifacts / f"{engine}-failure-{self._testMethodName}.png"
+                with capture_browser_failure(page, failure):
+                    yield page, artifacts
+            finally:
+                browser.close()
+
+    def test_public_layouts_and_links(self):
+        for engine in self.engines():
+            with (
+                self.subTest(engine=engine),
+                self.journey_page(engine, java_script_enabled=False) as (
+                    page,
+                    artifacts,
+                ),
+            ):
+                self.check_layouts(page, engine, artifacts)
+
+    def test_public_navigation_without_javascript(self):
+        for engine in self.engines():
+            with (
+                self.subTest(engine=engine),
+                self.journey_page(engine, java_script_enabled=False) as (
+                    page,
+                    artifacts,
+                ),
+            ):
+                self.check_navigation(page, engine)
+                self.check_guide_navigation(page, engine, artifacts)
+                self.check_examples(page)
+                self.check_catalogue(page)
+
+    def test_optional_image_viewer_fonts_and_signed_in_navigation(self):
         user = get_user_model().objects.create_user(
             username="marketing-visitor", email="marketing-visitor@example.com"
         )
         self.client.force_login(user)
         cookie = self.client.cookies[settings.SESSION_COOKIE_NAME].value
-        artifacts = artifact_directory("marketing-browser")
-        with sync_playwright() as playwright:
-            for engine in engines:
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
-                    try:
-                        page = browser.new_page(
-                            java_script_enabled=False, color_scheme="light"
-                        )
-                        with self.subTest(journey="layouts"):
-                            self.check_layouts(page, engine, artifacts)
-                        with self.subTest(journey="navigation"):
-                            self.check_navigation(page, engine)
-                        with self.subTest(journey="guides"):
-                            self.check_guide_navigation(page, engine, artifacts)
-                        with self.subTest(journey="examples"):
-                            self.check_examples(page)
-                        with self.subTest(journey="catalogue"):
-                            self.check_catalogue(page)
-                        page.close()
-                        enhanced = browser.new_page(
-                            viewport={"width": 320, "height": 844}
-                        )
-                        with self.subTest(journey="viewer"):
-                            self.check_enhanced_viewer(
-                                enhanced, "/#home-conversation-comparison"
-                            )
-                            self.check_enhanced_viewer(
-                                enhanced,
-                                "/evidence/?type=communications#case-chat-example",
-                                nested=True,
-                            )
-                        with self.subTest(journey="fonts"):
-                            self.check_fonts(enhanced)
-                        with self.subTest(journey="signed in"):
-                            self.check_signed_in_navigation(enhanced, cookie)
-                    finally:
-                        browser.close()
+        for engine in self.engines():
+            with (
+                self.subTest(engine=engine),
+                self.journey_page(engine, viewport={"width": 320, "height": 844}) as (
+                    page,
+                    _,
+                ),
+            ):
+                self.check_enhanced_viewer(page, "/#home-conversation-comparison")
+                self.check_enhanced_viewer(
+                    page,
+                    "/evidence/?type=communications#case-chat-example",
+                    nested=True,
+                )
+                self.check_fonts(page)
+                self.check_signed_in_navigation(page, cookie)

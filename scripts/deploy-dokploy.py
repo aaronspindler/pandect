@@ -1,10 +1,13 @@
 """Deploy one tested GHCR image to Dokploy's worker and web applications."""
 
+import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import time
+import tomllib
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
@@ -12,9 +15,27 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 WORKER_STOP_GRACE_SECONDS = 15 * 60
 CELERY_BASELINE = "domain-apps-v1-celery"
+CI_STATIC_JOBS = {"Classify changes and validate source", "CI status"}
+CI_APPLICATION_JOBS = CI_STATIC_JOBS | {
+    "Test and validate (amd64)",
+    "Test and validate (arm64)",
+    "Investigator journeys (chromium)",
+    "Investigator journeys (webkit)",
+    "Locked Python dependency audit",
+}
+CI_FULL_JOBS = CI_APPLICATION_JOBS | {"Compose smoke (amd64)", "Compose smoke (arm64)"}
+CI_RELEASE = "Require successful application and Compose smoke checks"
+CI_NO_ROLLOUT = "Require successful checks without a production rollout"
+CI_DOCS_ONLY = "Require deliberate documentation-only skips"
+# The last released entrypoint before Celery emitted its own readiness marker.
+LEGACY_WORKER_ENTRYPOINT = "caa451f1bf6e05eb182890184ef5e0346b486ce4"
 
 
 class DeploymentError(Exception):
+    pass
+
+
+class TransientReadError(DeploymentError):
     pass
 
 
@@ -76,13 +97,21 @@ def api(url, headers=None, data=None):
     except HTTPError as error:
         status = error.code
         error.close()
-        raise DeploymentError(
-            f"Deployment API request failed (HTTP {status})."
-        ) from None
+        failure = (
+            TransientReadError
+            if data is None and status in {408, 429, 500, 502, 503, 504}
+            else DeploymentError
+        )
+        raise failure(f"Deployment API request failed (HTTP {status}).") from None
     # The CD runner uses Python 3.12 rather than the application's runtime.
-    except (OSError, HTTPException, ValueError):  # noqa: UP039  # fmt: skip
-        raise DeploymentError(
+    except (OSError, HTTPException):  # noqa: UP039  # fmt: skip
+        failure = TransientReadError if data is None else DeploymentError
+        raise failure(
             "Deployment API request failed; inspect service status."
+        ) from None
+    except ValueError:
+        raise DeploymentError(
+            "Deployment API returned an unexpected response."
         ) from None
 
 
@@ -123,22 +152,16 @@ def preflight():
 
     # Partial reruns may reuse a successful job from an earlier attempt. Inspect
     # exact attempts so a later rerun cannot change this event's decision.
-    names = {
-        "Classify changes and validate source",
-        "CI status",
-        "Test and validate (amd64)",
-        "Test and validate (arm64)",
-        "Investigator journeys (chromium)",
-        "Investigator journeys (webkit)",
-        "Locked Python dependency audit",
-    }
-    baseline = {"Classify changes and validate source", "CI status"}
     markers = {
-        "Require successful application checks": True,
-        "Require deliberate documentation-only skips": False,
+        # Older CI runs already performed smoke in the two native test jobs.
+        "Require successful application checks": CI_APPLICATION_JOBS,
+        CI_RELEASE: CI_FULL_JOBS,
+        CI_NO_ROLLOUT: CI_FULL_JOBS,
+        CI_DOCS_ONLY: CI_STATIC_JOBS,
     }
     jobs = {}
-    full = None
+    required_names = None
+    decision = None
     for number in range(attempt, max(0, attempt - 20), -1):
         payload = api(f"{base}/attempts/{number}/jobs?per_page=100", headers)
         if (
@@ -149,13 +172,13 @@ def preflight():
             or len(payload["jobs"]) > 100
         ):
             raise DeploymentError("The CI job list is incomplete or invalid.")
-        for name in names - jobs.keys():
+        for name in CI_FULL_JOBS - jobs.keys():
             matches = [job for job in payload["jobs"] if job.get("name") == name]
             if len(matches) > 1:
                 raise DeploymentError("A required CI job is ambiguous.")
             if matches:
                 jobs[name] = matches[0]
-        if full is None and "CI status" in jobs:
+        if required_names is None and "CI status" in jobs:
             steps = jobs["CI status"].get("steps")
             if not isinstance(steps, list) or not all(
                 isinstance(step, dict) for step in steps
@@ -168,12 +191,12 @@ def preflight():
                 or decisions[0].get("conclusion") != "success"
             ):
                 raise DeploymentError("CI did not confirm its validation decision.")
-            full = markers[decisions[0]["name"]]
-        required_names = names if full else baseline
-        if full is not None and required_names <= jobs.keys():
+            decision = decisions[0]["name"]
+            required_names = markers[decision]
+        if required_names is not None and required_names <= jobs.keys():
             break
     if (
-        full is None
+        required_names is None
         or not required_names <= jobs.keys()
         or any(
             jobs[name].get("run_id") != int(run_id)
@@ -184,19 +207,19 @@ def preflight():
         )
     ):
         raise DeploymentError("CI did not report all completed required checks.")
-    eligible = full and eligible_release(sha)
+    eligible = decision not in {CI_DOCS_ONLY, CI_NO_ROLLOUT} and eligible_release(sha)
     with open(output_path, "a", encoding="utf-8") as output:
         output.write(f"deploy={'true' if eligible else 'false'}\nsource={sha}\n")
-    message = (
-        "CI checks passed; production publication and deployment are eligible."
-        if eligible
-        else (
-            "Skipped production deployment and release: "
-            "CI explicitly skipped application checks."
-            if not full
-            else "Skipped production deployment and release: history has advanced."
+    if eligible:
+        message = (
+            "CI checks passed; production publication and deployment are eligible."
         )
-    )
+    else:
+        reason = {
+            CI_DOCS_ONLY: "CI explicitly skipped application checks.",
+            CI_NO_ROLLOUT: "the Django runtime image inputs did not change.",
+        }.get(decision, "history has advanced.")
+        message = "Skipped production deployment and release: " + reason
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
         with open(runner_file("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as summary:
@@ -220,31 +243,10 @@ def eligible_release(sha):
     if comparison["status"] not in {"ahead", "identical"}:
         print("Skipped CI commit outside current main history.")
         return False
-    latest = api(
-        f"{base}/deployments?environment=production&task=pandect-rollout&per_page=1",
-        headers,
-    )
-    if latest == []:
+    record = latest_rollout(base, headers)
+    if not record:
         return True
-    if (
-        not isinstance(latest, list)
-        or len(latest) != 1
-        or not isinstance(latest[0], dict)
-    ):
-        raise DeploymentError("GitHub did not return an unambiguous rollout history.")
-    record = latest[0]
-    previous_sha, payload = record.get("sha"), record.get("payload")
-    if (
-        type(record.get("id")) is not int
-        or record["id"] <= 0
-        or record.get("task") != "pandect-rollout"
-        or record.get("environment") != "production"
-        or not isinstance(previous_sha, str)
-        or not re.fullmatch(r"[0-9a-f]{40}", previous_sha)
-        or record.get("ref") != previous_sha
-        or not isinstance(payload, dict)
-    ):
-        raise DeploymentError("The latest rollout identity is invalid.")
+    previous_sha = record["sha"]
     if previous_sha != sha:
         comparison = api(f"{base}/compare/{previous_sha}...{sha}", headers)
         if not isinstance(comparison, dict) or comparison.get("status") not in {
@@ -279,9 +281,17 @@ def dokploy(path, data=None, **query):
     return api(url, {"x-api-key": required("DOKPLOY_API_KEY")}, data)
 
 
+def run_number(name):
+    value = required(name)
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        raise DeploymentError(f"Invalid run number in {name}.")
+    return value
+
+
 def rollout_log_url():
     origin = urlsplit(required("GITHUB_SERVER_URL"))
-    run_id = required("GITHUB_RUN_ID")
+    run_id = run_number("GITHUB_RUN_ID")
+    attempt = run_number("GITHUB_RUN_ATTEMPT")
     if (
         origin.scheme != "https"
         or not origin.hostname
@@ -290,19 +300,29 @@ def rollout_log_url():
         or origin.path
         or origin.query
         or origin.fragment
-        or not re.fullmatch(r"[1-9][0-9]{0,19}", run_id)
     ):
         raise DeploymentError("Invalid GitHub rollout log identity.")
-    return f"{origin.geturl()}/{required('GITHUB_REPOSITORY')}/actions/runs/{run_id}"
+    return (
+        f"{origin.geturl()}/{required('GITHUB_REPOSITORY')}/actions/runs/{run_id}"
+        f"/attempts/{attempt}"
+    )
+
+
+def rollout_payload(image):
+    return {
+        "ci_run_id": run_number("CI_RUN_ID"),
+        "ci_run_attempt": run_number("CI_RUN_ATTEMPT"),
+        "cd_run_id": run_number("GITHUB_RUN_ID"),
+        "cd_run_attempt": run_number("GITHUB_RUN_ATTEMPT"),
+        "image": image,
+        "version": release_version(),
+        "schema_checked": True,
+    }
 
 
 def create_rollout(sha, image):
     """Record the exact image revision before changing either runtime service."""
-    version = release_version()
     rollout_log_url()
-    ci_run_id = required("CI_RUN_ID")
-    if not re.fullmatch(r"[1-9][0-9]{0,19}", ci_run_id):
-        raise DeploymentError("Invalid CI run identity.")
     result = api(
         f"{github_base()}/deployments",
         {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"},
@@ -314,7 +334,7 @@ def create_rollout(sha, image):
             "required_contexts": [],
             "production_environment": True,
             "transient_environment": False,
-            "payload": {"ci_run_id": ci_run_id, "image": image, "version": version},
+            "payload": rollout_payload(image),
         },
     )
     if (
@@ -330,11 +350,14 @@ def create_rollout(sha, image):
     return result["id"]
 
 
-def mark_rollout(deployment_id, state):
+def mark_rollout(deployment_id, state, worker_task=None):
+    data = {"state": state, "auto_inactive": False, "log_url": rollout_log_url()}
+    if worker_task:
+        data["description"] = worker_checkpoint(worker_task)
     result = api(
         f"{github_base()}/deployments/{deployment_id}/statuses",
         {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"},
-        {"state": state, "auto_inactive": False, "log_url": rollout_log_url()},
+        data,
     )
     if (
         not isinstance(result, dict)
@@ -345,12 +368,211 @@ def mark_rollout(deployment_id, state):
         raise DeploymentError("GitHub did not confirm the rollout status.")
 
 
+def latest_rollout(base, headers):
+    response = api(
+        f"{base}/deployments?environment=production&task=pandect-rollout&per_page=1",
+        headers,
+    )
+    if response == []:
+        return {}
+    if (
+        not isinstance(response, list)
+        or len(response) != 1
+        or not isinstance(response[0], dict)
+    ):
+        raise DeploymentError("GitHub did not return an unambiguous rollout history.")
+    record = response[0]
+    if (
+        type(record.get("id")) is not int
+        or record["id"] <= 0
+        or record.get("task") != "pandect-rollout"
+        or record.get("environment") != "production"
+        or not isinstance(record.get("sha"), str)
+        or not re.fullmatch(r"[0-9a-f]{40}", record["sha"])
+        or record.get("sha") != record.get("ref")
+        or not isinstance(record.get("payload"), dict)
+    ):
+        raise DeploymentError("The latest rollout identity is invalid.")
+    return record
+
+
+def previous_rollout():
+    base = github_base()
+    headers = {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"}
+    record = latest_rollout(base, headers)
+    if not record:
+        return {}, {}
+    statuses = api(f"{base}/deployments/{record['id']}/statuses?per_page=1", headers)
+    if statuses == []:
+        return record, {}
+    if (
+        not isinstance(statuses, list)
+        or len(statuses) != 1
+        or not isinstance(statuses[0], dict)
+    ):
+        raise DeploymentError("GitHub did not confirm the latest rollout status.")
+    return record, statuses[0]
+
+
+def git(*args):
+    return subprocess.run(
+        ["git", *args], check=True, capture_output=True, timeout=15
+    ).stdout
+
+
+def migration_packages(revision):
+    names = {"django", "django-allauth"}
+    packages = tomllib.loads(git("show", f"{revision}:uv.lock").decode())["package"]
+    selected = [package for package in packages if package["name"] in names]
+    if {package["name"] for package in selected} != names:
+        raise ValueError("Could not determine all third-party migration packages.")
+    return selected
+
+
+def schema_unchanged(previous_sha, sha):
+    # Inspect the exact candidate and production trees without checking out or
+    # executing anything from the candidate on the credentialed runner.
+    if previous_sha not in git("rev-list", "--first-parent", sha).decode().splitlines():
+        return False
+    paths = (
+        git(
+            "diff",
+            "--no-ext-diff",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            previous_sha,
+            sha,
+        )
+        .decode()
+        .split("\0")
+    )
+    if any(
+        "migrations" in path.split("/")
+        or path.startswith("config/settings/")
+        or path in {"config/settings.py", "Dockerfile", ".python-version"}
+        for path in paths
+    ):
+        return False
+    return "uv.lock" not in paths or migration_packages(
+        previous_sha
+    ) == migration_packages(sha)
+
+
+def confirm_schema(sha, image, record, status):
+    if os.environ.get("PANDECT_PRODUCTION_MIGRATED_IMAGE") == image:
+        return
+    payload = record.get("payload", {})
+    if (
+        record.get("sha") == sha
+        and payload.get("image") == image
+        and (payload.get("schema_checked") is True or status.get("state") == "success")
+    ):
+        return
+    if status.get("state") == "success":
+        try:
+            if schema_unchanged(record["sha"], sha):
+                return
+        except (OSError, subprocess.SubprocessError, KeyError, ValueError):  # noqa: UP039  # fmt: skip
+            pass  # No verified comparison means manual confirmation is required.
+    checkpoint = (
+        f"Schema verification required for {image}. Run the private production "
+        "migration check from this digest, set PANDECT_PRODUCTION_MIGRATED_IMAGE "
+        "to the exact image reference, and re-run the failed deploy job. "
+        "See docs/operations.md."
+    )
+    raise DeploymentError(checkpoint)
+
+
+def worker_marker(sha):
+    entrypoint = f"{sha}:scripts/docker-entrypoint-worker.sh"
+    try:
+        lines = git("show", entrypoint).splitlines()
+        blob = git("rev-parse", "--verify", entrypoint).decode().strip()
+    except (OSError, subprocess.SubprocessError, ValueError):  # noqa: UP039  # fmt: skip
+        raise DeploymentError("The tested worker entrypoint is unavailable.") from None
+    if b"python manage.py migrate --check --noinput" not in lines:
+        raise DeploymentError(
+            "The tested worker entrypoint must check schema readiness."
+        )
+    if blob == LEGACY_WORKER_ENTRYPOINT:
+        return f"PANDECT_WORKER_PREPARED {sha}"
+    return f"PANDECT_WORKER_READY {sha} default,analysis"
+
+
 def records(payload):
     if isinstance(payload, dict):
         payload = payload.get("data")
     if not isinstance(payload, list) or not all(isinstance(x, dict) for x in payload):
         raise DeploymentError("Unexpected Dokploy collection response.")
     return payload
+
+
+def idle_deployments(application_id):
+    deployments = records(dokploy("deployment.all", applicationId=application_id))
+    if any(item["status"] in {"running", "queued"} for item in deployments):
+        raise DeploymentError("Another deployment is active; wait before retrying.")
+    return deployments
+
+
+def application_for_role(application_id, role):
+    application = dokploy("application.one", applicationId=application_id)
+    if (
+        not isinstance(application, dict)
+        or application.get("applicationId") != application_id
+        or application.get("name") != role
+        or application.get("sourceType") != "docker"
+        or not application.get("appName")
+        or not application.get("environmentId")
+    ):
+        raise DeploymentError(f"Dokploy did not confirm the configured {role} role.")
+    return application
+
+
+def check_targets(worker_id, web_id):
+    worker = application_for_role(worker_id, "worker")
+    web = application_for_role(web_id, "web")
+    if (
+        worker["appName"] == web["appName"]
+        or worker["environmentId"] != web["environmentId"]
+        or worker.get("serverId") != web.get("serverId")
+        or (worker.get("placementSwarm") or {}) != (web.get("placementSwarm") or {})
+    ):
+        raise DeploymentError(
+            "Dokploy web and worker must share environment and placement."
+        )
+    for application_id in (worker_id, web_id):
+        idle_deployments(application_id)
+    return worker
+
+
+def worker_checkpoint(task):
+    digest = hashlib.sha256(task.encode()).hexdigest()
+    return f"Verified worker task sha256:{digest}"
+
+
+def resume_worker(record, status, application, sha, image):
+    description = status.get("description", "")
+    if (
+        record.get("sha") != sha
+        or status.get("state") not in {"in_progress", "failure", "success"}
+        or not re.fullmatch(
+            r"Verified worker task sha256:[0-9a-f]{64}", str(description)
+        )
+    ):
+        return None
+    expected = rollout_payload(image)
+    payload = record["payload"]
+    previous_attempt = payload.get("cd_run_attempt", "")
+    if (
+        not isinstance(previous_attempt, str)
+        or not re.fullmatch(r"[1-9][0-9]{0,19}", previous_attempt)
+        or int(previous_attempt) >= int(expected.pop("cd_run_attempt"))
+        or any(payload.get(key) != value for key, value in expected.items())
+    ):
+        return None
+    task = current_task(application, image)
+    return task if task and worker_checkpoint(task) == description else None
 
 
 def task_field(task, raw_name, mapped_name):
@@ -392,75 +614,104 @@ def current_task(application, image):
 def public_health_ready(path):
     try:
         health = api(f"https://openpandect.com{path}")
+    except TransientReadError:
+        raise
     except DeploymentError:
         return False
     return isinstance(health, dict) and health.get("status") == "ok"
 
 
-def wait_ready(application_id, image, sha, title, previous_ids, started_at, service):
+def worker_ready(application_id, marker, started_at):
+    logs = dokploy(
+        "application.readLogs",
+        applicationId=application_id,
+        tail=1000,
+        since=f"{int(time.monotonic() - started_at) + 1}s",
+        search=" ".join(marker.split()[:2]),
+    )
+    if isinstance(logs, dict):
+        logs = logs.get("logs", "")
+    return isinstance(logs, str) and any(
+        re.sub(
+            r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?"
+            r"(?:Z|[+-]\d\d:\d\d) ",
+            "",
+            line,
+        )
+        == marker
+        for line in logs.splitlines()
+    )
+
+
+def wait_ready(
+    application_id, image, sha, title, previous_ids, started_at, service, marker=None
+):
     timeout = WORKER_STOP_GRACE_SECONDS + 5 * 60 if service == "worker" else 12 * 60
     deadline = time.monotonic() + timeout
     stable_task = None
     stable_since = None
+    application = None
+    completed = False
+    marker_task = None
+    marker = marker or f"PANDECT_WORKER_READY {sha} default,analysis"
     waiting_for = "the matching Dokploy deployment to finish"
     while time.monotonic() < deadline:
-        deployments = records(dokploy("deployment.all", applicationId=application_id))
-        deployment = next(
-            (
-                item
-                for item in deployments
-                if item["deploymentId"] not in previous_ids
-                and item.get("title") == title
-            ),
-            None,
-        )
-        if deployment and deployment["status"] not in {"running", "queued", "done"}:
-            raise DeploymentError("Dokploy reported an unsuccessful deployment.")
-        waiting_for = "the matching Dokploy deployment to finish"
-        task = None
-        if deployment and deployment["status"] == "done":
-            waiting_for = "one running Swarm task on the expected image"
-            application = dokploy("application.one", applicationId=application_id)
-            task = current_task(application, image)
-        ready = False
-        if task and service == "worker":
-            waiting_for = "the worker startup marker for the expected commit"
-            logs = dokploy(
-                "application.readLogs",
-                applicationId=application_id,
-                tail="1000",
-                since=f"{int(time.monotonic() - started_at) + 1}s",
-            )
-            if isinstance(logs, dict):
-                logs = logs.get("logs", "")
-            marker = f"PANDECT_WORKER_PREPARED {sha}"
-            ready = isinstance(logs, str) and any(
-                re.sub(
-                    r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?"
-                    r"(?:Z|[+-]\d\d:\d\d) ",
-                    "",
-                    line,
+        try:
+            if not completed:
+                deployments = records(
+                    dokploy("deployment.all", applicationId=application_id)
                 )
-                == marker
-                for line in logs.splitlines()
-            )
-        elif task:
-            for path in ("/health/", "/events/health/"):
-                waiting_for = f"public web health at {path}"
-                if not public_health_ready(path):
-                    break
-            else:
-                ready = True
+                deployment = next(
+                    (
+                        item
+                        for item in deployments
+                        if item["deploymentId"] not in previous_ids
+                        and item.get("title") == title
+                    ),
+                    None,
+                )
+                status = deployment["status"] if deployment else "queued"
+                if status not in {"running", "queued", "done"}:
+                    raise DeploymentError(
+                        "Dokploy reported an unsuccessful deployment."
+                    )
+                if status != "done":
+                    time.sleep(5)
+                    continue
+                completed = True
+            waiting_for = "one running Swarm task on the expected image"
+            if application is None:
+                application = application_for_role(application_id, service)
+            task = current_task(application, image)
+            ready = False
+            if task and service == "worker":
+                waiting_for = "the worker startup marker for the expected commit"
+                ready = task == marker_task or worker_ready(
+                    application_id, marker, started_at
+                )
+                marker_task = task if ready else None
+            elif task:
+                for path in ("/health/", "/events/health/"):
+                    waiting_for = f"public web health at {path}"
+                    if not public_health_ready(path):
+                        break
+                else:
+                    ready = True
+        except TransientReadError:
+            # Any unknown sample interrupts the required continuous window.
+            stable_since = None
+            time.sleep(5)
+            continue
         if ready:
             waiting_for = "the 60-second readiness window"
-            if stable_task is None:
-                stable_task, stable_since = task, time.monotonic()
-            elif task != stable_task:
+            if stable_task is not None and task != stable_task:
                 raise DeploymentError(
                     "The application replaced its task during readiness."
                 )
+            if stable_since is None:
+                stable_task, stable_since = task, time.monotonic()
             elif time.monotonic() - stable_since >= 60:
-                return
+                return task
         elif stable_task is not None:
             raise DeploymentError(
                 "The application lost readiness during its stability check."
@@ -472,12 +723,10 @@ def wait_ready(application_id, image, sha, title, previous_ids, started_at, serv
     )
 
 
-def deploy(application_id, image, sha, service):
+def deploy(application_id, image, sha, service, marker=None):
     version = release_version()
     print(f"Deploying {service} to Dokploy.", flush=True)
-    previous = records(dokploy("deployment.all", applicationId=application_id))
-    if any(item["status"] in {"running", "queued"} for item in previous):
-        raise DeploymentError("Another deployment is active; wait before retrying.")
+    previous = idle_deployments(application_id)
     worker = service == "worker"
     configuration = {
         "applicationId": application_id,
@@ -508,7 +757,7 @@ def deploy(application_id, image, sha, service):
         "application.deploy",
         {"applicationId": application_id, "title": title, "description": image},
     )
-    wait_ready(
+    task = wait_ready(
         application_id,
         image,
         sha,
@@ -516,8 +765,21 @@ def deploy(application_id, image, sha, service):
         {item["deploymentId"] for item in previous},
         started_at,
         service,
+        marker,
     )
     print(f"Verified {service} running {version} ({sha}) from {image}.")
+    return task
+
+
+def summarize_elapsed(summary_path, phase, start):
+    message = f"{phase} took {time.monotonic() - start:.1f} seconds."
+    print(message, flush=True)
+    if summary_path is not None:
+        try:
+            with open(summary_path, "a", encoding="utf-8") as summary:
+                summary.write(f"- {message}\n")
+        except OSError:
+            print("Could not append the rollout timing to the job summary.")
 
 
 def main():
@@ -529,6 +791,11 @@ def main():
     if not eligible_release(sha):
         return
     output_path = runner_file("GITHUB_OUTPUT")
+    summary_path = (
+        runner_file("GITHUB_STEP_SUMMARY")
+        if os.environ.get("GITHUB_STEP_SUMMARY")
+        else None
+    )
     if os.environ.get("PANDECT_PRODUCTION_DATABASE_BASELINE") != CELERY_BASELINE:
         raise DeploymentError(
             "Before the first Celery release, verify the domain-app database "
@@ -553,27 +820,56 @@ def main():
     web_id = required("DOKPLOY_WEB_APPLICATION_ID")
     if worker_id == web_id:
         raise DeploymentError("Worker and web must use separate Dokploy applications.")
+    record, status = previous_rollout()
+    confirm_schema(sha, image, record, status)
+    marker = worker_marker(sha)
+    worker = check_targets(worker_id, web_id)
+    checkpoints = marker.startswith("PANDECT_WORKER_READY ")
+    worker_task = (
+        resume_worker(record, status, worker, sha, image) if checkpoints else None
+    )
     deployment_id = create_rollout(sha, image)
-    mark_rollout(deployment_id, "in_progress")
+    mark_rollout(deployment_id, "in_progress", worker_task)
     try:
         # Publish the pending marker before the final history check so CI cannot
         # mistake an in-progress rollout for a verified documentation baseline.
         if not eligible_release(sha):
             mark_rollout(deployment_id, "inactive")
             return
-        deploy(worker_id, image, sha, "worker")
-        deploy(web_id, image, sha, "web")
+        if worker_task and current_task(worker, image) != worker_task:
+            worker_task = None
+        if worker_task:
+            print("Reusing the previously verified worker task.", flush=True)
+        else:
+            started_at = time.monotonic()
+            try:
+                worker_task = deploy(worker_id, image, sha, "worker", marker)
+            finally:
+                summarize_elapsed(summary_path, "Worker rollout", started_at)
+            if checkpoints:
+                mark_rollout(deployment_id, "in_progress", worker_task)
+        started_at = time.monotonic()
+        try:
+            deploy(web_id, image, sha, "web")
+        finally:
+            summarize_elapsed(summary_path, "Web rollout", started_at)
+        if current_task(worker, image) != worker_task or worker_task is None:
+            worker_task = None
+            raise DeploymentError("The worker task changed during web activation.")
     except Exception:
         try:
-            mark_rollout(deployment_id, "failure")
+            mark_rollout(deployment_id, "failure", worker_task if checkpoints else None)
         except Exception:
             print("Could not mark the failed rollout; it remains unverified.")
         raise
     # If this status write fails, leave the marker unverified and block release
     # publication even though all services may already be running the image.
-    mark_rollout(deployment_id, "success")
+    mark_rollout(deployment_id, "success", worker_task if checkpoints else None)
     with open(output_path, "a", encoding="utf-8") as output:
-        output.write("deployed=true\n")
+        output.write(
+            f"deployed=true\ndeployment_id={deployment_id}\n"
+            f"deployment_attempt={run_number('GITHUB_RUN_ATTEMPT')}\n"
+        )
 
 
 if __name__ == "__main__":

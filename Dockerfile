@@ -1,13 +1,8 @@
 FROM ghcr.io/astral-sh/uv:0.13.12@sha256:9a080616fc96583cc7014041433121eec66b0e00d255a25b4d9ba81397716fbb AS uv
-FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS age-amd64
-ADD --checksum=sha256:cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz /tmp/age.tar.gz
-RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
-
-FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS age-arm64
-ADD --checksum=sha256:6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4 https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-arm64.tar.gz /tmp/age.tar.gz
-RUN tar -xzf /tmp/age.tar.gz -C /tmp age/age age/age-keygen age/LICENSE
-
-FROM age-${TARGETARCH} AS age
+FROM --platform=$BUILDPLATFORM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS age
+ARG TARGETARCH
+RUN --mount=type=bind,source=scripts/install-age.py,target=/tmp/install-age.py \
+    python /tmp/install-age.py /tmp/age --architecture "$TARGETARCH"
 FROM python:3.14.9-slim-trixie@sha256:35caba83af2fe6da9a5d922f9b0156f21d1246a48278c58a08bd253303ba42e8 AS runtime
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -18,12 +13,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     UV_LINK_MODE=copy \
     PATH="/opt/pandect-venv/bin:$PATH"
 
-COPY --from=uv /uv /uvx /usr/local/bin/
 COPY --from=age /tmp/age/age /tmp/age/age-keygen /usr/local/bin/
 COPY --from=age /tmp/age/LICENSE /usr/local/share/doc/age/LICENSE
 WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
-RUN --mount=type=cache,target=/root/.cache/uv \
+RUN --mount=type=bind,from=uv,source=/uv,target=/usr/local/bin/uv \
+    --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
 COPY manage.py ./
