@@ -193,7 +193,7 @@ class BrowserTestCase(StaticLiveServerTestCase):
         page.wait_for_load_state("domcontentloaded")
 
     def authenticate(self, page, user=None):
-        """Install a fresh session before a journey opens its first page."""
+        """Start a journey with an established browser session."""
         user = user or self.owner
 
         def session_cookie():
@@ -201,13 +201,22 @@ class BrowserTestCase(StaticLiveServerTestCase):
             client.force_login(user)
             return client.cookies[settings.SESSION_COOKIE_NAME].value
 
+        # Mirror the cookie set by timezone.js during sign-in.
+        device_timezone = page.evaluate(
+            "Intl.DateTimeFormat().resolvedOptions().timeZone"
+        )
         page.context.add_cookies(
             [
                 {
                     "name": settings.SESSION_COOKIE_NAME,
                     "value": self.db(session_cookie),
                     "url": self.live_server_url,
-                }
+                },
+                {
+                    "name": "pandect_timezone",
+                    "value": device_timezone,
+                    "url": self.live_server_url,
+                },
             ]
         )
 

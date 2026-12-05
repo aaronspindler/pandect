@@ -143,6 +143,9 @@ Map captures use `data/validation/maps`. Keep artifacts local and synthetic.
 
 Use accessible roles and named regions in tests and wait for the expected
 navigation or content before checking results.
+For journeys that begin after sign-in, the shared `authenticate` helper sets
+the session and device timezone cookies before opening the first page. Use
+the sign-in UI to test login or automatic timezone detection itself.
 
 ## Focused checks
 
