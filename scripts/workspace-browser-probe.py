@@ -16,6 +16,8 @@ from uuid import UUID, uuid4
 from playwright.async_api import async_playwright
 
 TABS = 30
+TABS_PER_CASE = 15
+TABS_PER_USER = 4
 MIB = 1024 * 1024
 DOWNLOAD_BYTES = 96 * MIB
 UPLOAD_BYTES = 32 * MIB
@@ -208,25 +210,44 @@ async def check(project, compose, origin):
         "localhost",
     }:
         raise ValueError("Use the isolated compose-smoke project and loopback proxy.")
-    case_id, case_path, upload_path, download_path, digest = fixture(
+    cases, upload_path, download_path, digest = fixture(
         compose,
         f"""
 import json
 from tempfile import TemporaryFile
+from allauth.account.models import EmailAddress
+from django.contrib.auth import get_user_model
 from django.core.files import File
-from document.models import DocumentEvidence
+from django.test import Client
 from django.urls import reverse
-from cases.models import Case
-from accounts.models import User
-user = User.objects.get(username='smoke')
-case = Case.objects.create(owner=user, name='Workspace stream probe')
+from cases.models import Case, CaseMembership
+from document.models import DocumentEvidence
+users = get_user_model().objects
+user = users.get(username='smoke')
+cases = []
+for case_number in range({TABS // TABS_PER_CASE}):
+    case = Case.objects.create(
+        owner=user, name=f'Workspace stream probe {{case_number + 1}}')
+    sessions = []
+    for offset in range(0, {TABS_PER_CASE}, {TABS_PER_USER}):
+        username = f'smoke-reader-{{case_number}}-{{offset}}'
+        reader = users.create_user(
+            username=username, email=f'{{username}}@example.test')
+        EmailAddress.objects.create(
+            user=reader, email=reader.email, verified=True, primary=True)
+        CaseMembership.objects.create(case=case, user=reader)
+        client = Client()
+        client.force_login(reader)
+        count = min({TABS_PER_USER}, {TABS_PER_CASE} - offset)
+        sessions.extend([client.cookies[settings.SESSION_COOKIE_NAME].value] * count)
+    path = reverse('core:evidence:list', args=[case.pk])
+    cases.append([str(case.pk), path, sessions])
 uploads = Case.objects.create(owner=user, name='Workspace upload probe')
 with TemporaryFile() as content:
     content.truncate({DOWNLOAD_BYTES})
     doc = DocumentEvidence.objects.create(case=uploads, uploaded_by=user,
         title='Download under load', file=File(content, name='download.bin'))
-print(json.dumps([str(case.pk),
-    reverse('core:evidence:list', args=[case.pk]),
+print(json.dumps([cases,
     reverse('core:evidence:create', args=[uploads.pk]),
     reverse('core:evidence:download', args=[uploads.pk, 'document', doc.pk]),
     doc.sha256]))
@@ -244,44 +265,45 @@ print(json.dumps([str(case.pk),
         session = next(
             c["value"] for c in await login.cookies() if c["name"] == "sessionid"
         )
-        await login.close()
+        assert (await login.request.get(upload_path)).ok
+        csrf = next(
+            c["value"] for c in await login.cookies() if c["name"] == "csrftoken"
+        )
         tabs = []
         status_reads = []
-        for _ in range(TABS):
-            ctx = await browser.new_context(base_url=origin, timezone_id="UTC")
-            await ctx.add_cookies(
-                [{"name": "sessionid", "value": session, "url": origin}]
-            )
-            await ctx.add_init_script(OBSERVE)
-            page = await ctx.new_page()
-            page.on(
-                "request",
-                lambda req: (
-                    status_reads.append(1)
-                    if urlsplit(req.url).path.endswith("/activity/")
-                    else None
-                ),
-            )
-            await page.goto(case_path)
-            await page.locator("html[data-stream-ready]").wait_for(timeout=10000)
-            tabs.append(page)
+        # Each reader belongs to one case. Stay within their stream limits.
+        for _, case_path, sessions in cases:
+            for reader_session in sessions:
+                ctx = await browser.new_context(base_url=origin, timezone_id="UTC")
+                await ctx.add_cookies(
+                    [{"name": "sessionid", "value": reader_session, "url": origin}]
+                )
+                await ctx.add_init_script(OBSERVE)
+                page = await ctx.new_page()
+                page.on(
+                    "request",
+                    lambda req: (
+                        status_reads.append(1)
+                        if urlsplit(req.url).path.endswith("/activity/")
+                        else None
+                    ),
+                )
+                await page.goto(case_path)
+                await page.locator("html[data-stream-ready]").wait_for(timeout=10000)
+                tabs.append(page)
+        assert len(tabs) == TABS
 
         # Exercise CSRF and real multipart upload while all thirty streams are open.
-        client = tabs[0].context.request
-        assert (await client.get(upload_path)).ok
-        cookies = await tabs[0].context.cookies()
-        csrf = next(
-            cookie["value"] for cookie in cookies if cookie["name"] == "csrftoken"
-        )
-        assert (await client.get(case_path)).ok
         with transferring(
             compose, origin, upload_path, download_path, session, csrf, digest
         ):
-            await measure_updates(compose, case_id, tabs, status_reads)
+            await measure_updates(
+                compose, [case[0] for case in cases], tabs, status_reads
+            )
         await browser.close()
 
 
-async def measure_updates(compose, case_id, tabs, status_reads):
+async def measure_updates(compose, case_ids, tabs, status_reads):
     samples = []
     for status, label in (
         ("queued", "1 queued"),
@@ -290,20 +312,21 @@ async def measure_updates(compose, case_id, tabs, status_reads):
     ):
         for page in tabs:
             await page.evaluate("label => delete window.badgeTimes[label]", label)
-        # Timestamp just before the autocommitted write, which includes DB time
-        # in the measured commit-to-display latency.
+        # Start the clock before the shared write so both cases include DB time.
         began = await asyncio.to_thread(
             fixture,
             compose,
             f"""
 import json, time
+from django.db import transaction
 from core.models import AnalysisRun
 from cases.models import Case
-case = Case.objects.get(pk='{case_id}')
 began = time.time_ns() // 1_000_000
-AnalysisRun.objects.update_or_create(case=case, operation='workspace_probe',
-defaults={{'requested_by_id': case.owner_id,
-         'method_version': '1', 'status': '{status}'}})
+with transaction.atomic():
+    for case in Case.objects.filter(pk__in={case_ids!r}):
+        AnalysisRun.objects.update_or_create(case=case, operation='workspace_probe',
+            defaults={{'requested_by_id': case.owner_id,
+                      'method_version': '1', 'status': '{status}'}})
 print(json.dumps(began))
 """,
         )
@@ -326,6 +349,7 @@ print(json.dumps(began))
             before = len(status_reads)
             await asyncio.sleep(6)
             assert len(status_reads) == before, "Healthy tabs continued polling."
+    assert len(samples) == TABS * 3
     p95 = sorted(samples)[math.ceil(len(samples) * 0.95) - 1]
     print(
         f"Workspace probe: {TABS} browser tabs, {len(samples)} updates, "

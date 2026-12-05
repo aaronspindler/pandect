@@ -37,6 +37,8 @@ uv run --locked --env-file .env make check
 `make validate` runs configuration and database checks. `make format` rewrites
 files. Direct test commands need `--settings=config.tests.settings`. Override
 Make's module with `TEST_SETTINGS=<module>` for another test configuration.
+Use `TEST_ARGS` to pass additional Django test options, such as
+`make test TEST_ARGS='--noinput --parallel 2 --timing'`.
 Routine tests use synthetic fixtures and storage, source assets, and mocked
 provider transport. Test settings clear live provider destinations and credentials.
 Install `age` and `age-keygen` on the test host to exercise encrypted case
@@ -60,7 +62,9 @@ The database, broker, Flower, and optional proxy images can still be pulled.
 With the development Chromium installed,
 `PANDECT_SMOKE_WORKSPACE_BROWSER=1 make compose-smoke` exercises job updates
 through a temporary nginx proxy under concurrent uploads, downloads and streams.
-It checks a two-second local p95 target. Use the
+It checks a two-second local p95 target across 30 browser tabs in two synthetic
+cases, with separate investigators to stay within the case and account stream
+limits. Use the
 [hosted rollout checks](operations.md#first-dokploy-deployment) for the actual
 ingress and deployment.
 
@@ -130,7 +134,9 @@ On Linux, also install browser OS dependencies with
 [Makefile](../Makefile) owns the suite list. `PANDECT_BROWSER_ENGINES` accepts
 `chromium`, `webkit`, or `chromium,webkit` (the default).
 
-Capture defaults live with the test modules. `PANDECT_BROWSER_ARTIFACTS`
+Set `PANDECT_BROWSER_CAPTURE=1` to write passing screenshots for visual review.
+Browser checks retain their layout assertions and attempt a capture on failure.
+`PANDECT_BROWSER_ARTIFACTS`
 overrides paths for the shared harness and marketing within
 `data/validation/`. Paths and symlinks escaping that directory are rejected.
 Map captures use `data/validation/maps`. Keep artifacts local and synthetic.
@@ -187,27 +193,39 @@ route and comparison limits with the results.
 
 ## GitHub Actions
 
-The [CI workflow](../.github/workflows/ci.yml) always classifies changes, uses
-full Git history for repository hygiene, and runs static and automation contract
-checks. Full runs also exercise:
+The [CI workflow](../.github/workflows/ci.yml) always classifies changes, checks
+whitespace when it has a comparison range, uses full Git history for repository
+hygiene, and runs static and automation contract checks. Full runs also exercise:
 
-- Fresh PostgreSQL migrations, application tests, database validation and Compose
-  smoke on native Linux AMD64 and ARM64 runners.
+- Fresh PostgreSQL migrations, application tests with two Django test processes,
+  and database validation on native Linux AMD64 and ARM64 runners. Django makes
+  a separate test database for each process and uses the development dependency
+  `tblib` to report failures with their tracebacks. The job logs include fixture
+  timing and the 20 slowest tests per architecture.
+- Compose image build and smoke on both architectures in jobs that run alongside
+  the PostgreSQL tests. Smoke uses its own disposable Compose stack.
 - Chromium and WebKit journeys in separate Linux jobs. Each runs two Makefile
   test groups in parallel with distinct PostgreSQL test databases and capture
   directories. Both groups must pass. `make browser-check` runs the same suites
   together locally. The hosted browser jobs install Ubuntu dependencies separately
   from the Playwright browser binaries and direct the affected EC2 mirror to the
-  primary Ubuntu archive.
+  primary Ubuntu archive. The Chromium job installs only the headless shell.
+  Django's live-server tests use polling by default because that fixture runs on
+  WSGI. Stream-specific tests opt in, and the Compose browser probe exercises
+  the real ASGI stream.
 - Encrypted case transfer in the PostgreSQL and browser jobs, using `age`
-  installed on the test runners.
+  installed on test runners using the same checksum-verified artifacts as the
+  production image.
 - Local installation, tests and bundling of the Cloudflare investigation Worker.
-- The locked Python dependency audit. A [separate workflow](../.github/workflows/security.yml)
-  runs it weekly and on demand.
+- The locked Python dependency audit. The Worker also fails on high or critical
+  npm findings when its manifest or lockfile changes, or when classification is
+  unavailable. A [separate workflow](../.github/workflows/security.yml) runs both
+  audits weekly and on demand.
 
 The workflow owns uv cache settings and native BuildKit cache scopes. Smoke
 uses the image built locally in CI. [CD](operations.md#continuous-deployment)
 builds again from the tested source and uses the matching architecture's cache.
+Full CI jobs restore caches and the designated `main` push jobs save them.
 The release checks below cover public image scans. Set up GitHub-managed CodeQL
 for repositories that use it and verify it in security settings. GitHub
 [rejects advanced workflow uploads while default setup is enabled](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/two-codeql-workflows).
@@ -221,7 +239,7 @@ uv run --locked python -m unittest config.tests.test_dokploy_deploy config.tests
 
 Treat local checks, hosted CI and live deployment verification as separate evidence.
 
-### Documentation-only runs
+### CI classification and the merge gate
 
 CI always reports **CI status**. Static checks and automation contract tests
 still run for documentation-only changes. The eligible paths are Markdown under
@@ -236,11 +254,26 @@ the newest explicit successful `pandect-rollout` deployment record for
 history. CI checks intermediate changes even if later reverted. Missing records,
 uncertain rollouts, forced updates, unavailable history and Git/API errors
 require full coverage. Manual runs always select full coverage.
+PR, manual and push runs use separate cancellation groups. A manual run on
+`main` leaves the deployable push run active.
 
 [CD preflight](operations.md#continuous-deployment) requires the explicit
 validation decision and checks the triggering attempt before production
-credentials are available. Confirmed documentation-only changes skip image
-publication, rollout, and release.
+credentials are available. Full runs require both native test and smoke results.
+Earlier CI runs carried smoke results in their native test jobs. Confirmed
+documentation-only changes skip image publication, rollout, and release.
+Tests-only and standalone Cloudflare Worker changes also skip Django rollout
+when the complete trusted range changes only those paths and documentation.
+They still require full CI. Mixed changes, deployment helpers and runtime
+inputs remain release-eligible. The Cloudflare Worker uses its own operator-owned
+route and [validation steps](cloudflare-agent.md#configure-the-private-route).
+
+For a new GitHub branch protection setup, require **CI status** from GitHub
+Actions on `main` after GitHub has registered a successful result for it.
+Verify the merge box blocks a
+failed PR and accepts both a green full run and a docs-only run with the expected
+skips. Choose the direct-push and administrator policy with the repository
+owner. CD separately verifies the required results of the exact main push.
 
 ## Public release checks
 

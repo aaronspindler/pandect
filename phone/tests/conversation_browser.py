@@ -122,7 +122,7 @@ class ConversationBrowserTests(BrowserTestCase):
                         page,
                     ),
                 ):
-                    self.sign_in(page, self.viewer)
+                    self.authenticate(page, self.viewer)
                     page.goto(
                         self.live_server_url + self.reader_path + "?q=harbour&match=2"
                     )
@@ -185,7 +185,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path + "?list_page=2")
                 daily = page.get_by_role(
                     "navigation", name="Conversation views"
@@ -853,7 +853,7 @@ class ConversationBrowserTests(BrowserTestCase):
     def test_case_shell_stays_mounted_between_conversations_and_chronology(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.evaluate("window.rail = document.querySelector('.app-navigation')")
                 page.evaluate("window.search = document.getElementById('case-search')")
@@ -890,7 +890,7 @@ class ConversationBrowserTests(BrowserTestCase):
     def test_newer_reader_actions_keep_selection_and_navigation(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 later = page.locator('[data-conversation-edge="next"] a')
                 pending = []
@@ -952,7 +952,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.get_by_role("main").get_by_role(
                     "link", name="Conversations", exact=True
@@ -1211,7 +1211,7 @@ class ConversationBrowserTests(BrowserTestCase):
     def test_reversing_and_returning_to_a_pending_message_page(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 edge = page.locator('[data-conversation-edge="next"]')
                 link = edge.get_by_role("link", name="Later messages", exact=True)
@@ -1275,7 +1275,7 @@ class ConversationBrowserTests(BrowserTestCase):
         first = self.messages[0]
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 first_row = page.locator(f"#message-{first.pk}")
                 messages = page.locator(".conversation-message")
@@ -1309,7 +1309,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 case=self.case, user=self.viewer, defaults={"role": "viewer"}
             )
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 expect(page.locator(".conversation-message")).to_have_count(50)
                 self.db(
@@ -1344,7 +1344,7 @@ class ConversationBrowserTests(BrowserTestCase):
             )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.url("phone:conversation_list", case_id=self.case.pk))
                 rows = page.locator("[data-conversation-items] > a")
                 expect(rows).to_have_count(25)
@@ -1419,7 +1419,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
                 patch("phone.grouping_jobs.PAGE_SIZE", 54),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(reader_url)
                 old = page.locator(".conversation-instance").filter(
                     has=page.get_by_role("heading", name=re.compile(r"· 2 messages$"))
@@ -1619,7 +1619,7 @@ class ConversationBrowserTests(BrowserTestCase):
                         page,
                     ),
                 ):
-                    self.sign_in(page, self.viewer)
+                    self.authenticate(page, self.viewer)
                     page.goto(url)
                     reader = page.get_by_role("region", name="Messages", exact=True)
                     search = page.get_by_label("Search messages", exact=True)
@@ -1854,7 +1854,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path + "?list_page=2")
                 tabs = page.get_by_role("navigation", name="Conversation views")
                 tabs.get_by_role("link", name="Sessions & summaries").press("Enter")
@@ -1987,7 +1987,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path + "?tab=instances")
                 row = page.locator(".conversation-instance")
                 expect(row.locator(".instance-summary-preview")).to_be_visible()
@@ -2032,7 +2032,7 @@ class ConversationBrowserTests(BrowserTestCase):
         )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 row = page.locator(".conversation-message").first
                 row.get_by_role("link", name=re.compile("retained copies", re.I)).press(
@@ -2069,7 +2069,7 @@ class ConversationBrowserTests(BrowserTestCase):
         external_grant_kwargs(self.case, "session_summaries")
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.owner)
+                self.authenticate(page, self.owner)
                 page.goto(self.live_server_url + self.reader_path + "?tab=instances")
                 if engine == self.engines[0]:
                     expect(
@@ -2125,7 +2125,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.owner)
+                self.authenticate(page, self.owner)
                 page.goto(self.live_server_url + self.reader_path + "?tab=instances")
                 action = page.get_by_role("link", name="Summarize missing sessions")
                 for width, height in (
@@ -2461,7 +2461,7 @@ class ConversationBrowserTests(BrowserTestCase):
         )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.live_server_url + self.reader_path)
                 row = page.locator(f"#message-{first.pk}")
                 expect(row).to_have_attribute("data-load-panel-on-open", "")
@@ -2487,7 +2487,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(url)
                 row = page.locator(f"#message-{first.pk}")
                 expect(row).not_to_contain_text("Literal wording observation")
@@ -2549,13 +2549,13 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(page.locator(".analysis-finding")).to_contain_text(full_text_end)
                 page.go_back()
                 inline.get_by_role("link", name="More findings", exact=False).click()
+                expect(findings).to_have_count(25)
                 params = parse_qs(urlsplit(page.url).query)
                 self.assertNotIn("source", params)
                 self.assertEqual(params["list_page"], ["2"])
                 self.assertEqual(params["message"], [str(first.pk)])
                 self.assertEqual(params["analysis_page"], ["1"])
                 expect(inline).to_have_attribute("open", "")
-                expect(findings).to_have_count(25)
                 expect(findings.first).to_contain_text(full_text_end)
                 expect(inline).not_to_contain_text("Suggest claims and commitments")
                 inline.get_by_role("link", name="Next findings", exact=True).click()
@@ -2641,6 +2641,17 @@ class ConversationBrowserTests(BrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page, self.viewer)
+                pagination_queries = []
+
+                def record_pagination(request, pagination_queries=pagination_queries):
+                    target = urlsplit(request.url)
+                    if (
+                        request.resource_type == "fetch"
+                        and target.path == self.reader_path
+                    ):
+                        pagination_queries.append(parse_qs(target.query))
+
+                page.on("request", record_pagination)
                 url = (
                     self.live_server_url
                     + self.reader_path
@@ -2687,16 +2698,15 @@ class ConversationBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "saved-findings-400-percent-reflow")
                 page.set_viewport_size({"width": 1440, "height": 900})
                 edge = page.locator('[data-conversation-edge="next"]')
-                with page.expect_request(
-                    lambda request: request.resource_type == "fetch"
-                ) as requested:
-                    edge.scroll_into_view_if_needed()
-                self.assertEqual(
-                    parse_qs(urlsplit(requested.value.url).query),
+                edge.scroll_into_view_if_needed()
+                expect(page.locator(".conversation-message")).to_have_count(55)
+                # A responsive layout can bring the edge into the prefetch range
+                # before the final explicit scroll.
+                self.assertIn(
                     {
                         "list_page": ["2"],
                         "page": ["2"],
                     },
+                    pagination_queries,
                 )
-                expect(page.locator(".conversation-message")).to_have_count(55)
                 expect(page).to_have_url(url)

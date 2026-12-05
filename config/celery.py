@@ -2,6 +2,7 @@
 
 import logging
 import os
+import re
 from logging.config import dictConfig
 
 from celery import Celery, signals
@@ -34,16 +35,21 @@ def configure_logging(**kwargs):
 
 @signals.worker_ready.connect
 def log_worker_ready(sender, **kwargs):
-    queues = ",".join(
+    queues = {
         queue.name
         for queue in sender.task_consumer.queues
         if queue.name in ("default", "analysis")
-    )
+    }
     logger.info(
         "event=task_worker_ready queues=%s storage_backend=%s",
-        queues or "-",
+        ",".join(sorted(queues)) or "-",
         settings.PANDECT_MEDIA_BACKEND,
     )
+    revision = settings.APP_COMMIT_SHA
+    if queues == {"default", "analysis"} and re.fullmatch(
+        r"[0-9a-f]{40}|unknown", revision
+    ):
+        print(f"PANDECT_WORKER_READY {revision} default,analysis", flush=True)
 
 
 @signals.worker_shutdown.connect

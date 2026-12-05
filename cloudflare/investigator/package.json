@@ -8,5 +8,5 @@
     "check": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": { "agents": "0.34.1" },
-  "devDependencies": { "wrangler": "4.169.1" }
+  "devDependencies": { "wrangler": "4.171.0" }
 }
