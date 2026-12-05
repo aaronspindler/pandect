@@ -305,7 +305,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         (1440, 900),
                         (1440, 1024),
                         (768, 1024),
+                        (390, 1024),
                         (390, 844),
+                        (390, 600),
                         (320, 844),
                     ):
                         page.set_viewport_size({"width": width, "height": height})
@@ -313,19 +315,25 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         self.assertLessEqual(
                             page.evaluate("document.documentElement.scrollWidth"), width
                         )
-                        if (width, height) in ((1440, 900), (390, 844)):
-                            # ResizeObserver controls when the map can stick.
-                            # Check focus and scrolling before capturing the full page.
-                            expect(map_panel).to_have_css("position", "sticky")
+                        if (width, height) in ((1440, 900), (390, 1024), (390, 600)):
+                            # The full map panel must leave room for the list.
+                            # At 390x844 that depends on how its captions wrap.
+                            sticky = height != 600
+                            expect(
+                                map_panel, f"Map positioning at {width}x{height}"
+                            ).to_have_css("position", "sticky" if sticky else "static")
                             control = rows.last.locator("[data-day-toggle]")
                             control.focus()
                             expect(
                                 control, f"Trip control at {width}x{height}"
                             ).to_be_in_viewport(ratio=1)
-                            expect(
-                                canvas, f"Sticky map at {width}x{height}"
-                            ).to_be_in_viewport(ratio=1)
-                            if width == 390:
+                            if sticky:
+                                expect(
+                                    canvas, f"Sticky map at {width}x{height}"
+                                ).to_be_in_viewport(ratio=1)
+                            else:
+                                expect(canvas).not_to_be_in_viewport()
+                            if (width, height) == (390, 1024):
                                 self.assertTrue(
                                     control.evaluate(
                                         """(control, panel) =>

@@ -8,21 +8,36 @@ import tarfile
 from pathlib import Path
 from urllib.request import urlopen
 
-VERSION = "1.3.2"
-SHA256 = {
-    "amd64": "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10",
-    "arm64": "6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4",
-}
 MAX_ARCHIVE_BYTES = 32 * 1024 * 1024
 
 
 def install(destination, architecture):
-    release = f"age-v{VERSION}-linux-{architecture}.tar.gz"
-    url = f"https://github.com/FiloSottile/age/releases/download/v{VERSION}/{release}"
+    # The architecture selects a pinned URL and digest without building a URL
+    # from command-line input.
+    match architecture:
+        case "amd64":
+            url = (
+                "https://github.com/FiloSottile/age/releases/download/v1.3.2/"
+                "age-v1.3.2-linux-amd64.tar.gz"
+            )
+            expected_sha256 = (
+                "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10"
+            )
+        case "arm64":
+            url = (
+                "https://github.com/FiloSottile/age/releases/download/v1.3.2/"
+                "age-v1.3.2-linux-arm64.tar.gz"
+            )
+            expected_sha256 = (
+                "6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4"
+            )
+        case _:
+            raise ValueError("A supported Linux architecture is required.")
+
     with urlopen(url, timeout=20) as response:
         archive = response.read(MAX_ARCHIVE_BYTES + 1)
     if len(archive) > MAX_ARCHIVE_BYTES or (
-        hashlib.sha256(archive).hexdigest() != SHA256[architecture]
+        hashlib.sha256(archive).hexdigest() != expected_sha256
     ):
         raise ValueError("The age release archive failed SHA-256 verification.")
 
@@ -41,7 +56,7 @@ def install(destination, architecture):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
-    parser.add_argument("--architecture", choices=SHA256)
+    parser.add_argument("--architecture", choices=("amd64", "arm64"))
     args = parser.parse_args()
     native = {"x86_64": "amd64", "aarch64": "arm64"}.get(platform.machine())
     architecture = args.architecture or native
