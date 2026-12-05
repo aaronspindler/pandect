@@ -2,9 +2,13 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from config.tests.browser_artifacts import artifact_directory
+from config.tests.browser_artifacts import (
+    artifact_directory,
+    capture_browser_failure,
+    capture_png,
+)
 
 
 class BrowserArtifactTests(TestCase):
@@ -42,3 +46,19 @@ class BrowserArtifactTests(TestCase):
                 ):
                     artifact_directory("unused")
             self.assertFalse((Path(outside) / "new").exists())
+
+    def test_passing_capture_is_opt_in_and_failure_is_preserved(self):
+        page = Mock()
+        page.is_closed.return_value = False
+        with patch.dict(os.environ, {}, clear=True):
+            capture_png(page, path="passing.png")
+            page.screenshot.assert_not_called()
+            with (
+                self.assertRaisesRegex(AssertionError, "original error"),
+                capture_browser_failure(page, "failure.png"),
+            ):
+                raise AssertionError("original error")
+            page.screenshot.assert_called_once_with(path="failure.png", timeout=5000)
+        with patch.dict(os.environ, {"PANDECT_BROWSER_CAPTURE": "1"}):
+            capture_png(page, path="passing.png")
+            page.screenshot.assert_called_with(path="passing.png")

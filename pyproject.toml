@@ -32,6 +32,7 @@ dev = [
     "pip-audit>=2.9,<3",
     "playwright>=1.65.2,<2",
     "ruff>=0.17.6,<1",
+    "tblib>=3.2.2,<4",
 ]
 
 [tool.uv]

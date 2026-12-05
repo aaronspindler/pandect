@@ -112,7 +112,7 @@ class CIChangeClassificationTests(TestCase):
         self.git("commit", "--quiet", "--allow-empty", "-m", "Synthetic CI test")
         return self.git("rev-parse", "HEAD")
 
-    def run_classifier(self, event_name="push", event=None):
+    def run_classifier(self, event_name="push", event=None, *, include_scope=False):
         head = self.git("rev-parse", "HEAD")
         if event is None:
             event = {
@@ -130,14 +130,50 @@ class CIChangeClassificationTests(TestCase):
             redirect_stdout(io.StringIO()) as output,
         ):
             changes.main()
-        return dict(
+        result = dict(
             line.split("=", 1)
             for line in self.output_path.read_text().splitlines()
             if not line.startswith("reason=")
-        ), output.getvalue()
+        )
+        if not include_scope:
+            result.pop("skip_rollout")
+            result.pop("audit_worker")
+        return result, output.getvalue()
 
     def test_helper_parses_on_the_ci_runners_python_312(self):
         ast.parse(SCRIPT.read_text(), feature_version=(3, 12))
+
+    def test_tests_and_standalone_worker_require_ci_without_a_django_rollout(self):
+        self.write("config/tests/test_new.py", "# Test only\n")
+        self.save()
+        first, _ = self.run_classifier(include_scope=True)
+        self.assertEqual(first["full"], "true")
+        self.assertEqual(first["skip_rollout"], "true")
+        self.assertEqual(first["audit_worker"], "false")
+
+        self.write("cloudflare/investigator/package-lock.json", "{}\n")
+        self.save()
+        worker, _ = self.run_classifier(include_scope=True)
+        self.assertEqual(worker["skip_rollout"], "true")
+        self.assertEqual(worker["audit_worker"], "true")
+
+    def test_mixed_and_reverted_runtime_changes_remain_eligible(self):
+        self.write("app.py", "synthetic = False\n")
+        self.save()
+        self.write("app.py", "synthetic = True\n")
+        self.write("config/tests/test_new.py", "# Test only\n")
+        self.save()
+        result, _ = self.run_classifier(include_scope=True)
+        self.assertEqual(result["full"], "true")
+        self.assertEqual(result["skip_rollout"], "false")
+
+    def test_unknown_baseline_preserves_rollout_and_worker_audit(self):
+        self.statuses = [{"state": "failure"}]
+        self.write("config/tests/test_new.py", "# Test only\n")
+        self.save()
+        result, _ = self.run_classifier(include_scope=True)
+        self.assertEqual(result["skip_rollout"], "false")
+        self.assertEqual(result["audit_worker"], "true")
 
     def test_runner_paths_reject_traversal_siblings_and_symlinks(self):
         with TemporaryDirectory() as outside:
