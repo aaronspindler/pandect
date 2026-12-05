@@ -96,6 +96,10 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 replacement = context.new_page()
                 replacement.goto(self.url("account_logout"))
                 replacement.get_by_role("button", name="Sign out", exact=True).click()
+                # Finish the native sign-out and its redirect before navigating again.
+                expect(
+                    replacement.get_by_role("button", name="Sign in", exact=True)
+                ).to_be_visible()
                 self.sign_in(replacement, viewer)
                 page.bring_to_front()
                 page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")

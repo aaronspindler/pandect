@@ -190,14 +190,16 @@ class RegisterPointAssessmentTests(SimpleTestCase):
 
 @override_settings(**LOCAL_GEOCODER, PANDECT_ADDRESS_REGISTER_PATH="")
 class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
-    def setUp(self):
+    @classmethod
+    def setUpTestData(cls):
+        super().setUpTestData()
         start = timezone.now() - timedelta(days=2)
         originals = []
         for ordinal in range(3):
             item = VehicleLocationEvidence(
-                case=self.case,
-                uploaded_by=self.owner,
-                vehicle=self.vehicle,
+                case=cls.case,
+                uploaded_by=cls.owner,
+                vehicle=cls.vehicle,
                 title=f"Synthetic trip input {ordinal}",
                 address=ADDRESS
                 if ordinal < 2
@@ -208,15 +210,15 @@ class TripAddressAssessmentTests(MapCaseFixtures, TestCase):
             item._prepare_original()
             originals.append(item)
         VehicleLocationEvidence.objects.bulk_create(originals)
-        self.sources = originals[:2]
-        self.generation = prepare_case_trips(self.owner, self.case.pk)[0]
+        cls.sources = originals[:2]
+        cls.generation = prepare_case_trips(cls.owner, cls.case.pk)[0]
         for _ in range(5):
-            if self.generation.status != "queued":
+            if cls.generation.status != "queued":
                 break
-            process_trips(self.generation.pk, self.generation.token)
-            self.generation.refresh_from_db()
-        self.assertEqual(self.generation.status, "complete")
-        self.assertTrue(saved_trips(self.case).exists())
+            process_trips(cls.generation.pk, cls.generation.token)
+            cls.generation.refresh_from_db()
+        if cls.generation.status != "complete" or not saved_trips(cls.case).exists():
+            raise AssertionError("The trip assessment fixture has no completed trips.")
 
     def lookup(self, matches, *, actor=None):
         actor = actor or self.owner

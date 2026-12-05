@@ -20,6 +20,25 @@ SPEC.loader.exec_module(release)
 
 SHA = "a" * 40
 TAG = "v1.0"
+IMAGE = "ghcr.io/example/pandect@sha256:" + "d" * 64
+ROLLOUTS_QUERY = "deployments?environment=production&task=pandect-rollout&per_page=1"
+STATUSES_QUERY = "deployments/789/statuses?per_page=1"
+ROLLOUT = {
+    "id": 789,
+    "sha": SHA,
+    "ref": SHA,
+    "environment": "production",
+    "task": "pandect-rollout",
+    "payload": {
+        "ci_run_id": "123",
+        "ci_run_attempt": "2",
+        "cd_run_id": "456",
+        "cd_run_attempt": "3",
+        "image": IMAGE,
+        "version": TAG,
+    },
+}
+SUCCESS = {"state": "success"}
 REFERENCE = {"object": {"type": "commit", "sha": SHA}}
 PUBLISHED = {
     "tag_name": TAG,
@@ -36,7 +55,12 @@ ENVIRONMENT = {
     "GITHUB_TOKEN": "synthetic-github-token",
     "GITHUB_SERVER_URL": "https://github.com",
     "CI_RUN_ID": "123",
+    "CI_RUN_ATTEMPT": "2",
     "GITHUB_RUN_ID": "456",
+    "GITHUB_RUN_ATTEMPT": "4",
+    "DEPLOYMENT_ID": "789",
+    "DEPLOYMENT_ATTEMPT": "3",
+    "EXPECTED_IMAGE": IMAGE,
 }
 
 
@@ -110,7 +134,9 @@ class GitHubReleaseCommandTests(TestCase):
     def test_new_release_targets_the_verified_commit_and_records_provenance(self):
         with (
             patch.object(
-                release, "github", side_effect=[[], None, None, PUBLISHED]
+                release,
+                "github",
+                side_effect=[[], None, None, [ROLLOUT], [SUCCESS], PUBLISHED],
             ) as request,
             redirect_stdout(io.StringIO()),
         ):
@@ -123,7 +149,14 @@ class GitHubReleaseCommandTests(TestCase):
                 call(f"releases/tags/{TAG}", missing_ok=True),
             ],
         )
-        self.assertEqual(request.call_count, 4)
+        self.assertEqual(
+            request.call_args_list[3:5],
+            [
+                call(ROLLOUTS_QUERY, list_result=True),
+                call(STATUSES_QUERY, list_result=True),
+            ],
+        )
+        self.assertEqual(request.call_count, 6)
         self.assertEqual(request.call_args.args[0], "releases")
         data = request.call_args.args[1]
         self.assertEqual(data["tag_name"], TAG)
@@ -136,11 +169,15 @@ class GitHubReleaseCommandTests(TestCase):
         self.assertIn(SHA, data["body"])
         self.assertIn(TAG, data["body"])
         self.assertIn(
-            "https://github.com/example/pandect/actions/runs/123", data["body"]
+            "https://github.com/example/pandect/actions/runs/123/attempts/2",
+            data["body"],
         )
         self.assertIn(
-            "https://github.com/example/pandect/actions/runs/456", data["body"]
+            "https://github.com/example/pandect/actions/runs/456/attempts/3",
+            data["body"],
         )
+        self.assertIn("Production deployment ID `789`", data["body"])
+        self.assertIn(IMAGE, data["body"])
 
     def test_prepare_starts_at_v1_0_without_creating_a_tag_or_release(self):
         self.prepare([], None, None)
@@ -172,7 +209,15 @@ class GitHubReleaseCommandTests(TestCase):
             patch.object(
                 release,
                 "github",
-                side_effect=[[previous], {"sha": "b" * 40}, None, None, published],
+                side_effect=[
+                    [previous],
+                    {"sha": "b" * 40},
+                    None,
+                    None,
+                    [{**ROLLOUT, "payload": {**ROLLOUT["payload"], "version": "v1.1"}}],
+                    [SUCCESS],
+                    published,
+                ],
             ) as request,
             redirect_stdout(io.StringIO()),
         ):
@@ -192,6 +237,97 @@ class GitHubReleaseCommandTests(TestCase):
         with self.assertRaisesRegex(release.ReleaseError, "history changed"):
             self.prepare([], None, None, expected="v1.1")
         self.assertFalse(self.output.exists())
+
+    def test_promotion_check_reuses_the_verified_deployment_on_release_only_retry(self):
+        with (
+            patch.object(
+                release, "github", side_effect=[[], None, None, [ROLLOUT], [SUCCESS]]
+            ) as request,
+            redirect_stdout(io.StringIO()),
+        ):
+            release.main(prepare=True, verify_promotion=True)
+        self.assertTrue(all(len(item.args) == 1 for item in request.call_args_list))
+        self.assertEqual(self.output.read_text(), "version=v1.0\npublished=false\n")
+
+    def test_publication_and_promotion_reject_superseded_or_mismatched_rollout(self):
+        mismatched_rollouts = (
+            {**ROLLOUT, "id": 790},
+            {**ROLLOUT, "sha": "b" * 40, "ref": "b" * 40},
+            {**ROLLOUT, "task": "deploy"},
+            {**ROLLOUT, "environment": "preview"},
+            {**ROLLOUT, "payload": {}},
+            {**ROLLOUT, "payload": {**ROLLOUT["payload"], "version": "v1.1"}},
+            {**ROLLOUT, "payload": {**ROLLOUT["payload"], "image": IMAGE[:-1] + "b"}},
+        )
+        for verify_promotion in (True, False):
+            for latest in mismatched_rollouts:
+                with (
+                    self.subTest(verify_promotion=verify_promotion, latest=latest),
+                    patch.object(
+                        release, "github", side_effect=[[], None, None, [latest]]
+                    ) as request,
+                    self.assertRaisesRegex(release.ReleaseError, "differs"),
+                ):
+                    release.main(
+                        prepare=verify_promotion, verify_promotion=verify_promotion
+                    )
+                self.assertEqual(request.call_count, 4)
+                self.assertTrue(
+                    all(len(item.args) == 1 for item in request.call_args_list)
+                )
+                self.assertFalse(self.output.exists())
+
+    def test_publication_and_promotion_require_latest_successful_status(self):
+        for verify_promotion in (True, False):
+            for status in ([], [{"state": "in_progress"}], [{"state": "failure"}]):
+                with (
+                    self.subTest(verify_promotion=verify_promotion, status=status),
+                    patch.object(
+                        release,
+                        "github",
+                        side_effect=[[], None, None, [ROLLOUT], status],
+                    ) as request,
+                    self.assertRaisesRegex(release.ReleaseError, "unverified"),
+                ):
+                    release.main(
+                        prepare=verify_promotion, verify_promotion=verify_promotion
+                    )
+                self.assertEqual(request.call_count, 5)
+                self.assertTrue(
+                    all(len(item.args) == 1 for item in request.call_args_list)
+                )
+                self.assertFalse(self.output.exists())
+
+    def test_publication_rechecks_rollout_after_promotion_was_authorized(self):
+        newer = {
+            **ROLLOUT,
+            "id": 790,
+            "sha": "b" * 40,
+            "ref": "b" * 40,
+        }
+        with (
+            patch.object(
+                release,
+                "github",
+                side_effect=[
+                    [],
+                    None,
+                    None,
+                    [ROLLOUT],
+                    [SUCCESS],
+                    [],
+                    None,
+                    None,
+                    [newer],
+                ],
+            ) as request,
+            redirect_stdout(io.StringIO()),
+        ):
+            release.main(prepare=True, verify_promotion=True)
+            with self.assertRaisesRegex(release.ReleaseError, "differs"):
+                release.main()
+        self.assertEqual(request.call_count, 9)
+        self.assertTrue(all(len(item.args) == 1 for item in request.call_args_list))
 
     def test_history_pagination_does_not_miss_a_published_version(self):
         page = [{"tag_name": f"legacy-{number}"} for number in range(100)]
@@ -282,7 +418,15 @@ class GitHubReleaseCommandTests(TestCase):
             patch.object(
                 release,
                 "github",
-                side_effect=[[], annotated, {"sha": SHA}, None, PUBLISHED],
+                side_effect=[
+                    [],
+                    annotated,
+                    {"sha": SHA},
+                    None,
+                    [ROLLOUT],
+                    [SUCCESS],
+                    PUBLISHED,
+                ],
             ) as request,
             redirect_stdout(io.StringIO()),
         ):
@@ -304,12 +448,20 @@ class GitHubReleaseCommandTests(TestCase):
             patch.object(
                 release,
                 "github",
-                side_effect=[[], REFERENCE, {"sha": SHA}, None, PUBLISHED],
+                side_effect=[
+                    [],
+                    REFERENCE,
+                    {"sha": SHA},
+                    None,
+                    [ROLLOUT],
+                    [SUCCESS],
+                    PUBLISHED,
+                ],
             ) as request,
             redirect_stdout(io.StringIO()),
         ):
             release.main()
-        self.assertEqual(request.call_count, 5)
+        self.assertEqual(request.call_count, 7)
         self.assertEqual(request.call_args.args[0], "releases")
         self.assertEqual(request.call_args.args[1]["target_commitish"], SHA)
 
@@ -387,13 +539,15 @@ class GitHubReleaseCommandTests(TestCase):
                     [],
                     None,
                     None,
+                    [ROLLOUT],
+                    [SUCCESS],
                     release.ReleaseError("publication failed"),
                 ],
             ) as request,
             self.assertRaisesRegex(release.ReleaseError, "publication failed"),
         ):
             release.main()
-        self.assertEqual(request.call_count, 4)
+        self.assertEqual(request.call_count, 6)
         self.prepare([], None, None)
         self.assertEqual(self.output.read_text(), "version=v1.0\npublished=false\n")
 

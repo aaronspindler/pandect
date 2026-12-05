@@ -114,7 +114,7 @@ def deployment_baseline(head):
     return sha
 
 
-def documentation_only(base, head, *, every_commit=False):
+def changed_paths(base, head, *, every_commit=False):
     if every_commit:
         # An intermediate application commit may already be deploying. Its
         # later revert still needs validation and publication, even when the
@@ -133,14 +133,20 @@ def documentation_only(base, head, *, every_commit=False):
     else:
         paths = git("diff", "--name-only", "-z", "--no-renames", base, head, "--")
     if not paths or not paths.endswith(b"\0"):
-        return False
-    for raw_path in paths[:-1].split(b"\0"):
-        path = raw_path.decode()
-        if path in ROOT_GUIDES:
-            continue
-        if not path.startswith("docs/") or not path.endswith(".md"):
-            return False
-    return True
+        return ()
+    return tuple(path.decode() for path in paths[:-1].split(b"\0"))
+
+
+def documentation(path):
+    return path in ROOT_GUIDES or (path.startswith("docs/") and path.endswith(".md"))
+
+
+def outside_django_image(path):
+    return (
+        documentation(path)
+        or path.startswith("cloudflare/investigator/")
+        or "tests" in path.split("/")[:-1]
+    )
 
 
 def comparison():
@@ -179,20 +185,34 @@ def comparison():
 def classify():
     try:
         commits = comparison()
-        if commits is not None and documentation_only(
-            *commits, every_commit=os.environ.get("GITHUB_EVENT_NAME") == "push"
-        ):
+        base, head = commits if commits is not None else ("", "")
+        push = os.environ.get("GITHUB_EVENT_NAME") == "push"
+        paths = changed_paths(base, head, every_commit=push) if commits else ()
+        if paths and all(map(documentation, paths)):
             return (
                 False,
                 "Only documentation changed in the complete comparison.",
-                *commits,
+                base,
+                head,
+                False,
+                False,
             )
-        base, head = commits if commits is not None else ("", "")
+        skip_rollout = push and bool(paths) and all(map(outside_django_image, paths))
+        audit_worker = not paths or any(
+            path
+            in {
+                "cloudflare/investigator/package-lock.json",
+                "cloudflare/investigator/package.json",
+            }
+            for path in paths
+        )
         return (
             True,
             "Full validation is required for this event or comparison.",
             base,
             head,
+            skip_rollout,
+            audit_worker,
         )
     # GitHub's runner Python is 3.12; retain HTTPException's explicit catch.
     except (  # noqa: UP039
@@ -203,14 +223,23 @@ def classify():
         TypeError,
         subprocess.SubprocessError,
     ):
-        return True, "Classification is unavailable; running full validation.", "", ""
+        return (
+            True,
+            "Classification is unavailable; running full validation.",
+            "",
+            "",
+            False,
+            True,
+        )
 
 
 def main():
-    full, reason, base, head = classify()
+    full, reason, base, head, skip_rollout, audit_worker = classify()
     output = f"full={str(full).lower()}\nreason={reason}\n"
     if base and head:
         output += f"base={base}\nhead={head}\n"
+    output += f"skip_rollout={str(skip_rollout).lower()}\n"
+    output += f"audit_worker={str(audit_worker).lower()}\n"
     print(output, end="")
     with open(runner_file("GITHUB_OUTPUT"), "a", encoding="utf-8") as output_file:
         output_file.write(output)

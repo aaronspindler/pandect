@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   verify:
-    name: CI preflight
+    name: Verify CI and prepare the release
     if: >-
       github.repository == 'aaronspindler/pandect' &&
       github.event.workflow_run.conclusion == 'success' &&
@@ -33,6 +33,8 @@ jobs:
     outputs:
       deploy: ${{ steps.preflight.outputs.deploy }}
       source: ${{ steps.preflight.outputs.source }}
+      version: ${{ steps.version.outputs.version }}
+      published: ${{ steps.version.outputs.published }}
     steps:
       - name: Check out the trusted deployment helper
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,97 +51,53 @@ jobs:
           CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
         run: python3 scripts/deploy-dokploy.py --preflight
 
-  prepare:
-    name: Allocate the next successful release version
-    needs: verify
-    if: needs.verify.outputs.deploy == 'true'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      published: ${{ steps.version.outputs.published }}
-    steps:
-      - name: Check out the trusted release helper
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.workflow_sha }}
-          persist-credentials: false
       - name: Reconcile successful releases and select the next version
         id: version
+        if: steps.preflight.outputs.deploy == 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
         run: python3 scripts/create-github-release.py --prepare
 
-  image-builds:
-    name: Build production image (${{ matrix.architecture }})
-    needs: [verify, prepare]
-    if: needs.prepare.outputs.published == 'false'
-    env:
-      PANDECT_VERSION: ${{ needs.prepare.outputs.version }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - architecture: amd64
-            runner: ubuntu-24.04
-          - architecture: arm64
-            runner: ubuntu-24.04-arm
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+  # Each job supplies its own immutable digest, including on a partial rerun.
+  image-amd64:
+    needs: verify
+    if: needs.verify.outputs.deploy == 'true' && needs.verify.outputs.published == 'false'
+    uses: ./.github/workflows/cd-image.yml
     permissions:
       contents: read
       packages: write
-    steps:
-      - name: Check out the source verified by CI
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.verify.outputs.source }}
-          persist-credentials: false
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Set the production image name
-        id: image
-        shell: bash
-        run: printf 'name=ghcr.io/%s\n' "${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
-      - name: Build and push the native production image
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
-        with:
-          context: .
-          platforms: linux/${{ matrix.architecture }}
-          push: true
-          build-args: |
-            APP_COMMIT_SHA=${{ needs.verify.outputs.source }}
-            APP_VERSION=${{ env.PANDECT_VERSION }}
-          labels: |
-            org.opencontainers.image.version=${{ env.PANDECT_VERSION }}
-            org.opencontainers.image.revision=${{ needs.verify.outputs.source }}
-            org.opencontainers.image.source=https://github.com/${{ github.repository }}
-          tags: ${{ steps.image.outputs.name }}:build-${{ github.event.workflow_run.id }}-${{ matrix.architecture }}
-          cache-from: type=gha,version=2,scope=pandect-app-${{ matrix.architecture }}
-          cache-to: type=gha,version=2,scope=pandect-app-${{ matrix.architecture }},mode=max,ignore-error=true
+    with:
+      architecture: amd64
+      runner: ubuntu-24.04
+      source: ${{ needs.verify.outputs.source }}
+      version: ${{ needs.verify.outputs.version }}
+
+  image-arm64:
+    needs: verify
+    if: needs.verify.outputs.deploy == 'true' && needs.verify.outputs.published == 'false'
+    uses: ./.github/workflows/cd-image.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      architecture: arm64
+      runner: ubuntu-24.04-arm
+      source: ${{ needs.verify.outputs.source }}
+      version: ${{ needs.verify.outputs.version }}
 
   images:
     name: Stage the production image
-    needs: image-builds
+    needs: [image-amd64, image-arm64]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       packages: write
     outputs:
       image: ${{ steps.publish.outputs.image }}
+      tag: ${{ steps.publish.outputs.tag }}
     steps:
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
@@ -149,28 +107,31 @@ jobs:
       - name: Stage and verify both architectures for this attempt
         id: publish
         env:
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          AMD64_DIGEST: ${{ needs.image-amd64.outputs.digest }}
+          ARM64_DIGEST: ${{ needs.image-arm64.outputs.digest }}
         shell: bash
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          tag="build-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          [[ "$AMD64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ && "$ARM64_DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]
           docker buildx imagetools create \
-            --tag "${image}:build-${CI_RUN_ID}" \
-            "${image}:build-${CI_RUN_ID}-amd64" \
-            "${image}:build-${CI_RUN_ID}-arm64"
-          digest="$(docker buildx imagetools inspect "${image}:build-${CI_RUN_ID}" --format '{{.Manifest.Digest}}')"
+            --tag "${image}:${tag}" \
+            "${image}@${AMD64_DIGEST}" \
+            "${image}@${ARM64_DIGEST}"
+          digest="$(docker buildx imagetools inspect "${image}:${tag}" --format '{{.Manifest.Digest}}')"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
           docker buildx imagetools inspect "${image}@${digest}" --raw | jq -e '
             [.manifests[].platform | select(.os == "linux") | .architecture]
             | sort == ["amd64", "arm64"]' > /dev/null
-          printf 'image=%s@%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+          printf 'image=%s@%s\ntag=%s\n' "$image" "$digest" "$tag" >> "$GITHUB_OUTPUT"
           # shellcheck disable=SC2016
-          printf 'Staged `%s:build-%s` for AMD64 and ARM64 (`%s`).\n' "$image" "$CI_RUN_ID" "$digest" >> "$GITHUB_STEP_SUMMARY"
+          printf 'Staged `%s:%s` for AMD64 and ARM64 (`%s`).\n' "$image" "$tag" "$digest" >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
-    needs: [prepare, images]
+    needs: [verify, images]
     env:
-      PANDECT_VERSION: ${{ needs.prepare.outputs.version }}
+      PANDECT_VERSION: ${{ needs.verify.outputs.version }}
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     permissions:
@@ -180,15 +141,15 @@ jobs:
     environment: production
     outputs:
       deployed: ${{ steps.rollout.outputs.deployed }}
+      deployment_id: ${{ steps.rollout.outputs.deployment_id }}
+      deployment_attempt: ${{ steps.rollout.outputs.deployment_attempt }}
     steps:
       - name: Check out the trusted deployment helper
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
-
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+          fetch-depth: 0
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -200,12 +161,13 @@ jobs:
       - name: Verify the attempt tag matches the immutable image
         env:
           EXPECTED_IMAGE: ${{ needs.images.outputs.image }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          STAGED_TAG: ${{ needs.images.outputs.tag }}
         shell: bash
         run: |
           set -euo pipefail
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          digest="$(docker buildx imagetools inspect "${image}:build-${CI_RUN_ID}" --format '{{.Manifest.Digest}}')"
+          [[ "$STAGED_TAG" =~ ^build-[1-9][0-9]{0,19}-[1-9][0-9]{0,19}$ ]]
+          digest="$(docker buildx imagetools inspect "${image}:${STAGED_TAG}" --format '{{.Manifest.Digest}}')"
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ && "${image}@${digest}" == "$EXPECTED_IMAGE" ]]
           printf 'PANDECT_IMAGE=%s@%s\n' "$image" "$digest" >> "$GITHUB_ENV"
 
@@ -215,7 +177,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
+          CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           PANDECT_PRODUCTION_DATABASE_BASELINE: ${{ vars.PANDECT_PRODUCTION_DATABASE_BASELINE }}
+          PANDECT_PRODUCTION_MIGRATED_IMAGE: ${{ vars.PANDECT_PRODUCTION_MIGRATED_IMAGE }}
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           DOKPLOY_WEB_APPLICATION_ID: ${{ secrets.DOKPLOY_WEB_APPLICATION_ID }}
@@ -224,14 +188,21 @@ jobs:
         run: python3 scripts/deploy-dokploy.py
 
   release:
-    needs: [prepare, images, deploy]
+    needs: [verify, images, deploy]
     env:
-      PANDECT_VERSION: ${{ needs.prepare.outputs.version }}
+      PANDECT_VERSION: ${{ needs.verify.outputs.version }}
+      TESTED_SHA: ${{ needs.verify.outputs.source }}
+      CI_RUN_ID: ${{ github.event.workflow_run.id }}
+      CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      DEPLOYMENT_ID: ${{ needs.deploy.outputs.deployment_id }}
+      DEPLOYMENT_ATTEMPT: ${{ needs.deploy.outputs.deployment_attempt }}
+      EXPECTED_IMAGE: ${{ needs.images.outputs.image }}
     if: needs.deploy.outputs.deployed == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: write
+      deployments: read
       packages: write
     steps:
       - name: Check out the trusted release helper
@@ -240,30 +211,21 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
 
-      - name: Recheck the version before publishing it
-        id: candidate
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
-        run: python3 scripts/create-github-release.py --prepare
-
-      - name: Set up Docker Buildx
-        if: steps.candidate.outputs.published == 'false'
-        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
-
       - name: Log in to GitHub Container Registry
-        if: steps.candidate.outputs.published == 'false'
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
+      - name: Recheck the release version and verify the latest production rollout
+        id: candidate
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/create-github-release.py --verify-promotion
+
       - name: Promote the verified image to its release version
         if: steps.candidate.outputs.published == 'false'
-        env:
-          EXPECTED_IMAGE: ${{ needs.images.outputs.image }}
         shell: bash
         run: |
           set -euo pipefail
@@ -276,6 +238,4 @@ jobs:
         if: steps.candidate.outputs.published == 'false'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          TESTED_SHA: ${{ github.event.workflow_run.head_sha }}
-          CI_RUN_ID: ${{ github.event.workflow_run.id }}
         run: python3 scripts/create-github-release.py

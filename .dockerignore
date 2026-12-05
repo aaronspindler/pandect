@@ -39,6 +39,7 @@
 !ui/**
 !scripts/
 !scripts/docker-entrypoint-worker.sh
+!scripts/install-age.py
 **/__pycache__/
 **/*.py[cod]
 **/tests/
