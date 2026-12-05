@@ -128,6 +128,8 @@ class HostedSearchItem(models.Model):
     remote_id = models.CharField(max_length=128, blank=True)
     status = models.CharField(max_length=10, default="queued")
     checked_at = models.DateTimeField(null=True)
+    delete_failures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    delete_retry_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [

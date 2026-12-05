@@ -35,6 +35,8 @@ STATUS_LIMIT = 50
 STATUS_FILTER_LIMIT = 10
 STATUS_FALLBACK_LIMIT = 2
 POLL_INTERVAL = timedelta(seconds=30)
+RETRY_DELAYS = (15, 60, 240)
+ITEM_FAILURES = {"search_item_failed", "search_delete_failed"}
 DELIVERY_ERRORS = (HostedSearchError, PermissionDenied, Http404)
 logger = logging.getLogger("core.background.search")
 
@@ -144,7 +146,7 @@ def changed(case_id, surface, kind, ids):
     if not index:
         return False
     insert_sources(index, surface, kind, ids, refresh=True)
-    if index.status == "ready" or index.error_code == "search_item_failed":
+    if index.status == "ready" or index.error_code in ITEM_FAILURES:
         enqueue(index)
     return True
 
@@ -202,7 +204,7 @@ def prepare_window(case, source):
                     "available_at": timezone.now(),
                 },
             )
-            if item.status == "delete":
+            if item.status == "delete" and item.delete_retry_at is None:
                 item.status = "queued"
                 item.save(update_fields=["status"])
         source.offset += material.WINDOW
@@ -271,6 +273,27 @@ def remote_item(index, item):
     return None
 
 
+def retryable_deletions(items):
+    return items.filter(status="delete", delete_failures__lte=len(RETRY_DELAYS))
+
+
+def due_deletions(items, now):
+    return retryable_deletions(items).filter(
+        Q(delete_retry_at__isnull=True) | Q(delete_retry_at__lte=now)
+    )
+
+
+def exhausted_deletions():
+    return Q(status="delete", delete_failures__gt=len(RETRY_DELAYS))
+
+
+def reset_delete_retries(items):
+    # Retain the timestamp as a fence against reusing an attempted delete.
+    items.filter(status="delete", delete_retry_at__isnull=False).update(
+        delete_failures=0, delete_retry_at=timezone.now()
+    )
+
+
 def delete_passage(index, item):
     active(index)
     remote_id = item.remote_id
@@ -282,8 +305,37 @@ def delete_passage(index, item):
                 raise HostedSearchError("search_response_invalid")
     if remote_id:
         active(index)
-        cloudflare.request(
-            index, "DELETE", cloudflare.item_path(remote_id), missing_ok=True
+        path = cloudflare.item_path(remote_id)
+        try:
+            cloudflare.request(index, "DELETE", path, missing_ok=True)
+        except HostedSearchError as error:
+            if error.code != "search_unavailable":
+                raise
+            current = cloudflare.request(index, "GET", path, missing_ok=True)
+            if current is not None:
+                # Only separate this retry from the index when Cloudflare confirms
+                # the specific item is already pending deletion.
+                if (
+                    not isinstance(current, dict)
+                    or current.get("id") != remote_id
+                    or current.get("key") != item.filename
+                    or current.get("next_action") != "DELETE"
+                ):
+                    raise
+                item.remote_id = remote_id
+                item.delete_failures += 1
+                item.delete_retry_at = timezone.now() + timedelta(
+                    seconds=(*RETRY_DELAYS, 0)[item.delete_failures - 1]
+                )
+                item.save(
+                    update_fields=["remote_id", "delete_failures", "delete_retry_at"]
+                )
+                return
+    if item.delete_retry_at is not None:
+        # A restore can make this source eligible while Cloudflare is deleting
+        # the old item. Reprepare it using a fresh receipt key.
+        HostedSearchSource.objects.filter(pk=item.source_id).update(
+            dirty=True, offset=0
         )
     item.delete()
 
@@ -467,7 +519,8 @@ def advance_passages(index, case, *, refresh_page=None):
 
     sources = HostedSearchSource.objects.filter(index=index)
     items = HostedSearchItem.objects.filter(source__index=index)
-    if item := items.filter(status="delete").order_by("pk").first():
+    now = timezone.now()
+    if item := due_deletions(items, now).order_by("pk").first():
         delete_passage(index, item)
         return 0
     # Recheck existing remote material before polling or uploading unrelated work.
@@ -506,12 +559,22 @@ def advance_passages(index, case, *, refresh_page=None):
     if index.phase < len(material.surfaces()):
         discover_sources(index, case)
         return 0
+    wakeups = []
     if oldest := checks.first():
-        return max(
-            0,
-            ceil((oldest.checked_at + POLL_INTERVAL - timezone.now()).total_seconds()),
-        )
-    return None
+        wakeups.append(oldest.checked_at + POLL_INTERVAL)
+    if next_delete := (
+        retryable_deletions(items)
+        .filter(delete_retry_at__isnull=False)
+        .order_by("delete_retry_at")
+        .values_list("delete_retry_at", flat=True)
+        .first()
+    ):
+        wakeups.append(next_delete)
+    return (
+        max(0, ceil((min(wakeups) - timezone.now()).total_seconds()))
+        if wakeups
+        else None
+    )
 
 
 def step(index, *, refresh_page=None):
@@ -529,14 +592,13 @@ def step(index, *, refresh_page=None):
     else:
         delay = advance_passages(index, case, refresh_page=refresh_page)
         if delay is None:
-            index.status = (
-                "failed"
-                if HostedSearchItem.objects.filter(
-                    source__index=index, status="error"
-                ).exists()
-                else "ready"
-            )
-            index.error_code = "search_item_failed" if index.status == "failed" else ""
+            items = HostedSearchItem.objects.filter(source__index=index)
+            index.error_code = ""
+            if items.filter(exhausted_deletions()).exists():
+                index.error_code = "search_delete_failed"
+            elif items.filter(status="error").exists():
+                index.error_code = "search_item_failed"
+            index.status = "failed" if index.error_code else "ready"
             index.save()
             return True
     had_error = bool(index.error_code)
@@ -589,9 +651,9 @@ def sync_index(index_id, token):
                 enqueue(index, run_after=retry_at)
             else:
                 index.failures += 1
-                if index.failures <= 3:
+                if index.failures <= len(RETRY_DELAYS):
                     backoff = timezone.now() + timedelta(
-                        seconds=(15, 60, 240)[index.failures - 1]
+                        seconds=RETRY_DELAYS[index.failures - 1]
                     )
                     enqueue(index, run_after=max(backoff, retry_at or backoff))
                 else:

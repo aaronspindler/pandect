@@ -321,7 +321,10 @@ def _exchange(req, missing_ok, allow_conflict, deadline):
         raise HostedSearchError("search_response_invalid") from None
     if not isinstance(value, dict) or value.get("success") is not True:
         raise HostedSearchError("search_response_invalid")
-    return value.get("result"), len(raw)
+    result = value.get("result")
+    if req.get_method() == "GET" and result is None:
+        raise HostedSearchError("search_response_invalid")
+    return result, len(raw)
 
 
 def private_namespace(index, *, _budget=None, deadline=None):

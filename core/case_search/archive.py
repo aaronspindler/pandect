@@ -8,6 +8,7 @@ from django.db.models import CharField, F, Q, Subquery
 from django.db.models.expressions import RawSQL
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast
+from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
 from core.evidence.queries import scoped_evidence
@@ -28,7 +29,14 @@ from geo.models import VehicleTrip
 from phone.models import CallEvidenceAttachment, ConversationSessionMember
 
 from . import cloudflare, material
-from .lifecycle import active, enqueue, insert_sources, sources_with_receipts
+from .lifecycle import (
+    ITEM_FAILURES,
+    active,
+    due_deletions,
+    enqueue,
+    insert_sources,
+    sources_with_receipts,
+)
 
 REFRESH_LIMIT = 128
 
@@ -258,7 +266,9 @@ def plan_refresh(index_id, token):
         return None
     index = refresh.index
     if (
-        HostedSearchItem.objects.filter(source__index=index, status="delete").exists()
+        due_deletions(
+            HostedSearchItem.objects.filter(source__index=index), timezone.now()
+        ).exists()
         or sources_with_receipts(index).filter(dirty=True).exists()
     ):
         return None
@@ -389,7 +399,7 @@ def refresh_evidence(case, kind, item_id, *, archived):
     HostedSearchRefresh.objects.create(index=index, kind=kind, source_key=item_id)
     if (
         index.status == "ready"
-        or index.error_code == "search_item_failed"
+        or index.error_code in ITEM_FAILURES
         or (archived and index.status == "failed")
     ):
         index.failures = 0

@@ -3,7 +3,7 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from threading import Barrier, Lock, get_ident
-from unittest.mock import patch
+from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -15,7 +15,7 @@ from django.utils import timezone
 
 from cases.models import Case
 from core.case_search import cloudflare, lifecycle, material
-from core.case_search.indexing import nudge_case_search
+from core.case_search.indexing import nudge_case_search, resume_case_search
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
@@ -74,6 +74,17 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         for source in HostedSearchSource.objects.filter(index=self.index):
             lifecycle.prepare_window(self.case, source)
         return list(self.items.order_by("id"))
+
+    def archive_indexed_passages(self, count):
+        items = self.stage_passages(count)
+        for item in items:
+            item.status, item.remote_id = "completed", item.pk.hex
+            item.save(update_fields=["status", "remote_id"])
+            set_evidence_archive(
+                self.owner, self.case.pk, "text", item.source.source_key, archived=True
+            )
+        self.index.refresh_from_db()
+        return items
 
     @staticmethod
     def response(item, status="completed"):
@@ -325,14 +336,158 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(self.index.token, pending_token)
         self.assertEqual(self.index.failures, 0)
 
-        request.side_effect = [cloudflare.HostedSearchError("search_unavailable"), None]
+        request.side_effect = [
+            cloudflare.HostedSearchError("search_unavailable"),
+            self.response(archived),
+            None,
+        ]
         self.deliver()
         self.assertEqual((self.index.status, self.index.failures), ("queued", 1))
         self.assertTrue(self.items.filter(pk=archived.pk, status="delete").exists())
 
         self.deliver()
         self.assertFalse(self.items.filter(pk=archived.pk).exists())
-        self.assertEqual(request.call_count, 2)
+        self.assertEqual(request.call_count, 3)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_provider_pending_delete_does_not_block_another_receipt(self, request):
+        first, later = self.archive_indexed_passages(2)
+        first_path = cloudflare.item_path(first.remote_id)
+        later_path = cloudflare.item_path(later.remote_id)
+        request.side_effect = [
+            cloudflare.HostedSearchError("search_unavailable"),
+            self.response(first, "skipped") | {"next_action": "DELETE"},
+            None,
+        ]
+        now = timezone.now()
+        with patch("core.case_search.lifecycle.timezone.now", return_value=now):
+            self.deliver()
+            if self.items.filter(pk=later.pk).exists():
+                self.deliver()
+
+        first.refresh_from_db()
+        self.assertEqual((first.status, first.remote_id), ("delete", first.pk.hex))
+        self.assertEqual(first.delete_failures, 1)
+        self.assertEqual(first.delete_retry_at, now + timedelta(seconds=15))
+        self.assertFalse(self.items.filter(pk=later.pk).exists())
+        self.assertEqual(
+            request.call_args_list,
+            [
+                call(self.index, "DELETE", first_path, missing_ok=True),
+                call(self.index, "GET", first_path, missing_ok=True),
+                call(self.index, "DELETE", later_path, missing_ok=True),
+            ],
+        )
+
+    @patch("core.case_search.cloudflare.request")
+    def test_delete_timeout_followed_by_exact_absence_removes_receipt(self, request):
+        (item,) = self.archive_indexed_passages(1)
+        path = cloudflare.item_path(item.remote_id)
+        request.side_effect = [cloudflare.HostedSearchError("search_unavailable"), None]
+
+        self.deliver()
+
+        self.assertFalse(self.items.filter(pk=item.pk).exists())
+        self.assertEqual(self.index.failures, 0)
+        self.assertEqual(
+            request.call_args_list,
+            [
+                call(self.index, "DELETE", path, missing_ok=True),
+                call(self.index, "GET", path, missing_ok=True),
+            ],
+        )
+
+    @patch("core.case_search.cloudflare.request")
+    def test_exhausted_delete_preserves_receipt_until_resume(self, request):
+        (item,) = self.archive_indexed_passages(1)
+        path = cloudflare.item_path(item.remote_id)
+        request.side_effect = [
+            cloudflare.HostedSearchError("search_unavailable"),
+            self.response(item, "skipped") | {"next_action": "DELETE"},
+        ] * 4
+
+        now = timezone.now()
+        with patch("core.case_search.lifecycle.timezone.now") as clock:
+            for attempts, delay in enumerate((15, 60, 240, None), start=1):
+                clock.return_value = now
+                self.deliver()
+                item.refresh_from_db()
+                self.assertEqual(item.delete_failures, attempts)
+                if delay is not None:
+                    now += timedelta(seconds=delay)
+                    self.assertEqual(item.delete_retry_at, now)
+
+            for _ in range(4):
+                if self.index.status == "failed":
+                    break
+                self.deliver()
+
+        self.assertEqual(
+            (self.index.status, self.index.error_code),
+            ("failed", "search_delete_failed"),
+        )
+        self.assertEqual((item.status, item.remote_id), ("delete", item.pk.hex))
+        self.assertEqual(request.call_count, 8)
+        receipt_source = item.source
+        phase, cursor = self.index.phase, self.index.cursor
+
+        request.reset_mock(side_effect=True)
+        request.return_value = None
+        self.assertTrue(resume_case_search(self.case, self.owner))
+        self.index.refresh_from_db()
+        item.refresh_from_db()
+        self.assertEqual((self.index.phase, self.index.cursor), (phase, cursor))
+        self.assertEqual(
+            (item.source.dirty, item.source.offset),
+            (receipt_source.dirty, receipt_source.offset),
+        )
+        self.assertEqual(item.delete_failures, 0)
+        self.deliver()
+        self.assertFalse(self.items.filter(pk=item.pk).exists())
+        request.assert_called_once_with(self.index, "DELETE", path, missing_ok=True)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_restore_waits_for_pending_delete_before_staging_fresh_receipt(
+        self, request
+    ):
+        (item,) = self.archive_indexed_passages(1)
+        path = cloudflare.item_path(item.remote_id)
+        request.side_effect = [
+            cloudflare.HostedSearchError("search_unavailable"),
+            self.response(item, "skipped") | {"next_action": "DELETE"},
+        ]
+        now = timezone.now()
+        with patch(
+            "core.case_search.lifecycle.timezone.now", return_value=now
+        ) as clock:
+            self.deliver()
+            item.refresh_from_db()
+            set_evidence_archive(
+                self.owner, self.case.pk, "text", item.source.source_key, archived=False
+            )
+            self.index.refresh_from_db()
+            request.reset_mock(side_effect=True)
+            for _ in range(4):
+                self.deliver()
+
+            self.assertEqual(
+                list(self.items.values_list("pk", "status")), [(item.pk, "delete")]
+            )
+            request.assert_not_called()
+
+            clock.return_value = item.delete_retry_at
+            request.return_value = None
+            self.deliver()
+            request.assert_called_once_with(self.index, "DELETE", path, missing_ok=True)
+            self.assertFalse(self.items.filter(pk=item.pk).exists())
+            for _ in range(4):
+                if self.items.filter(source_id=item.source_id).exists():
+                    break
+                self.deliver()
+
+        replacement = self.items.get(source_id=item.source_id)
+        self.assertNotEqual(replacement.filename, item.filename)
+        self.assertEqual((replacement.status, replacement.remote_id), ("queued", ""))
 
     @patch("core.case_search.cloudflare.request")
     def test_non_string_status_uses_delivery_recovery(self, request):
