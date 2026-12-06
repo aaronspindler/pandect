@@ -47,6 +47,8 @@ DAILY = "phone.dailyconversationreport"
 ARTIFACT = "core.analysisartifact"
 SHERLOCK_SCAN = "socialmedia.sherlockscan"
 MESSAGE_ATTACHMENT = "phone.messageimageattachment"
+MESSAGE_GROUP = "phone.conversationmessagegroup"
+MESSAGE_MEMBERSHIP = "phone.conversationmessagemembership"
 MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
 TEXT_MESSAGE = "phone.textmessageevidence"
 WRITTEN_ATTRIBUTION = "text.writtenattribution"
@@ -903,7 +905,7 @@ def _validated(graph):
         records.validation_keys()
         if disk
         and not (
-            CALL_EVIDENCE | {"phone.communicationcontext", TEXT_MESSAGE}
+            CALL_EVIDENCE | {MESSAGE_GROUP, TEXT_MESSAGE, "phone.communicationcontext"}
         ).isdisjoint(records)
         else nullcontext({})
     )
@@ -932,6 +934,54 @@ def _group_source_key(message_id, document_id):
     return b"m" + message_id.bytes + document_id.bytes
 
 
+def _check_message_matches(instances, relationships):
+    for member in instances[MESSAGE_MEMBERSHIP].values():
+        group, message = member.group, member.message
+        is_anchor = message.pk == group.anchor_id
+        is_export = b"export-message" + message.pk.bytes in relationships
+        is_screenshot = b"screenshot-message" + message.pk.bytes in relationships
+        if (
+            message.case_id != group.case_id
+            or message.sender_id != group.sender_id
+            or message.recipient_id != group.recipient_id
+            or (member.removed_at is None and member.removed_by_id is not None)
+            or (is_anchor and (not member.is_anchor_copy or member.removed_at))
+            or (member.is_anchor_copy and member.removed_at is not None)
+            or (
+                member.is_anchor_copy
+                and not is_anchor
+                and (
+                    not is_export
+                    or (group.anchor_id and message.sha256 != group.anchor.sha256)
+                )
+            )
+            or (is_anchor and not (is_export or is_screenshot))
+            or (not member.is_anchor_copy and not is_screenshot)
+        ):
+            raise GraphError("Invalid conversation match membership.")
+        relationships.setdefault(b"matched-group" + group.pk.bytes, b"")
+        if member.removed_at is None:
+            key = b"active-match" + message.pk.bytes
+            if key in relationships:
+                raise GraphError("A message is active in more than one match.")
+            relationships.setdefault(key, b"")
+        if is_anchor:
+            relationships.setdefault(b"match-anchor" + group.pk.bytes, b"")
+
+    for group in instances[MESSAGE_GROUP].values():
+        if (
+            group.sender_id == group.recipient_id
+            or group.sender.case_id != group.case_id
+            or group.recipient.case_id != group.case_id
+            or b"matched-group" + group.pk.bytes not in relationships
+            or (
+                group.anchor_id
+                and b"match-anchor" + group.pk.bytes not in relationships
+            )
+        ):
+            raise GraphError("Invalid conversation match anchor.")
+
+
 def _domain(instances, relationships):
     for item in instances["cases.case"].values():
         if item.reporting_timezone:
@@ -946,6 +996,7 @@ def _domain(instances, relationships):
     ):
         raise GraphError("A conversation pair is out of order.")
 
+    has_message_matches = bool(instances[MESSAGE_GROUP])
     for item in instances["phone.communicationcontext"].values():
         if item.source_sha256 != item.source_document.sha256:
             raise GraphError(
@@ -954,6 +1005,8 @@ def _domain(instances, relationships):
         relationships.setdefault(
             _group_source_key(item.message_id, item.source_document_id), b""
         )
+        if has_message_matches:
+            relationships.setdefault(b"export-message" + item.message_id.bytes, b"")
     for label in EVIDENCE | {"phone.callevidenceattachment"}:
         for item in instances[label].values():
             if HASH.fullmatch(item.sha256) is None:
@@ -1052,6 +1105,8 @@ def _domain(instances, relationships):
     for row in instances["phone.screenshotmessagesource"].values():
         if row.source_sha256 != row.image.sha256 or not valid_region(row.region):
             raise GraphError("Screenshot provenance no longer matches the original.")
+        if has_message_matches:
+            relationships.setdefault(b"screenshot-region" + row.message_id.bytes, b"")
     for row in instances["phone.screenshotmessagecontext"].values():
         try:
             row.validate_provenance()
@@ -1064,6 +1119,9 @@ def _domain(instances, relationships):
                 and sources[row.time_source_id].sha256 != row.time_source_sha256
             ):
                 raise GraphError("A screenshot sent-time source checksum differs.")
+        if b"screenshot-region" + row.message_id.bytes in relationships:
+            relationships.setdefault(b"screenshot-message" + row.message_id.bytes, b"")
+    _check_message_matches(instances, relationships)
     for row in instances["phone.callhistoryimport"].values():
         if row.status != "completed" or row.source_sha256 != row.document.sha256:
             raise GraphError("Call import provenance no longer matches the original.")

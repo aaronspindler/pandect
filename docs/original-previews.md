@@ -10,21 +10,28 @@ original and storage before relying on a downloaded copy.
 
 ## Images
 
-**Case Tools → Images** opens a paginated gallery of private image previews.
-Photos and stickers imported from conversation HTML appear here as image
-evidence. Their readers link to the messages that carried them.
-Select a title or thumbnail to open the evidence reader. The parser supports
+Open **Images** from the case sidebar or **Case Tools** to browse the private
+image gallery. Photos and stickers imported from conversation HTML appear here
+as image evidence. Their readers link to the messages that carried them.
+Select a title or thumbnail to inspect the image. **Back to images** keeps the
+gallery filters, page, and selected thumbnail. The parser supports
 JPEG and single-frame PNG up to 16 MiB and 50 million pixels, including 48 MP
 iPhone RAW exports saved as JPEG within those limits. For multi-picture JPEGs
 it previews the primary image. The original retains the other pictures.
 
 The parser applies EXIF orientation, flattens transparency onto white, and
-encodes a JPEG preview up to 2048 pixels per side without source metadata.
-It leaves the original and checksum intact. Previews work for archived images
-and with JavaScript disabled. JavaScript adds loading and failure messages.
-Unsupported, corrupt, oversized, missing, or changed files receive the same
-image-preview failure message. A retained crop or marked region can appear
-beside its finding for comparison.
+encodes a JPEG preview up to 2,048 pixels on its longest side, without source
+metadata. Use **Zoom in** and **Zoom out** to inspect the preview, and scroll
+or use arrow keys in the image area to pan. **Reset to fit** returns the view
+to its initial size. **Download original** preserves access to full detail.
+
+Current case members can inspect previews and saved
+[image metadata](analysis-extraction.md#reviewing-image-metadata-and-ocr),
+including for archived images. The preview, metadata, and original download
+are available with JavaScript disabled. JavaScript adds the viewer controls,
+loading state, and a message for unsupported, corrupt, oversized, missing, or
+changed files. A retained crop or marked region can appear beside its finding
+for comparison.
 
 ## Documents
 

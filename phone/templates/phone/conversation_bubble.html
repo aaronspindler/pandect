@@ -12,7 +12,7 @@
     <span>{% if comparison and message.recorded_day %}{{ message.recorded_day|date:'j M Y' }} · {% endif %}Time not recorded</span>
     {% endif %}
     <span class="conversation-selected-label">Selected</span>
-    <a data-workspace-link class="conversation-select" data-message-select data-tooltip="Message details" title="Message details" href="{% if comparison %}{{ conversation_url }}?message={{ message.pk }}{% else %}{% querystring transcript_query message=message.pk page=None analysis_page=message.analysis.page_obj.number|default:None %}{% endif %}#message-{{ message.pk }}"{% if selected_message.pk == message.pk %} aria-current="true"{% endif %}>
+    <a data-workspace-link class="conversation-select" data-message-select data-tooltip="Message details" title="Message details" href="{% if comparison %}{{ conversation_url }}?message={{ message.pk }}{% else %}{% querystring transcript_query message=message.pk page=None analysis_page=message.analysis.page_obj.number|default:None %}{% endif %}#message-{{ message.pk }}"{% if selected_message.timeline_id == message.timeline_id %} aria-current="true"{% endif %}>
       <span class="sr-only">Message details for {% if message.voice_note_id %}voice note from {% endif %}{{ message.sender }}{% if message.voice_note_id %} to {{ message.recipient }}{% endif %}{% if message.estimated_date %}, estimated {{ message.estimated_date|date:'j M Y' }}{% elif message.estimated_at %}, estimated {{ message.estimated_at|date:'j M Y, H:i T' }}{% elif message.date_only %}{% if message.recorded_day %}, {{ message.recorded_day|date:'j M Y' }}{% endif %}{% elif message.occurred_at %}, {{ message.occurred_at|date:'j M Y, H:i:s T' }}{% elif not message.voice_note_id %}, {{ message.title }}{% endif %}</span>
       {% include 'ui/components/icon.html' with name='chevron-right' %}
     </a>
@@ -24,5 +24,8 @@
   {% endif %}
   {% if message.body_is_excerpt %}<a class="small" data-workspace-link href="{{ message.evidence_url }}">Read full original</a>{% endif %}
   {% include 'phone/message_images.html' %}
+  {% if message.confirmed_group_id %}
+  <a class="record-link" data-workspace-link href="{% if comparison %}{{ conversation_url }}?message={{ message.pk }}{% else %}{% querystring transcript_query message=message.pk page=None %}{% endif %}#matched-message-sources">Match details</a>
+  {% endif %}
   <small class="conversation-message-source">{% if message.screenshot_provenance %}{{ message.screenshot_provenance.get_app_display }} · Screenshot{% elif message.imported_source %}{{ message.imported_source.source_document.title }} · Row {{ message.imported_source.source_row }}{% else %}{{ message.source|default:'Individually retained message' }}{% endif %}</small>
 </article>

@@ -190,6 +190,13 @@ FIELDS = {
         "id case_id message_id image_id source_sha256 position region raw_text "
         "side partial"
     ),
+    "phone.conversationmessagegroup": (
+        "id case_id sender_id recipient_id anchor_id created_at"
+    ),
+    "phone.conversationmessagemembership": (
+        "id group_id message_id is_anchor_copy created_at matched_by_id "
+        "matched_at removed_at removed_by_id"
+    ),
     "phone.conversationpairrevision": "id case_id first_person_id second_person_id",
     "phone.dailyconversationreport": (
         "id case_id pair_id day configuration digest source_ids source_count "
@@ -271,7 +278,8 @@ RESET_FIELDS = {
     "core.caseanalysisbatch": "source_cursor source_checkpoint",
     "core.analysisfinding": "catalogue_visibility",
     "phone.conversationpairrevision": (
-        "revision daily_revision daily_configuration daily_cursor daily_complete"
+        "revision display_revision daily_revision daily_configuration "
+        "daily_cursor daily_complete"
     ),
     "phone.dailyconversationreport": ("execution"),
     "phone.conversationgrouping": ("cursor"),

@@ -12,6 +12,7 @@ from django.db.models import F, Q, UUIDField
 from django.db.models.expressions import RawSQL
 from django.http import Http404
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 
 from cases.permissions import get_case
 from core.analysis.bulk import start_case_analysis
@@ -35,7 +36,9 @@ from core.storage import (
 )
 from image.models import ImageEvidence
 from phone.analysis.screenshot_messages import OPERATION, screenshot_limit
+from phone.message_groups import attach_message_match, resolve_message_match
 from phone.models import TextMessageEvidence
+from phone.screenshot_matches import require_current_comparison
 from phone.screenshot_models import (
     SCREENSHOT_APPS,
     ScreenshotImportReview,
@@ -203,25 +206,27 @@ def _run(case, run_id, *, lock=False):
     return get_object_or_404(runs, pk=run_id)
 
 
-def published_screenshot_images(run):
-    ids = {entry["evidence_id"] for entry in run.inputs}
+def screenshot_publications(case_id, image_ids):
+    """Find owning reviews and a saved message for exact retained screenshots."""
+    ids = {str(value) for value in image_ids}
     # A retained source can outlive its review, e.g. when one image from a
     # matched pair is deleted. Its provenance still reserves the surviving image.
     links = (
         ScreenshotMessageSource.objects.filter(
-            case_id=run.case_id,
-            image__case_id=run.case_id,
+            case_id=case_id,
+            image__case_id=case_id,
             image_id__in=ids,
             source_sha256=F("image__sha256"),
-            message__case_id=run.case_id,
-            message__screenshot_context__case_id=run.case_id,
+            message__case_id=case_id,
+            message__screenshot_context__case_id=case_id,
         )
-        .order_by("message__created_at", "pk")
-        .values_list("image_id", "message__screenshot_context__import_id")
+        .order_by("image_id", "message__created_at", "pk")
+        .distinct("image_id")
+        .values_list("image_id", "message__screenshot_context__import_id", "message_id")
     )
     owners = {}
-    for image_id, run_id in links:
-        owners.setdefault(str(image_id), run_id)
+    for image_id, run_id, message_id in links:
+        owners[str(image_id)] = (run_id, message_id)
     # If an investigator explicitly deleted a derived message, the original
     # preparation still owns its held rows. Respect its publication receipt.
     missing = ids - owners.keys()
@@ -234,7 +239,7 @@ def published_screenshot_images(run):
         published = (
             ScreenshotImportReview.objects.filter(
                 input_filter,
-                run__case_id=run.case_id,
+                run__case_id=case_id,
                 run__operation=OPERATION,
                 state__has_key="published",
             )
@@ -245,8 +250,15 @@ def published_screenshot_images(run):
             for key in decisions:
                 image_id = key.partition(":")[0]
                 if image_id in missing:
-                    owners.setdefault(image_id, run_id)
+                    owners.setdefault(image_id, (run_id, None))
     return owners
+
+
+def published_screenshot_images(run):
+    publications = screenshot_publications(
+        run.case_id, (entry["evidence_id"] for entry in run.inputs)
+    )
+    return {image_id: run_id for image_id, (run_id, _) in publications.items()}
 
 
 def published_screenshot_review(run):
@@ -333,15 +345,15 @@ def pending_screenshot_reviews(case):
 
 
 def _images(run, state):
-    owners = published_screenshot_images(run)
+    snapshots = {value["evidence_id"]: value for value in run.inputs}
+    publications = screenshot_publications(run.case_id, snapshots)
     other_reviews = set(
         ScreenshotImportReview.objects.filter(
-            run_id__in=set(owners.values()) - {run.pk},
+            run_id__in={owner for owner, _ in publications.values()} - {run.pk},
             run__case_id=run.case_id,
             run__operation=OPERATION,
         ).values_list("run_id", flat=True)
     )
-    snapshots = {value["evidence_id"]: value for value in run.inputs}
     retained = {
         str(image.pk): image
         for image in ImageEvidence.objects.filter(case=run.case, pk__in=snapshots)
@@ -365,7 +377,7 @@ def _images(run, state):
             entry["sha256"] != image.sha256 or entry["source_id"] != snapshot["id"]
         ):
             raise AnalysisError("source_changed")
-        owner_id = owners.get(key)
+        owner_id, saved_message_id = publications.get(key, (None, None))
         # A missing historical draft cannot identify which ordinals were saved.
         owned = owner_id is not None and (
             owner_id != run.pk or key not in recorded_images
@@ -385,6 +397,7 @@ def _images(run, state):
                 else [],
                 "published_elsewhere": owned,
                 "published_review": owner_id if owner_id in other_reviews else None,
+                "published_message_id": saved_message_id if owned else None,
             }
         )
     return images
@@ -499,6 +512,75 @@ def save_review(
             and (pair := overlap_pair(candidates, state["order"], key))
         )
         matched_groups(candidates.values(), pairs)
+    if decisions := state.get("group_matches"):
+        updated = project(case, run, images, state, revision)
+        versions = {
+            row["id"]: row["group_candidate"]["version"]
+            for row in updated["rows"]
+            if row.get("group_candidate")
+        }
+        state["group_matches"] = {
+            key: decision
+            | {
+                "invalid": decision.get("invalid", False)
+                or decision["candidate"] != versions.get(key)
+            }
+            for key, decision in decisions.items()
+        }
+    _update_draft(draft, state)
+    return draft.revision
+
+
+@transaction.atomic
+def save_group_match(
+    actor, case_id, run_id, revision, row_id, *, target_id=None, proof=""
+):
+    """Save or clear an explicit comparison of a candidate and retained entry."""
+    case = get_case(actor, case_id, edit=True, lock=True)
+    run, draft = _changeable_review(case, run_id)
+    _check_revision(draft, revision)
+    state = draft.state.copy()
+    review = project(case, run, _images(run, state), state, revision)
+    candidate = next(
+        (row.get("group_candidate") for row in review["rows"] if row["id"] == row_id),
+        None,
+    )
+    if candidate is None:
+        raise ValidationError("Resolve the screenshot message before comparing it.")
+    decisions = state.get("group_matches", {}).copy()
+    for key in candidate["rows"]:
+        decisions.pop(key, None)
+    if target_id is not None:
+        target = resolve_message_match(
+            case, candidate["sender"], candidate["recipient"], target_id
+        )
+        if target is None:
+            raise ValidationError("Choose an available message in this conversation.")
+        require_current_comparison(run, revision, candidate, target, proof)
+        target_data = target["data"]
+        entry = target_data["group"] or target_data["anchor"]
+        candidate_images = {key.partition(":")[0] for key in candidate["rows"]}
+        for primary, duplicates, _clock in review["_ready"]:
+            if primary["id"] == candidate["primary"]:
+                continue
+            if match := primary["group_match"]:
+                other = match["data"]
+                if entry == (other["group"] or other["anchor"]) and any(
+                    str(row["image"].pk) in candidate_images
+                    for row in (primary, *duplicates)
+                ):
+                    raise ValidationError(
+                        "Match only one message from each screenshot to this entry."
+                    )
+        decisions[candidate["primary"]] = {
+            "candidate": candidate["version"],
+            "target": target_data["target"],
+            "entry": entry,
+            "version": target["version"],
+            "actor": str(actor.pk),
+            "at": timezone.now().isoformat(),
+        }
+    state["group_matches"] = decisions
     _update_draft(draft, state)
     return draft.revision
 
@@ -723,12 +805,16 @@ def _publish_staged(actor, case_id, run_id, revision, groups, staged):
             _verify_approval_file(source, limit)
     state["published"] = state.get("published", {}).copy()
     state["rows"] = state.get("rows", {}).copy()
-    published, contexts, links = [], [], []
+    if "group_matches" in state:
+        state["group_matches"] = state["group_matches"].copy()
+    published, contexts, links, matches = [], [], [], []
     for primary, duplicates, clock in review["_ready"]:
         message, context, regions = _message_records(
             actor, case, run, review["people"], primary, duplicates, clock
         )
         published.append(message)
+        if decision := primary.get("group_match"):
+            matches.append((message, decision))
         contexts.append(context)
         links.extend(regions)
         for row in (primary, *duplicates):
@@ -737,9 +823,13 @@ def _publish_staged(actor, case_id, run_id, revision, groups, staged):
                 str(message.pk),
             ]
             state["rows"].pop(row["id"], None)
+            if "group_matches" in state:
+                state["group_matches"].pop(row["id"], None)
     TextMessageEvidence.objects.bulk_create(published)
     ScreenshotMessageContext.objects.bulk_create(contexts)
     ScreenshotMessageSource.objects.bulk_create(links)
+    for message, decision in matches:
+        attach_message_match(case, message, decision)
     add_sources(case.pk, "message", [message.pk for message in published])
     _update_draft(draft, state)
     _queue_checks(actor, case, run, revision, published)

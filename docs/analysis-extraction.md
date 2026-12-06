@@ -21,6 +21,19 @@ Verify uncertain material against the original.
 
 ## Reviewing image metadata and OCR
 
+Open an image from **Images** to inspect its decoded dimensions and any saved
+camera, capture-time, orientation, and GPS claims. **Raw EXIF and XMP** opens
+the retained metadata values and **File details** shows the filename, size,
+date added, and checksum. A capture time without a time zone is marked in the
+panel. When a check inspected only part of an image, the panel shows the
+coverage it recorded.
+
+The panel reads results from the exact image and its recorded checksum, even
+when a check covered several images. Archived images show the matching saved
+result as history. A missing, pending, or failed check is a separate status from
+a saved result that found no embedded metadata. Opening the panel reads saved
+results and works with External AI off.
+
 Open **Analysis history** on an image or document to review its saved
 **Inspect image metadata** or **Read text in images** results. You can also open
 these runs in **Processing**. Use [case search](cloudflare-search.md) to find OCR

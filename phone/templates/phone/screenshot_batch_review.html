@@ -59,6 +59,7 @@
     <li>
       <a class="record-link" href="{{ row.review_url }}">{{ row.text|truncatechars:160|default:'Unreadable message' }}</a>
       <p class="muted">{{ row.image.title }} · Message {{ row.ordinal|add:"1" }} · {{ row.state_label }}</p>
+      {% if row.state == "ready" and row.group_match %}<p>Matched to <a href="{% url 'core:evidence:detail' case.pk 'text-message' row.group_match.selected.pk %}">an existing message</a>.</p>{% endif %}
       {% if row.reasons %}<p>{{ row.reasons|join:" · " }}</p>{% endif %}
     </li>
     {% empty %}<li>No messages in this status.</li>{% endfor %}

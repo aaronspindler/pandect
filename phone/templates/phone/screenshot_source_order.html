@@ -9,7 +9,7 @@
         <a href="{{ original_url }}">{{ entry.image.title }}</a>
         {% if entry.image.is_archived %} · Archived{% endif %}
         {% if entry.status_label %} · {{ entry.status_label }}{% endif %}
-        {% if entry.published_review %}<p><a class="record-link" href="{% url 'phone:screenshot_review' case.pk entry.published_review %}">Open saved and held messages from this screenshot</a></p>{% elif entry.published_elsewhere %}<p>This screenshot already supplied saved messages. Its earlier review is unavailable.</p>{% endif %}
+        {% if entry.published_review %}<p><a class="record-link" href="{% url 'phone:screenshot_review' case.pk entry.published_review %}">Open saved and held messages from this screenshot</a></p>{% elif entry.published_elsewhere %}<p>This screenshot already supplied saved messages. Its earlier review is unavailable.</p>{% if entry.published_message_id %}<p><a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' entry.published_message_id %}">Open a saved message</a></p>{% endif %}{% endif %}
         {% if entry.reason_label %}<p>{{ entry.reason_label }}</p>{% endif %}
         {% if entry.order_field %}{% include 'ui/components/form_field.html' with field=entry.order_field only %}{% endif %}
       </div>

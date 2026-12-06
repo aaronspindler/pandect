@@ -1,3 +1,6 @@
+{% if images_workspace and not marked_message_preview %}
+{% include "image/viewer.html" %}
+{% else %}
 <div class="file-original"><p class="file-original-meta muted">{{ item.original_filename }} · {{ item.byte_size|filesizeformat }}</p>
   {% if marked_message_preview %}
   <figure class="evidence-image-preview" id="message-region" data-image-preview data-preview-caption="{{ marked_message_description }}">
@@ -11,4 +14,5 @@
   </figure>
   {% endif %}
 </div>
+{% endif %}
 {% include 'phone/message_attachment_sources.html' %}

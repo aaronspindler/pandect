@@ -1,0 +1,81 @@
+{% if forms.group_match %}
+<section class="content-section" aria-labelledby="existing-message-match">
+  <h2 id="existing-message-match">Match to an existing message</h2>
+  {% if selected.group_match %}
+    <p>Confirmed match to <a href="{% url 'core:evidence:detail' case.pk 'text-message' selected.group_match.selected.pk %}">{{ selected.group_match.selected.body_preview|truncatechars:130|default:'the existing message' }}</a>.</p>
+  {% endif %}
+  {% if forms.clear_group_match %}
+    <form method="post" class="form-layout">
+      {% csrf_token %}{{ forms.clear_group_match.revision }}
+      {% include 'ui/components/form_errors.html' with form=forms.clear_group_match %}
+      <div class="actions"><button class="button button-secondary" type="submit" name="action" value="clear_group_match">Clear conversation match</button></div>
+    </form>
+  {% endif %}
+  {% if group_target_unavailable %}
+    {% include 'ui/components/form_errors.html' with form=forms.group_match %}
+    <p role="alert">This message is unavailable to match.</p>
+    <a class="record-link" href="{{ selected.review_url }}#existing-message-match">Choose another message</a>
+  {% elif group_target %}
+    <div class="screenshot-review-grid">
+      <div>
+        <h3>Screenshot message</h3>
+        <p class="screenshot-source-text">{{ selected.text }}</p>
+        <p>{{ selected.group_candidate.time_value }} {{ selected.group_candidate.time_zone }}{% if selected.group_candidate.estimated %} · Estimated{% endif %}</p>
+        {% if group_candidate_sources|length > 1 %}
+          <ul class="source-list">
+            {% for source in group_candidate_sources %}
+              <li><a href="{{ source.review_url }}">{{ source.image.title }} · Message {{ source.ordinal|add:"1" }}</a></li>
+            {% endfor %}
+          </ul>
+        {% endif %}
+      </div>
+      <div>
+        <h3>Existing message</h3>
+        {% include 'phone/screenshot_match_source.html' with message=group_target.selected %}
+        {% if group_target.anchor.pk != group_target.selected.pk %}
+          <h3>Entry shown in Conversations</h3>
+          {% include 'phone/screenshot_match_source.html' with message=group_target.anchor %}
+        {% endif %}
+      </div>
+    </div>
+    {% if group_target.alternates %}
+    <details class="disclosure" open>
+      <summary>Retained export copies in this match</summary>
+      <ul class="source-list">
+        {% for copy in group_target.alternates %}
+          <li><a href="{% url 'core:evidence:detail' case.pk 'text-message' copy.pk %}">{{ copy.export_title|default:copy.title }}{% if copy.export_row %} · Row {{ copy.export_row }}{% endif %}</a></li>
+        {% endfor %}
+      </ul>
+      {% if group_target.additional_copies %}<p>This confirmation covers the copies listed here.</p>{% endif %}
+    </details>
+    {% endif %}
+    <form method="post" class="form-layout">
+      {% csrf_token %}{{ forms.group_match.revision }}{{ forms.group_match.target }}{{ forms.group_match.proof }}
+      {% include 'ui/components/form_errors.html' with form=forms.group_match %}
+      <div class="actions">
+        <button class="button button-primary" type="submit" name="action" value="group_match">Confirm same message</button>
+        <a class="record-link" href="{{ selected.review_url }}#existing-message-match">Choose another message</a>
+      </div>
+    </form>
+  {% else %}
+    {% include 'ui/components/form_errors.html' with form=forms.group_match %}
+    <form method="get" class="form-layout" action="{{ review_url }}#existing-message-match">
+      <input type="hidden" name="message" value="{{ selected.id }}">
+      <div class="field">
+        <label for="existing-message-search">Search messages from this sender</label>
+        <input type="search" id="existing-message-search" name="match_query" value="{{ group_match_query }}" maxlength="256">
+      </div>
+      <div class="actions"><button class="button button-secondary" type="submit">Search</button></div>
+    </form>
+    <ul class="source-list screenshot-review-list">
+      {% for message in group_match_page %}
+        <li>
+          <a class="record-link" href="{{ message.compare_url }}">{{ message.body_preview|truncatechars:130|default:'Open message' }}</a>
+          {% if message.transcript_at %}<p class="muted">{{ message.transcript_at|date:"Y-m-d H:i e" }}{% if message.estimated_at %} · Estimated{% endif %}</p>{% elif message.transcript_day %}<p class="muted">{{ message.transcript_day|date:"Y-m-d" }}{% if message.estimated_date %} · Estimated date{% endif %}</p>{% endif %}
+        </li>
+      {% empty %}<li>No matching retained messages.</li>{% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=group_match_page label='Existing message pages' query=request.GET parameter='match_page' anchor='existing-message-match' only %}
+  {% endif %}
+</section>
+{% endif %}

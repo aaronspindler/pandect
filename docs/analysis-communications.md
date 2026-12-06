@@ -701,7 +701,17 @@ The two-second allowance applies only across HTML and iMazing CSV.
 
 ## Message screenshot imports
 
-Choose **Add evidence → Import records → Import message screenshots**. Select
+In **Case Tools → Images**, choose **Extract messages** to select retained
+screenshots, or open an image and start with it selected. Add more screenshots
+of the same direct chat and arrange them from earliest to latest. The picker
+checks active case originals and uses the same limits as the upload flow below.
+An exact retry keeps the app, image records, and order. When a selection includes
+images from earlier reviews, Pandect sends eligible new images for extraction.
+The picker and review link to the earlier reviews or to saved messages if an
+earlier draft is unavailable.
+
+To bring in new files, choose **Add evidence → Import records → Import message
+screenshots**. Select
 iMessage, WhatsApp, Snapchat, Instagram, or Facebook Messenger and add up to
 eight JPEG or PNG screenshots of one direct chat from a phone. The form shows
 the upload limits, up to 8 MiB per file and 32 MiB per import. Choose
@@ -739,6 +749,15 @@ Choose **Same message** to link both regions to one message on approval, or
 **Separate messages** to keep both. Resolve conflicting text, senders, or
 time sources before approval. Keep one sent-time decision on the matched rows.
 To clear a second decision, choose **No sent time on this row**.
+
+When a ready candidate also appears in an export or an earlier screenshot
+review, open **Match to an existing message**. Search within messages with the
+same reported sender and recipient, compare the source and time details, and
+choose **Confirm same message**. Resolve overlaps first. If an edit changes
+the comparison or a target becomes stale, review the match again before
+approval. A confirmed match adds the new retained message to the existing
+entry in Conversations. Each original keeps its own source and sent-time
+decision.
 
 For each message, confirm a sent date and time with its time zone. Use the
 visible sent time or paste a link to supporting evidence in the same case.

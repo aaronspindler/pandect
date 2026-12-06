@@ -1,5 +1,7 @@
 """Private screenshot intake and incremental review of one direct chat."""
 
+from uuid import UUID
+
 from allauth.core import ratelimit
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -20,8 +22,10 @@ from core.models import AnalysisRun
 from image.previews import marked_preview_region
 from people.models import Person
 from phone.analysis.screenshot_messages import OPERATION, screenshot_limit
-from phone.conversations import conversation_url
+from phone.conversations import conversation_url, message_previews
+from phone.message_groups import message_match_choices, resolve_message_match
 from phone.screenshot_forms import (
+    ScreenshotGroupMatchForm,
     ScreenshotMatchForm,
     ScreenshotMessageForm,
     ScreenshotOrderForm,
@@ -33,11 +37,14 @@ from phone.screenshot_imports import (
     ScreenshotDuplicates,
     get_review,
     publish_ready,
+    save_group_match,
     save_review,
     start_import,
 )
+from phone.screenshot_matches import confirmation_proof
 from phone.screenshot_models import SCREENSHOT_APPS
 from phone.screenshot_review import overlap_pair
+from phone.transcript import transcript_messages
 from ui.live import render_live
 
 _PENDING = {AnalysisRun.Status.QUEUED, AnalysisRun.Status.RUNNING}
@@ -202,6 +209,20 @@ def _actions(request, case, review, row, match):
             people=people,
             initial=revision["initial"].copy(),
         )
+    if row and (
+        row.get("group_candidate") or action in {"group_match", "clear_group_match"}
+    ):
+        forms["group_match"] = ScreenshotGroupMatchForm(
+            data("group_match"), auto_id="group_match_%s", **revision
+        )
+        if (
+            row.get("group_match")
+            or row.get("group_match_pending")
+            or action == "clear_group_match"
+        ):
+            forms["clear_group_match"] = ScreenshotRevisionForm(
+                data("clear_group_match"), auto_id="clear_group_match_%s", **revision
+            )
     if match:
         forms["match"] = ScreenshotMatchForm(
             data("match"), initial=revision["initial"] | {"decision": match["decision"]}
@@ -223,6 +244,16 @@ def _save_action(request, case, review, row, match, action, form):
                 values["revision"],
                 review=review,
                 approved=request.POST.getlist("approved"),
+            )
+        elif action in {"group_match", "clear_group_match"}:
+            save_group_match(
+                request.user,
+                case.pk,
+                run.pk,
+                values["revision"],
+                row["id"],
+                target_id=values.get("target"),
+                proof=values.get("proof", ""),
             )
         else:
             if action == "message":
@@ -254,10 +285,53 @@ def _save_action(request, case, review, row, match, action, form):
             "order": "Screenshot order confirmed.",
             "message": "Message review saved.",
             "match": "Overlap decision saved.",
+            "group_match": "Conversation match confirmed.",
+            "clear_group_match": "Conversation match cleared.",
             "publish": "Ready messages are available in Conversations.",
         }[action],
     )
     return 200, redirect(_review_url(case, run))
+
+
+def _group_match_context(request, case, review, row, forms):
+    if not row or not (candidate := row.get("group_candidate")):
+        return {}
+    run = review["run"]
+    direction = (candidate["sender"], candidate["recipient"])
+    if identifier := request.GET.get("target"):
+        try:
+            target_id = UUID(identifier)
+        except ValueError:
+            return {"group_target_unavailable": True}
+        target = resolve_message_match(case, *direction, target_id)
+        if target is None:
+            return {"group_target_unavailable": True}
+        if not forms["group_match"].is_bound:
+            forms["group_match"].initial.update(
+                target=target_id,
+                proof=confirmation_proof(run, review["revision"], candidate, target),
+            )
+        return {
+            "group_target": target,
+            "group_candidate_sources": [
+                source for source in review["rows"] if source["id"] in candidate["rows"]
+            ],
+        }
+
+    query = request.GET.get("match_query", "").strip()[:256]
+    choices = message_match_choices(case, *direction)
+    if query:
+        choices = choices.filter(body__icontains=query)
+    choices = transcript_messages(message_previews(choices), case).order_by(
+        "-created_at", "pk"
+    )
+    page = Paginator(choices, 20).get_page(request.GET.get("match_page"))
+    for message in page.object_list:
+        message.compare_url = (
+            _review_url(case, run, message=row["id"], target=message.pk)
+            + "#existing-message-match"
+        )
+    return {"group_match_page": page, "group_match_query": query}
 
 
 def _review_context(request, case, review, row, match):
@@ -400,6 +474,7 @@ def screenshot_review(request, case_id, run_id):
                     entry["order_field"] = field
             context.update(review=review, selected=row, overlap=match, forms=forms)
             context.update(_review_context(request, case, review, row, match))
+            context.update(_group_match_context(request, case, review, row, forms))
     elif request.method == "POST":
         status = 409
     return render_live(request, "phone/screenshot_review.html", context, status=status)

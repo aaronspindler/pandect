@@ -1,0 +1,86 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}Extract messages · {{ case.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'phone/screenshot-import.css' %}">{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{% url 'core:evidence:list' case.pk %}?type=image&amp;view=gallery">Back to Images</a>
+  <header class="page-header"><div><h1>Extract messages</h1><p>Choose retained screenshots of one direct chat, in order from the start of the chat.</p></div></header>
+  {% if publication_review.images %}
+    <section class="content-section" aria-labelledby="earlier-review-heading">
+      <h2 id="earlier-review-heading">Earlier screenshot reviews</h2>
+      <p role="status">These screenshots already supplied saved messages.</p>
+      {% include 'phone/screenshot_source_order.html' with review=publication_review %}
+      <a class="button button-secondary" href="{% url 'phone:screenshot_import_retained' case.pk %}">Choose other screenshots</a>
+    </section>
+  {% else %}
+    {% if selection_errors %}
+      <div class="error-summary" tabindex="-1" data-error-summary role="alert">
+        <h2>Check the screenshot selection</h2>
+        <ul>{% for error in selection_errors %}<li>{{ error }}</li>{% endfor %}</ul>
+      </div>
+    {% endif %}
+    {% url 'phone:screenshot_import_retained' case.pk as picker_url %}
+    <form method="get" action="{{ picker_url }}" class="filter-bar" role="search" aria-label="Find retained screenshots">
+      {% for image in selection %}<input type="hidden" name="image" value="{{ image.pk }}">{% endfor %}
+      {% if form.app.value %}<input type="hidden" name="app" value="{{ form.app.value }}">{% endif %}
+      <div class="field"><label for="retained-image-search">Image title</label><input id="retained-image-search" type="search" name="q" maxlength="200" value="{{ query }}"></div>
+      <button class="button button-secondary" type="submit">Find images</button>
+    </form>
+    <form method="post" action="{{ picker_action_url }}" class="form-layout">
+      {% csrf_token %}{{ form.submission_id }}
+      {% for image in selection %}<input type="hidden" name="image" value="{{ image.pk }}">{% endfor %}
+      {% include 'ui/components/form_errors.html' with form=form %}
+      <section class="content-section" aria-labelledby="selected-screenshots">
+        <h2 id="selected-screenshots" tabindex="-1">Selected screenshots ({{ selection|length }}/{{ limit }})</h2>
+        <p>Choose JPEG or PNG screenshots up to {{ per_image }} each and {{ batch_limit }} total.</p>
+        {% if selection %}
+          <ol class="source-list screenshot-source-order">
+            {% for image in selection %}
+              <li id="selected-screenshot-{{ image.pk }}" tabindex="-1">
+                <img src="{% url 'core:evidence:preview' case.pk 'image' image.pk %}?size=thumbnail" alt="" width="56" height="72" loading="lazy" decoding="async">
+                <div>
+                  <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'image' image.pk %}">{{ image.title }}</a>
+                  <p class="muted">{{ image.byte_size|filesizeformat }} · Added {{ image.created_at|date:'j M Y, H:i T' }}</p>
+                  <div class="actions">
+                    {% if not forloop.first %}<button class="button button-secondary" type="submit" name="picker_action" value="up:{{ image.pk }}" aria-label="Move {{ image.title }} up" formnovalidate>Move up</button>{% endif %}
+                    {% if not forloop.last %}<button class="button button-secondary" type="submit" name="picker_action" value="down:{{ image.pk }}" aria-label="Move {{ image.title }} down" formnovalidate>Move down</button>{% endif %}
+                    <button class="button button-secondary" type="submit" name="picker_action" value="remove:{{ image.pk }}" aria-label="Remove {{ image.title }}" formnovalidate>Remove</button>
+                  </div>
+                </div>
+              </li>
+            {% endfor %}
+          </ol>
+        {% else %}
+          <p>Choose a screenshot from the available images.</p>
+        {% endif %}
+      </section>
+      {% if selection|length < limit %}
+        <section class="content-section" aria-labelledby="available-screenshots">
+          <h2 id="available-screenshots">Available images</h2>
+          <ul class="source-list screenshot-source-order">
+            {% for image in available %}
+              <li>
+                <img src="{% url 'core:evidence:preview' case.pk 'image' image.pk %}?size=thumbnail" alt="" width="56" height="72" loading="lazy" decoding="async">
+                <div>
+                  <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'image' image.pk %}">{{ image.title }}</a>
+                  <p class="muted">{{ image.byte_size|filesizeformat }} · Added {{ image.created_at|date:'j M Y, H:i T' }}</p>
+                  <div class="actions"><button class="button button-secondary" type="submit" name="picker_action" value="add:{{ image.pk }}" aria-label="Add {{ image.title }}" formnovalidate>Add</button></div>
+                </div>
+              </li>
+            {% empty %}
+              <li>No available images{% if query %} match this title{% endif %}.</li>
+            {% endfor %}
+          </ul>
+          {% include 'ui/components/pagination.html' with page=available label='Available image pages' query=picker_query anchor='available-screenshots' only %}
+        </section>
+      {% endif %}
+      {% if selection %}
+        {% include 'ui/components/form_field.html' with field=form.app only %}
+        <p>Preparation sends image previews to the case’s approved Cloudflare vision route.</p>
+        <div class="actions"><button class="button button-primary" type="submit" name="picker_action" value="prepare">Prepare message review</button></div>
+      {% endif %}
+    </form>
+  {% endif %}
+</div>
+{% endblock %}

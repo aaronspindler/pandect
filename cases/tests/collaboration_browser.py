@@ -2,6 +2,7 @@
 
 import re
 from datetime import timedelta
+from urllib.parse import urlencode
 from uuid import uuid4
 
 from django.contrib.auth.models import Permission
@@ -31,13 +32,16 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
             expires_at=timezone.now() + timedelta(days=1),
             token_digest=uuid4().hex * 2,
         )
+        invitation_list = self.url("admin:cases_caseinvitation_changelist")
+        results_url = f"{invitation_list}?{urlencode({'q': invitation.email})}"
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
-                page.goto(self.url("admin:cases_caseinvitation_changelist"))
+                page.goto(invitation_list)
                 search = page.get_by_role("textbox", name="Search", exact=True)
                 search.fill(invitation.email)
                 search.press("Enter")
+                page.wait_for_url(results_url, wait_until="domcontentloaded")
                 item = page.get_by_role("link", name=invitation.email, exact=True)
                 item.focus()
                 expect(item).to_be_focused()

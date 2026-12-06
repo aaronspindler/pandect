@@ -14,6 +14,7 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import KINDS
 from people.models import Person
 from phone.analysis.screenshot_messages import MAX_MESSAGE_BYTES
+from phone.screenshot_matches import match_candidate, project_match
 
 SIDES = ("left", "right")
 TIME_KINDS = ("", "screenshot", "evidence", "estimated_date", "estimated_at")
@@ -350,6 +351,8 @@ def project(case, run, images, state, revision):
         for row in (suggestion["first"], suggestion["second"])
     }
     ready = []
+    decisions = state.get("group_matches", {})
+    targets = {}
     active_sources = _active_time_sources(case, rows)
     matches = (pair for pair in suggestions if pair["decision"] == "match")
     for group in matched_groups(rows, matches):
@@ -381,12 +384,29 @@ def project(case, run, images, state, revision):
         if any(row["text"].strip() != primary["text"].strip() for row in duplicates):
             reasons.append("Resolve the different text in these matching screenshots.")
         clock = _group_clock(group, active_sources, reasons)
+        if not reasons:
+            candidate = match_candidate(group, people, images)
+            candidate["time_value"] = clock["time_value"]
+            candidate["time_zone"] = clock["time_zone"]
+            candidate["estimated"] = clock["time_kind"] in (
+                "estimated_date",
+                "estimated_at",
+            )
+            decision, match_error = project_match(case, candidate, decisions, targets)
+            for row in group:
+                row["group_candidate"] = candidate
+                row["group_match"] = decision
+                row["group_match_pending"] = bool(match_error)
+            if match_error:
+                reasons.append(match_error)
         if reasons:
             for row in group:
                 row["reasons"] = reasons
             continue
         primary["state"] = "ready"
         primary["approval"] = "|".join(row["id"] for row in group)
+        if decision is not None:
+            primary["approval"] += f"/{decision['version']}"
         for row in duplicates:
             row["state"] = "matched"
         ready.append((primary, duplicates, clock))
@@ -406,6 +426,7 @@ def project(case, run, images, state, revision):
                     "published_elsewhere",
                 )
             }
+            | {"published_message_id": entry.get("published_message_id")}
             for entry in images
         ],
         "confirmed_order": confirmed_order,

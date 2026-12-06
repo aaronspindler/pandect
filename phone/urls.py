@@ -8,6 +8,7 @@ from phone import (
     imessage_views,
     instance_summary_views,
     instance_views,
+    screenshot_retained,
     screenshot_views,
     views,
     voice_note_views,
@@ -28,6 +29,11 @@ urlpatterns = [
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/find-similar-writers/",
         contact_search,
         name="conversation_writing_search",
+    ),
+    path(
+        "conversations/matches/<uuid:message_id>/remove/",
+        conversation_views.remove_conversation_match,
+        name="remove_conversation_match",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/compare-pane/",
@@ -103,6 +109,11 @@ urlpatterns = [
     ),
     path(
         "screenshots/new/", screenshot_views.screenshot_upload, name="screenshot_upload"
+    ),
+    path(
+        "screenshots/retained/",
+        screenshot_retained.screenshot_import_retained,
+        name="screenshot_import_retained",
     ),
     path(
         "screenshots/<uuid:run_id>/",

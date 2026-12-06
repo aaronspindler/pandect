@@ -133,6 +133,8 @@ class AdminInspectionTests(TestCase):
             "phone.CallImportSource",  # Case import source chooser
             "phone.CallPersonLink",  # Attributed links in the call reader
             "phone.ConversationDeletion",  # Private conversation deletion review
+            "phone.ConversationMessageGroup",  # Confirmed in screenshot review
+            "phone.ConversationMessageMembership",  # Case conversation source details
             "phone.ConversationPairRevision",  # Conversation processing marker
             "phone.ConversationSessionMember",  # Paginated session reader
             "phone.DailyConversationReport",  # Case conversation breakdown
