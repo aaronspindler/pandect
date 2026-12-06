@@ -11,6 +11,7 @@ from xml.etree import ElementTree
 from core.parser_contract import ParserFailure
 
 MAX_PIXELS = 50_000_000
+PREVIEW_MAX_SIDE = 2048
 MAX_METADATA_BYTES = 256 * 1024
 
 
@@ -81,7 +82,7 @@ def _gps(gps):
         return None
 
 
-def _image(content, *, prepare=False, orient=False, max_side=2048):
+def _image(content, *, prepare=False, orient=False, max_side=PREVIEW_MAX_SIDE):
     import PIL
     from PIL import ExifTags, Image, ImageOps
 
@@ -202,5 +203,5 @@ def parse(operation, content, options):
         content,
         prepare=operation in {"image_preview", "ocr"},
         orient=operation == "image_preview",
-        max_side=320 if options.get("thumbnail") is True else 2048,
+        max_side=320 if options.get("thumbnail") is True else PREVIEW_MAX_SIDE,
     )

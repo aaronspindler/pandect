@@ -15,6 +15,7 @@ class ConversationPairRevision(models.Model):
     first_person_id = models.UUIDField()
     second_person_id = models.UUIDField()
     revision = models.UUIDField(default=uuid4)
+    display_revision = models.UUIDField(null=True, editable=False)
     daily_revision = models.UUIDField(null=True, editable=False)
     daily_configuration = models.CharField(max_length=160, blank=True, db_default="")
     daily_cursor = models.DateField(null=True)

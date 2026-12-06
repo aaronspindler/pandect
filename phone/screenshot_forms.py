@@ -68,6 +68,11 @@ class ScreenshotRevisionForm(forms.Form):
     revision = forms.IntegerField(min_value=0, widget=forms.HiddenInput)
 
 
+class ScreenshotGroupMatchForm(ScreenshotRevisionForm):
+    target = forms.UUIDField(widget=forms.HiddenInput)
+    proof = forms.CharField(max_length=320, widget=forms.HiddenInput)
+
+
 class ScreenshotPeopleForm(ScreenshotRevisionForm):
     direct_chat = forms.BooleanField(
         label="I confirm these screenshots show one direct chat between these people"

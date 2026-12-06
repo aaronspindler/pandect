@@ -32,6 +32,12 @@ from phone.grouping_models import (
     ConversationSessionMember as ConversationSessionMember,
 )
 from phone.grouping_models import DailyConversationReport as DailyConversationReport
+from phone.message_group_models import (
+    ConversationMessageGroup as ConversationMessageGroup,
+)
+from phone.message_group_models import (
+    ConversationMessageMembership as ConversationMessageMembership,
+)
 from phone.message_import_file_models import MessageImportFile as MessageImportFile
 from phone.screenshot_models import ScreenshotImportReview as ScreenshotImportReview
 from phone.screenshot_models import ScreenshotMessageContext as ScreenshotMessageContext

@@ -1,7 +1,8 @@
-{% if communication_context or item.screenshot_provenance or item.source or item.collected_at %}
-<details class="conversation-panel-disclosure">
+{% if communication_context or item.screenshot_provenance or item.source or item.collected_at or matched_sources %}
+<details class="conversation-panel-disclosure"{% if matched_sources %} open{% endif %}>
   <summary>Message source</summary>
   <div class="conversation-panel-disclosure-content">
+    {% if matched_sources %}{% include 'phone/matched_message_sources.html' %}{% endif %}
     {% if communication_context %}
     <p>Retained export <a data-workspace-link href="{% url 'core:evidence:detail' case.pk 'document' communication_context.source_document_id %}">{{ communication_context.source_document.title }}</a> · Row {{ communication_context.source_row }}</p>
     <a data-workspace-link class="record-link" href="{{ item.source_info_url }}">View source metadata</a>

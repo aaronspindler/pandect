@@ -1,0 +1,51 @@
+<section class="image-metadata" aria-labelledby="image-metadata-heading">
+  <h2 id="image-metadata-heading">Image metadata</h2>
+  {% if image_metadata.recorded_at %}
+  <p class="muted">{% if item.is_archived %}Archived image · {% endif %}Saved check from <time datetime="{{ image_metadata.recorded_at|date:'c' }}">{{ image_metadata.recorded_at|date:"j M Y H:i T" }}</time></p>
+  {% endif %}
+  {% if image_metadata.status %}<p>{{ image_metadata.status }}</p>{% endif %}
+  {% if image_metadata.coverage %}<p>{{ image_metadata.coverage }}</p>{% endif %}
+  {% if image_metadata.format %}
+  <dl class="image-metadata-values">
+    <div><dt>Decoded format</dt><dd>{{ image_metadata.format }}</dd></div>
+    {% if image_metadata.width and image_metadata.height %}
+    <div><dt>Decoded dimensions</dt><dd>{{ image_metadata.width }} × {{ image_metadata.height }} pixels</dd></div>
+    {% endif %}
+  </dl>
+  {% if image_metadata.metadata_absent %}
+  <p>No embedded metadata was found in the inspected image.</p>
+  {% else %}
+  <h3>Embedded claims</h3>
+  <dl class="image-metadata-values">
+    {% if image_metadata.camera %}<div><dt>Camera</dt><dd>{{ image_metadata.camera }}</dd></div>{% endif %}
+    {% if image_metadata.capture_raw %}
+    <div><dt>Capture time</dt><dd>{{ image_metadata.capture_time|default:image_metadata.capture_raw }}{% if not image_metadata.capture_offset %} · Time zone missing{% elif not image_metadata.capture_time %} · Offset {{ image_metadata.capture_offset }}{% endif %}</dd></div>
+    {% endif %}
+    {% if image_metadata.gps %}
+    <div><dt>GPS candidate</dt><dd>{{ image_metadata.gps.0|floatformat:6 }}, {{ image_metadata.gps.1|floatformat:6 }}</dd></div>
+    {% endif %}
+    {% if image_metadata.orientation and image_metadata.orientation != 'Not supplied' %}
+    <div><dt>Orientation</dt><dd>{{ image_metadata.orientation }}</dd></div>
+    {% endif %}
+  </dl>
+  <p class="muted">Embedded values may be edited. GPS values do not verify presence.</p>
+  {% endif %}
+  {% if image_metadata.raw %}
+  <details class="disclosure">
+    <summary>Raw EXIF and XMP</summary>
+    <dl class="image-metadata-values image-metadata-raw">
+      {% for field,value in image_metadata.raw %}<div><dt>{{ field }}</dt><dd><pre>{{ value }}</pre></dd></div>{% endfor %}
+    </dl>
+  </details>
+  {% endif %}
+  {% endif %}
+  <details class="disclosure">
+    <summary>File details</summary>
+    <dl class="image-metadata-values">
+      <div><dt>Filename</dt><dd>{{ item.original_filename }}</dd></div>
+      <div><dt>File size</dt><dd>{{ item.byte_size|filesizeformat }}</dd></div>
+      <div><dt>Added</dt><dd><time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:"j M Y H:i T" }}</time></dd></div>
+      <div><dt>SHA-256 checksum</dt><dd><code>{{ item.sha256 }}</code></dd></div>
+    </dl>
+  </details>
+</section>

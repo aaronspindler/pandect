@@ -7,7 +7,7 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 
 - Cases open to **Case Tools**. The labeled rail links directly to **Case Tools**,
   **Evidence**, and **Processing**. Wide screens also link to Findings, Evidence
-  chat, Important items, Conversations, Trips, Chronology, People, and Vehicles.
+  chat, Important items, Conversations, Trips, Images, Chronology, People, and Vehicles.
   On narrow screens the rail becomes top navigation. The same tools are
   available in the case directory. Case Tools puts the latest records alongside
   the directory at desktop widths and provides section jumps at every width.
@@ -182,6 +182,24 @@ timezone. Its prepared review compares overlaps, supports individual exceptions,
 and flags unresolved times. See the [vehicle](vehicle-location-imports.md),
 [message](analysis-communications.md#message-csv-imports), and
 [call](evidence.md#call-history-csv-import) workflows.
+
+## Images workspace
+
+**Images** in the wide case sidebar opens the same gallery as the **Images**
+tile in **Case Tools**. Select a thumbnail or its title to open the image
+reader at a real record URL. **Back to images** returns to the filtered page
+and the selected thumbnail. On narrow screens, open the gallery from
+**Case Tools**.
+
+The reader fits the private preview to its viewport. Zoom and use the viewport
+scrollbars or arrow keys to pan. **Reset to fit** returns to the initial view.
+**Download original** gives access to full detail. Saved image metadata sits
+beside the preview when there is room and stacks below it at narrower widths.
+The preview, metadata disclosures, and gallery links work without JavaScript.
+
+Owners and editors can choose **Extract messages** from the gallery to select
+an ordered set of retained screenshots, or from the reader of an active image
+to start with that image. See [screenshot review](analysis-communications.md#message-screenshot-imports).
 
 ## Case Tools, Processing, and additional analysis
 

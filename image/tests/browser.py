@@ -14,11 +14,12 @@ from playwright.sync_api import expect
 from cases.models import Case
 from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase, CaseBrowserTestCase
+from core.analysis.services import start_run
 from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from image.models import ImageEvidence
-from image.tests.testing import plate_scene
+from image.tests.testing import jpeg_bytes, plate_scene
 
 
 @override_settings(PANDECT_AI_GATEWAY=OPENAI)
@@ -70,7 +71,7 @@ class PlateBrowserTests(BrowserTestCase):
                     page.get_by_role("status").filter(has_text=re.compile(r"^Partial$"))
                 ).to_be_visible()
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
-                page.get_by_role("link", name="Images", exact=True).click()
+                page.locator("#open-tool-images").click()
                 expect(
                     page.get_by_role("heading", name="Images", exact=True)
                 ).to_be_visible()
@@ -221,6 +222,104 @@ class PlateBrowserTests(BrowserTestCase):
 
 
 class ImagePreviewBrowserTests(CaseBrowserTestCase):
+    def test_images_sidebar_viewer_zoom_pan_and_no_javascript(self):
+        retained = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic image to inspect",
+            file=SimpleUploadedFile(
+                "preview.jpeg", jpeg_bytes(size=(2300, 1700)), content_type="image/jpeg"
+            ),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "image_metadata",
+            [{"kind": "image", "id": str(retained.pk)}],
+        )
+        process_run(run.pk)
+        gallery = (
+            self.url("core:evidence:list", case_id=self.case.pk)
+            + "?type=image&view=gallery"
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine, javascript=True),
+                self.browser_page(engine) as (_, page),
+            ):
+                page.set_viewport_size({"width": 1440, "height": 900})
+                self.sign_in(page)
+                page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                side_link = page.get_by_role(
+                    "navigation", name="Case destinations"
+                ).get_by_role("link", name="Images", exact=True)
+                expect(side_link).to_have_attribute("href", re.compile("type=image"))
+                side_link.click()
+                expect(side_link).to_have_attribute("aria-current", "location")
+                page.get_by_role("link", name=retained.title, exact=True).click()
+                expect(side_link).to_have_attribute("aria-current", "location")
+                expect(
+                    page.get_by_role("heading", name="Image metadata")
+                ).to_be_visible()
+
+                zoom = page.get_by_role("button", name="Zoom in", exact=True)
+                zoom.focus()
+                expect(zoom).to_be_focused()
+                for level in ("150% of fit", "200% of fit", "300% of fit"):
+                    zoom.press("Enter")
+                    expect(page.locator("[data-image-zoom-status]")).to_have_text(level)
+                viewport = page.get_by_role("region", name="Image preview", exact=True)
+                viewport.focus()
+                offset = viewport.evaluate("node => node.scrollLeft")
+                viewport.press("ArrowRight")
+                page.wait_for_function(
+                    """offset =>
+                        document.querySelector('#image-viewer-viewport').scrollLeft
+                        > offset""",
+                    arg=offset,
+                    timeout=3000,
+                )
+                self.capture(page, engine, "images-workspace-zoomed")
+                page.get_by_role("button", name="Reset to fit").press("Enter")
+                expect(page.locator("[data-image-zoom-status]")).to_have_text("Fit")
+                self.assertEqual(viewport.evaluate("node => node.scrollLeft"), 0)
+                self.capture(page, engine, "images-workspace-desktop")
+                page.get_by_role("link", name="Back to images").click()
+                expect(page).to_have_url(
+                    re.compile(r"#image-" + str(retained.pk) + "$")
+                )
+
+            with (
+                self.subTest(engine=engine, javascript=False),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                page.set_viewport_size({"width": 320, "height": 844})
+                self.sign_in(page)
+                page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                page.locator("#open-tool-images").click()
+                expect(page).to_have_url(gallery)
+                page.get_by_role("link", name=retained.title, exact=True).click()
+                expect(
+                    page.get_by_role("img", name=f"Image preview of {retained.title}")
+                ).to_be_visible()
+                expect(
+                    page.get_by_role("heading", name="Image metadata")
+                ).to_be_visible()
+                expect(page.get_by_role("button", name="Zoom in")).to_have_count(0)
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                metadata = page.get_by_role("region", name="Image metadata")
+                metadata.get_by_text("File details", exact=True).click()
+                expect(
+                    metadata.get_by_text(retained.sha256, exact=True)
+                ).to_be_visible()
+                self.capture(page, engine, "images-workspace-mobile")
+                page.get_by_role("link", name="Back to images").click()
+                expect(
+                    page.get_by_role("heading", name="Images", exact=True)
+                ).to_be_visible()
+
     def test_image_evidence_preview_and_download(self):
         import io
 

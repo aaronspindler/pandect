@@ -12,6 +12,8 @@ from cases.models import Case
 from config.tests.browser_base import BrowserTestCase
 from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
+from core.models import AnalysisRun
+from image.models import ImageEvidence
 from people.models import Person
 from phone.analysis.screenshot_messages import OPERATION
 from phone.tests.test_screenshot_views import (
@@ -152,4 +154,55 @@ class ScreenshotImportBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 expect(
                     page.get_by_role("status").filter(has_text="1 to review")
+                ).to_be_visible()
+
+    def test_order_retained_screenshots_and_enter_review_without_javascript(self):
+        first, second = [
+            self.db(
+                ImageEvidence.objects.create,
+                case=self.case,
+                uploaded_by=self.owner,
+                title=title,
+                file=file,
+            )
+            for title, file in zip(
+                ("First retained screenshot", "Second retained screenshot"),
+                selected_files(),
+                strict=True,
+            )
+        ]
+        self.enterContext(patch("core.parsers.PREVIEW_SCOPE_WAITERS", 8))
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(
+                    self.url("phone:screenshot_import_retained", case_id=self.case.pk)
+                    + f"?image={first.pk}"
+                )
+                self.check_reflow(page)
+                page.get_by_role("button", name=f"Add {second.title}").press("Enter")
+                page.get_by_role("button", name=f"Move {second.title} up").press(
+                    "Enter"
+                )
+                selected = page.get_by_role("region", name="Selected screenshots (2/8)")
+                expect(selected.get_by_role("link").first).to_have_text(second.title)
+                page.get_by_label("Messaging app").select_option("messenger")
+                page.get_by_role("button", name="Prepare message review").press("Enter")
+                page.wait_for_url(re.compile(r"/screenshots/[\da-f-]+/$"))
+                run_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                run = self.db(AnalysisRun.objects.get, pk=run_id)
+                self.assertEqual(
+                    [item["evidence_id"] for item in run.inputs],
+                    [str(second.pk), str(first.pk)],
+                )
+                self.db(process_example, run_id)
+                page.get_by_role("link", name="Refresh status").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Review message screenshots")
+                ).to_be_visible()
+                expect(
+                    page.get_by_role("button", name="Confirm screenshot order")
                 ).to_be_visible()
