@@ -162,6 +162,37 @@ def _embedded_short_phrases(phrases):
     return found
 
 
+def _reference_states(parsed, sample_keys, *, exclude_all_copies=False):
+    """Mark quoted, copied and repeated reference writing before computing profiles."""
+    # Reject wording shared between candidates, even for the first candidate read.
+    owners = Counter()
+    for passages in parsed.values():
+        keys = (key for p in passages for key in p.copy_keys)
+        owners.update(keys if exclude_all_copies else set(keys))
+
+    embedded = _embedded_short_phrases(owners)
+    result = {}
+    for person_id, passages in parsed.items():
+        used = set()
+        states = []
+        for passage in passages:
+            if not passage.tokens:
+                states.append("no_usable_words")
+                continue
+            if (
+                not passage.copy_keys.isdisjoint(sample_keys)
+                or not passage.copy_keys.isdisjoint(embedded)
+                or not passage.copy_keys.isdisjoint(used)
+                or any(owners[key] > 1 for key in passage.copy_keys)
+            ):
+                states.append("overlapping_wording")
+                continue
+            states.append("used")
+            used.update(passage.copy_keys)
+        result[person_id] = states
+    return result
+
+
 def compare_writing(sample, references):
     """Compare bounded lists of (conversation key, original message) per person."""
     query = _passage(sample, pasted=True)
@@ -186,35 +217,16 @@ def compare_writing(sample, references):
         key: [_passage(body, context) for context, body in bodies]
         for key, bodies in references.items()
     }
-    # Reject wording shared between candidates, even for the first candidate read.
-    owners = Counter()
-    for passages in parsed.values():
-        owners.update({key for p in passages for key in p.copy_keys})
-
-    embedded = _embedded_short_phrases(owners)
+    usage = _reference_states(parsed, query.copy_keys)
     profiles = {}
     rows = {}
     reference_rates = {}
     sample_rates = _rates([query])
     for person_id, passages in parsed.items():
-        distinct = []
-        used = set()
-        states = []
-        for passage in passages:
-            if not passage.tokens:
-                states.append("no_usable_words")
-                continue
-            if (
-                not passage.copy_keys.isdisjoint(query.copy_keys)
-                or not passage.copy_keys.isdisjoint(embedded)
-                or not passage.copy_keys.isdisjoint(used)
-                or any(owners[key] > 1 for key in passage.copy_keys)
-            ):
-                states.append("overlapping_wording")
-                continue
-            states.append("used")
-            distinct.append(passage)
-            used.update(passage.copy_keys)
+        states = usage[person_id]
+        distinct = [
+            p for p, state in zip(passages, states, strict=True) if state == "used"
+        ]
         tokens = [token for passage in distinct for token in passage.tokens]
         coverage = {
             "person_id": person_id,

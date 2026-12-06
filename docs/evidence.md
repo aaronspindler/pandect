@@ -250,6 +250,13 @@ If the active messages change, reload the conversation before loading more.
 Open imported group messages from the import result or **Evidence**. **Info**
 shows the retained CSV, source row and sender details.
 
+To investigate an unknown contact, choose **Find similar writers**, select the
+contact's side of the conversation and use all or some of their outgoing
+messages. From an individual original text message, the same action under
+**Analyze evidence** starts with that message selected.
+The [case-wide writing search](analysis-communications.md#find-similar-writers)
+ranks other case people using writing from outside the studied conversations.
+
 On a wide desktop, choose **Compare with…** in the Messages reader to open
 another conversation from this case beside the one you are reading. The pairs
 can have different participants. Scroll either pane, or focus it and use the
@@ -477,6 +484,8 @@ original exceeds the limit.
 Deletion removes original/call content, every selecting run (including attachment
 sources), results, linked historical decisions, search text, files, and dependent analysis. Multi-source
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
+Passage author assignments follow the source through deletion. A retained
+assignment can block deletion of the person it identifies.
 The inventory includes evidence chat turns that used a deleted source or
 derived result, later follow-ups in that conversation, match rows, and related
 Important marks and notes. Removing its first turn also removes the chat.

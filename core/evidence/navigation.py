@@ -1,5 +1,6 @@
 """Keep evidence collection filters through detail and analysis navigation."""
 
+from urllib.parse import parse_qsl
 from uuid import UUID
 
 from django.urls import reverse
@@ -27,6 +28,17 @@ def collection_params(values):
     if "checksum" in params:
         params["checksum"] = params["checksum"][:64]
     return params
+
+
+def collection_return_params(query):
+    """Restore the collection state carried by an Evidence analysis link."""
+    encoded = query.get("return_collection")
+    if encoded is None or len(encoded) > 3000:
+        return None
+    try:
+        return collection_params(dict(parse_qsl(encoded, max_num_fields=7)))
+    except ValueError:
+        return None
 
 
 def query_suffix(request):

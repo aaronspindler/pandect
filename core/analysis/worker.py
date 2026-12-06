@@ -38,6 +38,8 @@ from text.analysis.attributed_sources import (
     verify_membership,
     writing_scope,
 )
+from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
+from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
 
 logger = logging.getLogger("core.background.analysis")
 
@@ -173,7 +175,11 @@ def process_run(run_id):
                 run.progress = progress
 
         source_lengths = None
-        if writing:
+        if run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
+            if not writing:
+                raise AnalysisError("source_changed")
+            data = operation.function(case, writing, run.inputs, report_progress)
+        elif writing:
             from text.analysis.attributed_writing import analyze_attributed_writing
 
             data = analyze_attributed_writing(case, run, writing, report_progress)
@@ -223,7 +229,7 @@ def process_run(run_id):
         if writing:
             case = _authorize_run(run)
             activity = CaseActivity.objects.filter(case_id=run.case_id)
-            evidence_revision = activity.values_list("evidence", flat=True).get()
+            writing_revision = activity.values_list("evidence", "people").get()
             verify_membership(case, writing, run.inputs)
         from core.storage import retain_uploaded_originals
 
@@ -236,13 +242,11 @@ def process_run(run_id):
                 # Every evidence write advances this row in the same transaction.
                 # Lock it only for publication, after the streaming byte checks.
                 current_revision = (
-                    activity.select_for_update()
-                    .values_list("evidence", flat=True)
-                    .get()
+                    activity.select_for_update().values_list("evidence", "people").get()
                 )
-                if current_revision != evidence_revision:
-                    # An unrelated write only invalidates the previous proof. Scan
-                    # the exact selection once more while its revision is locked.
+                if current_revision != writing_revision:
+                    # Author identification can change when a person is added.
+                    # Verify the selection again under the revision lock.
                     verify_membership(case, writing, run.inputs)
             if (
                 run.operation == "imessage_import"

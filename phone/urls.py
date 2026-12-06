@@ -11,6 +11,7 @@ from phone import (
     screenshot_views,
     views,
 )
+from text.contact_search_views import contact_search
 
 app_name = "phone"
 urlpatterns = [
@@ -21,6 +22,11 @@ urlpatterns = [
     ),
     path(
         "conversations/", conversation_views.conversation_list, name="conversation_list"
+    ),
+    path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/find-similar-writers/",
+        contact_search,
+        name="conversation_writing_search",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/compare-pane/",

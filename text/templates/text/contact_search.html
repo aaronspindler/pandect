@@ -1,0 +1,79 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Find similar writers · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  <a class="back-link" href="{{ back_url }}">{% if back_to_message %}Back to message{% elif contacts %}Back to conversation{% else %}Back to writing style{% endif %}</a>
+  <header class="page-header">
+    <div><h1>Find similar writers</h1>
+      <p>Compare one contact’s outgoing messages with writing attributed to other people in this case. The search runs locally and leaves replies from the sampled conversations out of the reference writing.</p>
+    </div>
+  </header>
+  {% if not contact %}
+    <section class="analysis-section" aria-labelledby="contact-heading">
+      <h2 id="contact-heading">Whose messages do you want to compare?</h2>
+      <ul class="record-list">
+        {% for choice in contacts %}<li><a class="record-row" href="{{ choice.url }}">
+          <strong>{{ choice.person }}</strong> · {{ choice.count }} of {{ choice.total }} outgoing message{{ choice.total|pluralize }} eligible
+        </a></li>{% endfor %}
+      </ul>
+    </section>
+  {% else %}
+    <section class="analysis-section" aria-labelledby="sample-heading">
+      <h2 id="sample-heading">Writing from {{ contact }}</h2>
+      <p>{{ sample_count }} eligible outgoing message{{ sample_count|pluralize }}{% if other_person %} to {{ other_person }} in this conversation{% else %} across this case{% endif %}.
+      {% if contacts %}{% for choice in contacts %}{% if choice.person.pk != contact.pk %}<a href="{{ choice.url }}">Use {{ choice.person }}’s messages instead</a>{% endif %}{% endfor %}{% endif %}</p>
+      {% if unavailable_count %}<p>{{ unavailable_count }} outgoing message{{ unavailable_count|pluralize }} excluded because {{ unavailable_count|pluralize:'it has,they have' }} only an image or a screenshot transcription.</p>{% endif %}
+      {% if sample_count or form.errors %}
+        <form method="post" class="analysis-form" autocomplete="off" novalidate>
+          {% csrf_token %}{{ form.submission_id }}
+          {% include 'ui/components/form_errors.html' with error_heading='Review the search' %}
+          {% include 'ui/components/form_field.html' with field=form.mode only %}
+          {% include 'ui/components/form_field.html' with field=form.message_count only %}
+          <button type="submit" class="button button-secondary" name="action" value="preview_count">Preview by count</button>
+          <details class="disclosure"{% if form.mode.value == 'selected' or reviewing or form.q.value or selected_count %} open{% endif %}>
+            <summary>Choose specific messages</summary>
+            <p>Choose <strong>Selected messages only</strong> and check the originals to use. With <strong>All outgoing messages</strong>, the search uses the full eligible set even when this list is filtered.</p>
+            {% include 'ui/components/form_field.html' with field=form.q only %}
+            <input type="hidden" name="retained" value="{{ retained }}">
+            <input type="hidden" name="reviewing" value="{{ reviewing|yesno:'1,0' }}">
+            <input type="hidden" name="page" value="{{ page.number }}">
+            <div class="actions">
+              <button type="submit" class="button button-secondary" name="action" value="search">Find messages</button>
+              {% if reviewing or form.q.value %}<button type="submit" class="button button-secondary" name="action" value="clear">Show all messages</button>{% endif %}
+              {% if selected_count and not reviewing %}<button type="submit" class="button button-secondary" name="action" value="review">Review selection · {{ selected_count }}</button>{% endif %}
+            </div>
+            {% if page.object_list %}
+              <p>{{ page.paginator.count }} {% if reviewing %}selected{% else %}matching{% endif %} message{{ page.paginator.count|pluralize }}{% if selected_count and not reviewing %} · {{ selected_count }} selected at last update{% endif %}</p>
+              <ul class="match-people" aria-label="Messages from {{ contact }}">
+                {% for row in page %}
+                  <li>
+                    <label class="checkbox-label"><input type="checkbox" name="selected" value="{{ row.pk }}"{% if row.chosen %} checked{% endif %}> {{ row.title }}</label>
+                    <p>{{ row.preview }}</p>
+                    <p class="match-scope">{% if row.recipient %}To {{ row.recipient }} · {% endif %}{% if row.date_only %}{{ row.recorded_day|date:'d M Y' }} · {% elif row.occurred_at %}{{ row.occurred_at|date:'d M Y, H:i T' }} · {% endif %}<a href="{% url 'core:evidence:detail' case.pk 'text-message' row.pk %}" target="_blank" rel="noopener">Open original<span class="visually-hidden"> for {{ row.title }} (opens in a new tab)</span></a></p>
+                  </li>
+                {% endfor %}
+              </ul>
+            {% elif reviewing %}<p>No messages are selected.</p>{% else %}<p>No messages match this search.</p>{% endif %}
+            {% if page.has_other_pages %}
+              <nav class="pagination" aria-label="Message pages">
+                {% if page.has_previous %}<button type="submit" class="button button-secondary" name="action" value="previous">Previous</button>{% endif %}
+                <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+                {% if page.has_next %}<button type="submit" class="button button-secondary" name="action" value="next">Next</button>{% endif %}
+              </nav>
+            {% endif %}
+          </details>
+          <details class="disclosure"{% if form.rule_out.value or form.rule_out.errors %} open{% endif %}>
+            <summary>Rule out people{% if form.rule_out.value %} · {{ form.rule_out.value|length }} selected{% endif %}</summary>
+            {% include 'ui/components/form_field.html' with field=form.rule_out only %}
+          </details>
+          <p class="help-text">Ranking needs at least 30 usable words and 12 distinct words. The report shows what contributed after exclusions. A recommended minimum has not been validated.</p>
+          <button type="submit" class="button button-primary" name="action" value="analyze">Search case writers</button>
+        </form>
+      {% else %}<p>No active original messages from this contact are available in this selection.</p>{% endif %}
+    </section>
+  {% endif %}
+  <p class="help-text">Have writing outside the case? <a href="{% url 'people:case_writing_search' case.pk %}">Compare a pasted sample</a>.</p>
+</div>
+{% endblock %}

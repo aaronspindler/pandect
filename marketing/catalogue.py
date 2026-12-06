@@ -354,6 +354,41 @@ ANALYSES = {
             "affect the measurements. Authorship remains open."
         ),
     },
+    "full_writing_search": {
+        "label": "Find similar writers",
+        "description": (
+            "Compare a pasted sample or one writer’s original messages and passages "
+            "with attributed writing from across the case. Inspect the closest styles "
+            "and their sources."
+        ),
+        "example": (
+            "An unfamiliar number sent new collection instructions for a missing "
+            "shipment. Compare those messages with earlier correspondence and "
+            "open the originals behind the closest results."
+        ),
+        "setup": (
+            "Included. Paste the sample or choose one writer’s originals. The case "
+            "needs independent attributed writing for comparison. The report keeps "
+            "pasted text for authorized case members."
+        ),
+        "limit": (
+            "Similar punctuation and word use can occur by chance. The actual "
+            "writer may be absent, and the search can return no clear match."
+        ),
+    },
+    "contact_writing_search": {
+        "label": "Review a saved contact writing search",
+        "description": (
+            "Open an earlier comparison of a contact’s outgoing messages and "
+            "inspect the original writing behind the results."
+        ),
+        "example": (
+            "Reopen a saved investigation of messages from an unfamiliar number. "
+            "Check the original messages and recorded reference coverage."
+        ),
+        "setup": "Included for earlier saved contact writing reports.",
+        "limit": "The result reflects the original report’s writing selection.",
+    },
     "style_change": {
         "label": "Compare writing across periods",
         "description": (

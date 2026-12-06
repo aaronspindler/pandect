@@ -54,6 +54,9 @@ from text.analysis.attributed_sources import (
     verify_saved_membership,
     writing_scope,
 )
+from text.analysis.contact_reader import contact_search_report
+from text.analysis.full_writing_reader import full_writing_report
+from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
 from text.analysis.profile_reader import attributed_example_sources, writing_profile
 from ui.live import render_live
 from ui.navigation import list_query
@@ -69,6 +72,7 @@ def detail(request, case_id, run_id):
     source_page = result = None
     writing_sources = []
     profile_sources = None
+    full_report = None
     try:
         if writing := writing_scope(run.operation, run.parameters):
             source_page = Paginator(run.inputs, 50).get_page(
@@ -99,6 +103,10 @@ def detail(request, case_id, run_id):
                 if run.operation == "style_profiles":
                     profile_sources = attributed_example_sources(
                         case, writing, run.inputs, data
+                    )
+                if run.operation == FULL_WRITING_SEARCH:
+                    full_report = full_writing_report(
+                        case, run, writing, data["full_writing_search"], request.GET
                     )
         else:
             sources = resolve_active_inputs(run, case, require_current_review=False)
@@ -213,6 +221,31 @@ def detail(request, case_id, run_id):
                 args=[case.pk, person.pk],
                 query=writing_query,
             )
+    if run.operation in {"contact_writing_search", FULL_WRITING_SEARCH} and writing:
+        context["writing_scope"] = writing
+        context["writing_contact"] = Person.objects.filter(
+            case=case, pk=writing["contact_id"]
+        ).first()
+        if writing.get("peer_id"):
+            pair = sorted((writing["contact_id"], writing["peer_id"]))
+            context["contact_conversation_url"] = reverse(
+                "phone:conversation_detail", args=[case.pk, *pair]
+            )
+            context["contact_search_url"] = reverse(
+                "phone:conversation_writing_search",
+                args=[case.pk, *pair],
+                query={"sender": writing["contact_id"], "from_run": run.pk},
+            )
+        elif writing["contact_id"] and not writing.get("passage_ids"):
+            context["contact_search_url"] = reverse(
+                "people:contact_writing_search",
+                args=[case.pk, writing["contact_id"]],
+                query={"from_run": run.pk},
+            )
+        else:
+            context["contact_search_url"] = reverse(
+                "people:case_writing_search", args=[case.pk], query={"from_run": run.pk}
+            )
     evidence_keys = {(source.kind, source.item.pk) for source in sources}
     if source_page is not None and source_page.paginator.count != 1:
         evidence_keys.clear()
@@ -250,6 +283,32 @@ def detail(request, case_id, run_id):
                     finding_history=finding_history,
                 )
             )
+            if run.operation == "contact_writing_search" and result.data.get(
+                "contact_search"
+            ):
+                context["contact_search"] = contact_search_report(
+                    case,
+                    run.inputs,
+                    result.data["contact_search"],
+                    request.GET,
+                    scope=writing,
+                )
+            if full_report is not None:
+                report = result.data["full_writing_search"]
+                context["full_writing"] = full_report
+                used = set(report["reference_source_ids"]) | set(
+                    report["sample_source_ids"]
+                )
+                context["full_writing_inventory"] = [
+                    {
+                        "source": source,
+                        "role": row["writing_role"],
+                        "used": source.id in used,
+                    }
+                    for source, row in zip(
+                        writing_sources, source_page.object_list, strict=True
+                    )
+                ]
             if (
                 run.operation == "style_profiles"
                 and run.status
@@ -269,7 +328,11 @@ def detail(request, case_id, run_id):
                         args=[case.pk, context["writing_person"].pk],
                         query=writing_query | {"mode": "compare"},
                     )
-    if source_page is not None and (selected := context.get("data", {}).get("metrics")):
+    if (
+        run.operation in {"style_profiles", "style_change"}
+        and writing
+        and (selected := context.get("data", {}).get("metrics"))
+    ):
         context["writing_coverage"] = {
             "selected": selected["sources_selected"],
             "usable": selected["sources_usable"],

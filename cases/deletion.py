@@ -46,6 +46,7 @@ CASE_DELETION_MESSAGES = {
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "text.writtenattribution": ("case_id", "person__case_id"),
     "core.chatanalysisproposal": (
         "parent__case_id",
         "parent__chat__case_id",
@@ -311,6 +312,25 @@ def _case_paths(model):
     return ("case_id",) if hasattr(model, "case_id") else ()
 
 
+def _outside_written_sources(rows, lookup, value):
+    return any(
+        rows.filter(**{f"{field}__isnull": False})
+        .exclude(**dict.fromkeys((f"{path}{lookup}" for path in paths), value))
+        .exists()
+        for field, paths in (
+            ("text_evidence", ("text_evidence__case_id",)),
+            (
+                "passage",
+                (
+                    "passage__case_id",
+                    "passage__result__case_id",
+                    "passage__result__run__case_id",
+                ),
+            ),
+        )
+    )
+
+
 def outside_case(rows, case_id):
     paths = _case_paths(rows.model)
     if not paths:
@@ -318,6 +338,8 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "text.writtenattribution":
+        return _outside_written_sources(rows, "", case_id)
     if label == "phone.messageimageattachment":
         return any(
             rows.filter(**{f"{kind}__isnull": False})
@@ -355,6 +377,11 @@ def inaccessible_case_records(objects, cases, using):
             and rows.exclude(
                 **dict.fromkeys((f"{path}__in" for path in paths), case_ids)
             ).exists()
+        ):
+            return True
+        if (
+            rows.model._meta.label_lower == "text.writtenattribution"
+            and _outside_written_sources(rows, "__in", case_ids)
         ):
             return True
     return False

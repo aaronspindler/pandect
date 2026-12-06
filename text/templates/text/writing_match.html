@@ -10,6 +10,7 @@
     <div><h1>Compare a writing sample</h1>
       <p>See whose attributed messages most closely resemble a passage you supply.{% if focus_person %} Review where {{ focus_person }} falls among the senders you compare.{% endif %}</p>
     </div>
+    <a class="button button-secondary" href="{% url 'people:writer_sequence' case.pk %}{% if focus_person %}?person={{ focus_person.pk }}{% endif %}">Compare two writers</a>
   </header>
 
   {% if result %}

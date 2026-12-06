@@ -43,12 +43,16 @@ before making quality claims.
 
 ## Conditional research backlog
 
-Authorship, reference-voice and handwriting/signature comparison, visual landmark
+Broader authorship verification, reference-voice and handwriting/signature comparison, visual landmark
 inference, manipulation triage and video need a concrete use, suitable evaluation
 material, compatible processing and useful abstention. They should not delay
 source linking.
 
-Evaluate topic/channel confounding for authorship and biometric false matches.
+Evaluate the [two-writer sequence comparison](analysis-communications.md#compare-two-writers)
+on representative confirmed writing, including changes in topic, channel and
+audience, before claiming field accuracy. For the [case-wide writing search](analysis-communications.md#find-similar-writers),
+include trials where the actual writer is absent and measure how often the
+search still reports a lead. Evaluate biometric false matches separately.
 Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond

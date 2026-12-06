@@ -51,6 +51,18 @@ earlier and later samples. The workflow uses active case messages that record
 the person as the sender. See [writing samples by person](analysis-communications.md#writing-samples-by-person)
 for date selection, coverage, and interpretation.
 
+Choose **Compare two writers** to assess a whole message sequence against
+examples you can confirm each person wrote. The result shows which writer the
+sequence favors and whether testing supports that distinction in its
+conversation. See [two-writer comparison](analysis-communications.md#compare-two-writers).
+
+Choose **Find similar writers** from People to compare pasted text or selected
+originals with the whole case. You can also start from a contact’s **Writing
+style** page, a direct conversation, or an individual original message.
+**Attribute writing** links passages from other written sources to case people.
+Find saved reports in **Processing** or on the contact’s **Writing style** page. See
+[case-wide writing search](analysis-communications.md#find-similar-writers).
+
 ### Social accounts
 
 Choose **Add social account** to record a named platform and reported username,

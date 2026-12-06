@@ -1,5 +1,7 @@
 import hashlib
+from uuid import uuid4
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models, router, transaction
 
@@ -35,3 +37,72 @@ class TextEvidence(Evidence):
 
     def _check_storage_capacity(self, using):
         check_text_capacity(self, using, len(self.body.encode("utf-8")))
+
+
+class WrittenAttribution(models.Model):
+    """An investigator's attribution of an exact span in retained writing."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    person = models.ForeignKey("people.Person", on_delete=models.RESTRICT)
+    text_evidence = models.ForeignKey(
+        TextEvidence, on_delete=models.CASCADE, null=True, blank=True
+    )
+    passage = models.ForeignKey(
+        "core.ExtractedPassage", on_delete=models.CASCADE, null=True, blank=True
+    )
+    start = models.PositiveIntegerField()
+    end = models.PositiveIntegerField()
+    source_sha256 = models.CharField(max_length=64)
+    text_sha256 = models.CharField(max_length=64)
+    confirmed = models.BooleanField(default=False)
+    attributed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    models.Q(text_evidence__isnull=False, passage__isnull=True)
+                    | models.Q(text_evidence__isnull=True, passage__isnull=False)
+                ),
+                name="written_attribution_one_source",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(start__lt=models.F("end")),
+                name="written_attribution_nonempty",
+            ),
+            models.UniqueConstraint(
+                fields=("text_evidence", "start", "end"),
+                condition=models.Q(text_evidence__isnull=False),
+                name="written_attribution_text_range",
+            ),
+            models.UniqueConstraint(
+                fields=("passage", "start", "end"),
+                condition=models.Q(passage__isnull=False),
+                name="written_attribution_passage_range",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Written attribution {self.pk}"
+
+    def save(self, *args, **kwargs):
+        self.clean()
+        return super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        if self.person_id and self.person.case_id != self.case_id:
+            raise ValidationError({"person": "Choose a person in this case."})
+        if self.text_evidence_id and self.text_evidence.case_id != self.case_id:
+            raise ValidationError("The attributed source must be in this case.")
+        if self.passage_id and (
+            self.passage.case_id != self.case_id
+            or self.passage.result.case_id != self.case_id
+            or self.passage.result.run.case_id != self.case_id
+        ):
+            raise ValidationError("The attributed source must be in this case.")

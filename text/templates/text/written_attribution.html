@@ -1,0 +1,40 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Attribute writing · {{ source.title }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  <a class="back-link" href="{% url 'people:written_attribution_list' case.pk %}?kind={{ source.kind }}">Back to writing sources</a>
+  <header class="page-header"><div>
+    <h1>Attribute writing</h1><p>{{ source.title }}</p>
+  </div></header>
+  <section class="analysis-section" aria-labelledby="writing-source-heading">
+    <h2 id="writing-source-heading">Source text</h2>
+    <div class="actions">
+      <a class="button button-secondary" href="{{ source.url }}">Open source</a>
+      {% if source.run_id %}<a class="button button-secondary" href="{{ source.passage_url }}">Open extracted passage</a>{% endif %}
+      <a class="button button-secondary" href="{{ comparison_url }}">Compare a paste from this source</a>
+      {% if recorded_url %}<a class="button button-secondary" href="{{ recorded_url }}">Compare this email</a>{% endif %}
+    </div>
+    {% if recorded %}<p>Recorded writer · {{ recorded }}</p>{% endif %}
+    {% if source_preview_limited %}<p>Open the source to review the remaining text.</p>{% endif %}
+    <div class="original-text">{{ source_preview }}</div>
+  </section>
+  {% if attributions %}
+    <section class="analysis-section" aria-labelledby="assigned-writing-heading">
+      <h2 id="assigned-writing-heading">Attributed writing</h2>
+      <ul class="match-people">
+        {% for row in attributions %}<li><strong>{{ row.person }}</strong> · {% if row.confirmed %}Confirmed authorship{% else %}Investigator attribution{% endif %}<p>{{ row.words|truncatechars:180 }}</p></li>{% endfor %}
+      </ul>
+    </section>
+  {% endif %}
+  <form method="post" class="analysis-form" autocomplete="off" novalidate>
+    {% csrf_token %}{{ form.source_version }}
+    {% include 'ui/components/form_errors.html' with error_heading='Review the attribution' %}
+    {% include 'ui/components/form_field.html' with field=form.person only %}
+    {% include 'ui/components/form_field.html' with field=form.excerpt only %}
+    {% include 'ui/components/form_field.html' with field=form.confirmed only %}
+    <button type="submit" class="button button-primary">Save attribution</button>
+  </form>
+</div>
+{% endblock %}

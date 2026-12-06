@@ -1,0 +1,73 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Find similar writers · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  <a class="back-link" href="{% url 'people:list' case.pk %}">Back to people</a>
+  <header class="page-header">
+    <div><h1>Find similar writers</h1>
+      <p>Compare one writer’s sample with writing attributed to people in this case. The search runs locally and saves a report.</p>
+    </div>
+    <div class="actions"><a class="button button-secondary" href="{% url 'people:written_attribution_list' case.pk %}">Attribute writing</a></div>
+  </header>
+  <form method="post" class="analysis-form" autocomplete="off" novalidate>
+    {% csrf_token %}{{ form.submission_id }}
+    {% include 'ui/components/form_errors.html' with error_heading='Review the search' %}
+    {% include 'ui/components/form_field.html' with field=form.sample only %}
+    {% if recorded %}
+      <fieldset class="form-layout"><legend>Selected email writing</legend>
+        {% for row in recorded %}
+          <label class="checkbox-label"><input type="checkbox" name="sources" value="{{ row.key }}" checked> {{ row.title }}</label>
+          <p class="match-scope">Recorded writer · {{ row.writer }} · <a href="{{ row.url }}">Open source</a></p>
+        {% endfor %}
+      </fieldset>
+    {% endif %}
+    <details class="disclosure"{% if picker_open or form.origin.errors %} open{% endif %}>
+      <summary>Choose case writing or a source for the paste{% if selected_keys %} · {{ selected_keys|length }} selected{% endif %}</summary>
+      <p>Choose originals from one writer for the sample. For pasted writing, optionally identify its original conversation or document.</p>
+      {% include 'ui/components/form_field.html' with field=form.kind only %}
+      {% include 'ui/components/form_field.html' with field=form.author only %}
+      {% include 'ui/components/form_field.html' with field=form.q only %}
+      <input type="hidden" name="retained" value="{{ retained }}">
+      <input type="hidden" name="page" value="{{ page.number }}">
+      <input type="hidden" name="reviewing" value="{{ reviewing|yesno:'1,0' }}">
+      <div class="actions">
+        <button type="submit" class="button button-secondary" name="action" value="browse">Find case writing</button>
+        {% if selected_keys and not reviewing %}<button type="submit" class="button button-secondary" name="action" value="review">Review selection</button>{% endif %}
+      </div>
+      {% if page.object_list %}
+        <p>{{ page.paginator.count }} {% if reviewing %}selected{% else %}matching{% endif %} source{{ page.paginator.count|pluralize }}</p>
+        <ul class="match-people" aria-label="Case writing">
+          {% for row in page %}<li>
+            <label class="checkbox-label"><input type="checkbox" name="sources" value="{{ row.key }}"{% if row.key in selected_keys %} checked{% endif %}> {{ row.title }}</label>
+            {% if row.excerpt %}<p>{{ row.excerpt }}</p>{% endif %}
+            <p class="match-scope">{% if row.confirmed %}Confirmed writer{% else %}Recorded writer{% endif %} · {{ row.writer }} · <a href="{{ row.url }}" target="_blank" rel="noopener">Open source<span class="visually-hidden"> for {{ row.title }} (opens in a new tab)</span></a></p>
+          </li>{% endfor %}
+        </ul>
+      {% elif reviewing %}<p>No selected writing of this source type.</p>{% else %}<p>No writing matches these filters.</p>{% endif %}
+      {% if page.has_other_pages %}
+        <nav class="pagination" aria-label="Case writing pages">
+          {% if page.has_previous %}<button type="submit" class="button button-secondary" name="action" value="previous">Previous</button>{% endif %}
+          <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}<button type="submit" class="button button-secondary" name="action" value="next">Next</button>{% endif %}
+        </nav>
+      {% endif %}
+      <div class="field{% if form.origin.errors %} field-error{% endif %}">
+        <label for="{{ form.origin.id_for_label }}">{{ form.origin.label }}</label><span class="optional">Optional</span>
+        <select name="origin" id="{{ form.origin.id_for_label }}"{% if form.origin.errors %} aria-invalid="true" aria-describedby="{{ form.origin.auto_id }}_error"{% endif %}>
+          <option value="">Unknown or outside the case</option>
+          {% if origin %}<option selected value="{{ origin.key }}">{{ origin.title }}</option>{% endif %}
+          {% for row in page %}{% if row.key != origin.key %}<option value="{{ row.key }}">{{ row.title }} · {{ row.writer }}</option>{% endif %}{% endfor %}
+        </select>
+        {{ form.origin.errors }}
+      </div>
+    </details>
+    <details class="disclosure"{% if form.rule_out.value or form.rule_out.errors %} open{% endif %}>
+      <summary>Rule out people{% if form.rule_out.value %} · {{ form.rule_out.value|length }} selected{% endif %}</summary>
+      {% include 'ui/components/form_field.html' with field=form.rule_out only %}
+    </details>
+    <button type="submit" class="button button-primary" name="action" value="analyze">Search case writers</button>
+  </form>
+</div>
+{% endblock %}

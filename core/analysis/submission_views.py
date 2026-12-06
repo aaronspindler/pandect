@@ -1,6 +1,6 @@
 """Choose exact retained sources and request analysis."""
 
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -32,7 +32,7 @@ from core.analysis.readiness import (
     source_readiness,
 )
 from core.analysis.sources import selection
-from core.evidence.navigation import collection_params
+from core.evidence.navigation import collection_return_params
 from core.evidence.queries import get_evidence
 from core.evidence.types import CALL_KINDS, KIND_LABELS
 
@@ -63,8 +63,6 @@ def create(request, case_id, kind=None, evidence_id=None):
     case = get_case(request.user, case_id, edit=True)
     evidence = None
     evidence_url = ""
-    reader_params = {}
-    collection_origin = False
     focused_source = request.GET.get("source", "")
     all_sources = (
         evidence_id is None
@@ -90,16 +88,9 @@ def create(request, case_id, kind=None, evidence_id=None):
         evidence = (focused["kind"], item)
     if evidence and evidence[1].is_archived:
         raise Http404("Restore this evidence before analyzing it.")
-    encoded = request.GET.get("return_collection")
-    if encoded is not None and len(encoded) <= 3000:
-        try:
-            reader_params = collection_params(
-                dict(parse_qsl(encoded, max_num_fields=7))
-            )
-        except ValueError:
-            pass
-        else:
-            collection_origin = True
+    reader_params = collection_return_params(request.GET)
+    collection_origin = reader_params is not None
+    reader_params = reader_params or {}
     if evidence:
         evidence_url = reverse(
             "core:evidence:detail",
@@ -352,9 +343,12 @@ def create(request, case_id, kind=None, evidence_id=None):
             "operation_label": OPERATIONS[operation].label,
             "input_guidance": INPUT_GUIDANCE.get(operation, ""),
             "result_guidance": next(
-                keys[operation]
-                for keys in OPERATION_GROUPS.values()
-                if operation in keys
+                (
+                    keys[operation]
+                    for keys in OPERATION_GROUPS.values()
+                    if operation in keys
+                ),
+                "",
             ),
             "query": query,
         },

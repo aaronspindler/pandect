@@ -27,6 +27,8 @@ RESULT_VIEWS = {
             "entities",
             "style_profiles",
             "style_change",
+            "contact_writing_search",
+            "full_writing_search",
             "copied_text",
             "text_topics",
             "content_events",

@@ -8,6 +8,7 @@ from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db import DatabaseError, transaction
+from django.db.models import Case, F, Q, When
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -199,11 +200,30 @@ def writing_style(request, case_id, person_id):
                 )
             )
 
-    runs = AnalysisRun.objects.filter(
-        case=case,
-        operation__in=("style_profiles", "style_change"),
-        parameters__contains={"writing_scope": {"person_id": str(person.pk)}},
-    ).only("operation", "status", "created_at", "parameters")
+    profile_operations = ("style_profiles", "style_change")
+    runs = (
+        AnalysisRun.objects.filter(
+            Q(
+                operation__in=profile_operations,
+                parameters__contains={"writing_scope": {"person_id": str(person.pk)}},
+            )
+            | Q(
+                operation__in=("contact_writing_search", "full_writing_search"),
+                parameters__contains={"writing_scope": {"contact_id": str(person.pk)}},
+            ),
+            case=case,
+        )
+        .only("operation", "status", "created_at")
+        .annotate(
+            profile_periods=Case(
+                When(
+                    operation__in=profile_operations,
+                    then=F("parameters__writing_scope"),
+                )
+            ),
+            sample_count=F("parameters__writing_scope__sample_count"),
+        )
+    )
     return render(
         request,
         "text/person_writing.html",

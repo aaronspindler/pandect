@@ -1,0 +1,33 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Attribute writing · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  {% if document %}<a class="back-link" href="{% url 'core:evidence:detail' case.pk 'document' document.pk %}">Back to original</a>{% else %}<a class="back-link" href="{% url 'people:case_writing_search' case.pk %}">Back to find similar writers</a>{% endif %}
+  <header class="page-header"><div>
+    <h1>Attribute writing</h1>
+    {% if document %}<p>{{ document.title }}</p>{% else %}<p>Choose a source and assign its original words to a person in this case.</p>{% endif %}
+  </div></header>
+  <form class="analysis-form" method="get">
+    {% include 'ui/components/form_errors.html' with error_heading='Review your filters' %}
+    {% if document %}
+      <input type="hidden" name="kind" value="passage">
+      <input type="hidden" name="source" value="{{ document.pk }}">
+    {% else %}
+      {% include 'ui/components/form_field.html' with field=form.kind only %}
+    {% endif %}
+    {% include 'ui/components/form_field.html' with field=form.q only %}
+    <button type="submit" class="button button-secondary">Find sources</button>
+  </form>
+  {% if page.object_list %}
+    <p>{{ page.paginator.count }} source{{ page.paginator.count|pluralize }}</p>
+    <ul class="record-list" aria-label="Writing sources">
+      {% for item in page %}<li><a class="record-row" href="{% url 'people:written_attribution' case.pk kind item.pk %}">
+        <strong>{% if kind == 'passage' %}{{ item.source_title }} · Passage {{ item.item_index|add:1 }}{% else %}{{ item.title }}{% endif %}</strong><span>{{ item.preview }}</span>
+      </a></li>{% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=page label='Writing source pages' query=request.GET only %}
+  {% elif document and not form.q.value %}<p>Extract text from the original to attribute its writing.</p>{% else %}<p>No sources match these filters.</p>{% endif %}
+</div>
+{% endblock %}

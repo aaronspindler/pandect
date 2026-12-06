@@ -29,6 +29,10 @@ from text.analysis import deterministic as text
 from text.analysis import workflows as text_workflows
 from text.analysis.claim_comparison import COMPARISON_KINDS, compare_claim
 from text.analysis.claim_comparison import MAX_CHARACTERS as CLAIM_CHARACTERS
+from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
+from text.analysis.contact_search import analyze_contact_search
+from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
+from text.analysis.full_writing_search import analyze_full_writing_search
 from text.analysis.relationships import extract_relationships
 from text.analysis.shared import MAX_TEXT_CHARS
 from text.analysis.synthesis import MAX_CHARACTERS as SYNTHESIS_CHARACTERS
@@ -114,6 +118,20 @@ INPUT_GUIDANCE = {
 }
 
 OPERATIONS = {
+    FULL_WRITING_SEARCH: Operation(
+        "Find similar writers",
+        analyze_full_writing_search,
+        ("text-message", "text", "document", "image"),
+        version="2",
+        context_required=True,
+    ),
+    CONTACT_SEARCH: Operation(
+        "Find similar writers",
+        analyze_contact_search,
+        ("text-message",),
+        version="2",
+        context_required=True,
+    ),
     "sighting_group": Operation(
         "Sighting group", build_sighting_group, tuple(KINDS), context_required=True
     ),
@@ -354,6 +372,8 @@ CASE_OPERATIONS = {
     for name, operation in OPERATIONS.items()
     if name
     not in {
+        CONTACT_SEARCH,
+        FULL_WRITING_SEARCH,
         "question_synthesis",
         "message_leads",  # Automatic checks bind a focus and its case context.
         "imessage_import",

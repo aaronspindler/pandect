@@ -1,6 +1,7 @@
 from copy import deepcopy
 from csv import DictWriter
 from datetime import UTC, date, datetime, timedelta
+from hashlib import sha256
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -15,6 +16,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from cases.deletion import outside_case
 from cases.models import Case, CaseMembership
 from cases.transfer_graph import GraphError, capture, insert, inventory, validate
 from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
@@ -34,6 +36,7 @@ from core.models import (
     ChatSource,
     ChatTurn,
     EvidenceChat,
+    ExtractedPassage,
     ImportantItem,
     ImportantNote,
 )
@@ -61,7 +64,8 @@ from phone.models import (
     ScreenshotMessageContext,
     TextMessageEvidence,
 )
-from text.models import TextEvidence
+from text.analysis.written_communication import iter_written_reference_snapshots
+from text.models import TextEvidence, WrittenAttribution
 from vehicle.models import Vehicle
 
 
@@ -202,6 +206,134 @@ class TransferGraphTests(TestCase):
             reexported["records"]["core.importantnote"][0]["author_id"],
             graph["records"]["core.importantnote"][0]["author_id"],
         )
+
+    def test_roundtrip_preserves_written_attribution_and_saved_paste(self):
+        writer = Person.objects.create(case=self.case, first_name="Case writer")
+        segment = self.text.body[:8]
+        attribution = WrittenAttribution.objects.create(
+            case=self.case,
+            person=writer,
+            text_evidence=self.text,
+            start=0,
+            end=len(segment),
+            source_sha256=self.text.sha256,
+            text_sha256=sha256(segment.encode()).hexdigest(),
+            confirmed=True,
+            attributed_by=self.editor,
+        )
+        (source,) = iter_written_reference_snapshots(self.case)
+        pasted_text = "Questioned writing, as entered.\n  Another line."
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.editor,
+            operation="full_writing_search",
+            method_version="1",
+            status=AnalysisRun.Status.COMPLETE,
+            inputs=[source],
+            parameters={"writing_scope": {"pasted_text": pasted_text}},
+        )
+        AnalysisResult.objects.create(
+            case=self.case, run=run, data={"summary": "Closest writing style."}
+        )
+        graph, files = capture(self.case)
+        self.assertEqual(files, [])
+        with DiskRecords.open(1024**2) as records:
+            for model, rows in graph["records"].items():
+                for row in rows:
+                    records.add(model, row)
+            with self.assertNumQueries(0):
+                validate({**graph, "records": records})
+
+        changed = deepcopy(graph)
+        changed["records"]["text.writtenattribution"][0]["text_sha256"] = "0" * 64
+        with self.assertRaisesMessage(
+            GraphError, "no longer matches its retained source"
+        ):
+            validate(changed)
+
+        self.case.delete()
+        with transaction.atomic():
+            restored = insert(graph, self.importer, "Destination case", {})
+        actual = WrittenAttribution.objects.get(case=restored, pk=attribution.pk)
+        self.assertEqual(actual.person_id, writer.pk)
+        self.assertEqual(actual.text_evidence_id, self.text.pk)
+        self.assertEqual(
+            actual.attributed_by.historical_attribution.label, self.editor.username
+        )
+        saved = AnalysisRun.objects.get(case=restored, pk=run.pk)
+        self.assertEqual(saved.parameters["writing_scope"]["pasted_text"], pasted_text)
+        self.assertEqual(saved.inputs, [source])
+
+    def test_wrong_case_written_attribution_source_blocks_deletion(self):
+        writer = Person.objects.create(case=self.case, first_name="Case writer")
+        other_case = Case.objects.create(owner=self.owner, name="Separate case")
+        other = TextEvidence.objects.create(
+            case=other_case,
+            uploaded_by=self.owner,
+            title="Separate writing",
+            body="Text",
+        )
+        attribution = WrittenAttribution.objects.create(
+            case=self.case,
+            person=writer,
+            text_evidence=self.text,
+            start=0,
+            end=8,
+            source_sha256=self.text.sha256,
+            text_sha256=sha256(self.text.body[:8].encode()).hexdigest(),
+            attributed_by=self.editor,
+        )
+        rows = WrittenAttribution.objects.filter(pk=attribution.pk)
+        self.assertFalse(outside_case(rows, self.case.pk))
+        rows.update(text_evidence=other)
+        self.assertTrue(outside_case(rows, self.case.pk))
+
+    def test_transfer_checks_written_email_offsets_against_body(self):
+        with TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):
+            body = "Body starts here. The extracted header is separate."
+            text = f"From: writer@example.test\nSubject: Sample\n\n{body}"
+            document = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.editor,
+                title="Retained letter",
+                file=ContentFile(text.encode(), name="letter.eml"),
+            )
+            run = AnalysisRun.objects.create(
+                case=self.case,
+                requested_by=self.editor,
+                operation="native_text",
+                method_version="1",
+                status=AnalysisRun.Status.COMPLETE,
+            )
+            result = AnalysisResult.objects.create(
+                case=self.case, run=run, data={"summary": "Retained email text."}
+            )
+            passage = ExtractedPassage.objects.create(
+                case=self.case,
+                result=result,
+                kind="document",
+                evidence_id=document.pk,
+                evidence_sha256=document.sha256,
+                text=text,
+            )
+            writer = Person.objects.create(case=self.case, first_name="Case writer")
+            WrittenAttribution.objects.create(
+                case=self.case,
+                person=writer,
+                passage=passage,
+                start=0,
+                end=4,
+                source_sha256=sha256(text.encode()).hexdigest(),
+                text_sha256=sha256(body[:4].encode()).hexdigest(),
+                attributed_by=self.editor,
+            )
+            graph, _ = capture(self.case)
+            record = graph["records"]["text.writtenattribution"][0]
+            record["text_sha256"] = sha256(text[:4].encode()).hexdigest()
+            with self.assertRaisesMessage(
+                GraphError, "no longer matches its retained source"
+            ):
+                validate(graph)
 
     @override_settings(PANDECT_GEOCODER_LOCAL=False)
     def test_roundtrip_preserves_saved_possible_trip_citation(self):

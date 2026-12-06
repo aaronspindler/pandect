@@ -4,7 +4,11 @@
 <a class="back-link" href="{% url 'people:detail' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>
 <header class="page-header">
   <div><h1>Writing style</h1><p>{{ person }}</p></div>
-  {% if can_edit %}<a class="button button-secondary" href="{% url 'people:writing_match' case.pk %}?person={{ person.pk }}">Compare a writing sample</a>{% endif %}
+  {% if can_edit %}<div class="actions">
+    <a class="button button-secondary" href="{% url 'people:contact_writing_search' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Find similar writers</a>
+    <a class="button button-secondary" href="{% url 'people:writing_match' case.pk %}?person={{ person.pk }}">Compare a writing sample</a>
+    <a class="button button-secondary" href="{% url 'people:writer_sequence' case.pk %}?person={{ person.pk }}">Compare two writers</a>
+  </div>{% endif %}
 </header>
 <p>Results describe active text messages that list this person as the sender. Message attribution is unverified.</p>
 
@@ -63,15 +67,13 @@
   {% if runs %}
     <ul class="record-list">
       {% for run in runs %}
-        {% with scope=run.parameters.writing_scope %}
           <li class="record-row">
             <div>
-              <a class="record-link" href="{% url 'core:analysis:detail' case.pk run.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{% if run.operation == 'style_change' %}Compare writing over time{% else %}Describe writing style{% endif %}</a>
-              <p class="muted">{% include 'text/writing_periods.html' with scope=scope operation=run.operation only %}</p>
+              <a class="record-link" href="{% url 'core:analysis:detail' case.pk run.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{% if run.operation == 'contact_writing_search' or run.operation == 'full_writing_search' %}Find similar writers{% elif run.operation == 'style_change' %}Compare writing over time{% else %}Describe writing style{% endif %}</a>
+              <p class="muted">{% if run.operation == 'contact_writing_search' or run.operation == 'full_writing_search' %}{{ run.sample_count }} outgoing message{{ run.sample_count|pluralize }} selected{% else %}{% include 'text/writing_periods.html' with scope=run.profile_periods operation=run.operation only %}{% endif %}</p>
             </div>
             <span>{{ run.get_status_display }} · <time datetime="{{ run.created_at|date:'c' }}">{{ run.created_at|date:'j M Y, H:i T' }}</time></span>
           </li>
-        {% endwith %}
       {% endfor %}
     </ul>
     {% include 'ui/components/pagination.html' with page=runs label='Saved analysis pages' query=request.GET parameter='writing_page' anchor='writing-history' item_label='analyses' only %}
