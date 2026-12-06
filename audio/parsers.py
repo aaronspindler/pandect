@@ -1,6 +1,5 @@
 """Bounded WAV/AAC M4A decoding and recording chunks, without Django."""
 
-import base64
 import io
 import math
 import struct
@@ -9,9 +8,7 @@ import wave
 
 import av
 
-from core.parser_contract import MAX_BYTES, ParserFailure
-
-MAX_AUDIO_SECONDS = 1800
+from core.parser_contract import MAX_AUDIO_SECONDS, MAX_BYTES, ParserFailure
 
 
 def _reject_external_audio(url, flags, options):
@@ -99,7 +96,7 @@ def _m4a(content):
         raise ParserFailure("malformed_audio") from None
 
 
-def _audio(content, *, inspect_only=False):
+def _audio(content, *, inspect_only=False, pcm=None):
     try:
         with wave.open(io.BytesIO(content), "rb") as recording:
             channels = recording.getnchannels()
@@ -130,6 +127,8 @@ def _audio(content, *, inspect_only=False):
                 data = recording.readframes(count)
                 if len(data) != count * width * channels:
                     raise ParserFailure("truncated_audio")
+                if pcm is not None:
+                    pcm.extend(data)
                 if inspect_only:
                     offset += count
                     continue
@@ -172,42 +171,8 @@ def _audio(content, *, inspect_only=False):
         return {"status": "unsupported", "reason": "unsupported_audio_format"}
 
 
-def _audio_chunk(content, options):
-    with wave.open(io.BytesIO(content), "rb") as recording:
-        start, count = options.get("start_frame"), options.get("frame_count")
-        rate = recording.getframerate()
-        if (
-            recording.getsampwidth() != 2
-            or recording.getnchannels() not in {1, 2}
-            or not 8000 <= rate <= 48000
-            or not all(
-                isinstance(value, int) and not isinstance(value, bool)
-                for value in (start, count)
-            )
-            or not 0 <= start < recording.getnframes()
-            or not 0 < count <= rate * 30
-            or start + count > recording.getnframes()
-        ):
-            raise ParserFailure("invalid_audio_chunk")
-        recording.setpos(start)
-        data = recording.readframes(count)
-        if len(data) != count * 2 * recording.getnchannels():
-            raise ParserFailure("truncated_audio")
-        buffer = io.BytesIO()
-        with wave.open(buffer, "wb") as chunk:
-            chunk.setnchannels(recording.getnchannels())
-            chunk.setsampwidth(2)
-            chunk.setframerate(rate)
-            chunk.writeframes(data)
-        return {
-            "audio": base64.b64encode(buffer.getvalue()).decode("ascii"),
-            "start_seconds": start / rate,
-            "duration_seconds": count / rate,
-            "digital_zero": not any(data),
-        }
-
-
 def parse(operation, content, options):
+    pcm = bytearray() if operation == "audio_transcription" else None
     m4a = content[4:8] == b"ftyp"
     if m4a:
         try:
@@ -215,10 +180,11 @@ def parse(operation, content, options):
         except ParserFailure as error:
             if not str(error).startswith("unsupported_audio_"):
                 raise
-            return {"status": "unsupported", "reason": str(error)}
-    if operation == "audio_chunk":
-        return _audio_chunk(content, options)
-    result = _audio(content, inspect_only=operation == "audio_preview")
+            result = {"status": "unsupported", "reason": str(error)}
+            return (result, pcm) if pcm is not None else result
+    result = _audio(
+        content, inspect_only=operation == "audio_preview" or pcm is not None, pcm=pcm
+    )
     if m4a and result["status"] == "complete":
         result.update(
             format="M4A",
@@ -226,4 +192,4 @@ def parse(operation, content, options):
             content_type="audio/mp4",
             version=version,
         )
-    return result
+    return (result, pcm) if pcm is not None else result

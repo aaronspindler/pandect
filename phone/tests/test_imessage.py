@@ -37,14 +37,13 @@ from phone.analysis.deterministic.imessage import (
     MAX_FIELD_CHARS,
     MISSING_GROUP_SENDER,
     PARSER_VERSION,
-    apply_import,
     iter_import_rows,
     message_import_roles,
     prepare_import,
     read_import_page,
-    stage_import,
 )
 from phone.conversations import imported_contexts, matching_copy_groups
+from phone.message_import_publication import apply_import, stage_import
 from phone.models import CommunicationContext, TextMessageEvidence
 
 
@@ -224,7 +223,7 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
         ):
             with (
                 self.subTest(rows=rows),
-                patch("phone.analysis.deterministic.imessage.BATCH_SIZE", 1),
+                patch("phone.message_import_publication.BATCH_SIZE", 1),
             ):
                 source = self.source(csv_content(*rows))
                 run, data = self.confirmed(source)
@@ -630,7 +629,7 @@ class IMessageImportTests(EvidenceViewTestMixin, TestCase):
 
     def test_csv_limit_rejects_large_metadata_before_open_and_bounds_actual_bytes(self):
         source = self.source(csv_content(Text="x" * 20000))
-        with patch("phone.analysis.deterministic.imessage.MAX_FILE_BYTES", 10000):
+        with patch("phone.message_csv.MAX_FILE_BYTES", 10000):
             with patch.object(source.item.file, "open") as opened:
                 with self.assertRaises(AnalysisError) as raised:
                     prepare_import([source], {"phase": "preview", "timezone": "UTC"})

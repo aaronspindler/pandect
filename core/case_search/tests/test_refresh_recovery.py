@@ -52,6 +52,31 @@ class SearchRefreshRecoveryTests(EvidenceViewTestMixin, TestCase):
         return HostedSearchItem.objects.get(source=source)
 
     @patch("core.case_search.cloudflare.request")
+    def test_poll_timeout_starts_with_remote_attempt(self, request):
+        item = self.staged_item(self.text())
+        item.available_at = timezone.now() - timedelta(days=2)
+        item.save(update_fields=["available_at"])
+        response = {"key": item.filename, "id": "new-upload", "status": "running"}
+        request.return_value = response
+        lifecycle.send_passages(self.index, [item])
+        self.assertEqual(item.status, "poll")
+        self.assertGreater(item.attempt_started_at, item.available_at)
+        self.assertEqual(
+            request.call_args.kwargs["file"][2]["pub"],
+            str(item.available_at.timestamp()),
+        )
+        attempted_at = item.attempt_started_at
+        with patch.object(
+            lifecycle.timezone,
+            "now",
+            return_value=attempted_at + timedelta(days=1, seconds=1),
+        ):
+            lifecycle.receipt(item, response)
+        item.refresh_from_db()
+        self.assertEqual(item.status, "error")
+        self.assertEqual(item.attempt_started_at, attempted_at)
+
+    @patch("core.case_search.cloudflare.request")
     def test_resume_preserves_completed_items_and_recovers_existing_upload(
         self, request
     ):
@@ -65,7 +90,16 @@ class SearchRefreshRecoveryTests(EvidenceViewTestMixin, TestCase):
         ):
             item.status, item.remote_id = status, remote_id
             item.available_at = timezone.now() - timedelta(hours=1)
-            item.save(update_fields=["status", "remote_id", "available_at"])
+            item.attempt_started_at = item.available_at
+            item.save(
+                update_fields=[
+                    "status",
+                    "remote_id",
+                    "available_at",
+                    "attempt_started_at",
+                ]
+            )
+        failed_availability = failed.available_at
         self.index.status, self.index.error_code = "failed", "search_item_failed"
         self.index.phase, self.index.cursor, self.index.failures = 3, uuid4(), 4
         self.index.save()
@@ -113,6 +147,8 @@ class SearchRefreshRecoveryTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             (failed.status, failed.remote_id), ("queued", "existing-error")
         )
+        self.assertEqual(failed.available_at, failed_availability)
+        self.assertIsNone(failed.attempt_started_at)
         self.assertEqual(uncertain.status, "recover")
         request.assert_not_called()
         self.assertEqual(lifecycle.upload_file(self.index, failed)[0], failed.filename)

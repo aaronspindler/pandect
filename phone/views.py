@@ -15,7 +15,7 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.analysis.errors import AnalysisError
 from core.evidence.capacity import EvidenceCapacityError
-from core.evidence.navigation import query_suffix
+from core.evidence.navigation import list_params, query_suffix
 from core.evidence.queries import get_evidence
 from core.evidence.responses import (
     SAVE_UNCONFIRMED,
@@ -32,6 +32,7 @@ from phone.call_attachments import (
 )
 from phone.forms import CallAttachmentForm
 from phone.models import CallEvidenceAttachment
+from ui.navigation import call_attachment_url
 
 
 def _archived_call(request):
@@ -114,7 +115,9 @@ def add_attachment(request, case_id, kind, evidence_id):
         status = 503
     else:
         if attachment is not None:
-            url = reader_url + f"#attachment-{attachment.pk}"
+            url = call_attachment_url(
+                case.pk, kind, item.pk, attachment.pk, query=list_params(request)
+            )
             if wants_json(request):
                 return JsonResponse(
                     {"id": str(attachment.pk), "detail_url": url},

@@ -16,6 +16,7 @@ from core.analysis.reporting import (
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, FILE_KINDS, KIND_LABELS
 from phone.models import CallEvidenceAttachment
+from ui.navigation import call_attachment_url
 
 
 def _groups(queries):
@@ -95,9 +96,11 @@ def duplicate_report(case, start, end, page, page_size):
         ):
             call_attachment = kind in CALL_KINDS
             parent = item.call if call_attachment else item
-            url = _url(case, kind, parent)
-            if call_attachment:
-                url += f"#attachment-{item.pk}"
+            url = (
+                call_attachment_url(case.pk, kind, parent.pk, item.pk)
+                if call_attachment
+                else _url(case, kind, parent)
+            )
             items.append(
                 {
                     "label": item.original_filename,

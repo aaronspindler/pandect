@@ -7,6 +7,7 @@ from uuid import NAMESPACE_URL, uuid5
 from django.urls import reverse
 
 from core.analysis.navigation import finding_url
+from ui.navigation import call_attachment_url
 
 
 def selection(value):
@@ -71,7 +72,11 @@ class Source:
 
     @property
     def original_url(self):
-        url = reverse(
+        if self.attachment:
+            return call_attachment_url(
+                self.item.case_id, self.kind, self.item.pk, self.attachment.pk
+            )
+        return reverse(
             "core:evidence:detail",
             kwargs={
                 "case_id": self.item.case_id,
@@ -79,7 +84,6 @@ class Source:
                 "evidence_id": self.item.pk,
             },
         )
-        return url + (f"#attachment-{self.attachment.pk}" if self.attachment else "")
 
     def anchor(self, **position):
         anchor = {"source_id": str(self.id), **position}

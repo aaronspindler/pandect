@@ -398,11 +398,9 @@ def capture(case, *, records=None):
             if field.is_relation and field.related_model._meta.label_lower == ACTOR
         ]
         ordering = LARGE_RECORD_ORDER.get(label, ("pk",)) if disk_records else ("pk",)
-        query = (
-            _retained(label, case.pk, as_of=as_of)
-            .select_related(*actor_fields)
-            .order_by(*ordering)
-        )
+        query = _retained(label, case.pk, as_of=as_of).order_by(*ordering)
+        if actor_fields:
+            query = query.select_related(*actor_fields)
         rows = []
         wide = any(
             isinstance(field, models.JSONField | models.TextField) for field in fields
@@ -888,13 +886,21 @@ def _validated(graph):
     if graph["unavailable"] != _reference_list(missing):
         raise GraphError("Case references do not match historical source availability.")
     records = graph["records"]
-    call_keys = (
+    review_keys = (
         records.validation_keys()
-        if disk and not CALL_EVIDENCE.isdisjoint(records)
+        if disk and "socialmedia.sherlockreview" in records
         else nullcontext({})
     )
-    with call_keys as calls:
-        _domain(instances, calls)
+    with review_keys as reviewed_results:
+        _check_sherlock(instances, reviewed_results)
+    relationship_keys = (
+        records.validation_keys()
+        if disk
+        and not (CALL_EVIDENCE | {"phone.communicationcontext"}).isdisjoint(records)
+        else nullcontext({})
+    )
+    with relationship_keys as relationships:
+        _domain(instances, relationships)
     return instances
 
 
@@ -911,10 +917,14 @@ def _run_sources(run):
 
 
 def _call_party_key(row_id, role):
-    return row_id.bytes + role.encode("ascii")
+    return b"c" + row_id.bytes + role.encode("ascii")
 
 
-def _domain(instances, calls):
+def _group_source_key(message_id, document_id):
+    return b"m" + message_id.bytes + document_id.bytes
+
+
+def _domain(instances, relationships):
     for item in instances["cases.case"].values():
         if item.reporting_timezone:
             try:
@@ -922,17 +932,20 @@ def _domain(instances, calls):
             except ValueError, ZoneInfoNotFoundError:
                 raise GraphError("Unknown conversation reporting time zone.") from None
 
-    _check_sherlock(instances)
     if any(
         pair.first_person_id > pair.second_person_id
         for pair in instances[PAIR].values()
     ):
         raise GraphError("A conversation pair is out of order.")
 
-    group_records = {
-        (item.message_id, item.source_document_id, item.source_sha256)
-        for item in instances["phone.communicationcontext"].values()
-    }
+    for item in instances["phone.communicationcontext"].values():
+        if item.source_sha256 != item.source_document.sha256:
+            raise GraphError(
+                "Message provenance no longer matches the original export."
+            )
+        relationships.setdefault(
+            _group_source_key(item.message_id, item.source_document_id), b""
+        )
     for label in EVIDENCE | {"phone.callevidenceattachment"}:
         for item in instances[label].values():
             if HASH.fullmatch(item.sha256) is None:
@@ -944,12 +957,12 @@ def _domain(instances, calls):
                     raise GraphError("A message has an invalid destination.")
                 if (
                     item.group_source_id
-                    and (item.pk, item.group_source_id, item.group_source.sha256)
-                    not in group_records
+                    and _group_source_key(item.pk, item.group_source_id)
+                    not in relationships
                 ):
                     raise GraphError("The group message's original source is missing.")
             if label in CALL_EVIDENCE:
-                _check_call(item, calls)
+                _check_call(item, relationships)
             if label == "phone.callevidenceattachment" and (
                 (item.phone_call_id is None) == (item.facetime_id is None)
                 or not (item.transcript or item.file)
@@ -980,7 +993,7 @@ def _domain(instances, calls):
 
     for link in instances["phone.callpersonlink"].values():
         if (
-            calls.pop(_call_party_key(link.row_id, link.role), None)
+            relationships.pop(_call_party_key(link.row_id, link.role), None)
             != link.person_id.bytes
         ):
             raise GraphError("A call party link does not match its retained call.")
@@ -1007,11 +1020,6 @@ def _domain(instances, calls):
             ZoneInfo(row.timezone)
         except ValueError, ZoneInfoNotFoundError:
             raise GraphError("Unknown miTrail GPS export time zone.") from None
-    for row in instances["phone.communicationcontext"].values():
-        if row.source_sha256 != row.source_document.sha256:
-            raise GraphError(
-                "Message provenance no longer matches the original export."
-            )
     for row in instances[MESSAGE_ATTACHMENT].values():
         try:
             row.clean()
@@ -1191,7 +1199,7 @@ def _check_reply(answer):
                 raise GraphError("Invalid saved reply citation.")
 
 
-def _check_sherlock(instances):
+def _check_sherlock(instances, reviewed_results):
     for scan in instances[SHERLOCK_SCAN].values():
         if scan.status not in {"complete", "failed"}:
             raise GraphError("A case package contains unfinished Sherlock work.")
@@ -1200,14 +1208,15 @@ def _check_sherlock(instances):
             candidate.social_account.person_id != candidate.person_id
         ):
             raise GraphError("A Sherlock account is attached to a different person.")
-    reviewed_results = set()
     for review in instances["socialmedia.sherlockreview"].values():
         if (
             review.scan.status != "complete"
             or review.candidate.person_id != review.scan.person_id
         ):
             raise GraphError("A Sherlock review references a different profile.")
-        reviewed_results.add((review.scan_id, review.candidate_id))
+        reviewed_results.setdefault(
+            review.scan_id.bytes + review.candidate_id.bytes, b""
+        )
         if review.evidence_id:
             sources = instances[_typed_kind(review.evidence_kind)]
             if not HASH.fullmatch(review.evidence_sha256) or (
@@ -1224,8 +1233,8 @@ def _check_sherlock(instances):
             )
         ):
             raise GraphError("A Sherlock result references a different profile.")
-        if row.status == "found":
-            reviewed_results.discard((row.scan_id, row.candidate_id))
+        if row.status == "found" and row.candidate_id:
+            reviewed_results.pop(row.scan_id.bytes + row.candidate_id.bytes, None)
     if reviewed_results:
         raise GraphError("A Sherlock review has no matching scan result.")
 

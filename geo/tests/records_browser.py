@@ -1,0 +1,418 @@
+"""Explicit Playwright journeys for location and vehicle."""
+
+import hashlib
+import json
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+
+from django.urls import reverse
+from playwright.sync_api import expect
+
+from cases.models import Case, CaseMembership
+from config.tests.browser_artifacts import capture_png
+from config.tests.browser_base import CaseBrowserTestCase
+from core.case_search.tests.fixtures import indexed
+from geo.models import (
+    LocationEvidence,
+    PersonLocationEvidence,
+    VehicleLocationEvidence,
+)
+from people.models import Person
+from vehicle.models import Vehicle
+
+
+class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
+    def test_location_forms_explain_missing_case_records(self):
+        other = Case.objects.create(owner=self.owner, name="Separate synthetic case")
+        Person.objects.create(case=other, first_name="Foreign person")
+        Vehicle.objects.create(case=other, make="Foreign vehicle")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                for kind, field, action, message in (
+                    (
+                        "person-location",
+                        "Person",
+                        "Add person",
+                        "Add a person to this case before recording a person location.",
+                    ),
+                    (
+                        "vehicle-location",
+                        "Vehicle",
+                        "Add vehicle",
+                        "Add a vehicle to this case before recording "
+                        "a vehicle location.",
+                    ),
+                ):
+                    with self.subTest(kind=kind):
+                        page.goto(
+                            self.url("core:evidence:create", case_id=self.case.pk)
+                            + f"?kind={kind}"
+                        )
+                        expect(
+                            page.get_by_label(field, exact=True).locator("option")
+                        ).to_have_count(1)
+                        self.capture(page, engine, f"missing-{kind}")
+                        expect(page.get_by_text(message, exact=False)).to_be_visible()
+                        link = page.get_by_role("link", name=action, exact=True)
+                        expect(link).to_be_visible()
+                        expect(link).to_have_attribute(
+                            "href",
+                            reverse(
+                                "people:create"
+                                if kind == "person-location"
+                                else "vehicle:create",
+                                args=[self.case.pk],
+                            ),
+                        )
+
+    def test_vehicle_workflow_responsive_keyboard_and_read_only_access(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(self.url("cases:case_detail", case_id=self.case.pk))
+                expect(page).to_have_url(
+                    self.url("core:analysis:index", case_id=self.case.pk)
+                )
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
+                page.get_by_role("region", name="Case records").get_by_role(
+                    "link", name="Vehicles", exact=True
+                ).click()
+                expect(
+                    page.get_by_role("navigation", name="Investigation").get_by_role(
+                        "link", name="Case Tools", exact=True
+                    )
+                ).to_have_attribute("aria-current", "location")
+                expect(
+                    page.get_by_role(
+                        "navigation", name="Case destinations"
+                    ).get_by_role("link", name="Vehicles", exact=True)
+                ).to_have_attribute("aria-current", "location")
+                if engine == self.engines[0]:
+                    expect(
+                        page.get_by_role("heading", name="No vehicles yet")
+                    ).to_be_visible()
+                page.get_by_role("link", name="Add vehicle").first.focus()
+                page.get_by_role("link", name="Add vehicle").first.press("Enter")
+                expect(page.get_by_label("Notes", exact=True)).to_have_count(0)
+                page.get_by_label("Color", exact=True).fill("Slate blue")
+                page.get_by_role("button", name="Add vehicle", exact=True).click()
+                expect(page.locator(".error-summary")).to_be_focused()
+                expect(page.get_by_label("Color", exact=True)).to_have_value(
+                    "Slate blue"
+                )
+                make = page.get_by_label("Make", exact=True)
+                make.fill("Synthetic Motors")
+                make.focus()
+                make.press("Tab")
+                expect(page.get_by_label("Model", exact=True)).to_be_focused()
+                self.assertNotEqual(
+                    page.get_by_label("Model", exact=True).evaluate(
+                        "node => getComputedStyle(node).outlineStyle"
+                    ),
+                    "none",
+                )
+                page.get_by_label("Model", exact=True).fill(f"Hatchback {engine}")
+                page.get_by_label("Year", exact=True).fill("2020")
+                page.get_by_label("Color", exact=True).fill("Blue")
+                page.get_by_label("License plate", exact=True).fill(f"SYN-{engine}")
+                page.get_by_label("VIN", exact=True).fill("SYNTHETIC-PARTIAL")
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"vehicle-form-{width}-{height}")
+                page.get_by_role("button", name="Add vehicle", exact=True).click()
+                page.get_by_role("link", name="Open vehicle").click()
+                title = f"2020 Synthetic Motors Hatchback {engine}"
+                expect(
+                    page.get_by_role("heading", name=title, exact=True)
+                ).to_be_visible()
+                vehicle = self.db(
+                    Vehicle.objects.get,
+                    case=self.case,
+                    license_plate=f"SYN-{engine}",
+                )
+                detail_url = page.url
+                page.get_by_role("link", name="Jump to date", exact=True).press("Enter")
+                expect(page).to_have_url(
+                    self.live_server_url
+                    + reverse(
+                        "geo:case_map",
+                        args=(self.case.pk,),
+                        query={"vehicle_id": vehicle.pk},
+                        fragment="id_day",
+                    )
+                )
+                expect(
+                    page.get_by_role("heading", name="Trips", exact=True)
+                ).to_be_visible()
+                vehicle_filter = page.get_by_label("Vehicle", exact=True)
+                expect(vehicle_filter).to_be_visible()
+                expect(vehicle_filter).to_have_value(str(vehicle.pk))
+                expect(
+                    page.get_by_label(re.compile(r"^Jump to date \("))
+                ).to_be_visible()
+                page.goto(detail_url)
+                page.get_by_role(
+                    "link", name="Import vehicle locations", exact=True
+                ).press("Enter")
+                expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
+                    str(vehicle.pk)
+                )
+                page.get_by_role("link", name="Cancel", exact=True).press("Enter")
+                expect(page).to_have_url(detail_url)
+                page.get_by_role("link", name="Add a location", exact=True).press(
+                    "Enter"
+                )
+                expect(page.get_by_label("Vehicle", exact=True)).to_have_value(
+                    str(vehicle.pk)
+                )
+                self.capture(page, engine, "vehicle-location-preselected")
+                observation = self.db(
+                    VehicleLocationEvidence.objects.create,
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    vehicle=vehicle,
+                    title="Synthetic vehicle observation",
+                    address="10 Example Street",
+                    observed_at=datetime(2026, 9, 16, 18, 57, 22, tzinfo=UTC),
+                )
+                page.goto(detail_url)
+                expect(
+                    page.get_by_text("Latest dated observation", exact=False)
+                ).to_be_visible()
+                observation_url = reverse(
+                    "core:evidence:detail",
+                    args=[self.case.pk, "vehicle-location", observation.pk],
+                )
+                expect(
+                    page.get_by_role("link", name="10 Example Street", exact=True)
+                ).to_have_attribute("href", observation_url)
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"vehicle-detail-{width}-{height}")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "vehicle-detail-dark")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "vehicle-detail-forced-colors")
+                    page.emulate_media(forced_colors="none")
+                page.emulate_media(color_scheme="light")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 1441
+                )
+                self.capture(page, engine, "vehicle-detail-200-percent-text")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                self.db(
+                    self.enterContext,
+                    indexed(self.case, [("record", "vehicle", vehicle.pk)]),
+                )
+                page.get_by_role("link", name="Back to vehicles").click()
+                page.get_by_role("searchbox", name="Search vehicles").fill(
+                    "no matching vehicle"
+                )
+                page.get_by_role("button", name="Search", exact=True).click()
+                expect(
+                    page.get_by_role("heading", name="No matching vehicles")
+                ).to_be_visible()
+                page.get_by_role("link", name="Clear filters").first.click()
+                for width, height in ((1440, 900), (390, 844), (320, 844)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    expect(
+                        page.get_by_role("link", name=title, exact=True).locator(
+                            ".collection-row-meta"
+                        )
+                    ).to_contain_text(f"License plate: SYN-{engine}")
+                    self.capture(page, engine, f"vehicle-list-{width}-{height}")
+                page.get_by_role("link", name=title, exact=True).click()
+                page.get_by_role("link", name="Edit vehicle").click()
+                page.get_by_label("Color", exact=True).fill("Slate blue")
+                self.db(
+                    Vehicle.objects.filter(
+                        case=self.case, license_plate=f"SYN-{engine}"
+                    ).update,
+                    color="A newer color",
+                    updated_at=self.case.updated_at,
+                )
+                page.get_by_role("button", name="Save changes", exact=True).click()
+                expect(
+                    page.get_by_role("heading", name="Review the latest saved details")
+                ).to_be_visible()
+                expect(page.get_by_label("Color", exact=True)).to_have_value(
+                    "Slate blue"
+                )
+                page.get_by_role("button", name="Save reviewed changes").click()
+                expect(page.get_by_text("Slate blue", exact=True)).to_be_visible()
+
+            viewer = self.make_user(f"vehicle-viewer-{engine}")
+            CaseMembership.objects.create(case=self.case, user=viewer)
+            # Verify ordinary links/forms without JavaScript for a read-only role.
+            with self.browser_page(engine, java_script_enabled=False) as (_, page):
+                self.sign_in(page, viewer)
+                page.goto(self.url("vehicle:list", case_id=self.case.pk))
+                expect(page.get_by_role("link", name="Add vehicle")).to_have_count(0)
+                page.get_by_role("link", name=title, exact=True).click()
+                expect(
+                    page.get_by_text("You have viewer access to this vehicle record.")
+                ).to_be_visible()
+                expect(page.get_by_role("link", name="Edit vehicle")).to_have_count(0)
+                expect(page.get_by_role("link", name="Delete vehicle")).to_have_count(0)
+
+            # Owner-only deletion also works without JavaScript and needs confirmation.
+            with self.browser_page(engine, java_script_enabled=False) as (_, page):
+                self.sign_in(page)
+                page.goto(self.url("vehicle:list", case_id=self.case.pk))
+                page.get_by_role("link", name="Add vehicle").first.click()
+                page.get_by_label("License plate", exact=True).fill(f"DELETE-{engine}")
+                page.get_by_role("button", name="Add vehicle", exact=True).click()
+                expect(
+                    page.get_by_role("link", name="Delete vehicle", exact=True)
+                ).to_be_visible()
+                page.get_by_role(
+                    "link", name="Delete vehicle"
+                ).scroll_into_view_if_needed()
+                self.capture(page, engine, "vehicle-delete-entry")
+                page.get_by_role("link", name="Delete vehicle").click()
+                expect(
+                    page.get_by_role("heading", name=f"Delete DELETE-{engine}?")
+                ).to_be_visible()
+                page.get_by_role("checkbox").check()
+                page.get_by_role("button", name="Permanently delete vehicle").click()
+                expect(
+                    page.get_by_role("heading", name="Vehicles", exact=True)
+                ).to_be_visible()
+                self.assertFalse(
+                    self.db(
+                        Vehicle.objects.filter(license_plate=f"DELETE-{engine}").exists
+                    )
+                )
+
+    def test_location_and_person_location_journey(self):
+        person = Person.objects.create(case=self.case, first_name="Alex Example")
+        for engine in self.engines:
+            for kind, model in (
+                ("location", LocationEvidence),
+                ("person-location", PersonLocationEvidence),
+            ):
+                with (
+                    self.subTest(engine=engine, kind=kind),
+                    self.browser_page(engine, java_script_enabled=False) as (_, page),
+                ):
+                    self.sign_in(page)
+                    page.goto(
+                        self.url("core:evidence:create", case_id=self.case.pk)
+                        + f"?kind={kind}"
+                    )
+                    page.locator("[data-additional-evidence-details] > summary").focus()
+                    page.locator("[data-additional-evidence-details] > summary").press(
+                        "Enter"
+                    )
+                    source = page.get_by_label("Source", exact=True)
+                    source.focus()
+                    expect(source).to_be_focused()
+                    self.assertNotEqual(
+                        source.evaluate("node => getComputedStyle(node).outlineStyle"),
+                        "none",
+                    )
+                    page.locator("h1").scroll_into_view_if_needed()
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            width + 1,
+                        )
+                        capture_png(
+                            page,
+                            path=str(
+                                self.artifacts
+                                / f"{engine}-{kind}-form-{width}x{height}.png"
+                            ),
+                            full_page=True,
+                        )
+                    title = f"Synthetic {kind} {engine}"
+                    page.get_by_label("Title", exact=True).fill(title)
+                    source.fill("Synthetic harbour witness")
+                    if kind == "person-location":
+                        page.get_by_label("Person", exact=True).select_option(
+                            str(person.pk)
+                        )
+                    page.get_by_role("button", name="Save location").click()
+                    expect(page.locator("#id_title")).to_have_value(title)
+                    expect(page.locator("#id_source")).to_have_value(
+                        "Synthetic harbour witness"
+                    )
+                    expect(page.locator(".error-summary")).to_be_visible()
+                    page.get_by_label("Address", exact=True).fill(
+                        "Synthetic harbour office"
+                    )
+                    page.get_by_label("Latitude", exact=True).fill("0")
+                    page.get_by_label("Longitude", exact=True).fill("-79.123456")
+                    page.get_by_label("Observed at (UTC)", exact=True).fill(
+                        "2026-01-02T03:04"
+                    )
+                    page.get_by_role("button", name="Save location").click()
+                    expect(
+                        page.get_by_role("heading", name=title, exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_role("heading", name="Reported location")
+                    ).to_be_visible()
+                    record = self.db(model.objects.get, case=self.case, title=title)
+                    self.assertEqual(record.source, "Synthetic harbour witness")
+                    for width, height in ((1440, 900), (390, 844), (320, 844)):
+                        page.set_viewport_size({"width": width, "height": height})
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            width + 1,
+                        )
+                        self.capture(page, engine, f"{kind}-original-{width}x{height}")
+                    with page.expect_download() as event:
+                        page.get_by_role(
+                            "link", name="Download original", exact=True
+                        ).click()
+                    content = Path(event.value.path()).read_bytes()
+                    self.assertEqual(
+                        event.value.suggested_filename, f"evidence-{record.pk}.json"
+                    )
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), record.sha256)
+                    self.assertEqual(json.loads(content)["latitude"], "0.000000")
+                    page.get_by_role("link", name="Edit details", exact=True).click()
+                    expect(page.locator("#id_address")).to_have_count(0)
+                    page.get_by_label("Source", exact=True).fill(
+                        "Updated synthetic source"
+                    )
+                    page.get_by_role("button", name="Save changes", exact=True).click()
+                    self.db(record.refresh_from_db)
+                    self.assertEqual(record.source, "Updated synthetic source")
+                    self.assertEqual(hashlib.sha256(content).hexdigest(), record.sha256)

@@ -477,6 +477,23 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "search-index-dark")
                 page.emulate_media(color_scheme="light", forced_colors="active")
                 self.capture(page, engine, "search-index-forced-colors")
+                recheck = panel.get_by_role("button", name="Recheck and resync index")
+                recheck.focus()
+                expect(recheck).to_be_focused()
+                recheck.press("Enter")
+                expect(panel.get_by_text("Full index recheck queued.")).to_be_visible()
+                expect(recheck).to_have_count(0)
+                expect(
+                    panel.get_by_role("button", name="Nudge indexing")
+                ).to_be_visible()
+                self.db(index.refresh_from_db)
+                self.assertEqual(
+                    self.db(lifecycle.sync_index.call, str(index.pk), str(index.token)),
+                    "queued",
+                )
+                expect(
+                    panel.get_by_text("Full index recheck in progress.")
+                ).to_be_visible(timeout=15000)
             index.delete()
 
     def test_hidden_tabs_failures_manual_retry_and_revocation(self):

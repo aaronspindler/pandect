@@ -137,6 +137,7 @@ def _windows(turn, pairs):
 
 def _search(turn, query):
     from core.case_search.hosted import HostedSearchError, search
+    from core.case_search.lifecycle import ITEM_FAILURES
 
     try:
         pairs = search(
@@ -148,10 +149,11 @@ def _search(turn, query):
             filters=question_filters(turn),
             authorize_transfer=lambda: authorize_turn(turn),
             omit_record_notes=True,
+            chat_scope=True,
         )
     except HostedSearchError as exc:
-        # Partial backfills are usable. An outage or disabled grant fails closed.
-        if exc.code in ("search_preparing", "search_item_failed"):
+        # Partial indexing is usable. An outage or disabled grant fails closed.
+        if exc.code == "search_preparing" or exc.code in ITEM_FAILURES:
             turn.plan["search_preparing"] = True
             return []
         raise AnalysisError(exc.code) from None
@@ -259,63 +261,13 @@ def _model(turn, body):
     return choice
 
 
-def _supported(turn, result, windows):
-    """Check semantic support separately from deterministic quotation verification."""
-    claims = result["claims"]
-    if not claims:
-        return result
-    # Number only the quoted evidence for each claim; prevent the checker from
-    # crediting another record's statement to the source this claim cites.
-    payload = {
-        "claims": [
-            {"text": c["text"], "quotations": [r["quote"] for r in c["citations"]]}
-            for c in claims
-        ]
-    }
-    verdicts, _ = engine._request(
+def _verified_answer(turn, choice, windows):
+    return engine.verified_answer(
         turn,
-        lambda _, **kw: authorize_turn(turn, windows, **kw),
-        "Return one boolean per claim in order. True only if its own cited "
-        "quotations support every factual part, attribution and certainty in "
-        "context. Reject inferences of identity, corroboration, or conduct "
-        "from speculation, forwards or silence.",
-        payload,
-        engine._object(supported=engine._array({"type": "boolean"})),
+        lambda fragments, **kw: authorize_turn(turn, fragments, **kw),
+        choice,
         windows,
     )
-    checks = verdicts.get("supported")
-    if (
-        not isinstance(checks, list)
-        or len(checks) != len(claims)
-        or any(type(v) is not bool for v in checks)
-    ):
-        raise AnalysisError("model_result_structure")
-    result["claims"] = [c for c, ok in zip(claims, checks, strict=True) if ok]
-    if not all(checks):
-        result["summary"] = (
-            "Claims with insufficient support in their cited passages were withheld."
-        )
-    return result
-
-
-def _verified_answer(turn, choice, windows):
-    # A bad citation withholds its claim independently of the other claims.
-    claims = choice.get("claims")
-    if not isinstance(claims, list) or len(claims) > 16:
-        raise AnalysisError("model_result_structure")
-    if not claims:
-        return engine.validated_answer(choice, windows)
-    result = engine.empty_answer(lead=engine._string(choice.get("lead"), 500))
-    for claim in claims:
-        try:
-            parsed = engine.validated_answer(
-                {"claims": [claim], "lead": "", "clarification": ""}, windows
-            )
-        except AnalysisError:
-            result["summary"] = "Claims with unverifiable quotations were withheld."
-        else:
-            result["claims"].extend(parsed["claims"])
-    return _supported(turn, result, windows)
 
 
 @transaction.atomic

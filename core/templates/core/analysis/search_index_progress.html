@@ -28,22 +28,39 @@
   {% endif %}
 </dl>
 {% endif %}
-{% if search_index.documents or search_index.checked_at or search_index.rechecking %}
+{% if search_index.documents or search_index.checked_at or search_index.rechecking or search_index.pending_removal %}
 <p class="muted search-index-meta">
   {% if search_index.documents %}<span>Indexed passages from {{ search_index.documents|floatformat:'0g' }} source{{ search_index.documents|pluralize }}</span>{% endif %}
   {% if search_index.rechecking %}<span>Rechecking {{ search_index.rechecking|floatformat:'0g' }} previously indexed passage{{ search_index.rechecking|pluralize }}</span>{% endif %}
-  {% if search_index.checked_at %}<span>Last checked with Cloudflare <time datetime="{{ search_index.checked_at|date:'c' }}">{{ search_index.checked_at|date:'j M Y, H:i T' }}</time></span>{% endif %}
+  {% if search_index.pending_removal %}<span>{{ search_index.pending_removal|floatformat:'0g' }} passage{{ search_index.pending_removal|pluralize }} awaiting removal</span>{% endif %}
+  {% if search_index.checked_at %}<span>Latest passage check <time datetime="{{ search_index.checked_at|date:'c' }}">{{ search_index.checked_at|date:'j M Y, H:i T' }}</time></span>{% endif %}
 </p>
 {% endif %}
-{% if can_edit and search_index.can_retry %}
+{% if search_index.rechecked_at %}<p class="muted">Last full recheck completed <time datetime="{{ search_index.rechecked_at|date:'c' }}">{{ search_index.rechecked_at|date:'j M Y, H:i T' }}</time></p>{% endif %}
+{% if search_index.recheck_page is not None %}
+<p><strong>{% if search_index.can_retry %}Full index recheck interrupted.{% elif search_index.recheck_page == 0 %}Full index recheck queued.{% else %}Full index recheck in progress.{% endif %}</strong></p>
+{% endif %}
+{% if can_edit and search_index.index_id %}
+{% if search_index.recheck_page is None %}<p class="muted" id="search-recheck-help">A full recheck restores missing passages and removes stale copies from this case’s Cloudflare index.{% if search_index.status == 'queued' %} Nudge indexing resumes interrupted work from its saved position.{% endif %}</p>{% endif %}
+<div class="actions search-index-actions">
+{% if search_index.recheck_page is None %}
+<form method="post" action="{% url 'core:search:recheck' case.pk %}">
+  {% csrf_token %}
+  <input type="hidden" name="index" value="{{ search_index.index_id }}">
+  <button class="button button-secondary" type="submit" aria-describedby="search-recheck-help">Recheck and resync index</button>
+</form>
+{% endif %}
+{% if search_index.can_retry %}
 <form method="post" action="{% url 'core:search:retry' case.pk %}">
   {% csrf_token %}
   <button class="button button-secondary" type="submit">Resume indexing</button>
 </form>
-{% elif can_edit and search_index.status == 'queued' %}
+{% elif search_index.status == 'queued' %}
 <form method="post" action="{% url 'core:search:nudge' case.pk %}">
   {% csrf_token %}
   <input type="hidden" name="token" value="{{ search_index.token }}">
   <button class="button button-secondary" type="submit">Nudge indexing</button>
 </form>
+{% endif %}
+</div>
 {% endif %}

@@ -152,25 +152,34 @@ class BoundedCaseCollector:
         super().__init__(*args, **kwargs)
         self.rows_left = row_limit
 
-    def related_objects(self, related_model, related_fields, objs):
-        rows = super().related_objects(related_model, related_fields, objs)
-        self.rows_left -= rows.values("pk")[: self.rows_left + 1].count()
+    def reserve(self, count):
+        self.rows_left -= count
         if self.rows_left < 0:
             raise CaseDeletionTooLarge
+
+    def check_rows(self, rows):
+        self.reserve(rows.values("pk")[: self.rows_left + 1].count())
+
+    def related_objects(self, related_model, related_fields, objs):
+        rows = super().related_objects(related_model, related_fields, objs)
+        self.check_rows(rows)
         return rows
+
+
+def deletion_records(rows, *extra_fields):
+    """Retain identities, relationship keys, and original storage keys for hooks."""
+    fields = [
+        field.attname
+        for field in rows.model._meta.concrete_fields
+        if field.primary_key or field.is_relation or isinstance(field, FileField)
+    ]
+    return rows.only(*fields, *extra_fields)
 
 
 class BoundedCaseDelete(BoundedCaseCollector, Collector):
     def related_objects(self, related_model, related_fields, objs):
         rows = super().related_objects(related_model, related_fields, objs)
-        # Whole-case search retirement uses the root row. The remaining
-        # per-record deletion hooks only need an original file's storage key.
-        fields = [
-            field.attname
-            for field in related_model._meta.concrete_fields
-            if field.primary_key or field.is_relation or isinstance(field, FileField)
-        ]
-        return rows.only(*fields)
+        return deletion_records(rows)
 
 
 def pending_case_deletions():

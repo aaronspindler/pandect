@@ -1,7 +1,7 @@
 """Exercise the Worker callback protocol against synthetic originals in PostgreSQL."""
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -25,6 +25,7 @@ from core.evidence_chat import (
     engine,
     history,
     hosted_agent,
+    investigation,
     jobs,
     services,
 )
@@ -67,6 +68,16 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             chat_id=chat_id,
         )
         return self.claim(turn)
+
+    @patch("core.case_search.hosted.search")
+    def test_cleanup_failure_allows_partial_evidence_chat(self, search):
+        turn = self.ask()
+        search.side_effect = hosted.HostedSearchError("search_delete_failed")
+
+        self.assertEqual(
+            investigation._search(turn, "Have any trips been verified?"), []
+        )
+        self.assertTrue(turn.plan["search_preparing"])
 
     def test_partial_usage_settles_at_dispatch_prices_and_marks_unpriced_calls(self):
         turn = self.ask()
@@ -638,7 +649,31 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
                     self.case,
                     self.users["editor"],
                     "Calendar date only.",
-                    filters={"start": calendar.occurred_at},
+                    filters={"end": calendar.collected_at},
+                ),
+                [],
+            )
+            acquisition = {
+                "record_type": "text-message",
+                "start": calendar.collected_at,
+                "end": calendar.collected_at + timedelta(days=1),
+            }
+            self.assertEqual(
+                hosted.hits(
+                    self.case,
+                    self.users["editor"],
+                    "Calendar date only.",
+                    filters=acquisition,
+                ),
+                [(found, start, text)],
+            )
+            self.assertEqual(
+                hosted.search(
+                    self.case,
+                    self.users["editor"],
+                    "Calendar date only.",
+                    filters=acquisition,
+                    chat_scope=True,
                 ),
                 [],
             )
@@ -749,6 +784,72 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             answer = investigation._verified_answer(turn, choice, [window])
         self.assertFalse(answer["claims"])
         model.assert_not_called()
+
+    def test_full_review_withholds_invalid_claims_and_retains_ledger(self):
+        quote = "Sam reported a stop at North Quay."
+        source = self.record(quote)
+        self.record("An unrelated Orchard Road note.")
+        turn = self.ask("Full review: Summarize what was reported about North Quay.")
+        self.assertEqual(self.call(turn, "start").status_code, 200)
+
+        def model(_, authorize, prompt, schema):
+            authorize()
+            if "records" in schema["properties"]:
+                windows = json.loads(prompt.split("\n", 1)[1])["records"]
+                records = []
+                for record in windows:
+                    start = record["text"].find(quote)
+                    refs = (
+                        [{"id": record["id"], "start": start, "quote": quote}]
+                        if start >= 0
+                        else []
+                    )
+                    records.append(
+                        {
+                            "id": record["id"],
+                            "outcome": "match" if refs else "miss",
+                            "citations": refs,
+                        }
+                    )
+                return {"records": records}
+            if "supported" in schema["properties"]:
+                return {"supported": [True, False]}
+            return {
+                "clarification": "",
+                "lead": "",
+                "claims": [
+                    {
+                        "text": quote,
+                        "citations": [{"id": 0, "start": 0, "quote": quote}],
+                    },
+                    {
+                        "text": "Sam drove the vehicle.",
+                        "citations": [{"id": 0, "start": 0, "quote": quote}],
+                    },
+                    {
+                        "text": "Sam visited twice.",
+                        "citations": [
+                            {"id": 0, "start": 0, "quote": "Sam visited twice."}
+                        ],
+                    },
+                ],
+            }
+
+        with patch.object(ai, "infer", side_effect=model):
+            for _ in range(4):
+                turn = self.claim(turn)
+                self.assertEqual(self.call(turn, turn.plan["stage"]).status_code, 200)
+                turn.refresh_from_db()
+                if turn.status == "complete":
+                    break
+        self.assertEqual(turn.status, "complete")
+        self.assertEqual(
+            (turn.reviewed, turn.total, turn.plan["matched_records"]), (2, 2, 1)
+        )
+        self.assertEqual(turn.hits.get().source.key, source["key"])
+        self.assertEqual([claim["text"] for claim in turn.answer["claims"]], [quote])
+        self.assertIn("unverifiable quotations were withheld", turn.answer["summary"])
+        self.assertIn("insufficient support", turn.answer["summary"])
 
     def test_pdf_approval_resumes_same_turn_with_original_cutoff(self):
         from django.core.files.uploadedfile import SimpleUploadedFile

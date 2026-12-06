@@ -42,6 +42,25 @@ class HostedSearchIndex(models.Model):
         return "pc-" + self.id.hex
 
 
+class HostedSearchRecheck(models.Model):
+    """Checkpoint for a requested comparison of the complete private inventory."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    index = models.OneToOneField(
+        HostedSearchIndex,
+        on_delete=models.CASCADE,
+        related_name="recheck",
+    )
+    # Zero requests a fresh local inventory. Positive pages scan the provider.
+    page = models.PositiveIntegerField(null=True, default=0)
+    pending_delete_id = models.CharField(max_length=128, blank=True)
+    repair_item = models.UUIDField(null=True)
+    rechecked_at = models.DateTimeField(null=True)
+
+    def __str__(self):
+        return f"Private index recheck {self.index_id}"
+
+
 class HostedSearchSource(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     index = models.ForeignKey(HostedSearchIndex, on_delete=models.CASCADE)
@@ -127,7 +146,10 @@ class HostedSearchItem(models.Model):
     event_end = models.DateTimeField()
     remote_id = models.CharField(max_length=128, blank=True)
     status = models.CharField(max_length=10, default="queued")
+    attempt_started_at = models.DateTimeField(null=True)
     checked_at = models.DateTimeField(null=True)
+    delete_failures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    delete_retry_at = models.DateTimeField(null=True)
 
     class Meta:
         constraints = [

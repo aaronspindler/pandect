@@ -43,6 +43,12 @@ def surfaces():
     )
 
 
+def message_search_date(case, *, through=None):
+    return Coalesce(
+        message_event_clock(case, through=through), "collected_at", "created_at"
+    )
+
+
 def event_dates(case, source, locator):
     """Use the same primary date or trip interval as the case's structured filters."""
     if source.surface == "trip":
@@ -53,11 +59,7 @@ def event_dates(case, source, locator):
         kind = locator["kind"]
         source_rows = sources(case, kind)
         if kind == "text-message":
-            queryset = source_rows.queryset.annotate(
-                hit_date=Coalesce(
-                    message_event_clock(case), "collected_at", "created_at"
-                )
-            )
+            queryset = source_rows.queryset.annotate(hit_date=message_search_date(case))
         else:
             queryset = dated(source_rows)
         queryset = queryset.filter(pk=locator["evidence_id"])
@@ -109,7 +111,14 @@ def source_count(case):
 
 
 def _read(
-    case, source, start=0, through=None, filters=None, *, omit_record_notes=False
+    case,
+    source,
+    start=0,
+    through=None,
+    filters=None,
+    *,
+    omit_record_notes=False,
+    chat_scope=False,
 ):
     surface, kind = source.surface, source.kind
     qs = rows(case, surface, kind, through).filter(pk=source.source_key)
@@ -144,6 +153,14 @@ def _read(
                 qs = qs.filter(result__run__created_at__gte=after)
             if before := values.get("end"):
                 qs = qs.filter(result__run__created_at__lt=before)
+        elif surface == "original" and kind == "text-message" and not chat_scope:
+            if values.get("record_type", kind) != kind:
+                return None
+            qs = qs.alias(hit_date=message_search_date(case, through=through))
+            if after := values.get("start"):
+                qs = qs.filter(hit_date__gte=after)
+            if before := values.get("end"):
+                qs = qs.filter(hit_date__lt=before)
         else:
             qs = scope_rows(qs, case, surface, kind, values, include_recordings=True)
     if filters and surface in ("record", "social", "trip"):
@@ -278,9 +295,24 @@ def read_record(case, locator, pk, start, size):
     )
 
 
-def read(case, source, start=0, through=None, filters=None, *, omit_record_notes=False):
+def read(
+    case,
+    source,
+    start=0,
+    through=None,
+    filters=None,
+    *,
+    omit_record_notes=False,
+    chat_scope=False,
+):
     found = _read(
-        case, source, start, through, filters, omit_record_notes=omit_record_notes
+        case,
+        source,
+        start,
+        through,
+        filters,
+        omit_record_notes=omit_record_notes,
+        chat_scope=chat_scope,
     )
     if found:
         dependencies = defaultdict(set)
@@ -299,6 +331,56 @@ def read(case, source, start=0, through=None, filters=None, *, omit_record_notes
             if originals.count() != len(ids):
                 return None
     return found
+
+
+def current_upload(case, item):
+    """Build the upload only while this receipt still represents the case passage."""
+    found = read(case, item.source, item.start)
+    if (
+        not found
+        or found.locator["version"] != item.version
+        or corpus.digest(found.text) != item.digest
+        or event_dates(case, item.source, found.locator)
+        != (item.event_start, item.event_end)
+    ):
+        return None
+    return (
+        item.filename,
+        found.text,
+        {
+            "pub": str(item.available_at.timestamp()),
+            "from_at": str(item.event_start.timestamp()),
+            "to_at": str(item.event_end.timestamp()),
+            "kind": found.locator["kind"],
+            "surface": item.source.surface,
+        },
+    )
+
+
+def matches_passage(case, item, row):
+    """Compare a completed listing with the canonical upload and its search filters."""
+    from .cloudflare import HostedSearchError
+
+    metadata = row.get("metadata")
+    size = row.get("file_size")
+    if not isinstance(metadata, dict) or type(size) is not int or size < 0:
+        raise HostedSearchError("search_response_invalid")
+    upload = current_upload(case, item)
+    if upload is None:
+        return False
+    _, text, expected = upload
+    # AI Search normalizes our uploaded timestamp strings to numeric metadata.
+    for key in ("pub", "from_at", "to_at"):
+        value = metadata.get(key)
+        if value != expected[key] and (
+            type(value) not in (int, float) or value != float(expected[key])
+        ):
+            return False
+    return (
+        size == len(text.encode())
+        and metadata.get("surface") == expected["surface"]
+        and metadata.get("kind") == expected["kind"]
+    )
 
 
 def kind_label(locator):

@@ -233,11 +233,12 @@ def prepare_addresses(generation_id, token):
             _database_limits()
             case = _authorize(generation, lock=True, geocode=True)
             _, current = _current(generation, geocode=True)
+            from core.analysis.services import start_run
             from geo.address_assessments import queue_saved_assessments
+            from geo.analysis.external.geocoding import MAX_LOOKUPS
             from geo.map_geocoding import (
-                address_estimates,
+                latest_local_run,
                 local_geocoder_ready,
-                queue_addresses,
                 supported_lookup_address,
             )
 
@@ -276,6 +277,13 @@ def prepare_addresses(generation_id, token):
                     sha256=F("observation__sha256"),
                 )
                 .select_related("observation")
+                .only(
+                    "observation_id",
+                    "ordinal",
+                    "sha256",
+                    "observation__address",
+                    "observation__latitude",
+                )
                 .order_by("ordinal")
             )
             if len(sources) != len(source_ids):
@@ -287,38 +295,56 @@ def prepare_addresses(generation_id, token):
                 )
                 .values_list("observation_id", flat=True)
             )
-            rows, addresses, handled = [], set(), []
+            rows, addresses = [], set()
+            cursor = current.geocode_cursor
             for source in sources:
-                if source.observation_id in linked_gps:
-                    handled.append(source)
-                    continue
-                value = _snapshot(source.observation)
-                if value["latitude"] is None and supported_lookup_address(
-                    value["address"]
+                observation = source.observation
+                if (
+                    source.observation_id in linked_gps
+                    or observation.latitude is not None
                 ):
-                    if value["address"] not in addresses and len(addresses) >= 25:
+                    cursor = source.ordinal
+                    continue
+                address = observation.address
+                supported = supported_lookup_address(address)
+                if supported:
+                    if address not in addresses and len(addresses) >= MAX_LOOKUPS:
                         break
-                    addresses.add(value["address"])
-                handled.append(source)
+                    addresses.add(address)
+                cursor = source.ordinal
                 rows.append(
                     {
                         "id": source.observation_id,
-                        "kind": "vehicle-location",
-                        "number": source.ordinal,
-                        "title": value["title"],
-                        "address": value["address"],
-                        "latitude": value["latitude"],
-                        "longitude": value["longitude"],
+                        "address": address,
                         "sha256": source.sha256,
-                        "url": "",
+                        "lookup_supported": supported,
                     }
                 )
-            address_estimates(case, rows)
-            queue_saved_assessments(case, current.geocode_requested_by, rows)
-            queue_addresses(current.geocode_requested_by, case, rows)
-            if handled:
-                current.geocode_cursor = handled[-1].ordinal
-            more = query.filter(ordinal__gt=current.geocode_cursor).exists()
+            latest_runs = dict(
+                originals.filter(pk__in=[row["id"] for row in rows])
+                .order_by()
+                .annotate(lookup_run=latest_local_run(case, "vehicle-location"))
+                .values_list("pk", "lookup_run")
+            )
+            refresh = queue_saved_assessments(
+                case, current.geocode_requested_by, rows, latest_runs
+            )
+            selections = [
+                {"kind": "vehicle-location", "id": str(row["id"])}
+                for row in rows
+                if row["lookup_supported"]
+                and (not latest_runs[row["id"]] or row["id"] in refresh)
+            ]
+            if selections:
+                start_run(
+                    current.geocode_requested_by,
+                    case.pk,
+                    "geocode_locations",
+                    selections,
+                    parameters={"reverse": False, "map": True},
+                )
+            current.geocode_cursor = cursor
+            more = query.filter(ordinal__gt=cursor).exists()
             current.geocode_status = "queued" if more else "complete"
             if more:
                 current.token = uuid4()

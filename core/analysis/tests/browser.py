@@ -256,6 +256,10 @@ class AnalysisBrowserTests(BrowserTestCase):
         url = self.live_server_url + reverse(
             "core:analysis:report", args=(self.case.pk, "calls")
         )
+        participant = str(Person.objects.get(case=self.case).pk)
+        other = str(
+            Person.objects.create(case=self.case, first_name="Other participant").pk
+        )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page, self.owner)
@@ -291,6 +295,17 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(page.locator("#case-search")).to_have_attribute(
                     "data-test-marker", "kept"
                 )
+                page.locator("#report-filters").press("Enter")
+                first_party = page.get_by_label("Participant", exact=True)
+                second_party = page.get_by_label("Other participant in the pair")
+                first_party.select_option(participant)
+                second_party.select_option(other)
+                page.get_by_role("button", name="Update report").press("Enter")
+                expect(page).to_have_url(re.compile(f"other_participant_id={other}"))
+                page.get_by_role("link", name="Account", exact=True).click()
+                page.get_by_role("link", name="Back to case", exact=True).click()
+                expect(first_party).to_have_value(participant)
+                expect(second_party).to_have_value(other)
 
     def test_focused_imported_correction_separates_suggestion_and_quotation(self):
         participant = Person.objects.get(case=self.case)
@@ -1685,6 +1700,30 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.get_by_text("Synthetic supplied call wording", exact=True)
                 ).to_be_visible()
                 expect(page.locator(f"#attachment-{addition.pk}")).to_be_visible()
+                page.goto(
+                    self.url(
+                        "core:evidence:detail",
+                        case_id=self.case.pk,
+                        kind="phone-call",
+                        evidence_id=call.pk,
+                    )
+                )
+                additions = page.get_by_role(
+                    "region", name="Recordings and transcripts"
+                )
+                expect(additions.locator("audio")).to_have_count(0)
+                preview = additions.get_by_role(
+                    "link", name="Open audio preview for retained-call.wav"
+                )
+                preview.focus()
+                expect(preview).to_be_focused()
+                self._assert_reflow(page)
+                preview.press("Enter")
+                expect(additions.locator("audio")).to_be_visible()
+                expect(
+                    additions.get_by_text("Synthetic supplied call wording", exact=True)
+                ).to_be_visible()
+                self._assert_reflow(page)
 
     def test_native_extraction_source_anchors_and_responsive_layout(self):
         for engine in self.engines:

@@ -124,9 +124,7 @@ def process_run(run_id):
         run.stage = AnalysisRun.Stage.SOURCES
         run.save(update_fields=["status", "attempts", "started_at", "stage"])
     _log_run_state(run, AnalysisRun.Stage.SOURCES, AnalysisRun.Status.RUNNING)
-    stored_files = []
     import_rows = import_source_marker = None
-    publication_finished = False
     stage = "authorization"
     try:
         case = _authorize_run(run)
@@ -187,7 +185,7 @@ def process_run(run_id):
                 for source in batch
             }
         elif run.operation == "imessage_import" and parameters.get("phase") == "import":
-            from phone.analysis.deterministic.imessage import stage_import
+            from phone.message_import_publication import stage_import
 
             data, import_rows, import_source_marker = stage_import(sources, parameters)
         else:
@@ -229,7 +227,7 @@ def process_run(run_id):
             verify_membership(case, writing, run.inputs)
         from core.storage import retain_uploaded_originals
 
-        with retain_uploaded_originals() as image_originals:
+        with retain_uploaded_originals() as originals:
             case = authorize_run(run, lock=True, check_sources=not writing)
             current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
             if current.status != "running":
@@ -250,7 +248,7 @@ def process_run(run_id):
                 run.operation == "imessage_import"
                 and run.parameters.get("phase") == "import"
             ):
-                from phone.analysis.deterministic.imessage import apply_import
+                from phone.message_import_publication import apply_import
 
                 apply_import(
                     run,
@@ -258,7 +256,7 @@ def process_run(run_id):
                     sources,
                     publication=import_rows,
                     source_marker=import_source_marker,
-                    originals=image_originals,
+                    originals=originals,
                 )
                 # Publication adds exact message membership; it shares the result bound.
                 data = validate_output(data, sources)
@@ -323,7 +321,7 @@ def process_run(run_id):
                 )
                 filename = "reference.json" if reference else "preview.jpg"
                 artifact.file.save(filename, ContentFile(raw), save=False)
-                stored_files.append((artifact.file.storage, artifact.file.name))
+                originals.append(artifact.file)
                 artifact.save()
             if run.operation in PASSAGE_OPERATIONS:
                 for batch in batched(
@@ -360,7 +358,6 @@ def process_run(run_id):
 
                 follow_reused_extractions(run, result)
                 run_finished(current)
-            publication_finished = True
         _log_run_state(run, AnalysisRun.Stage.PUBLICATION, current.status)
         return str(result.pk)
     except (PermissionDenied, Http404) as error:
@@ -376,13 +373,6 @@ def process_run(run_id):
     finally:
         if import_rows is not None:
             import_rows.close()
-    from core.storage import delete_original
-
-    # A failed COMMIT acknowledgement or on_commit callback can follow a durable
-    # publication. Only a failure inside its body proves these files are unused.
-    if not publication_finished:
-        for storage, name in stored_files:
-            delete_original(storage, name)
     with transaction.atomic():
         if transcript_group(run) or run.operation == "native_text":
             Case.objects.select_for_update().filter(pk=run.case_id).first()

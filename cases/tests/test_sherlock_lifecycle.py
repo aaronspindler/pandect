@@ -194,6 +194,12 @@ class SherlockLifecycleTests(TestCase):
         )
         with self.assertRaisesRegex(GraphError, "no matching scan result"):
             validate(graph)
+        with DiskRecords.open(1024**2) as records:
+            for label, rows in graph["records"].items():
+                for record in rows:
+                    records.add(label, record)
+            with self.assertRaisesRegex(GraphError, "no matching scan result"):
+                validate({**graph, "records": records})
 
     def test_person_delete_confirmation_lists_history_without_an_attached_account(self):
         self.account.delete()

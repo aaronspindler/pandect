@@ -380,7 +380,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         self.login("owner")
         raw = message_csv()
         with (
-            patch("phone.analysis.deterministic.imessage.MAX_FILE_BYTES", len(raw) - 1),
+            patch("phone.message_csv.MAX_FILE_BYTES", len(raw) - 1),
             self.settings(PANDECT_MAX_FILE_BYTES=2 * len(raw)),
         ):
             page = self.client.get(self.upload_url())
@@ -415,9 +415,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             title="Retained CSV",
             file=SimpleUploadedFile("messages.csv", raw),
         )
-        with patch(
-            "phone.analysis.deterministic.imessage.MAX_FILE_BYTES", len(raw) - 1
-        ):
+        with patch("phone.message_csv.MAX_FILE_BYTES", len(raw) - 1):
             for field, value in (
                 ("file", SimpleUploadedFile("messages.csv", raw)),
                 ("document", str(document.pk)),
@@ -445,7 +443,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             file=SimpleUploadedFile("messages.csv", raw),
         )
         with (
-            patch("phone.analysis.deterministic.imessage.MAX_FILE_BYTES", len(raw) - 1),
+            patch("phone.message_csv.MAX_FILE_BYTES", len(raw) - 1),
             patch("phone.imessage_imports.file_integrity") as integrity,
             patch("phone.imessage_imports.start_run") as queue,
         ):

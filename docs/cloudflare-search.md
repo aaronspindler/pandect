@@ -94,9 +94,10 @@ version. Its filename is opaque. Typed metadata supplies record kind, surface,
 availability time and event date interval. Filters use the observed or occurred
 time, then collection or creation time as available. Date-only message text
 preserves the source calendar date. Its search date uses the collection or
-creation time. A trip uses its saved interval. Pandect keeps locators, hashes and
-delivery state to verify the match and reopen the exact original passage,
-attachment, record or finding.
+creation time. Evidence Chat date filters that require an occurrence time
+exclude these messages. A trip uses its saved interval. Pandect keeps locators,
+hashes and delivery state to verify the match and reopen the exact original
+passage, attachment, record or finding.
 
 Each case can upload four receipts at once, with privacy and approval checked
 per upload. The worker can check 50 recent item statuses, up to ten exact
@@ -123,8 +124,28 @@ relationship suggestions have a separate passage-linked review workflow.
 
 In **Processing → Cloudflare AI Search indexing**, see preparation, upload,
 indexing and failures. Current sources can produce several passages, so the
-passage count can grow during preparation. The panel shows the last available
-Cloudflare status and identifies previously indexed passages under recheck.
+passage count can grow during preparation. **Latest passage check** is the last
+recorded status check for an individual passage. Previously indexed passages
+under recheck can still supply results after Pandect verifies the current source.
+An indexing request can time out while removing an obsolete passage. The panel
+reports the indexing error and shows how many known passages await removal.
+
+Case owners and editors can select **Recheck and resync index**, including while
+ordinary indexing is underway. The worker compares the current eligible case
+records with the items in this case’s private Cloudflare instance. It restores
+missing passages and removes obsolete indexed copies, including Pandect passages
+whose local indexing records were lost. The panel shows the request’s progress
+and the time of the last completed full recheck. That time describes the
+completed comparison. Later case changes queue their own updates.
+
+The worker checks each listed item's versioned Pandect receipt, current source,
+UTF-8 byte length, search filter metadata, and provider indexing status. It uses
+the [item inventory](https://developers.cloudflare.com/api/resources/ai_search/subresources/namespaces/subresources/instances/subresources/items/methods/list/)
+and keeps a checkpoint between pages. This detects deleted or superseded case
+material and discrepancies in the listed metadata. A same-length change made
+directly to a remote file under the same receipt key would require a separate
+byte-for-byte comparison. Unrecognized files, incomplete provider responses and
+unconfirmed removals leave the recheck unfinished.
 
 If progress appears stuck, case owners and editors can select **Nudge
 indexing**. Pandect resumes interrupted background work from its last saved
@@ -141,8 +162,16 @@ person or vehicle refreshes records that render that label. Saving unchanged
 record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
-Owners and editors can select **Resume indexing** if bounded recovery fails.
-It retries failed passages and continues from the saved indexing position.
+
+During a full recheck, the worker can remove up to four obsolete passages
+concurrently within the shared Cloudflare request budget. If a deletion times
+out and Cloudflare marks the passage for removal, the worker checks the item
+by ID on its next attempt. It waits while removal is pending and clears the
+local receipt when Cloudflare confirms the item is gone. If
+cleanup still needs attention after the retries, the Processing panel reports
+it. Owners and editors can select **Resume indexing** to retry pending cleanup
+and failed passages from the saved indexing position.
+
 Search and upload usage records contain transferred byte counts and status.
 A lost worker delivery retains its cursor and token. Inspect and recover a
 single delivery from the application environment with:
@@ -160,11 +189,14 @@ any current delivery to settle first. Pandect checks or recreates the instance,
 reconciles outdated receipts, and restores missing items.
 
 Use `--confirm-interrupted` after confirming the worker stopped. A superseded
-delivery cannot publish against a later case approval. Upload retries use the
-same immutable receipt key. Unavailable responses retry after 15, 60 and 240
-seconds and then require recovery. HTTP 429 uses the same retry limit and waits at least until the shared
-cooldown ends. Workers resume local budget deferrals at the next eligible time
-without using a retry attempt.
+delivery cannot publish against a later case approval. Upload retries keep the
+receipt key and availability time. The one-day polling limit starts when an upload
+is attempted. A recovered receipt without a recorded attempt gets its polling
+deadline when the worker first confirms its remote status. Unavailable responses
+retry after 15, 60 and 240 seconds and then require recovery. HTTP 429 uses the
+same retry limit and waits at least until the shared cooldown ends. Workers
+resume local budget deferrals at the next eligible time without using a retry
+attempt.
 Items that Cloudflare rejects remain visible as an indexing failure while other
 eligible passages stay searchable.
 

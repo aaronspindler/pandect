@@ -29,6 +29,7 @@ from core.models import (
     CaseAnalysisBatch,
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchSource,
 )
 from core.tests.testing import EvidenceViewTestMixin
@@ -588,6 +589,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             "rechecking": 1,
             "passages": 2,
             "failed": 1,
+            "pending_removal": 1,
             "checked_at": checked_at,
             "preparing": True,
         }
@@ -609,6 +611,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 for label in ("Awaiting upload", "Indexing at Cloudflare", "Indexed"):
                     self.assertContains(response, label)
                 self.assertNotContains(response, "Nudge indexing")
+                self.assertNotContains(response, "Recheck and resync index")
+                self.assertContains(response, "1 passage awaiting removal")
 
         for role in ("owner", "editor"):
             self.login(role)
@@ -616,11 +620,13 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 with self.subTest(role=role, headers=headers):
                     response = self.client.get(self.processing_url(), headers=headers)
                     self.assertContains(response, "Nudge indexing")
+                    self.assertContains(response, "Recheck and resync index")
                     self.assertContains(response, f'name="token" value="{index.token}"')
 
         HostedSearchIndex.objects.filter(pk=index.pk).update(
-            status="failed", error_code="search_item_failed"
+            status="failed", error_code="search_unavailable"
         )
+        recheck = HostedSearchRecheck.objects.create(index=index, page=1)
         self.login("viewer")
         self.assertNotContains(
             self.client.get(self.processing_url()), "Resume indexing"
@@ -630,6 +636,19 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             response = self.client.get(self.processing_url())
             self.assertContains(response, "Resume indexing")
             self.assertNotContains(response, "Nudge indexing")
+            self.assertNotContains(response, "Recheck and resync index")
+            self.assertContains(response, "Full index recheck interrupted.")
+            self.assertContains(
+                response, "The last Cloudflare indexing request did not complete."
+            )
+        HostedSearchIndex.objects.filter(pk=index.pk).update(
+            status="ready", error_code=""
+        )
+        recheck.page, recheck.rechecked_at = None, checked_at
+        recheck.save()
+        response = self.client.get(self.processing_url())
+        self.assertContains(response, "Last full recheck completed")
+        self.assertContains(response, "Recheck and resync index")
         CaseMembership.objects.filter(
             case=self.case, user=self.users["viewer"]
         ).delete()
@@ -638,6 +657,46 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(
             revoked, 'id="case-search-index-progress"', status_code=404
         )
+
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
+    def test_search_recheck_requires_current_edit_access_and_matching_index(self):
+        self.case.external_ai_enabled = True
+        self.case.external_analysis_approval = {
+            "hosted_search": cloudflare.destination()
+        }
+        self.case.save(
+            update_fields=["external_ai_enabled", "external_analysis_approval"]
+        )
+        index = HostedSearchIndex.objects.create(
+            case_key=self.case.pk,
+            revision=self.case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
+        )
+        url = reverse("core:search:recheck", args=[self.case.pk])
+        payload = {"index": index.pk}
+        for role, status in (("viewer", 403), ("outsider", 404)):
+            self.login(role)
+            self.assertEqual(self.client.post(url, payload).status_code, status)
+
+        self.login("editor")
+        self.assertEqual(self.client.get(url).status_code, 405)
+        self.assertEqual(self.client.post(url).status_code, 400)
+        redirect = self.processing_url() + "#case-search-index"
+        other = HostedSearchIndex.objects.create(
+            case_key=self.other_case.pk, revision=self.other_case.external_ai_revision
+        )
+        self.assertRedirects(self.client.post(url, {"index": other.pk}), redirect)
+        with self.settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG | {"namespace": "other"}):
+            self.assertRedirects(self.client.post(url, payload), redirect)
+        self.assertFalse(HostedSearchRecheck.objects.filter(index=index).exists())
+        self.assertRedirects(self.client.post(url, payload), redirect)
+        self.assertEqual(HostedSearchRecheck.objects.get(index=index).page, 0)
+        self.assertFalse(HostedSearchRecheck.objects.filter(index=other).exists())
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["editor"]
+        ).delete()
+        self.assertEqual(self.client.post(url, payload).status_code, 404)
 
     @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
     def test_search_nudge_checks_current_access_delivery_and_destination(self):

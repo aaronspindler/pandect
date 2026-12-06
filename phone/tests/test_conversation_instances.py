@@ -26,7 +26,9 @@ from phone.conversation_sessions import attach_session_groups
 from phone.conversations import MESSAGE_PREVIEW_LENGTH, pair_messages
 from phone.daily_chronology import attach_daily_message_previews, daily_message_rows
 from phone.grouping_jobs import grouping_scope, start_grouping
+from phone.instance_summaries import attach_saved_summaries
 from phone.models import ConversationGrouping, TextMessageEvidence
+from phone.saved_sessions import saved_row
 
 
 class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
@@ -246,6 +248,61 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
                 r.get("id") == session.pk
                 for r in instance_page(self.case, self.messages)
             )
+        )
+
+    def test_visible_sessions_batch_legacy_members_and_historical_ranges(self):
+        first, second, third = [self.message(number) for number in (0, 120, 240)]
+        original = self.group_pair()
+        later = self.group_pair()
+        sessions = list(
+            original.sessions.select_related("grouping").order_by("first_at")
+        )
+        alias = later.sessions.get(first_at=first.occurred_at)
+        self.publish_report([second], [(1, [0], "Historical summary")])
+        route = {"provider": "fixture", "model": "summary"}
+        for message, session, statement in (
+            (first, alias, "Summary from the matching revision"),
+            (third, sessions[2], "Third conversation summary"),
+        ):
+            run = self.run_for(
+                "session_summaries",
+                [message],
+                _saved_session_range={
+                    "session": str(session.pk),
+                    "first": 1,
+                    "last": 1,
+                },
+                _execution=route,
+            )
+            AnalysisResult.objects.create(
+                case=self.case,
+                run=run,
+                data={
+                    "metrics": {"range_covered": True},
+                    "items": [{"text": statement}],
+                },
+            )
+        options = {"include_statements": False, "executions": {"gateway": route}}
+        with CaptureQueriesContext(connection) as one:
+            attach_saved_summaries(self.case, [saved_row(sessions[1])], **options)
+        rows = [saved_row(session) for session in sessions]
+        with CaptureQueriesContext(connection) as many:
+            attach_saved_summaries(self.case, rows, **options)
+        self.assertEqual(len(many), len(one))
+        self.assertEqual(
+            [row["summary_routes"] for row in rows], [{"gateway"}, set(), {"gateway"}]
+        )
+        self.assertEqual(
+            rows[0]["summary"]["coverage_label"], "1 of 1 messages covered"
+        )
+        attach_saved_summaries(self.case, rows)
+        self.assertEqual(
+            [row["summary"]["preview"] for row in rows],
+            [
+                "Summary from the matching revision",
+                "Historical summary",
+                "Third conversation summary",
+            ],
         )
 
     def test_delayed_reply_details_link_to_both_originals_and_require_the_pair(self):

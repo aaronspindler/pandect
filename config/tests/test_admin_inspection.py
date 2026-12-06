@@ -105,6 +105,7 @@ class AdminInspectionTests(TestCase):
             "cases.CaseTransferDeletion",  # Temporary deletion fence
             "cases.CaseTransferReceipt",  # Import receipt in Case Tools
             "core.HostedSearchIndex",  # Case settings and private index cleanup
+            "core.HostedSearchRecheck",  # Case Processing inventory verification
             "core.HostedSearchRefresh",  # Case search reconciliation outbox
             "core.HostedSearchRefreshResult",  # Private pending search reconciliation
             "core.HostedSearchSource",  # Private index delivery cursor

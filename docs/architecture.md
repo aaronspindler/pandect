@@ -141,6 +141,7 @@ stay with its entry point.
 | Vehicle CSV retention, preparation, and publication | `geo.vehicle_import_jobs` |
 | Plan comparison source review and submission | `geo.journey_claim_requests` |
 | Call additions and conversation summary requests | `phone.call_attachments`, `phone.instance_summaries` |
+| Message export intake and atomic publication | `phone.imessage_imports`, `phone.message_import_publication` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
 
 Case routes are owned by the investigation list and lifecycle, settings,
@@ -207,6 +208,9 @@ owns vehicle-location calculations.
 The case shell follows [DESIGN.md](../DESIGN.md). Django owns the canonical
 page, permissions, forms, and fragments. Locally served htmx enhances same-case
 navigation and paging. Private HTML is fetched again on history navigation.
+The workspace script owns navigation and cancellation. The analysis source
+picker and writing message count register their own page handlers, which are
+removed when the investigator leaves the page.
 Case switches, entry to Processing, and transitions across map tile security
 policies use document navigation. Ordinary links and form submissions work
 without JavaScript.

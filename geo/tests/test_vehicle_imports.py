@@ -554,7 +554,8 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(results, 'id="imported-observations"')
         self.assertContains(results, "View source CSV")
         self.assertNotContains(results, "Refresh status")
-        self.assertEqual(self.complete(batch, confirm_duplicates="on").status_code, 302)
+        self.assertEqual(self.complete(batch).status_code, 302)
+        self.assertEqual(self.complete(batch, confirm_duplicates="on").status_code, 400)
         self.assertEqual(batch.observations.count(), 2)
         for field, value in (("duplicates_confirmed", True), ("duplicate_count", 0)):
             batch.refresh_from_db()
@@ -584,6 +585,54 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(result, "View source CSV")
         self.assertEqual(self.complete(another).status_code, 302)
         self.assertEqual(VehicleLocationEvidence.objects.count(), 1)
+
+    def test_confirmation_replays_compare_vehicle_and_duplicate_choices(self):
+        row = parse_csv(csv_content(), "UTC")[0].raw
+        batch = self.new_batch(csv_content(row, row))
+        other_vehicle = Vehicle.objects.create(
+            case=self.case, model="Other case vehicle"
+        )
+        self.assertEqual(
+            self.complete(batch, process=False, confirm_duplicates="on").status_code,
+            302,
+        )
+        batch.refresh_from_db()
+        queued_token = batch.job_token
+        self.login("owner")
+        for state in ("queued", "running", "failed", "complete"):
+            if state == "complete":
+                VehicleLocationImport.objects.filter(pk=batch.pk).update(
+                    status="queued"
+                )
+                self.assertEqual(self.run_job(batch), "complete")
+            else:
+                VehicleLocationImport.objects.filter(pk=batch.pk).update(status=state)
+            with self.subTest(state=state):
+                for changes in (
+                    {},
+                    {
+                        "confirm_duplicates": "on",
+                        "vehicle_0": str(other_vehicle.pk),
+                    },
+                ):
+                    self.assertContains(
+                        self.complete(batch, process=False, **changes),
+                        "already has different vehicle associations "
+                        "or duplicate handling saved",
+                        status_code=400,
+                    )
+                self.assertEqual(
+                    self.complete(
+                        batch, process=False, confirm_duplicates="on"
+                    ).status_code,
+                    302,
+                )
+                batch.refresh_from_db()
+                self.assertEqual(batch.status, state)
+                self.assertEqual(batch.job_token, queued_token)
+                self.assertEqual(batch.vehicle_mapping, {"0": str(self.vehicle.pk)})
+                self.assertTrue(batch.duplicates_confirmed)
+        self.assertEqual(batch.observations.count(), 2)
 
     def test_large_import_uses_background_jobs_and_paginated_review_and_results(self):
         row = parse_csv(csv_content(), "UTC")[0].raw

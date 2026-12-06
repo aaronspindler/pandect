@@ -24,7 +24,18 @@ NOTICES = {
     "search_refresh_timeout": "Search refresh took too long. Review Processing.",
     "search_instance_private": "The private search instance settings need review.",
     "search_response_invalid": "Cloudflare returned an unreadable search response.",
+    "search_inventory_limit": "This index exceeds Cloudflare’s inventory page limit.",
+    "search_inventory_changed": (
+        "Cloudflare’s inventory changed during verification. "
+        "Resume indexing to verify it again."
+    ),
+    "search_inventory_unmanaged": (
+        "The private index contains a file or data source Pandect does not manage. "
+        "Review it in Cloudflare before resuming."
+    ),
+    "search_cleanup_pending": "Cloudflare has yet to confirm passage removal.",
     "search_item_failed": "Cloudflare could not index some passages. See Processing.",
+    "search_delete_failed": "Cloudflare could not remove all passages.",
 }
 
 
@@ -73,6 +84,7 @@ def hits(
     authorize_transfer=None,
     deadline=None,
     omit_record_notes=False,
+    chat_scope=False,
 ):
     query = query.strip()
     if not query or len(query) > 2000 or not 1 <= limit <= 50:
@@ -186,7 +198,12 @@ def hits(
             continue
         if item_id not in materials:
             materials[item_id] = material.read(
-                case, item.source, item.start, through=through, filters=filters
+                case,
+                item.source,
+                item.start,
+                through=through,
+                filters=filters,
+                chat_scope=chat_scope,
             )
         found = materials[item_id]
         if (
@@ -237,6 +254,7 @@ def search(
     filters=None,
     authorize_transfer=None,
     omit_record_notes=False,
+    chat_scope=False,
 ):
     return [
         (found.locator, start)
@@ -250,5 +268,6 @@ def search(
             authorize_transfer=authorize_transfer,
             records=True,
             omit_record_notes=omit_record_notes,
+            chat_scope=chat_scope,
         )
     ]

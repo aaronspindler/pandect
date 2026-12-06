@@ -49,6 +49,12 @@ The submitted scope stays separate from the worker's source checkpoint.
 Each continuation commits its cursor and next task together, rechecking edit
 access, execution settings and approval. Failed methods leave other results
 intact. Preparation records up to 100 source or method errors.
+Reprocessing reads source identities first and measures retained material in
+PostgreSQL. If several originals exceed the preparation budget together, the
+next continuation resumes at the first one that did not fit. An oversized
+individual source is listed as a preparation error. Methods prepared in the
+same step reuse checked originals. Workers still reopen the exact retained
+versions when executing each run.
 
 **Message lead scan** prepares the message lead check with a retained cursor.
 Release discovery covers cases with the dedicated message-lead destination
@@ -392,7 +398,10 @@ Review delay and volume before adding new scheduled work.
 
 Workers recheck case/role access, same-case references and revocation.
 Bound resources, preserve originals and provenance, sanitize errors, make
-effects idempotent, and publish atomically. Domain workflows own progress and
-recovery. See [validation](validation.md) for separate-process checks.
+effects idempotent, and publish atomically. Analysis publication tracks newly
+written files in the same cleanup scope as imported originals. A proven rollback
+removes those files. An uncertain commit outcome retains them for recovery.
+Domain workflows own progress and recovery. See [validation](validation.md) for
+separate-process checks.
 
 [Celery's Redis broker documentation](https://docs.celeryq.dev/en/stable/getting-started/backends-and-brokers/redis.html)

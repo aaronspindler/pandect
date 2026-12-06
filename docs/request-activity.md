@@ -104,8 +104,9 @@ capacity is available before restarting ingestion if the store was over its cap.
 ## Recover and roll back
 
 A background writer moves events from Gunicorn's 512-record memory queue to
-a SQLite spool. The ingester acknowledges each batch after PostgreSQL commits,
-so it can replay safely. A crash before spooling or a full buffer can lose
+a SQLite spool. The ingester inserts each batch in one PostgreSQL statement,
+counts only new event IDs against capacity, and acknowledges the batch after
+commit so it can replay safely. A crash before spooling or a full buffer can lose
 records. Check capture health and known gaps in administration when interpreting
 missing requests. The spool's main file is capped at 64 MiB. Budget additional
 space for its journal and health markers.

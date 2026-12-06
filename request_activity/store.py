@@ -296,17 +296,31 @@ class Writer:
             connection.cursor() as cursor,
         ):
             cursor.execute("SET LOCAL synchronous_commit = on")
-            cursor.executemany(
+            cursor.execute(
                 """
                 INSERT INTO request_activity.events
                     (event_id, occurred_at, method, status, route, ip,
                      fingerprint, public_html)
-                VALUES
-                    (%(event_id)s, %(occurred_at)s, %(method)s, %(status)s,
-                     %(route)s, %(ip)s, %(fingerprint)s, %(public_html)s)
+                SELECT * FROM unnest(
+                    %(event_id)s::uuid[], %(occurred_at)s::timestamptz[],
+                    %(method)s::text[], %(status)s::smallint[], %(route)s::text[],
+                    %(ip)s::inet[], %(fingerprint)s::text[], %(public_html)s::boolean[]
+                )
                 ON CONFLICT DO NOTHING
                 """,
-                events,
+                {
+                    field: [event[field] for event in events]
+                    for field in (
+                        "event_id",
+                        "occurred_at",
+                        "method",
+                        "status",
+                        "route",
+                        "ip",
+                        "fingerprint",
+                        "public_html",
+                    )
+                },
             )
 
     def close(self):

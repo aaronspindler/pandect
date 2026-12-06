@@ -75,7 +75,8 @@ Metadata/geotags or agreement with supplied fields prove neither authenticity
 nor presence. Large/deep values show labelled prefixes/counts/omitted-depth markers;
 bounded views never replace original bytes.
 
-Transcription sends self-contained WAV chunks up to 30 seconds, validating segment
+Transcription prepares one validated PCM copy of each selection in the isolated
+parser. It sends self-contained WAV chunks up to 30 seconds, validating segment
 times against chunks and offsetting them onto the original timeline. Chunk-only
 text has labelled coarse intervals/partial coverage; timed-segment gaps remain
 unresolved/partial. Nonzero signals yielding empty text remain unresolved.
@@ -93,8 +94,9 @@ Fresh isolated-mode Python parsers receive stdin bytes without case records,
 paths, Django settings or provider secrets. stderr is discarded; safe codes replace
 exceptions. Workers stop and reap parser process groups after 20
 seconds. CPU allows 15 seconds; core dumps are disabled and descriptors bounded.
-Output uses a private, file-size-limited temporary file, read to 8 MiB plus one
-byte and closed on success/failure. Linux enforces 1 GiB address space; macOS
+Output uses a private temporary file that closes on success or failure. Structured
+output is limited to 8 MiB. For transcription, the parser can also return up to
+16 MiB of validated PCM through that file. Linux enforces 1 GiB address space. macOS
 samples group RSS and terminates above 1 GiB, without a hard instantaneous ceiling.
 
 Format limits: 100 PDF pages, 4 MiB/decompressed stream, 16 MiB accumulated streams,

@@ -26,6 +26,8 @@ from . import rate_limit
 
 MAX_RESPONSE = 1024 * 1024
 MATCH_THRESHOLD = 0.4
+INVENTORY_PAGE_SIZE = 50
+MAX_INVENTORY_PAGES = 10_000
 _deadline_slots = BoundedSemaphore(8)
 logger = logging.getLogger("pandect.providers")
 
@@ -119,6 +121,7 @@ def request(
     authorize_transfer=None,
     usage_callback=None,
     deadline=None,
+    include_result_info=False,
     _budget=None,
 ):
     check_deadline(deadline)
@@ -178,14 +181,16 @@ def request(
         response_bytes = 0
         started = monotonic()
         try:
-            result, response_bytes = exchange(
+            reply, response_bytes = exchange(
                 Request(url + path, data=body, method=method, headers=headers),
                 missing_ok,
                 allow_conflict,
                 **timing,
             )
             outcome = "complete"
-            return result
+            if reply is None or include_result_info:
+                return reply
+            return reply.get("result")
         except HostedSearchError as exc:
             outcome = exc.code
             if exc.retry_at is not None:
@@ -321,7 +326,41 @@ def _exchange(req, missing_ok, allow_conflict, deadline):
         raise HostedSearchError("search_response_invalid") from None
     if not isinstance(value, dict) or value.get("success") is not True:
         raise HostedSearchError("search_response_invalid")
-    return value.get("result"), len(raw)
+    if req.get_method() == "GET" and value.get("result") is None:
+        raise HostedSearchError("search_response_invalid")
+    return value, len(raw)
+
+
+def inventory_page(index, page):
+    """Read one complete page, including Cloudflare's inventory total."""
+    if not 1 <= page <= MAX_INVENTORY_PAGES:
+        raise HostedSearchError("search_inventory_limit")
+    reply = request(
+        index,
+        "GET",
+        f"/items?page={page}&per_page={INVENTORY_PAGE_SIZE}&sort_by=modified_at",
+        include_result_info=True,
+    )
+    rows, info = reply.get("result"), reply.get("result_info")
+    if not isinstance(info, dict) or not isinstance(rows, list):
+        raise HostedSearchError("search_response_invalid")
+    if any(type(info.get(key)) is not int for key in ("total_count", "page", "count")):
+        raise HostedSearchError("search_response_invalid")
+    total = info["total_count"]
+    if total < 0:
+        raise HostedSearchError("search_response_invalid")
+    if total > MAX_INVENTORY_PAGES * INVENTORY_PAGE_SIZE:
+        raise HostedSearchError("search_inventory_limit")
+    remaining = max(0, total - (page - 1) * INVENTORY_PAGE_SIZE)
+    if (
+        info["page"] != page
+        or info["count"] != len(rows)
+        or info.get("per_page", INVENTORY_PAGE_SIZE) != INVENTORY_PAGE_SIZE
+        or len(rows) != min(INVENTORY_PAGE_SIZE, remaining)
+        or any(not isinstance(row, dict) for row in rows)
+    ):
+        raise HostedSearchError("search_response_invalid")
+    return rows, total
 
 
 def private_namespace(index, *, _budget=None, deadline=None):
