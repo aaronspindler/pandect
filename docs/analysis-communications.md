@@ -156,6 +156,23 @@ cite the exact characters counted by those features.
 Repeated three-word phrases cite exact passages across punctuation within
 usable text. Examples never cross an excluded span.
 
+Open a saved **Describe writing style** report to read **Wording in context**.
+Each phrase count covers occurrences in the usable sample. A single message
+can contain several occurrences. The highlighted passage preserves the
+original spelling and punctuation at a saved citation. Open its source to
+read the surrounding exchange. For a direct message, **Search this
+conversation** looks for the literal phrase across both participants in the
+current transcript. This search can return different matches from the saved
+profile, which groups words across punctuation.
+
+**All phrase counts** includes saved terms with no cited example. **Writing
+patterns** shows the available length and punctuation measurements and
+examples of frequently counted forms. **All result entries** opens the full
+retained report. Older reports can have counts without a usable citation. The
+reader keeps the original counts, eligibility decision and method version.
+On a person's report, owners and editors can choose **Compare writing over
+time** to select two periods from the currently available messages.
+
 `style_change` compares disjoint `group_a`/`group_b` source lists, reusing prepared
 text/counts/exclusions and exposing coverage. Feature examples show supporting,
 contrary or mixed/shared evidence against group aggregates. An absence of contrary

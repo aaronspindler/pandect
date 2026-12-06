@@ -1,0 +1,69 @@
+<div class="writing-profile">
+  <section class="writing-sample" aria-label="Writing sample">
+    {% if writing_scope %}<p>{% if not writing_scope.first_start and not writing_scope.first_end %}All dates in the saved selection{% else %}{% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}{% endif %}</p>{% endif %}
+    {% if writing_profile.selected != None %}
+      <p class="writing-coverage"><strong>{{ writing_profile.selected|floatformat:"0g" }}</strong> {% if writing_scope %}message{{ writing_profile.selected|pluralize }}{% else %}source{{ writing_profile.selected|pluralize }}{% endif %} examined{% if writing_profile.usable != None %} · <strong>{{ writing_profile.usable|floatformat:"0g" }}</strong> with usable writing{% endif %}{% if writing_profile.words != None %} · <strong>{{ writing_profile.words|floatformat:"0g" }}</strong> usable word{{ writing_profile.words|pluralize }}{% endif %}</p>
+    {% endif %}
+    <p class="muted">Authorship is unverified.{% if data.warnings %} <a href="#result-limitations">See limitations</a>{% endif %}</p>
+  </section>
+  {% if writing_profile.insufficient %}
+    <section class="analysis-section"><h2>Insufficient writing for a profile</h2><p>{{ data.summary }}</p></section>
+  {% endif %}
+  {% if not writing_profile.insufficient or writing_profile.phrases %}
+    <div class="writing-layout">
+      <section aria-labelledby="writing-wording-heading">
+        <h2 id="writing-wording-heading">Wording in context</h2>
+        {% if writing_profile.phrases %}
+          <details class="disclosure writing-counts"{% if not writing_profile.cited_phrases %} open{% endif %}>
+            <summary>All phrase counts · {{ writing_profile.phrases|length }}</summary>
+            <p class="muted">Occurrences of each saved three-word phrase in the usable writing. A phrase can occur more than once in a source.</p>
+            <table>
+              <thead><tr><th scope="col">Phrase</th><th scope="col">Occurrences</th></tr></thead>
+              <tbody>{% for phrase in writing_profile.phrases %}<tr><th scope="row">{{ phrase.term }}</th><td>{{ phrase.count|floatformat:"0g" }}</td></tr>{% endfor %}</tbody>
+            </table>
+            {% if writing_profile.phrase_details_url %}<a class="record-link" href="{{ writing_profile.phrase_details_url }}">Open saved phrase entry</a>{% endif %}
+          </details>
+        {% endif %}
+        {% if writing_profile.cited_phrases %}
+          <ul class="writing-examples">
+            {% for phrase in writing_profile.cited_phrases %}
+              <li>
+                <div class="writing-phrase-heading"><h3>{{ phrase.term }}</h3><span>{{ phrase.count|floatformat:"0g" }} occurrence{{ phrase.count|pluralize }} in sample</span></div>
+                {% for example in phrase.examples %}
+                  <figure class="writing-example">
+                    <blockquote class="analysis-source-excerpt">{{ example.before }}<mark>{{ example.match }}</mark>{{ example.after }}</blockquote>
+                    <figcaption>
+                      {{ example.title }}{% if example.reported_day %} · <time datetime="{{ example.reported_day|date:'Y-m-d' }}">{{ example.reported_day|date:'j M Y' }}</time>{% elif example.sent_at %} · <time datetime="{{ example.sent_at|date:'c' }}">{{ example.sent_at|date:'j M Y, H:i T' }}</time>{% endif %}
+                      <div class="actions"><a class="record-link" href="{{ example.url }}">{{ example.link_label }}<span class="visually-hidden"> · {{ example.title }}</span></a>{% if example.search_url %}<a class="record-link" href="{{ example.search_url }}">Search this conversation<span class="visually-hidden"> for “{{ example.match }}” across both participants</span></a>{% endif %}</div>
+                    </figcaption>
+                  </figure>
+                {% endfor %}
+                {% if forloop.first and writing_profile.has_conversation_search %}<p class="muted writing-search-help">Conversation search finds literal wording from both participants, so its matches can differ from the profile count.</p>{% endif %}
+              </li>
+            {% endfor %}
+          </ul>
+        {% elif writing_profile.phrases %}
+          <p>This report saved phrase counts without a matching source excerpt.</p>
+        {% elif writing_profile.phrase_data_available %}
+          <p>No repeated three-word phrases were retained for this sample.</p>
+        {% else %}
+          <p>This report has no saved phrase counts.</p>
+        {% endif %}
+      </section>
+      {% if writing_profile.metrics or writing_profile.habits %}
+        <section class="writing-patterns" aria-labelledby="writing-patterns-heading">
+          <h2 id="writing-patterns-heading">Writing patterns</h2>
+          {% if writing_profile.metrics %}
+            <dl class="writing-measures">
+              {% for metric in writing_profile.metrics %}<div><dt>{{ metric.label }}</dt><dd>{{ metric.value }}</dd></div>{% endfor %}
+            </dl>
+          {% endif %}
+          {% for habit in writing_profile.habits %}
+            <h3>{{ habit.label }}</h3>
+            <ul class="writing-terms">{% for term in habit.terms %}<li><span>{{ term.term }}</span><span>{{ term.count|floatformat:"0g" }} occurrence{{ term.count|pluralize }}</span></li>{% endfor %}</ul>
+          {% endfor %}
+        </section>
+      {% endif %}
+    </div>
+  {% endif %}
+</div>

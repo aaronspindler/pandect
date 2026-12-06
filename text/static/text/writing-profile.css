@@ -1,0 +1,152 @@
+.writing-profile {
+  max-width: 82rem;
+  overflow-wrap: anywhere;
+}
+
+.writing-sample {
+  border-bottom: 1px solid var(--divider);
+  padding-block: 0 .75rem;
+}
+
+.writing-layout h2 {
+  margin-block: 0 .25rem;
+}
+
+.writing-sample p {
+  margin: .25rem 0;
+}
+
+.writing-coverage,
+.writing-phrase-heading span,
+.writing-measures dd,
+.writing-counts td {
+  font-variant-numeric: tabular-nums;
+}
+
+.writing-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.9fr) minmax(15rem, 1fr);
+  gap: 2rem;
+  margin-block: 1.5rem;
+}
+
+.writing-layout > section > p {
+  max-width: 65ch;
+}
+
+.writing-examples,
+.writing-terms {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.writing-examples > li {
+  border-top: 1px solid var(--divider);
+  padding-block: 1rem;
+}
+
+.writing-phrase-heading,
+.writing-terms li,
+.writing-measures > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .25rem 1rem;
+}
+
+.writing-phrase-heading h3,
+.writing-example,
+.writing-measures dd {
+  margin: 0;
+}
+
+.writing-phrase-heading span,
+.writing-example figcaption,
+.writing-terms li > :last-child {
+  font-size: .875rem;
+  color: var(--secondary);
+}
+
+.writing-example .analysis-source-excerpt {
+  max-width: 68ch;
+  border-inline-start-color: var(--boundary);
+  margin-block: .75rem 0;
+}
+
+.writing-example mark {
+  background: var(--selected);
+  color: var(--text);
+  font-weight: 650;
+  text-decoration: underline;
+  text-decoration-color: var(--accent);
+  text-underline-offset: .15em;
+}
+
+.writing-example figcaption {
+  margin-block-start: .35rem;
+}
+
+.writing-example .actions {
+  margin: 0;
+}
+
+.writing-search-help {
+  max-width: 65ch;
+  margin: .25rem 0 0;
+  font-size: .875rem;
+}
+
+.writing-patterns {
+  align-self: start;
+  border-inline-start: 1px solid var(--divider);
+  padding-inline-start: 1.5rem;
+}
+
+.writing-measures {
+  margin: .75rem 0 1.5rem;
+}
+
+.writing-measures > div,
+.writing-terms li {
+  border-bottom: 1px solid var(--divider);
+  padding-block: .5rem;
+}
+
+.writing-measures dt {
+  font-size: 1rem;
+  margin: 0;
+}
+
+.writing-measures dd { font-weight: 650; }
+.writing-patterns h3 { margin: 1rem 0 .25rem; }
+
+.writing-counts.disclosure {
+  border: 0;
+  margin: .25rem 0 .5rem;
+}
+
+.writing-counts table {
+  border-collapse: collapse;
+  width: 100%;
+}
+
+.writing-counts :is(th, td) {
+  padding: .5rem;
+  text-align: start;
+  border-bottom: 1px solid var(--divider);
+}
+
+.writing-counts tbody th { font-weight: 400; }
+.writing-counts tr > :last-child { text-align: end; }
+.writing-entries { margin-block: 1rem; }
+
+@media (max-width: 60rem) {
+  .writing-layout { grid-template-columns: minmax(0, 1fr); }
+  .writing-patterns {
+    border-inline-start: 0;
+    border-top: 1px solid var(--divider);
+    padding: 1rem 0 0;
+  }
+}
