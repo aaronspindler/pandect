@@ -38,6 +38,10 @@ if args[:2] == ["image", "inspect"]:
     if os.environ.get("SMOKE_MISSING_IMAGE"):
         sys.exit(1)
     print(os.environ.get("SMOKE_RESOLVED_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
+elif args[:2] == ["image", "ls"] and not os.environ.get("SMOKE_BUILD_FAILURE"):
+    print(os.environ["SMOKE_IMAGE_ID"])
+elif args[:2] == ["image", "rm"] and os.environ.get("SMOKE_IMAGE_REMOVE_FAILURE"):
+    sys.exit(1)
 elif args[0] == "inspect":
     if args[-1] == os.environ.get("SMOKE_WRONG_WORKER_IMAGE"):
         print("sha256:" + "b" * 64)
@@ -59,6 +63,8 @@ elif args[0] == "compose":
                 for key in ("postgres_data", "redis_data", "app_data")
             },
         }))
+    elif command[:1] == ["build"] and os.environ.get("SMOKE_BUILD_FAILURE"):
+        sys.exit(17)
     elif command[:1] == ["ps"] and "--status" not in command:
         print(command[-1])
     elif command == ["exec", "-T", "web", "printenv", "APP_COMMIT_SHA"]:
@@ -138,6 +144,25 @@ class ComposeSmokeCommandTests(TestCase):
             ["down", "--volumes", "--remove-orphans"],
         )
 
+    def assert_build_resources_cleaned(self, entries, *, image_exists=True):
+        project = entries[0]["args"][entries[0]["args"].index("--project-name") + 1]
+        image = f"{project}-app:latest"
+        self.assertEqual(
+            entries[1]["args"],
+            ["buildx", "create", "--driver", "docker-container", "--name", project],
+        )
+        self.assertEqual(
+            self.compose_commands(entries)[1], ["build", "--builder", project, "web"]
+        )
+        cleanup = [["image", "ls", "--quiet", "--filter", f"reference={image}"]]
+        if image_exists:
+            cleanup.append(["image", "rm", "--", image])
+        cleanup.append(["buildx", "rm", "--force", project])
+        self.assertEqual([entry["args"] for entry in entries[-len(cleanup) :]], cleanup)
+        self.assertEqual(
+            entries[-len(cleanup) - 1]["args"][-3:], self.compose_commands(entries)[-1]
+        )
+
     def test_missing_worker_readiness_marker_fails_after_successful_queue_probes(self):
         result, entries = self.run_smoke(SMOKE_MISSING_READY="1")
         self.assertEqual(result.returncode, 1)
@@ -146,6 +171,7 @@ class ComposeSmokeCommandTests(TestCase):
             entries,
         )
         self.assert_isolated_and_cleaned(entries)
+        self.assert_build_resources_cleaned(entries)
 
     def test_default_builds_once_and_preserves_isolation_on_restarts(self):
         result, entries = self.run_smoke()
@@ -176,9 +202,8 @@ class ComposeSmokeCommandTests(TestCase):
             "migrate",
             "--noinput",
         ]
-        self.assertLess(
-            commands.index(["build", "web"]), commands.index(database_start)
-        )
+        build = next(command for command in commands if command[0] == "build")
+        self.assertLess(commands.index(build), commands.index(database_start))
         self.assertLess(commands.index(database_start), commands.index(migrate))
         self.assertLess(commands.index(migrate), commands.index(starts[0]))
         for command in starts:
@@ -239,6 +264,22 @@ class ComposeSmokeCommandTests(TestCase):
             [command[-3:] for command in commands[hosted_start + 1 :]],
         )
         self.assert_isolated_and_cleaned(entries)
+        self.assert_build_resources_cleaned(entries)
+
+    def test_failed_build_removes_builder_and_skips_missing_image(self):
+        result, entries = self.run_smoke(SMOKE_BUILD_FAILURE="1")
+        self.assertEqual(result.returncode, 17)
+        self.assertFalse(
+            any(command[0] == "up" for command in self.compose_commands(entries))
+        )
+        self.assert_isolated_and_cleaned(entries)
+        self.assert_build_resources_cleaned(entries, image_exists=False)
+
+    def test_image_removal_failure_fails_smoke_and_still_removes_builder(self):
+        result, entries = self.run_smoke(SMOKE_IMAGE_REMOVE_FAILURE="1")
+        self.assertEqual(result.returncode, 1)
+        self.assert_isolated_and_cleaned(entries)
+        self.assert_build_resources_cleaned(entries)
 
     def test_all_application_services_use_the_resolved_local_image(self):
         result, entries = self.run_smoke("synthetic-local-image:tested")
@@ -253,6 +294,12 @@ class ComposeSmokeCommandTests(TestCase):
                 "--",
                 "synthetic-local-image:tested",
             ],
+        )
+        self.assertTrue(
+            all(
+                entry["args"][0] in {"compose", "inspect", "logs"}
+                for entry in entries[1:]
+            )
         )
         compose = [entry for entry in entries if entry["args"][0] == "compose"]
         override = compose[0]["override_content"]

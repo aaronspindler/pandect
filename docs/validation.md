@@ -48,16 +48,17 @@ Keep tests, browser journeys, fixtures, and test helpers in the owning app's
 `tests/` package. Run browser journeys explicitly through `make browser-check`
 or by their module labels.
 
-`make compose-smoke` needs Docker with Compose v2 and host `python3`. It uses a
-temporary project, fresh volumes, random loopback ports, and synthetic
+`make compose-smoke` needs Docker with Compose v2, Buildx, and host `python3`.
+It uses a temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
 It checks that Flower shows distinct task types without domain arguments,
 explicit dispatch recovery after a broker outage, retained messages after a
 Redis restart, and queue execution through the hosted worker entrypoint.
-See the [smoke script](../scripts/compose-smoke.sh). Use
-`sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
-The database, broker, Flower, and optional proxy images can still be pulled.
+On exit, the [smoke script](../scripts/compose-smoke.sh) removes the temporary
+stack, volumes, application image, and its dedicated builder and build cache.
+Use `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID
+and keep it for reuse. Docker can also reuse the pinned service images.
 
 With the development Chromium installed,
 `PANDECT_SMOKE_WORKSPACE_BROWSER=1 make compose-smoke` exercises job updates
@@ -225,8 +226,9 @@ hygiene, and runs static and automation contract checks. Full runs also exercise
   unavailable. A [separate workflow](../.github/workflows/security.yml) runs both
   audits weekly and on demand.
 
-The workflow owns uv cache settings and native BuildKit cache scopes. Smoke
-uses the image built locally in CI. [CD](operations.md#continuous-deployment)
+The workflow owns uv cache settings and native BuildKit cache scopes. CI removes
+its locally built smoke image after the test and tears down its Buildx builder
+at job exit. [CD](operations.md#continuous-deployment)
 builds again from the tested source and uses the matching architecture's cache.
 Full CI jobs restore caches and the designated `main` push jobs save them.
 The release checks below cover public image scans. Set up GitHub-managed CodeQL

@@ -15,20 +15,35 @@ if [ "$#" -eq 1 ]; then
         exit 1
     fi
 fi
-project="pandect-smoke-$(date +%s)-$$"
-smoke_env=$(mktemp)
-smoke_override=$(mktemp)
 smoke_root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+smoke_dir=$(mktemp -d "${TMPDIR:-/tmp}/pandect-smoke.XXXXXXXXXX")
+project="pandect-smoke-$(printf '%s' "${smoke_dir##*.}" | tr '[:upper:]' '[:lower:]')"
+smoke_env="$smoke_dir/env"
+smoke_override="$smoke_dir/override.yaml"
+builder=
 compose() {
     docker compose --file "$smoke_root/compose.yaml" --file "$smoke_override" --project-directory "$smoke_root" --project-name "$project" --profile monitoring --env-file "$smoke_env" "$@"
 }
 cleanup() {
     result=$?
+    cleanup_failed=0
     if [ "$result" -ne 0 ]; then
         compose logs --no-color --tail 100 || true
     fi
-    compose down --volumes --remove-orphans || true
-    rm -f "$smoke_env" "$smoke_override"
+    compose down --volumes --remove-orphans || cleanup_failed=1
+    if [ -n "$builder" ]; then
+        # Both app services use the project-specific tag from compose.yaml.
+        image_id=$(docker image ls --quiet --filter "reference=$project-app:latest") || cleanup_failed=1
+        if [ -n "$image_id" ]; then
+            docker image rm -- "$project-app:latest" || cleanup_failed=1
+        fi
+        docker buildx rm --force "$builder" || cleanup_failed=1
+    fi
+    rm -rf -- "$smoke_dir" || cleanup_failed=1
+    if [ "$result" -eq 0 ]; then
+        result=$cleanup_failed
+    fi
+    exit "$result"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
@@ -82,7 +97,9 @@ for service in ("db", "web"):
 print("Verified synthetic project and scoped disposable volumes:", project)
 '
 if [ -z "$prebuilt_image" ]; then
-    compose build web
+    docker buildx create --driver docker-container --name "$project"
+    builder=$project
+    compose build --builder "$builder" web
 fi
 compose up --no-build -d --wait --wait-timeout 180 db
 compose run --rm --no-deps -T web python manage.py migrate --noinput
