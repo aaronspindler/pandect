@@ -5,6 +5,7 @@ from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+from allauth.account.models import EmailAddress
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -184,6 +185,35 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
             .values_list("object_id", flat=True),
             [str(first.pk), str(reply.pk)],
         )
+
+    @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 1)
+    def test_confirmation_rechecks_verification_before_queueing_large_deletion(self):
+        items = [self.create_evidence() for _ in range(2)]
+        confirmation = self.confirmation(items)
+        plan_bulk_deletion = bulk_deletion.plan_bulk_deletion
+
+        def prepare_with_verification_revoked(*args, **kwargs):
+            plans = plan_bulk_deletion(*args, **kwargs)
+            EmailAddress.objects.filter(user=self.operator).update(verified=False)
+            return plans
+
+        # Verification can change after the admin site has admitted the request.
+        with patch.object(
+            bulk_deletion,
+            "plan_bulk_deletion",
+            side_effect=prepare_with_verification_revoked,
+        ):
+            response = self.submit(items, **confirmation)
+
+        self.assertContains(response, bulk_deletion.VERIFY_BEFORE_QUEUEING)
+        self.assertNotContains(response, "Permanently delete selected evidence")
+        self.assertFalse(
+            TaskDelivery.objects.filter(
+                task_path=bulk_deletion.finish_bulk_deletion.module_path
+            ).exists()
+        )
+        self.assertEqual(type(items[0]).objects.count(), 2)
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
 
     @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 1)
     def test_queued_worker_requires_review_again_when_related_analysis_changes(self):

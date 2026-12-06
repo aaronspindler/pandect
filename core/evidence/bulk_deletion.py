@@ -32,6 +32,9 @@ BULK_DELETION_TOO_LARGE = (
     "Select fewer records or ask an operator for help."
 )
 ACCESS_CHANGED = "Admin or case access changed. Start a new deletion review."
+VERIFY_BEFORE_QUEUEING = (
+    "Verify your email before confirming a deletion that runs in the background."
+)
 MAX_QUEUE_WAIT = timedelta(hours=1)
 REVIEW_SALT = "core.evidence.bulk-deletion-inventory"
 
@@ -96,6 +99,8 @@ def needs_worker(plans):
 
 
 def queue_bulk_deletion(actor, kind, plans, revisions):
+    if not _authorized(actor):
+        raise PermissionDenied(VERIFY_BEFORE_QUEUEING)
     return finish_bulk_deletion.enqueue(
         actor_id=str(actor.pk),
         kind=kind,

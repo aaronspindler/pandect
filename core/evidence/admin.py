@@ -298,30 +298,37 @@ class EvidenceAdmin(CaseScopedAdmin):
             and not blockers
         ):
             if use_worker:
-                delivery = bulk_deletion.queue_bulk_deletion(
-                    request.user, self.kind, plans, revisions
-                )
-                url = reverse(
-                    f"admin:{self.opts.app_label}_{self.opts.model_name}_bulk_deletion_status",
-                    args=(delivery.pk,),
-                    current_app=self.admin_site.name,
-                )
-                return redirect(
-                    add_preserved_filters(
-                        {
-                            "opts": self.opts,
-                            "preserved_filters": self.get_preserved_filters(request),
-                        },
-                        url,
+                try:
+                    delivery = bulk_deletion.queue_bulk_deletion(
+                        request.user, self.kind, plans, revisions
                     )
+                except PermissionDenied as error:
+                    blockers.add(str(error))
+                else:
+                    url = reverse(
+                        f"admin:{self.opts.app_label}_{self.opts.model_name}_bulk_deletion_status",
+                        args=(delivery.pk,),
+                        current_app=self.admin_site.name,
+                    )
+                    return redirect(
+                        add_preserved_filters(
+                            {
+                                "opts": self.opts,
+                                "preserved_filters": self.get_preserved_filters(
+                                    request
+                                ),
+                            },
+                            url,
+                        )
+                    )
+            else:
+                self.log_deletions(request, items)
+                for plan in plans:
+                    execute_deletion(plan, request.user)
+                self.message_user(
+                    request, f"Permanently deleted {len(items)} evidence records."
                 )
-            self.log_deletions(request, items)
-            for plan in plans:
-                execute_deletion(plan, request.user)
-            self.message_user(
-                request, f"Permanently deleted {len(items)} evidence records."
-            )
-            return None
+                return None
         # A blocked cascade must never disclose labels from inconsistent links.
         counts = (
             sum((plan.counts for plan in plans), Counter())
