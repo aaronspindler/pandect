@@ -76,16 +76,18 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 page.get_by_label("Text to disclose").fill(
                     "[Name omitted]\nThe witness could not confirm it."
                 )
+                preview_heading = page.get_by_role(
+                    "heading", name="Review evidence packet"
+                )
                 page.get_by_role("button", name="Preview packet").press("Enter")
-                expect(
-                    page.get_by_role("heading", name="Review evidence packet")
-                ).to_be_visible()
+                expect(preview_heading).to_be_visible()
                 expect(page.get_by_text("Contrary material · Undated")).to_be_visible()
                 page.get_by_role("button", name="Edit packet").press("Enter")
                 expect(page.get_by_label("Text to disclose")).to_have_value(
                     "[Name omitted]\nThe witness could not confirm it."
                 )
                 page.get_by_role("button", name="Preview packet").press("Enter")
+                expect(preview_heading).to_be_visible()
                 for width, height in (
                     (1440, 900),
                     (1440, 1024),

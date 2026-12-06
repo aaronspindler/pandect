@@ -4,22 +4,26 @@ import os
 import re
 import tempfile
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from threading import Condition
 
 from allauth.account.models import EmailAddress
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.servers.basehttp import ThreadedWSGIServer
 from django.db import connections
-from django.test import override_settings
+from django.test import Client, override_settings
 from django.test.testcases import LiveServerThread
 from django.urls import reverse
-from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect, sync_playwright
 
 from cases.models import Case
-from config.tests.browser_artifacts import artifact_directory
+from config.tests.browser_artifacts import (
+    artifact_directory,
+    capture_browser_failure,
+    capture_png,
+)
 from text.models import TextEvidence
 
 
@@ -132,12 +136,11 @@ class BrowserTestCase(StaticLiveServerTestCase):
         return self.database_worker.submit(run).result()
 
     @contextmanager
-    def browser_page(self, engine, **options):
+    def browser_page(self, engine, *, use_event_source=False, **options):
         outermost = self.playwright is None
         if outermost:
             self.playwright = sync_playwright().start()
         context = None
-        page = None
         self.browser_context_number += 1
         context_number = self.browser_context_number
         try:
@@ -151,27 +154,20 @@ class BrowserTestCase(StaticLiveServerTestCase):
                 accept_downloads=True,
                 **options,
             )
+            if not use_event_source:
+                # This WSGI fixture exercises the polling fallback. The real
+                # ASGI stream is covered by the workspace smoke probe.
+                context.add_init_script("window.EventSource = undefined;")
             page = context.new_page()
             page.set_default_timeout(15000)
             script_errors = []
             page.on("pageerror", lambda error: script_errors.append(str(error)))
-            yield context, page
-            self.assertEqual(script_errors, [], "Unexpected browser script errors")
-        except Exception:
-            # Preserve the failing state without masking the original assertion.
-            if page is not None and not page.is_closed():
-                with suppress(PlaywrightError, OSError):
-                    page.screenshot(
-                        path=str(
-                            self.artifacts
-                            / (
-                                f"{engine}-failure-{self._testMethodName}"
-                                f"-context-{context_number}.png"
-                            )
-                        ),
-                        timeout=5000,
-                    )
-            raise
+            failure = self.artifacts / (
+                f"{engine}-failure-{self._testMethodName}-context-{context_number}.png"
+            )
+            with capture_browser_failure(page, failure):
+                yield context, page
+                self.assertEqual(script_errors, [], "Unexpected browser script errors")
         finally:
             try:
                 if context is not None:
@@ -197,6 +193,34 @@ class BrowserTestCase(StaticLiveServerTestCase):
         ).to_be_visible()
         # The heading can render before the deferred collection script binds inputs.
         page.wait_for_load_state("domcontentloaded")
+
+    def authenticate(self, page, user=None):
+        """Start a journey with an established browser session."""
+        user = user or self.owner
+
+        def session_cookie():
+            client = Client()
+            client.force_login(user)
+            return client.cookies[settings.SESSION_COOKIE_NAME].value
+
+        # Mirror the cookie set by timezone.js during sign-in.
+        device_timezone = page.evaluate(
+            "Intl.DateTimeFormat().resolvedOptions().timeZone"
+        )
+        page.context.add_cookies(
+            [
+                {
+                    "name": settings.SESSION_COOKIE_NAME,
+                    "value": self.db(session_cookie),
+                    "url": self.live_server_url,
+                },
+                {
+                    "name": "pandect_timezone",
+                    "value": device_timezone,
+                    "url": self.live_server_url,
+                },
+            ]
+        )
 
     def open_evidence_panel(self, page, name):
         """Open the record's native Info or More panel using the keyboard."""
@@ -225,8 +249,10 @@ class BrowserTestCase(StaticLiveServerTestCase):
             expect(logo).to_have_js_property("currentSrc", expected_source)
             expect(logo).to_have_js_property("complete", True)
             expect(logo).not_to_have_js_property("naturalWidth", 0)
-        page.screenshot(
-            path=str(self.artifacts / f"{engine}-{name}.png"), animations="disabled"
+        capture_png(
+            page,
+            path=str(self.artifacts / f"{engine}-{name}.png"),
+            animations="disabled",
         )
 
 

@@ -4,9 +4,9 @@ import io
 import os
 import re
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
@@ -21,10 +21,16 @@ from PIL import Image, ImageDraw
 from playwright.sync_api import expect, sync_playwright
 
 from cases.models import Case
+from config.tests.browser_artifacts import (
+    artifact_directory,
+    capture_failure_png,
+    capture_png,
+)
 from config.tests.browser_base import DrainableBrowserLiveServerThread
 from core.analysis.address_estimates import set_address_estimate
 from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
 from core.analysis.execution import MAP_TILES, configured_map_tiles
+from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
@@ -103,8 +109,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         self.detail_url = self.live_server_url + reverse(
             "geo:trip_detail", args=(self.case.pk, self.trip.pk)
         )
-        self.artifacts = Path("data/validation/maps").resolve()
-        self.artifacts.mkdir(parents=True, exist_ok=True)
+        self.artifacts = artifact_directory("maps")
         buffer = io.BytesIO()
         image = Image.new("RGB", (256, 256), "#edf0e4")
         draw = ImageDraw.Draw(image)
@@ -138,6 +143,23 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             ]
         )
 
+    @contextmanager
+    def map_browser(self, playwright, engine):
+        browser = getattr(playwright, engine).launch()
+        try:
+            yield browser
+        except Exception:
+            for number, page in enumerate(
+                (page for context in browser.contexts for page in context.pages), 1
+            ):
+                failure = self.artifacts / (
+                    f"{engine}-failure-{self._testMethodName}-page-{number}.png"
+                )
+                capture_failure_png(page, failure)
+            raise
+        finally:
+            browser.close()
+
     def capture(self, page, engine, name, *, wait_for_trip=True):
         page.evaluate("window.scrollTo(0, 0)")
         if wait_for_trip and page.locator(".trip-path-canvas").count():
@@ -148,7 +170,8 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             expect(page.locator("[data-case-map]")).to_have_attribute(
                 "data-trip-complete", "true"
             )
-        page.screenshot(
+        capture_png(
+            page,
             path=str(self.artifacts / f"{engine}-{name}.png"),
             full_page=True,
             caret="initial",
@@ -215,8 +238,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
 
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context(
                         viewport={"width": 1440, "height": 900}, reduced_motion="reduce"
                     )
@@ -248,6 +273,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     shown = rows.locator('[data-day-toggle][aria-pressed="true"]')
                     expect(shown).to_have_count(6)
 
+                    map_panel = page.locator("[data-day-map]")
                     canvas = page.locator("#day-map")
                     map_element = canvas.element_handle()
                     paths = canvas.locator(".trip-day-path")
@@ -279,7 +305,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         (1440, 900),
                         (1440, 1024),
                         (768, 1024),
+                        (390, 1024),
                         (390, 844),
+                        (390, 600),
                         (320, 844),
                     ):
                         page.set_viewport_size({"width": width, "height": height})
@@ -287,22 +315,39 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         self.assertLessEqual(
                             page.evaluate("document.documentElement.scrollWidth"), width
                         )
-                        self.capture(page, engine, f"trip-day-{width}x{height}")
-                        if (width, height) in ((1440, 900), (390, 844)):
+                        if (width, height) in ((1440, 900), (390, 1024), (390, 600)):
+                            # The full map panel must leave room for the list.
+                            # At 390x844 that depends on how its captions wrap.
+                            sticky = height != 600
+                            expect(
+                                map_panel, f"Map positioning at {width}x{height}"
+                            ).to_have_css("position", "sticky" if sticky else "static")
                             control = rows.last.locator("[data-day-toggle]")
                             control.focus()
-                            expect(control).to_be_in_viewport(ratio=1)
-                            expect(canvas).to_be_in_viewport(ratio=1)
-                            if width == 390:
-                                panel = page.locator("[data-day-map]").bounding_box()
-                                self.assertGreaterEqual(
-                                    control.bounding_box()["y"],
-                                    panel["y"] + panel["height"],
+                            expect(
+                                control, f"Trip control at {width}x{height}"
+                            ).to_be_in_viewport(ratio=1)
+                            if sticky:
+                                expect(
+                                    canvas, f"Sticky map at {width}x{height}"
+                                ).to_be_in_viewport(ratio=1)
+                            else:
+                                expect(canvas).not_to_be_in_viewport()
+                            if (width, height) == (390, 1024):
+                                self.assertTrue(
+                                    control.evaluate(
+                                        """(control, panel) =>
+                                            control.getBoundingClientRect().top >=
+                                            panel.getBoundingClientRect().bottom""",
+                                        map_panel.element_handle(),
+                                    )
                                 )
-                                page.screenshot(
+                                capture_png(
+                                    page,
                                     path=self.artifacts
-                                    / f"{engine}-trip-day-mobile-scrolled.png"
+                                    / f"{engine}-trip-day-mobile-scrolled.png",
                                 )
+                        self.capture(page, engine, f"trip-day-{width}x{height}")
                     page.set_viewport_size({"width": 1440, "height": 900})
                     canvas.get_by_role("button", name="Zoom in").press("Enter")
                     canvas.focus()
@@ -367,7 +412,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(day).to_have_value("2026-11-03")
                     expect(rows).to_have_count(0)
                     context.close()
-                    browser.close()
 
     def test_day_map_keeps_sources_after_geometry_failure_and_without_javascript(self):
         vehicle = Vehicle.objects.create(case=self.case, make="Long harbour trip")
@@ -392,8 +436,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         url = f"{self.map_url}?mode=day&day=2026-11-01"
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context()
                     self.authenticate(context)
                     self.mock_tiles(context, [])
@@ -453,7 +499,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         "2026-11-03"
                     )
                     fallback.close()
-                    browser.close()
 
     def test_trip_preparation_shows_pending_request_and_recovers_after_failure(self):
         prepare_url = self.live_server_url + reverse(
@@ -477,8 +522,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             vehicles[engine] = vehicle
         with sync_playwright() as playwright:
             for engine, vehicle in vehicles.items():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context()
                     self.authenticate(context)
                     self.mock_tiles(context, [])
@@ -517,7 +564,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                             "Preparing trips from the vehicle observations."
                         )
                     ).to_be_visible()
-                    browser.close()
 
     def test_basemap_requires_approval_and_revocation_reaches_an_open_map(self):
         settings_url = self.live_server_url + reverse(
@@ -532,15 +578,18 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 self.assertLessEqual(
                     page.evaluate("document.documentElement.scrollWidth"), width
                 )
-                page.locator("#external-analysis").screenshot(
-                    path=self.artifacts / f"{engine}-basemap-{state}-{width}.png"
+                capture_png(
+                    page.locator("#external-analysis"),
+                    path=self.artifacts / f"{engine}-basemap-{state}-{width}.png",
                 )
 
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     self.in_database(lambda: revoke_case_execution(self.case))
-                    browser = getattr(playwright, engine).launch()
                     context = browser.new_context()
                     self.authenticate(context)
                     tile_requests = []
@@ -610,7 +659,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(revoke).to_have_count(0)
                     capture_settings(settings_page, engine, approve, "revoked")
                     context.close()
-                    browser.close()
 
     def test_poi_marker_content_is_text_even_when_it_contains_markup(self):
         markup = '<img src=x onerror="window.pandectInjected=true">'
@@ -647,8 +695,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             sync_playwright() as playwright,
         ):
             for engine in self.engines():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context()
                     self.authenticate(context)
                     self.mock_tiles(context, [])
@@ -667,7 +717,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         )
                         expect(popup.locator("a")).not_to_have_attribute("href")
                     self.assertIsNone(page.evaluate("window.pandectInjected"))
-                    browser.close()
 
     def test_account_returns_to_second_trip_observation_page(self):
         with sync_playwright() as playwright:
@@ -915,8 +964,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         recheck = re.compile(r"/map/trips/.+/\?recheck=1")
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context(reduced_motion="reduce")
                     self.authenticate(context)
                     self.mock_tiles(context, [])
@@ -1002,7 +1053,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(status).to_contain_text("2 of 2")
                     expect(map_section).to_have_attribute("data-trip-complete", "true")
                     context.close()
-                    browser.close()
 
     def test_fallback_trip_tools_tiles_and_geometry_failure(self):
         with sync_playwright() as playwright:
@@ -1375,73 +1425,79 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
             ],
         ):
             process_run(str(run.pk))
+        estimate_url = finding_url(self.case.pk, run.pk, 0)
         with sync_playwright() as playwright:
             for engine in self.engines():
-                self.in_database(
-                    lambda: set_address_estimate(
-                        self.owner, self.case.pk, run.pk, 0, use=False
+                with self.subTest(engine=engine):
+                    self.check_selected_estimate_on_map(
+                        playwright, engine, run, trip_url, estimate_url
                     )
+
+    def check_selected_estimate_on_map(
+        self, playwright, engine, run, trip_url, estimate_url
+    ):
+        with self.map_browser(playwright, engine) as browser:
+            self.in_database(
+                lambda: set_address_estimate(
+                    self.owner, self.case.pk, run.pk, 0, use=False
                 )
-                browser = getattr(playwright, engine).launch()
-                context = browser.new_context(viewport={"width": 390, "height": 844})
-                self.authenticate(context)
-                self.mock_tiles(context, [])
-                page = context.new_page()
-                page.goto(trip_url)
-                expect(page.locator("[data-trip-status]")).to_contain_text(
-                    "No mapped positions"
-                )
-                expect(page.locator(".case-map-endpoint")).to_have_count(0)
-                expect(
-                    page.get_by_text("No saved findings cite these observations.")
-                ).to_be_visible()
+            )
+            context = browser.new_context(viewport={"width": 390, "height": 844})
+            self.authenticate(context)
+            self.mock_tiles(context, [])
+            page = context.new_page()
+            page.goto(trip_url)
+            expect(page.locator("[data-trip-status]")).to_contain_text(
+                "No mapped positions"
+            )
+            expect(page.locator(".case-map-endpoint")).to_have_count(0)
+            expect(
+                page.get_by_text("No saved findings cite these observations.")
+            ).to_be_visible()
+            page.get_by_role(
+                "link", name="Show address-only observations", exact=True
+            ).click()
+            expect(
                 page.get_by_role(
-                    "link", name="Show address-only observations", exact=True
-                ).click()
-                expect(
-                    page.get_by_role(
-                        "heading", name="Address-only observations", exact=True
-                    )
-                ).to_be_visible()
-                page.get_by_role(
-                    "link", name="Open address lookup", exact=True
-                ).first.click()
-                page.get_by_role("button", name="Use this estimate", exact=True).click()
-                expect(
-                    page.get_by_role(
-                        "button", name="Stop using this estimate", exact=True
-                    )
-                ).to_be_visible()
-                page.goto(trip_url)
-                expect(page.locator("[data-trip-status]")).to_contain_text("1 of 2")
-                expect(page.locator("[data-trip-status]")).not_to_have_class("sr-only")
-                expect(page.locator(".case-map-endpoint")).to_have_count(1)
-                expect(
-                    page.locator(".map-location-list").get_by_text(
-                        "Selected address estimate", exact=False
-                    )
-                ).to_be_visible()
-                self.capture(page, engine, "trip-selected-estimate")
-                self.in_database(
-                    lambda: set_address_estimate(
-                        self.owner, self.case.pk, run.pk, 0, use=False
-                    )
+                    "heading", name="Address-only observations", exact=True
                 )
-                with page.expect_response(
-                    lambda response: (
-                        response.url.startswith(f"{trip_url}?cursor=0")
-                        and response.status == 200
-                    )
-                ):
-                    page.get_by_role("button", name="Zoom out", exact=True).press(
-                        "Enter"
-                    )
-                expect(page.locator("[data-trip-status]")).to_contain_text(
-                    "No mapped positions"
+            ).to_be_visible()
+            lookup = page.get_by_role(
+                "link", name="Open address lookup", exact=True
+            ).and_(page.locator(f'a[href="{estimate_url}"]'))
+            lookup.click()
+            expect(page).to_have_url(self.live_server_url + estimate_url)
+            page.get_by_role("button", name="Use this estimate", exact=True).click()
+            expect(
+                page.get_by_role("button", name="Stop using this estimate", exact=True)
+            ).to_be_visible()
+            page.goto(trip_url)
+            expect(page.locator("[data-trip-status]")).to_contain_text("1 of 2")
+            expect(page.locator("[data-trip-status]")).not_to_have_class("sr-only")
+            expect(page.locator(".case-map-endpoint")).to_have_count(1)
+            expect(
+                page.locator(".map-location-list").get_by_text(
+                    "Selected address estimate", exact=False
                 )
-                expect(page.locator(".case-map-endpoint")).to_have_count(0)
-                context.close()
-                browser.close()
+            ).to_be_visible()
+            self.capture(page, engine, "trip-selected-estimate")
+            self.in_database(
+                lambda: set_address_estimate(
+                    self.owner, self.case.pk, run.pk, 0, use=False
+                )
+            )
+            with page.expect_response(
+                lambda response: (
+                    response.url.startswith(f"{trip_url}?cursor=0")
+                    and response.status == 200
+                )
+            ):
+                page.get_by_role("button", name="Zoom out", exact=True).press("Enter")
+            expect(page.locator("[data-trip-status]")).to_contain_text(
+                "No mapped positions"
+            )
+            expect(page.locator(".case-map-endpoint")).to_have_count(0)
+            context.close()
 
     @override_settings(**LOCAL_GEOCODER)
     def test_isolated_positions_and_trip_fit_keep_sources_accessible(self):
@@ -1521,8 +1577,10 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         }"""
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
-                    browser = getattr(playwright, engine).launch()
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     context = browser.new_context(
                         viewport={"width": 1440, "height": 900}
                     )
@@ -1617,7 +1675,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     expect(page).to_have_url(re.compile(f"#trip-{trip.pk}$"))
                     expect(current).to_be_visible()
                     context.close()
-                    browser.close()
 
     @override_settings(**LOCAL_GEOCODER)
     def test_flagged_pin_breaks_both_sides_at_geometry_page_boundary(self):
@@ -1709,13 +1766,15 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         )
         with sync_playwright() as playwright:
             for engine in self.engines():
-                with self.subTest(engine=engine):
+                with (
+                    self.subTest(engine=engine),
+                    self.map_browser(playwright, engine) as browser,
+                ):
                     self.in_database(
                         lambda: TripAddressAssessment.objects.filter(
                             pk=assessment.pk
                         ).update(reviewed_at=None, reviewed_by=None)
                     )
-                    browser = getattr(playwright, engine).launch()
                     context = browser.new_context(
                         viewport={"width": 390, "height": 844}, reduced_motion="reduce"
                     )
@@ -1841,4 +1900,3 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         )
                     ).to_be_visible()
                     fallback.close()
-                    browser.close()

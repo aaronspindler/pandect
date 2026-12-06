@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -23,6 +23,7 @@ jobs:
       deployments: read
     outputs:
       full: ${{ steps.changes.outputs.full }}
+      skip_rollout: ${{ steps.changes.outputs.skip_rollout }}
     env:
       DJANGO_SECRET_KEY: synthetic-static-ci-secret-not-for-deployment
       POSTGRES_PASSWORD: synthetic-static-ci-password
@@ -37,11 +38,19 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/classify-ci-changes.py
+      - name: Check changed whitespace
+        if: steps.changes.outputs.base != '' && steps.changes.outputs.head != ''
+        env:
+          CHECK_BASE: ${{ steps.changes.outputs.base }}
+          CHECK_HEAD: ${{ steps.changes.outputs.head }}
+        run: git diff --check "$CHECK_BASE" "$CHECK_HEAD"
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.7"
+          require-checksums: true
           enable-cache: true
+          save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
           cache-dependency-glob: |
             .python-version
             pyproject.toml
@@ -55,18 +64,18 @@ jobs:
         working-directory: cloudflare/investigator
         env:
           WRANGLER_SEND_METRICS: "false"
+          AUDIT_WORKER: ${{ steps.changes.outputs.audit_worker }}
         run: |
-          npm ci
+          npm ci --no-audit
+          if [ "$AUDIT_WORKER" = true ]; then npm audit --audit-level=high; fi
           npm test
           npm run check
-      - name: Check changed whitespace
-        if: steps.changes.outputs.base != '' && steps.changes.outputs.head != ''
-        env:
-          CHECK_BASE: ${{ steps.changes.outputs.base }}
-          CHECK_HEAD: ${{ steps.changes.outputs.head }}
-        run: git diff --check "$CHECK_BASE" "$CHECK_HEAD"
       - name: Test CI classification and deployment contracts
-        run: uv run --locked python -m unittest config.tests.test_ci_changes config.tests.test_dokploy_deploy config.tests.test_github_release config.tests.test_compose_smoke
+        run: |
+          uv run --locked python -m unittest \
+            config.tests.test_ci_changes config.tests.test_dokploy_deploy \
+            config.tests.test_github_release config.tests.test_compose_smoke \
+            config.tests.test_browser_inventory config.tests.test_browser_artifacts
 
   check:
     name: Test and validate (${{ matrix.architecture }})
@@ -109,27 +118,48 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.7"
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: |
             .python-version
             pyproject.toml
             uv.lock
           # The static job already seeds the same locked dependencies on amd64.
-          save-cache: ${{ matrix.architecture == 'arm64' }}
+          save-cache: ${{ matrix.architecture == 'arm64' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Install age for case transfer tests
-        timeout-minutes: 5
+        timeout-minutes: 2
         run: |
-          sudo apt-get update -o Acquire::Retries=3
-          sudo apt-get install -y --no-install-recommends age
+          python3 scripts/install-age.py "$RUNNER_TEMP/age"
+          printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Apply initial migrations to PostgreSQL
         run: uv run --locked python manage.py migrate --noinput
       - name: Test against PostgreSQL and validate database configuration
-        run: make test database-check
+        run: make test database-check TEST_ARGS='--noinput --parallel 2 --timing --durations 20'
+
+  smoke:
+    name: Compose smoke (${{ matrix.architecture }})
+    needs: static
+    if: needs.static.outputs.full == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - architecture: amd64
+            runner: ubuntu-24.04
+          - architecture: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build and load the native smoke image
@@ -186,9 +216,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.7"
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: |
             .python-version
@@ -197,7 +228,7 @@ jobs:
           save-cache: false
       - name: Install locked dependencies
         run: uv sync --locked
-      - name: Install Ubuntu dependencies for browser and case transfer journeys
+      - name: Install Ubuntu dependencies for browser journeys
         timeout-minutes: 10
         run: |
           # The regional EC2 mirror repeatedly stalls during WebKit downloads.
@@ -207,10 +238,19 @@ jobs:
             fi
           done
           uv run --locked playwright install-deps "$PANDECT_BROWSER_ENGINES"
-          sudo apt-get install -y --no-install-recommends age
+      - name: Install age for case transfer journeys
+        timeout-minutes: 2
+        run: |
+          python3 scripts/install-age.py "$RUNNER_TEMP/age"
+          printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Install the selected Playwright browser
         timeout-minutes: 5
-        run: uv run --locked playwright install "$PANDECT_BROWSER_ENGINES"
+        run: |
+          if [ "$PANDECT_BROWSER_ENGINES" = chromium ]; then
+            uv run --locked playwright install --only-shell chromium
+          else
+            uv run --locked playwright install "$PANDECT_BROWSER_ENGINES"
+          fi
       - name: Exercise core user journeys and responsive layouts
         run: make --keep-going --jobs=2 --output-sync=target browser-check-group-1 browser-check-group-2
 
@@ -226,9 +266,10 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
         with:
           version: "0.13.7"
+          require-checksums: true
           enable-cache: true
           cache-dependency-glob: |
             .python-version
@@ -240,14 +281,17 @@ jobs:
 
   status:
     name: CI status
-    needs: [static, check, browser, security]
+    needs: [static, check, smoke, browser, security]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     env:
       RESULTS: ${{ toJSON(needs) }}
     steps:
-      - name: ${{ needs.static.outputs.full == 'true' && 'Require successful application checks' || 'Require deliberate documentation-only skips' }}
+      - name: >-
+          ${{ needs.static.outputs.full == 'true' &&
+          (needs.static.outputs.skip_rollout == 'true' && 'Require successful checks without a production rollout' ||
+          'Require successful application and Compose smoke checks') || 'Require deliberate documentation-only skips' }}
         run: |
           python3 - <<'PY'
           import json
@@ -256,11 +300,20 @@ jobs:
 
           jobs = json.loads(os.environ['RESULTS'])
           full = jobs['static']['outputs'].get('full')
-          valid = jobs['static']['result'] == 'success' and full in {'true', 'false'}
+          skip_rollout = jobs['static']['outputs'].get('skip_rollout')
           expected = 'success' if full == 'true' else 'skipped'
-          valid = valid and all(jobs[name]['result'] == expected for name in ('check', 'browser', 'security'))
-          if not valid:
-              print('CI failed: a required job failed, was cancelled, or was unexpectedly skipped.')
+          expected_results = dict.fromkeys(('check', 'smoke', 'browser', 'security'), expected)
+          expected_results['static'] = 'success'
+          failures = []
+          for name, result in expected_results.items():
+              actual = jobs[name]['result']
+              print(f'{name}: {actual} (expected {result})')
+              if actual != result:
+                  failures.append(name)
+          if full not in {'true', 'false'} or skip_rollout not in {'true', 'false'}:
+              failures.append('classification output')
+          if failures:
+              print('CI failed for ' + ', '.join(failures))
               sys.exit(1)
           print('All required checks passed.' if full == 'true' else 'Documentation-only checks passed; application jobs were intentionally skipped.')
           PY

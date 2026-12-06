@@ -1,8 +1,9 @@
 UV ?= uv
 RUN = $(UV) run --locked
 TEST_SETTINGS ?= config.tests.settings
+TEST_ARGS ?=
 
-BROWSER_TEST = $(RUN) python manage.py test --noinput --settings=$(TEST_SETTINGS)
+BROWSER_TEST = $(RUN) python manage.py test --noinput --durations=10 --settings=$(TEST_SETTINGS)
 BROWSER_GROUP_1 = \
 	config.tests.browser \
 	accounts.tests.preferences_browser \
@@ -43,7 +44,7 @@ BROWSER_GROUP_2 = \
 	text.tests.claim_comparison_browser \
 	text.tests.writing_browser
 
-.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check browser-check-group-1 browser-check-group-2 repository-check install-hooks
+.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check browser-check-group-1 browser-check-group-2 browser-test-modules repository-check install-hooks
 
 sync:
 	$(UV) sync --locked
@@ -66,10 +67,13 @@ format:
 	$(RUN) ruff format .
 
 test:
-	$(RUN) python manage.py test --settings=$(TEST_SETTINGS)
+	$(RUN) python manage.py test --settings=$(TEST_SETTINGS) $(TEST_ARGS)
 
 browser-check:
 	$(BROWSER_TEST) $(BROWSER_GROUP_1) $(BROWSER_GROUP_2)
+
+browser-test-modules:
+	@printf '%s\n' '$(BROWSER_GROUP_1)' '$(BROWSER_GROUP_2)'
 
 browser-check-group-1:
 	POSTGRES_DB="$${POSTGRES_DB:-pandect}_1" \

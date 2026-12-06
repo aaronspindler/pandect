@@ -12,6 +12,7 @@ from django.test import override_settings
 from playwright.sync_api import expect
 
 from cases.models import Case
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase, CaseBrowserTestCase
 from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
@@ -287,7 +288,8 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                         page.evaluate("document.documentElement.scrollWidth"), width + 1
                     )
                     self.assertLessEqual(preview.bounding_box()["width"], width)
-                    page.screenshot(
+                    capture_png(
+                        page,
                         path=str(
                             self.artifacts
                             / f"{engine}-image-preview-{width}x{height}.png"

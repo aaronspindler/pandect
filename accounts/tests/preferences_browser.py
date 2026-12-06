@@ -172,6 +172,21 @@ class AccountPreferencesBrowserTests(CaseBrowserTestCase):
                 ).to_be_visible()
 
     def test_filtered_case_directory_returns_from_account(self):
+        directory_path = reverse("cases:case_list")
+
+        def wait_for_directory(page, query, *, page_number=None):
+            expected = {"q": [query], "ownership": ["owned"]}
+            if page_number is not None:
+                expected["page"] = [str(page_number)]
+
+            def matches(url):
+                target = urlsplit(url)
+                return (
+                    target.path == directory_path and parse_qs(target.query) == expected
+                )
+
+            page.wait_for_url(matches, wait_until="domcontentloaded")
+
         Case.objects.bulk_create(
             [
                 Case(owner=self.owner, name=f"Harbour Route {number:02}")
@@ -188,7 +203,6 @@ class AccountPreferencesBrowserTests(CaseBrowserTestCase):
                     ),
                 ):
                     self.sign_in(page)
-                    directory = self.url("cases:case_list")
                     account = page.get_by_role("link", name="Account", exact=True)
                     expect(account).to_have_attribute("href", reverse("account_email"))
                     page.get_by_label("Ownership", exact=True).select_option("owned")
@@ -197,31 +211,23 @@ class AccountPreferencesBrowserTests(CaseBrowserTestCase):
                     )
                     search.fill("Harbour")
                     page.get_by_role("button", name="Search", exact=True).click()
+                    wait_for_directory(page, "Harbour")
                     page.get_by_role("link", name="Next", exact=True).click()
-                    self.assertEqual(parse_qs(urlsplit(page.url).query)["page"], ["2"])
+                    wait_for_directory(page, "Harbour", page_number=2)
                     account.click()
                     page.get_by_role("link", name="Back to all cases").click()
-                    self.assertEqual(parse_qs(urlsplit(page.url).query)["page"], ["2"])
-                    if scripting:
-                        search.fill("Harbour Route")
-                        page.wait_for_function(
-                            "(query) => new URL(location.href)"
-                            ".searchParams.get('q') === query",
-                            arg="Harbour Route",
-                        )
-                    else:
-                        search.fill("Harbour Route")
+                    wait_for_directory(page, "Harbour", page_number=2)
+                    search.fill("Harbour Route")
+                    if not scripting:
                         page.get_by_role("button", name="Search", exact=True).click()
+                    wait_for_directory(page, "Harbour Route")
                     account.click()
                     page.get_by_role("link", name="Timezone", exact=True).click()
                     page.get_by_label("Timezone", exact=True).select_option(
                         "America/Toronto"
                     )
                     page.get_by_role("button", name="Save changes").click()
+                    expect(page.get_by_role("status")).to_contain_text("Timezone saved")
                     page.get_by_role("link", name="Back to all cases").click()
-                    self.assertEqual(urlsplit(page.url).path, urlsplit(directory).path)
-                    self.assertEqual(
-                        parse_qs(urlsplit(page.url).query),
-                        {"q": ["Harbour Route"], "ownership": ["owned"]},
-                    )
+                    wait_for_directory(page, "Harbour Route")
                     expect(search).to_have_value("Harbour Route")

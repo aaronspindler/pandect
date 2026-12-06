@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
-from django.urls import reverse
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
@@ -62,7 +61,10 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
 
     def test_push_connection_survives_navigation_and_reconciles_on_reconnect(self):
         for engine in self.engines:
-            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, use_event_source=True) as (_, page),
+            ):
                 self.sign_in(page, self.viewer)
                 page.add_init_script(
                     """window.caseStreams = [];
@@ -313,7 +315,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 run_id = self.queue()
                 stack.callback(AnalysisRun.objects.filter(pk=run_id).delete)
                 _, page = stack.enter_context(self.browser_page(engine))
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(
                     self.url("core:analysis:processing", case_id=self.case.pk)
                     + "?status=queued"
@@ -399,7 +401,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
             lifecycle.prepare_window(self.case, source)
             item = HostedSearchItem.objects.get(source=source)
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
                 panel = page.locator("#case-search-index")
                 summary = panel.locator(":scope > summary")
@@ -482,7 +484,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
         for engine in self.engines:
             run_id = self.queue()
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.clock.install()
                 page.goto(
                     self.url(
@@ -502,11 +504,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                         else None
                     ),
                 )
-                page.evaluate(
-                    "Object.defineProperty(document, 'hidden', "
-                    "{configurable: true, value: true}); "
-                    "document.dispatchEvent(new Event('visibilitychange'))"
-                )
+                page.evaluate("""Object.defineProperty(document, 'hidden',
+                    {configurable: true, value: true});
+                    document.dispatchEvent(new Event('visibilitychange'));""")
                 page.clock.run_for(6000)
                 self.assertEqual(requests, [])
                 self.db(AnalysisRun.objects.filter(pk=run_id).update, status="running")
@@ -542,6 +542,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 self.db(AnalysisRun.objects.filter(pk=run_id).update, status="queued")
                 self.db(process_run, run_id)
                 retry = page.get_by_role("link", name="Retry updates", exact=True)
+                retry.focus()
                 retry.press("Enter")
                 expect(page.locator("#analysis-result")).to_have_attribute(
                     "data-live-poll", "false"
@@ -577,7 +578,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
             prior = self.queue()
             process_run(prior)
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(
                     self.url(
                         "core:evidence:detail",
@@ -635,7 +636,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.db(imports.update, status=CallHistoryImport.Status.COMPLETED)
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(
                     self.url("core:analysis:processing", case_id=self.case.pk)
                     + "?call_imports_page=1"
@@ -921,13 +922,17 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
         self.enterContext(indexed(self.case, [("original", "text", self.source.pk)]))
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                # Use activity polling with the WSGI live-server fixture.
-                page.add_init_script("window.EventSource = undefined;")
-                self.sign_in(page)
-                self.assertTrue(page.url.endswith(reverse("cases:case_list")))
+                self.authenticate(page)
+                page.goto(self.url("cases:case_list"))
                 cases = page.locator("[data-collection-kind=cases]")
                 search = page.get_by_role("searchbox", name="Search cases")
-                search.fill("No such synthetic case")
+                with page.expect_response(
+                    lambda response: (
+                        response.request.headers.get("x-pandect-live") == "collection"
+                    )
+                ) as result:
+                    search.fill("No such synthetic case")
+                self.assertEqual(result.value.status, 200)
                 expect(
                     cases.get_by_role("heading", name="No matching cases")
                 ).to_be_visible()
@@ -949,6 +954,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     kind="text",
                     evidence_id=self.source.pk,
                 )
+                start = datetime(2026, 1, 1, tzinfo=UTC)
+                page.clock.install(time=start)
+                page.clock.pause_at(start + timedelta(minutes=1))
                 page.goto(detail_url + "?type=text&state=all&page=2")
                 query = page.get_by_role("searchbox", name="Filter evidence")
                 records = page.locator("#evidence-records")
@@ -972,12 +980,14 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     };
                 }""")
                 query.fill("delayed")
+                page.clock.run_for(301)
                 expect(page.locator("body")).to_have_attribute("data-delayed", "true")
+                page.clock.run_for(301)
                 expect(page.get_by_text("Searching…", exact=True)).to_be_visible()
                 query.fill("intermediate")
                 query.fill("proposed meeting")
                 # Hold the first request across a full debounce period.
-                page.evaluate("new Promise(resolve => setTimeout(resolve, 400))")
+                page.clock.run_for(400)
                 self.assertEqual(page.evaluate("window.collectionQueries"), ["delayed"])
                 page.evaluate("window.releaseResults()")
                 expect(
@@ -1006,6 +1016,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 )
                 expect(records.locator('[aria-current="true"]')).to_have_count(1)
                 query.fill("missing record")
+                page.clock.run_for(301)
                 expect(
                     records.get_by_role("heading", name="No matching evidence")
                 ).to_be_visible()
@@ -1126,7 +1137,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
     def test_typing_reports_disabled_search_and_clearing_restores_the_collection(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                 results = page.locator("#evidence-records")
                 source = results.get_by_role("link", name=self.source.title)

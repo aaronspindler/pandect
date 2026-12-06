@@ -14,6 +14,7 @@ from playwright.sync_api import expect
 
 from audio.models import AudioEvidence
 from cases.models import CaseMembership
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
@@ -172,7 +173,8 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                     self.assertLessEqual(
                         page.evaluate("document.documentElement.scrollWidth"), width + 1
                     )
-                    page.screenshot(
+                    capture_png(
+                        page,
                         path=str(
                             self.artifacts / f"{engine}-duplicate-review-{width}.png"
                         ),
@@ -561,7 +563,8 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                     )
                     self.capture(page, engine, f"bulk-files-{width}-{height}")
                     if width == 390:
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(self.artifacts / f"{engine}-bulk-files-full.png"),
                             full_page=True,
                         )

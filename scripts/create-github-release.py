@@ -160,21 +160,78 @@ def allocate_version(sha):
     return tag, False
 
 
-def main(prepare=False):
+def run_number(name):
+    value = required(name)
+    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
+        raise ReleaseError(f"Invalid {name} identity.")
+    return value
+
+
+def verified_rollout(sha, version):
+    deployment_id = run_number("DEPLOYMENT_ID")
+    provenance = {
+        "ci_run_id": run_number("CI_RUN_ID"),
+        "ci_run_attempt": run_number("CI_RUN_ATTEMPT"),
+        "cd_run_id": run_number("GITHUB_RUN_ID"),
+        "cd_run_attempt": run_number("DEPLOYMENT_ATTEMPT"),
+        "image": required("EXPECTED_IMAGE"),
+        "version": version,
+    }
+    repository = required("GITHUB_REPOSITORY").lower()
+    prefix = f"ghcr.io/{repository}@sha256:"
+    image = provenance["image"]
+    if not image.startswith(prefix) or not re.fullmatch(
+        r"[0-9a-f]{64}", image.removeprefix(prefix)
+    ):
+        raise ReleaseError("Release requires this repository's immutable image digest.")
+    records = github(
+        "deployments?environment=production&task=pandect-rollout&per_page=1",
+        list_result=True,
+    )
+    if len(records) != 1 or not isinstance(records[0], dict):
+        raise ReleaseError("GitHub did not return the latest production rollout.")
+    record = records[0]
+    payload = record.get("payload")
+    if (
+        type(record.get("id")) is not int
+        or record["id"] != int(deployment_id)
+        or record.get("sha") != sha
+        or record.get("ref") != sha
+        or record.get("environment") != "production"
+        or record.get("task") != "pandect-rollout"
+        or not isinstance(payload, dict)
+        or any(payload.get(key) != value for key, value in provenance.items())
+    ):
+        raise ReleaseError("The latest production rollout differs from this release.")
+    statuses = github(
+        f"deployments/{deployment_id}/statuses?per_page=1", list_result=True
+    )
+    if (
+        len(statuses) != 1
+        or not isinstance(statuses[0], dict)
+        or statuses[0].get("state") != "success"
+    ):
+        raise ReleaseError("The latest production rollout is unverified.")
+    return deployment_id, provenance
+
+
+def main(prepare=False, verify_promotion=False):
     sha = required("TESTED_SHA")
     if not re.fullmatch(r"[0-9a-f]{40}", sha):
         raise ReleaseError("Invalid deployed commit identity.")
-    ci_run_id = required("CI_RUN_ID")
-    if not re.fullmatch(r"[1-9][0-9]{0,19}", ci_run_id):
-        raise ReleaseError("Invalid CI run identity.")
+    run_number("CI_RUN_ID")
     expected = os.environ.get("PANDECT_VERSION", "")
-    if (not prepare or expected) and VERSION.fullmatch(expected) is None:
+    if (not prepare or verify_promotion or expected) and VERSION.fullmatch(
+        expected
+    ) is None:
         raise ReleaseError("Invalid deployment version; expected v1.N.")
     output_path = runner_file("GITHUB_OUTPUT") if prepare else None
     tag, published = allocate_version(sha)
     if expected and tag != expected:
         raise ReleaseError("Release history changed; prepare the version again.")
     if prepare:
+        if verify_promotion and not published:
+            verified_rollout(sha, tag)
         with open(output_path, "a", encoding="utf-8") as output:
             output.write(f"version={tag}\npublished={str(published).lower()}\n")
         print(
@@ -186,11 +243,17 @@ def main(prepare=False):
         return
     repository = required("GITHUB_REPOSITORY")
     server = required("GITHUB_SERVER_URL").rstrip("/")
-    cd_run_id = required("GITHUB_RUN_ID")
+    if server != "https://github.com":
+        raise ReleaseError("Only the public GitHub server is supported.")
+    deployment_id, provenance = verified_rollout(sha, tag)
+    ci_run = f"{provenance['ci_run_id']}/attempts/{provenance['ci_run_attempt']}"
+    cd_run = f"{provenance['cd_run_id']}/attempts/{provenance['cd_run_attempt']}"
     body = (
         f"Verified production deployment of {tag} (`{sha}`).\n\n"
-        f"- [Successful CI]({server}/{repository}/actions/runs/{ci_run_id})\n"
-        f"- [Verified deployment]({server}/{repository}/actions/runs/{cd_run_id})\n"
+        f"- [Successful CI]({server}/{repository}/actions/runs/{ci_run})\n"
+        f"- [Verified deployment]({server}/{repository}/actions/runs/{cd_run})\n"
+        f"- Production deployment ID `{deployment_id}`\n"
+        f"- Image `{provenance['image']}`\n"
     )
     created = github(
         "releases",
@@ -219,8 +282,12 @@ if __name__ == "__main__":
     try:
         if sys.argv[1:] == ["--prepare"]:
             main(prepare=True)
+        elif sys.argv[1:] == ["--verify-promotion"]:
+            main(prepare=True, verify_promotion=True)
         elif sys.argv[1:]:
-            raise ReleaseError("Usage: create-github-release.py [--prepare]")
+            raise ReleaseError(
+                "Usage: create-github-release.py [--prepare | --verify-promotion]"
+            )
         else:
             main()
     except (ReleaseError, KeyError, TypeError) as error:

@@ -16,6 +16,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.tests.testing import wav_bytes
@@ -108,12 +109,13 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_label("Related person", exact=True)).to_be_visible()
                 expect(state).to_have_value("all")
                 page.get_by_role("button", name="Apply filters", exact=True).click()
-                self.assertIn("state=all", page.url)
                 expect(
                     page.get_by_role("region", name="All evidence by type")
                 ).to_be_visible()
+                self.assertIn("state=all", page.url)
                 expect(state).to_have_value("all")
                 page.locator(".evidence-row").first.click()
+                expect(page.locator("#evidence-reader")).to_be_visible()
                 self.assertIn("state=all", page.url)
                 expect(summary).to_be_visible()
                 expect(state).to_be_visible()
@@ -420,7 +422,8 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                             width + 1,
                         )
                         if kind != "facetime":
-                            page.screenshot(
+                            capture_png(
+                                page,
                                 path=str(
                                     self.artifacts / f"{engine}-{kind}-form-{width}.png"
                                 ),
@@ -557,7 +560,8 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                             page.evaluate("document.documentElement.scrollWidth"),
                             width + 1,
                         )
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts / f"{engine}-{kind}-original-{width}.png"
                             ),

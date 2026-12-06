@@ -20,6 +20,7 @@ from playwright.sync_api import expect
 
 from audio.models import AudioEvidence
 from cases.models import Case, CaseMembership
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase
 from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
@@ -75,7 +76,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(self.url("cases:case_settings", case_id=self.case.pk))
                 page.get_by_role("button", name="Enable external AI").click()
                 expect(
@@ -158,7 +159,7 @@ class AnalysisBrowserTests(BrowserTestCase):
         )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.owner)
+                self.authenticate(page, self.owner)
                 page.goto(reader)
                 page.get_by_text("Analyze evidence", exact=True).click()
                 page.get_by_role("link", name="Extract identifiers and dates").click()
@@ -261,7 +262,7 @@ class AnalysisBrowserTests(BrowserTestCase):
         )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
-                self.sign_in(page, self.owner)
+                self.authenticate(page, self.owner)
                 page.goto(url)
                 page.locator("#report-filters").press("Enter")
                 page.locator('input[name="start"]').fill("2070-01-01T00:00")
@@ -394,7 +395,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(detail)
                 finding = page.locator("#finding-1")
                 expect(
@@ -537,7 +538,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(url)
                 expect(page.locator(".analysis-finding")).to_have_count(0)
                 expect(
@@ -720,7 +721,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                     self._assert_reflow(page)
                     self.capture(page, engine, f"message-analysis-{label}")
                     if label in {"desktop", "mobile", "reflow"}:
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts
                                 / f"{engine}-message-guidance-{label}.png"
@@ -839,7 +841,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 )
                 self.capture(page, engine, "rerun-all-queued")
             with self.browser_page(engine, java_script_enabled=False) as (_, page):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(index_url)
                 expect(
                     page.get_by_role("link", name="Reprocess evidence", exact=True)
@@ -940,9 +942,16 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(evidence).to_be_visible()
                 evidence.press("Enter")
                 expect(page).to_have_url(re.compile(r"#evidence-findings-heading$"))
+                # The navigation rail also exists on the outgoing result page.
+                expect(page.locator("#evidence-findings-heading")).to_be_visible()
                 navigation.get_by_role("link", name="Case Tools", exact=True).press(
                     "Enter"
                 )
+                expect(page).to_have_url(index_url)
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
+                expect(explore).to_be_visible()
                 methods = page.get_by_role("region", name="Analysis methods")
                 tool_links = directory.get_by_role("link").or_(
                     methods.get_by_role("link")
@@ -1107,7 +1116,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     self.browser_page(engine, java_script_enabled=False) as (_, page),
                 ):
                     self.db(external_grant_kwargs, self.case, "content_events")
-                    self.sign_in(page)
+                    self.authenticate(page)
                     page.goto(detail_url)
                     page.get_by_text("Details and history", exact=True).press("Enter")
                     expect(
@@ -1189,7 +1198,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     self.subTest(engine=engine),
                     self.browser_page(engine, java_script_enabled=False) as (_, page),
                 ):
-                    self.sign_in(page)
+                    self.authenticate(page)
                     page.goto(detail_url)
                     expect(
                         page.get_by_role("status").filter(
@@ -1281,7 +1290,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                         result_id,
                     )
                 with self.browser_page(engine, java_script_enabled=False) as (_, page):
-                    self.sign_in(page, self.viewer)
+                    self.authenticate(page, self.viewer)
                     page.goto(detail_url)
                     expect(
                         page.get_by_role("heading", name="Results", exact=True)
@@ -1391,7 +1400,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(evidence_url)
                 first = page.locator(
                     "#evidence-findings .analysis-finding-rows li"
@@ -1472,7 +1481,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(url)
                 expect(
                     page.get_by_role("heading", name="Results", exact=True)
@@ -1590,7 +1599,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(
                     self.url(
                         "core:analysis:detail", case_id=self.case.pk, run_id=run.pk
@@ -1722,7 +1731,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                 page.get_by_role("navigation", name="Investigation").get_by_role(
                     "link", name="Case Tools", exact=True
@@ -1866,7 +1875,7 @@ class AnalysisBrowserTests(BrowserTestCase):
             ):
                 self.db(AnalysisRun.objects.filter(case=self.case).delete)
                 self.db(CaseAnalysisBatch.objects.filter(case=self.case).delete)
-                self.sign_in(page)
+                self.authenticate(page)
                 page.goto(detail_url)
                 expect(page.locator("#evidence-original-heading")).to_have_count(1)
                 expect(
@@ -2058,7 +2067,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 expect(
                     page.get_by_role("region", name="Analysis methods")
@@ -2295,8 +2304,11 @@ class AnalysisBrowserTests(BrowserTestCase):
             self._assert_reflow(page)
             page.evaluate("window.scrollTo(0, 0)")
             self.capture(page, engine, f"phase3-{name}-{label}")
-            finding.screenshot(
-                path=str(self.artifacts / f"{engine}-phase3-{name}-finding-{label}.png")
+            capture_png(
+                finding,
+                path=str(
+                    self.artifacts / f"{engine}-phase3-{name}-finding-{label}.png"
+                ),
             )
         page.set_viewport_size({"width": 1440, "height": 900})
 
@@ -2333,7 +2345,7 @@ class AnalysisBrowserTests(BrowserTestCase):
             ):
                 tile_requests = []
                 context.route("**/map/tiles/**", block_tiles)
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(url)
                 region = page.get_by_role("region", name="Observation map")
                 expect(region).to_be_visible()
@@ -2415,7 +2427,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 finding_path = finding_url(self.case.pk, run.pk, 0)
                 tile_requests.clear()
                 context.route(tile_url, serve_tile)
-                self.sign_in(page, self.viewer)
+                self.authenticate(page, self.viewer)
                 page.goto(run_url)
                 positions = page.locator("details.analysis-position-map")
                 map_region = positions.get_by_role("region", name="Observation map")
@@ -2832,7 +2844,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
-                self.sign_in(page, self.owner)
+                self.authenticate(page, self.owner)
                 page.goto(
                     self.live_server_url
                     + reverse("core:analysis:report", args=(self.case.pk, "calls"))

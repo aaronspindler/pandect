@@ -587,10 +587,11 @@ For a first deployment or a release with database migrations, use the exact
 staged image digest from the CD build. On the production database network, use
 a disposable container with the candidate image and a private environment
 file containing the Django bootstrap and target PostgreSQL settings. Confirm
-the database identity and inspect the candidate's `migrate --plan`. Stop old
-web writers, drain and stop workers, and take the coordinated backup before
-applying pending migrations. Keep those processes stopped until migration
-verification succeeds.
+the database identity and inspect the candidate's `migrate --plan`. When there
+are no pending migrations, run `migrate --check` while the current services
+continue running. When migrations are pending, stop old web writers, drain and
+stop workers, and take the coordinated backup before applying them. Keep those
+processes stopped until migration verification succeeds.
 
 ```sh
 docker run --rm --network "$database_network" --env-file "$release_env" \
@@ -601,26 +602,34 @@ docker run --rm --network "$database_network" --env-file "$release_env" \
   "$candidate_image" python manage.py migrate --check --noinput
 ```
 
-Use one migration container at a time. Run the normal rollout after the check
-passes. If the CD attempt reached worker activation before migration, inspect
-and resolve the failed attempt, complete the migration from its recorded image
-digest, and re-run the failed deploy job. The worker exits before taking jobs
+Use one migration container at a time. For the first rollout, a changed schema
+or migration runtime, or an unverified production baseline, CD requires an
+operator checkpoint before draining the worker. After the private check passes,
+set the `production` environment variable `PANDECT_PRODUCTION_MIGRATED_IMAGE`
+to the exact staged `ghcr.io/…@sha256:…` reference and re-run the failed deploy
+job. A different digest needs its own verification. The worker checks again
+at startup and exits before taking jobs
 when the candidate schema is pending.
 
 ### Continuous deployment
 
 The [CD workflow](../.github/workflows/cd.yml) accepts successful CI runs
 from upstream `main` pushes. Its secret-free preflight verifies the triggering
-CI attempt and its tested commit. A confirmed documentation-only run skips
-publication and deployment. See [CI classification](validation.md#documentation-only-runs).
+CI attempt and its tested commit before selecting a version. Confirmed docs-only
+runs and fully tested changes that only affect tests or the standalone Worker
+skip Django publication and deployment. See the [CI classification](validation.md#ci-classification-and-the-merge-gate).
 
-For application runs, native Linux AMD64 and ARM64 builds publish
-`build-<CI run ID>-amd64` and `build-<CI run ID>-arm64`. CD combines them under
-`build-<CI run ID>`, verifies both platforms and records the immutable digest.
+For an eligible Django release, native Linux AMD64 and ARM64 builds publish
+`build-<CD run ID>-<attempt>-amd64` and `build-<CD run ID>-<attempt>-arm64`.
+CD combines their immutable digests under `build-<CD run ID>-<attempt>`,
+verifies both platforms and records the index digest.
 Both Applications run that digest. Versions and source commits are embedded
 in the image and OCI labels. Deployment verifies the expected digest against
 Dokploy task state. Local builds default to version `dev`, and use `unknown` when
 no source commit is supplied.
+
+Staging, digest verification, and release promotion use the Ubuntu runner's
+preinstalled `docker buildx imagetools` to work with registry manifests.
 
 Under GitHub **Settings → Environments → production**, set **Deployment branches
 and tags** to **Selected branches and tags** and allow only the protected
@@ -641,6 +650,10 @@ The registry username is the repository owner. CD publishes with its scoped GitH
 token; Dokploy's long-lived pull credential stays in secrets and Docker provider
 configuration. The helper preserves operator-owned environments, mounts, domains,
 database, and secret-store settings; it never redeploys PostgreSQL.
+Before changing either service, CD checks that the IDs resolve to the native
+Docker Applications named `worker` and `web`, with distinct services in the same
+environment and placement. Both Applications must be idle. The helper checks
+each Application again immediately before updating it.
 
 CD queues releases without cancelling active ones. Commit ancestry guards
 prevent an older source from replacing a newer attempted rollout. Confirm the
@@ -653,15 +666,18 @@ the publisher, configure the private broker URL on web and worker before rollout
 and follow the [direct dispatch cutover](#switch-to-direct-task-dispatch).
 
 The helper records each rollout as an explicit GitHub deployment, tied to the
-tested commit, image digest, CI run and candidate version. The newest record
+tested commit, image digest, CI and CD attempts, and candidate version. The newest record
 informs future CI classification. It stays uncertain until both services pass
 verification and the helper records success.
 
-The singleton worker updates stop-first, checks schema readiness and emits its
-release marker. Its Swarm task must stay on the expected image for 60 seconds before web
-updates start-first. CD checks web task stability, the expected image digest,
+The singleton worker updates stop-first and checks schema readiness. The Celery
+ready signal reports the revision once the worker consumes `default` and
+`analysis`. Its Swarm task must stay on the expected image for 60 seconds before
+web updates start-first. CD checks web task stability, the expected image digest,
 and both public readiness endpoints. Run a worker probe per queue to verify queue
-execution.
+execution. On a retry after web failure, CD can reuse the independently verified
+worker when the previous attempt matches the staged release and the same task
+still runs that exact digest. Check the workflow summary for both stage timings.
 
 Successful GitHub releases use consecutive `v1.N` versions beginning at `v1.0`.
 After deployment, CD promotes the verified digest to the candidate version tag
@@ -669,8 +685,12 @@ and publishes a GitHub release pointing to the exact tested commit. Release
 publication consumes the version number. Interrupted publication can leave
 the promoted image in place. Inspect the current deployment, tag and release,
 then use **Re-run failed jobs** for a failed publication after a successful
-rollout. A matching Git tag can be reused. Conflicts, drafts and sequence gaps
-require operator review. The helper leaves existing releases and tags intact.
+rollout. The release job verifies that the latest deployment record is the same
+successful rollout before promotion and again before publication. A newer failed
+or partial rollout also blocks an old publication retry. Historical jobs retain
+their original workflow, so inspect the current rollout before retrying a job
+created before this verification was added. Matching Git tags can be reused.
+Conflicts, drafts and sequence gaps require operator review.
 
 If a deployment times out, inspect the native task and deployment status
 before retrying. It may still be running. Re-running all jobs repeats the

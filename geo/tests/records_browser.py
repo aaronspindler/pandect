@@ -10,6 +10,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
+from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
 from core.case_search.tests.fixtures import indexed
 from geo.models import (
@@ -351,7 +352,8 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                             page.evaluate("document.documentElement.scrollWidth"),
                             width + 1,
                         )
-                        page.screenshot(
+                        capture_png(
+                            page,
                             path=str(
                                 self.artifacts
                                 / f"{engine}-{kind}-form-{width}x{height}.png"
