@@ -4,6 +4,7 @@
 <a class="back-link" href="{% url 'people:detail' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>
 <header class="page-header">
   <div><h1>Writing style</h1><p>{{ person }}</p></div>
+  {% if can_edit %}<a class="button button-secondary" href="{% url 'people:writing_match' case.pk %}?person={{ person.pk }}">Compare a writing sample</a>{% endif %}
 </header>
 <p>Results describe active text messages that list this person as the sender. Message attribution is unverified.</p>
 

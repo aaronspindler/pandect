@@ -16,7 +16,12 @@
 {% if not focused_finding %}
 <header class="page-header analysis-result-header">
   <div><h1>{% if writing_profile %}Writing style results{% else %}{{ operation_label }}{% endif %}</h1>{% if writing_person %}<p>Attributed sender · {{ writing_person }} · <a href="{{ writing_url }}">Writing style</a></p>{% endif %}</div>
-  {% if writing_compare_url and writing_profile %}<a class="button button-secondary" href="{{ writing_compare_url }}">Compare writing over time</a>{% endif %}
+  {% if writing_profile and can_edit %}
+    <div class="actions">
+      <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Compare a writing sample</a>
+      {% if writing_compare_url %}<a class="button button-secondary" href="{{ writing_compare_url }}">Compare writing over time</a>{% endif %}
+    </div>
+  {% endif %}
   {% if source_unavailable %}<span class="badge" role="status">Result withheld</span>{% elif run.status != 'complete' and run.status != 'queued' and run.status != 'running' %}<span class="badge" role="status">{{ run.get_status_display }}</span>{% endif %}
 </header>
 {% endif %}

@@ -150,3 +150,27 @@
     padding: 1rem 0 0;
   }
 }
+
+.writing-match { max-width: 62rem; overflow-wrap: anywhere; }
+.writing-match :is(.page-header p, .match-outcome p, .analysis-section > p, .help-text),
+.writing-description p { max-width: 68ch; }
+.match-form { max-width: 42rem; }
+.match-form textarea { min-height: 10rem; }
+.match-outcome {
+  margin-block: 1.5rem;
+  border-inline-start: .25rem solid var(--accent);
+  padding: .25rem 1rem;
+}
+.match-outcome h2, .match-person-line h3 { margin: 0; }
+.match-outcome p { margin-block: .35rem; }
+.match-scope, .match-distance, .match-features td { font-variant-numeric: tabular-nums; }
+.match-scope { color: var(--secondary); font-size: .875rem; }
+.match-people { list-style: none; margin: 0; padding: 0; }
+.match-people > li { padding: 1rem 0; border-top: 1px solid var(--divider); }
+.match-person-line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+.match-person-line p { margin: .125rem 0; }
+.match-people .disclosure { margin-block: .5rem 0; }
+.match-features { width: 100%; max-width: 46rem; border-collapse: collapse; }
+.match-features :is(th, td) { padding: .4rem; text-align: end; border-bottom: 1px solid var(--divider); }
+.match-features tr > :first-child { text-align: start; }
+.match-features tbody th { font-weight: 400; }

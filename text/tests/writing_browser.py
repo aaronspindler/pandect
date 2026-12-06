@@ -1,5 +1,6 @@
 """Exercise attributed writing profiles and comparisons through the case interface."""
 
+import random
 import re
 from datetime import UTC, datetime
 from urllib.parse import urlsplit
@@ -221,6 +222,9 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Writing patterns")
                 ).to_be_visible()
+                expect(
+                    page.get_by_role("heading", name="How the sample reads")
+                ).to_be_visible()
                 self.check_layout(page, engine, "profile")
 
                 wording.get_by_role(
@@ -265,6 +269,80 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ).press("Enter")
                 self.assertEqual(urlsplit(page.url).path, urlsplit(writing_url).path)
                 expect(page.get_by_role("group", name="Later period")).to_be_visible()
+
+    def test_paste_sample_and_inspect_a_supported_match_without_javascript(self):
+        def passage(seed, emphatic):
+            chooser = random.Random(seed)
+            parts = [
+                chooser.sample(values.split(), 5)
+                for values in (
+                    "today later earlier yesterday finally outside recently "
+                    "eventually afterward usually sometimes quietly promptly "
+                    "normally slowly",
+                    "found marked checked measured inspected counted sorted "
+                    "stored packed listed opened sealed closed labeled moved",
+                    "boxes crates books maps lamps signs tools ropes coins keys "
+                    "cards charts stones trays bowls",
+                    "shelf window table stairs closet counter walkway bedroom "
+                    "entrance fence garden locker bench corner office",
+                )
+            ]
+            sentences = [
+                f"{when} i {verb} the {noun} near the {place}."
+                for when, verb, noun, place in zip(*parts, strict=True)
+            ]
+            body = " ".join(sentences)
+            return body.upper().replace(".", "!") if emphatic else body
+
+        author = Person.objects.create(case=self.case, first_name="Robin")
+        other = Person.objects.create(case=self.case, first_name="Taylor")
+        for index in range(6):
+            reader = Person.objects.create(case=self.case, first_name=f"Reader {index}")
+            for sender, emphatic in ((author, False), (other, True)):
+                TextMessageEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    sender=sender,
+                    recipient=reader,
+                    title=f"Inventory note {index + 1}",
+                    body=passage(index + 20 * emphatic, emphatic),
+                )
+
+        url = self.url(
+            "people:writing_style", case_id=self.case.pk, person_id=author.pk
+        )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(url)
+                page.get_by_role("link", name="Compare a writing sample").press("Enter")
+                subset = page.get_by_text("Choose specific senders", exact=True)
+                subset.press("Enter")
+                page.get_by_label("People to compare").select_option(
+                    [str(author.pk), str(other.pk)]
+                )
+                page.get_by_label("Writing sample", exact=True).fill(
+                    passage(153, False)
+                )
+                page.get_by_role("button", name="Compare sample").press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Closest supported match · Robin")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("Held-out sender agreement", exact=True)
+                ).to_be_visible()
+                expect(
+                    page.get_by_role("columnheader", name="Your sample").first
+                ).to_be_visible()
+                self.assertNotIn("today", page.url)
+                self.check_layout(page, engine, "writing-match")
+                page.get_by_role("link", name="Edit your sample").press("Enter")
+                expect(page.get_by_label("Writing sample", exact=True)).to_have_value(
+                    passage(153, False)
+                )
 
     def test_date_filter_updates_preview_without_reloading_the_form(self):
         writing_url = self.url(

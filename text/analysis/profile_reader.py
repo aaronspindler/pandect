@@ -91,6 +91,94 @@ def _counts(row):
     )
 
 
+def _describe_writing(metrics, items, habits, phrases, messages_only):
+    """Render observations from the saved sample, including older partial reports."""
+    sentences = []
+    length = metrics.get("mean_sentence_words")
+    source_length = metrics.get("mean_message_words")
+    if length:
+        if messages_only and (metrics.get("sources_usable") or 0) > 1 and source_length:
+            # Every usable message contributes at least one sentence. Below 1.25
+            # sentences per message a clear majority must have only one, even
+            # with rounding in the two saved averages.
+            per_message = source_length / length
+            if per_message < 1.25:
+                sentences.append("Most messages fit into a single sentence.")
+            elif per_message >= 2:
+                sentences.append(
+                    f"Messages average about {round(per_message):,} sentences apiece."
+                )
+        unit = "word" if length == 1 else "words"
+        if length <= 8:
+            sentences.append(f"Sentences are brief on average ({length:g} {unit}).")
+        elif length >= 25:
+            sentences.append(f"Sentences run long on average ({length:g} words).")
+        else:
+            sentences.append(f"Sentences average {length:g} words.")
+    elif source_length:
+        unit = "word" if source_length == 1 else "words"
+        source = "message" if messages_only else "source"
+        sentences.append(
+            f"The usable writing averages {source_length:g} {unit} per {source}."
+        )
+
+    rows = {row["label"]: row for row in items}
+    punctuation = _counts(rows.get("Punctuation", {}))
+    names = {
+        ".": "Periods",
+        ",": "Commas",
+        "!": "Exclamation marks",
+        "?": "Question marks",
+        "…": "Ellipses",
+        "—": "Em dashes",
+        ":": "Colons",
+        ";": "Semicolons",
+    }
+    if punctuation:
+        mark, count = punctuation[0]
+        if (
+            mark in names
+            and count > 1
+            and (len(punctuation) == 1 or count > punctuation[1][1])
+        ):
+            sentences.append(
+                f"{names[mark]} are the most common punctuation "
+                f"({count:,} in the sample)."
+            )
+    elif rows.get("Punctuation", {}).get("values") == {}:
+        sentences.append("The usable writing contains no punctuation marks.")
+
+    capitals = rows.get("Capitalization", {}).get("values", {})
+    if capitals.get("letters"):
+        if capitals.get("uppercase_letters") == capitals["letters"]:
+            sentences.append("The writing is entirely in capital letters.")
+        elif capitals.get("uppercase_letters") == 0:
+            sentences.append("The sample uses no capital letters.")
+
+    boundaries = [
+        f"the {label.lower()} “{rows[label]['text']}”"
+        for label in ("Greeting", "Sign-off")
+        if rows.get(label, {}).get("text")
+    ]
+    if boundaries:
+        sentences.append(f"The sample includes {' and '.join(boundaries)}.")
+
+    shorthand = next((h["terms"] for h in habits if h["label"] == "Abbreviations"), [])
+    repeated = [f"“{term['term']}”" for term in shorthand[:2] if term["count"] > 1]
+    if repeated:
+        sentences.append(f"Recurring shorthand includes {' and '.join(repeated)}.")
+    elif phrase := next(
+        (p for p in phrases.values() if p["count"] > 1 and p["examples"]),
+        None,
+    ):
+        example = phrase["examples"][0]["match"]
+        if len(example) <= 80:
+            sentences.append(
+                f"The word sequence in “{example}” occurs {phrase['count']:,} times."
+            )
+    return " ".join(sentences)
+
+
 def writing_profile(case, run, data, sources, history):
     """The saved outcome, units and counts apply even when examples are absent."""
     items = data.get("items", ())
@@ -164,7 +252,11 @@ def writing_profile(case, run, data, sources, history):
             ]
             if terms:
                 habits.append({"label": entry["label"], "terms": terms})
+    insufficient = data.get("outcome", run.status) == "insufficient"
     return {
+        "description": ""
+        if insufficient
+        else _describe_writing(metrics, items, habits, phrases, messages_only),
         "phrases": list(phrases.values()),
         "cited_phrases": [phrase for phrase in phrases.values() if phrase["examples"]],
         "has_conversation_search": any(
@@ -176,7 +268,7 @@ def writing_profile(case, run, data, sources, history):
         "phrase_details_url": retained_finding_url(case.pk, run, index, history=history)
         if index is not None
         else None,
-        "insufficient": data.get("outcome", run.status) == "insufficient",
+        "insufficient": insufficient,
         "selected": metrics.get("sources_selected"),
         "usable": metrics.get("sources_usable"),
         "words": metrics.get("words"),

@@ -1,4 +1,10 @@
 <div class="writing-profile">
+  {% if writing_profile.description %}
+    <section class="writing-description" aria-labelledby="writing-description-heading">
+      <h2 id="writing-description-heading">How the sample reads</h2>
+      <p>{{ writing_profile.description }}</p>
+    </section>
+  {% endif %}
   <section class="writing-sample" aria-label="Writing sample">
     {% if writing_scope %}<p>{% if not writing_scope.first_start and not writing_scope.first_end %}All dates in the saved selection{% else %}{% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}{% endif %}</p>{% endif %}
     {% if writing_profile.selected != None %}

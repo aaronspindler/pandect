@@ -1,0 +1,4 @@
+{% if row.sources %}<details class="disclosure">
+  <summary>Reference messages examined · {{ row.sources|length }}<span class="visually-hidden"> for {{ row.person }}</span></summary>
+  <ul>{% for source in row.sources %}<li><a href="{% url 'core:evidence:detail' case.pk 'text-message' source.id %}">{{ source.title }}</a> · {% if source.state == 'used' %}Included{% elif source.state == 'overlapping_wording' %}Excluded · overlapping wording{% else %}Excluded · no usable words{% endif %}</li>{% endfor %}</ul>
+</details>{% endif %}

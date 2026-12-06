@@ -156,7 +156,9 @@ cite the exact characters counted by those features.
 Repeated three-word phrases cite exact passages across punctuation within
 usable text. Examples never cross an excluded span.
 
-Open a saved **Describe writing style** report to read **Wording in context**.
+Open a saved **Describe writing style** report to read **How the sample reads**.
+Its description uses the saved measurements and observed forms. The examples
+in **Wording in context** show how recurring phrases appeared in the originals.
 Each phrase count covers occurrences in the usable sample. A single message
 can contain several occurrences. The highlighted passage preserves the
 original spelling and punctuation at a saved citation. Open its source to
@@ -222,6 +224,43 @@ messages list is paginated. Readers reuse byte verification while the case's
 evidence revision stays the same. The download retains full provenance. Each
 included message links to the analysis from its
 evidence history, even when the report does not use the message as an example.
+
+### Compare a pasted writing sample
+
+From **People**, a person's **Writing style** page or a saved profile, choose
+**Compare a writing sample**. Owners and editors can paste a passage and compare
+it with active messages attributed to senders in the same case. The person
+whose report you opened stays in view. Each comparison runs locally for that
+request. It requires no saved profiles, external service or new evidence record.
+
+Paste up to 8,000 characters with at least 30 usable words and 12 distinct words.
+By default, cases with up to 12 senders compare all of them. In larger cases
+choose 2–12 senders. Each can supply up to 72 recently added original messages
+across all dates. The reader skips messages longer than 2,048 characters and
+limits each reference to 24,000 characters. Opening the tool from a dated
+report selects the person and starts a fresh reference. Original-message links
+show what was included and which examined messages were excluded for quotes
+or overlapping wording.
+
+The result orders eligible senders by the average gap between their measured
+writing habits and the pasted sample. Open **Compare measurements** to see
+the values side by side, or **Reference messages examined** to inspect the
+originals. A gap is measured in percentage points. Two people can use the same
+capitalization and punctuation patterns, and the writer may be absent from the
+comparison.
+
+The **Held-out sender agreement** check compares passages from one conversation
+against writing from other conversations. A result of 4 out of 5 means five
+test passages clearly favored that person and four carried their sender label.
+The detail for each sender also shows how often passages attributed to them
+correctly picked them. A supported lead requires at least three testable
+conversations per eligible sender, a lead of at least one percentage point,
+and at least 75% agreement for both checks on the leading sender. Its distance
+must also be within the range of that sender's correct matches. A separated
+closest style may still be shown when these checks are inconclusive. The method
+cannot supply an authorship probability for the paste. Shared accounts, quotations
+and a change in language, audience or genre can affect the result.
+[Evaluation across short texts and different types of writing](https://downloads.webis.de/pan/publications/papers/stamatatos_2022.pdf).
 
 ## Daily conversation analysis
 
