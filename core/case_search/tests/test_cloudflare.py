@@ -1,3 +1,4 @@
+import json
 from datetime import timedelta
 from threading import Event
 from time import monotonic
@@ -99,6 +100,67 @@ class SearchTransportTests(SimpleTestCase):
 
 @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
 class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
+    def test_inventory_compares_the_current_utf8_upload_and_search_filters(self):
+        self.setup_item()
+        _, text, metadata = material.current_upload(self.case, self.item)
+        numeric = {k: float(metadata[k]) for k in ("pub", "from_at", "to_at")}
+        row = {"file_size": len(text.encode()), "metadata": metadata | numeric}
+        self.assertTrue(material.matches_passage(self.case, self.item, row))
+        for changed in (
+            row | {"file_size": len(text)},  # The fixture includes an accented letter.
+            row | {"metadata": row["metadata"] | {"from_at": 1}},
+            row | {"metadata": row["metadata"] | {"kind": "different"}},
+        ):
+            with self.subTest(changed=changed):
+                self.assertFalse(
+                    material.matches_passage(self.case, self.item, changed)
+                )
+        with self.assertRaisesMessage(
+            cloudflare.HostedSearchError, "search_response_invalid"
+        ):
+            material.matches_passage(self.case, self.item, row | {"file_size": None})
+        self.original.delete()
+        self.assertFalse(material.matches_passage(self.case, self.item, row))
+
+    @patch.object(cloudflare, "build_opener")
+    def test_inventory_uses_complete_instance_pages(self, builder):
+        index = self.toggle()
+        opener = builder.return_value
+        body = opener.open.return_value.__enter__.return_value.read
+        rows = [{"id": "opaque-id", "key": "synthetic.txt"}]
+        info = {"page": 2, "per_page": 50, "count": 1, "total_count": 51}
+        body.return_value = json.dumps(
+            {"success": True, "result": rows, "result_info": info}
+        ).encode()
+        self.assertEqual(cloudflare.inventory_page(index, 2), (rows, 51))
+        url = urlsplit(opener.open.call_args.args[0].full_url)
+        self.assertTrue(url.path.endswith(f"/instances/{index.instance}/items"))
+        self.assertEqual(
+            parse_qs(url.query),
+            {
+                "page": ["2"],
+                "per_page": ["50"],
+                "sort_by": ["modified_at"],
+            },
+        )
+
+        for invalid in (
+            None,
+            info | {"page": 1},
+            info | {"count": 0},
+            info | {"per_page": 20},
+            info | {"total_count": True},
+            info | {"total_count": 52},
+        ):
+            with self.subTest(info=invalid):
+                body.return_value = json.dumps(
+                    {"success": True, "result": rows, "result_info": invalid}
+                ).encode()
+                with self.assertRaisesMessage(
+                    cloudflare.HostedSearchError, "search_response_invalid"
+                ):
+                    cloudflare.inventory_page(index, 2)
+
     def test_person_note_edit_only_updates_the_entity_record(self):
         self.toggle()
         with patch(
@@ -161,7 +223,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             "id": self.index.instance,
             "public_endpoint_params": {"enabled": True},
         }
-        exchange.side_effect = [(namespace, 50), (instance, 50)]
+        exchange.side_effect = [({"result": namespace}, 50), ({"result": instance}, 50)]
         with self.assertRaisesMessage(
             hosted.HostedSearchError, "search_instance_private"
         ):
@@ -171,7 +233,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             ["GET", "GET"],
         )
         instance["public_endpoint_params"]["enabled"] = False
-        exchange.side_effect = [(namespace, 50), (instance, 50), (self.response, 75)]
+        exchange.side_effect = [
+            ({"result": namespace}, 50),
+            ({"result": instance}, 50),
+            ({"result": self.response}, 75),
+        ]
         with self.captureOnCommitCallbacks(execute=True):
             self.assertTrue(
                 hosted.search(self.case, self.users["owner"], "synthetic question")
@@ -637,6 +703,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         original = self.text()
         index = self.toggle()
         receipts = {}
+        filters = {}
 
         def send(current, method, path="", **kwargs):
             self.assertEqual(current.pk, index.pk)
@@ -688,7 +755,28 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                     float(metadata["from_at"]), float(metadata["to_at"])
                 )
                 receipts[key] = text
+                filters[key] = metadata
                 return {"key": key, "id": key[:-4], "status": "completed"}
+            if kwargs.get("include_result_info"):
+                rows = [
+                    {
+                        "id": key[:-4],
+                        "key": key,
+                        "status": "completed",
+                        "source_id": "builtin",
+                        "metadata": filters[key],
+                        "file_size": len(receipts[key].encode()),
+                    }
+                    for key in receipts
+                ]
+                return {
+                    "result": rows,
+                    "result_info": {
+                        "page": 1,
+                        "count": len(rows),
+                        "total_count": len(rows),
+                    },
+                }
             self.fail((method, path))
 
         request.side_effect = hosted.HostedSearchError("search_unavailable")
@@ -870,11 +958,13 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(deadline, 20)
             self.assertEqual(req.get_method(), "GET")
             if req.full_url.endswith(self.index.namespace):
-                return {"name": self.index.namespace}, 50
+                return {"result": {"name": self.index.namespace}}, 50
             clock.return_value = 20
             return {
-                "id": self.index.instance,
-                "public_endpoint_params": {"enabled": False},
+                "result": {
+                    "id": self.index.instance,
+                    "public_endpoint_params": {"enabled": False},
+                }
             }, 50
 
         exchange.side_effect = privacy_response

@@ -2,7 +2,7 @@ import json
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from threading import Barrier, Lock, get_ident
+from threading import Barrier, Event, Lock, get_ident
 from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -15,10 +15,19 @@ from django.utils import timezone
 
 from cases.models import Case
 from core.case_search import cloudflare, lifecycle, material
-from core.case_search.indexing import nudge_case_search, resume_case_search
+from core.case_search.indexing import (
+    nudge_case_search,
+    recheck_case_search,
+    resume_case_search,
+)
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
-from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
+from core.models import (
+    HostedSearchIndex,
+    HostedSearchItem,
+    HostedSearchRecheck,
+    HostedSearchSource,
+)
 from core.task_delivery import TaskDelivery, TaskStatus
 from geo.models import VehicleLocationEvidence
 from geo.tests.testing import LOCAL_GEOCODER
@@ -128,6 +137,267 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.index.refresh_from_db()
         self.index.status, self.index.phase = "ready", len(material.surfaces())
         self.index.save(update_fields=["status", "phase"])
+
+    @staticmethod
+    def inventory_row(upload):
+        key, text, metadata = upload
+        return {
+            "id": key[:-4],
+            "key": key,
+            "status": "completed",
+            "source_id": "builtin",
+            "file_size": len(text.encode()),
+            "metadata": metadata,
+        }
+
+    @patch.object(cloudflare, "ensure_instance")
+    @patch.object(cloudflare, "request")
+    def test_full_recheck_repairs_missing_and_stale_items_and_confirms_orphan_removal(
+        self, request, ensure
+    ):
+        kept, stale, missing = self.stage_passages(3)
+        orphan = uuid4().hex
+        remote = {
+            orphan: {
+                "key": orphan + ".txt",
+                "id": orphan,
+                "source_id": "builtin",
+                "status": "completed",
+            }
+        }
+        for item in (kept, stale, missing):
+            item.status, item.remote_id = "completed", item.pk.hex
+            item.save()
+            if item != missing:
+                remote[item.pk.hex] = self.inventory_row(
+                    material.current_upload(self.case, item)
+                )
+        remote[stale.pk.hex]["metadata"]["kind"] = "old-kind"
+        self.mark_index_ready()
+        self.assertTrue(recheck_case_search(self.case, self.owner, self.index.pk))
+        self.assertFalse(recheck_case_search(self.case, self.owner, self.index.pk))
+        checkpoint = HostedSearchRecheck.objects.get(index=self.index)
+        self.assertEqual(checkpoint.page, 0)
+        self.assertEqual(self.items.filter(status="completed").count(), 3)
+        uploads, deleted = [], []
+
+        def provider(current, method, path, **kwargs):
+            self.assertEqual(current.pk, self.index.pk)
+            if kwargs.get("include_result_info"):
+                rows = list(remote.values())
+                return {
+                    "result": rows,
+                    "result_info": {
+                        "page": 1,
+                        "count": len(rows),
+                        "total_count": len(rows),
+                    },
+                }
+            if method == "GET" and "?source=builtin&key=" in path:
+                return []
+            if method == "GET":
+                return remote.get(path.removeprefix("/items/"))
+            if method == "DELETE":
+                deleted.append(path)
+                del remote[path.removeprefix("/items/")]
+                return {}
+            self.assertEqual((method, path), ("POST", "/items"))
+            row = self.inventory_row(kwargs["file"])
+            self.assertNotIn(
+                row["id"], remote, "Cloudflare rejects an existing upload key."
+            )
+            uploads.append(row["key"])
+            remote[row["id"]] = row
+            return row
+
+        request.side_effect = provider
+        for _ in range(100):
+            self.deliver()
+            if self.index.status != "queued":
+                break
+        self.assertEqual(self.index.status, "ready", self.index.error_code)
+        checkpoint.refresh_from_db()
+        self.assertIsNone(checkpoint.page)
+        self.assertIsNotNone(checkpoint.rechecked_at)
+        self.assertCountEqual(uploads, [stale.filename, missing.filename])
+        self.assertCountEqual(deleted, ["/items/" + orphan, "/items/" + stale.pk.hex])
+        self.assertEqual(set(remote), {kept.pk.hex, stale.pk.hex, missing.pk.hex})
+        self.assertTrue(
+            self.items.filter(pk=missing.pk, available_at=missing.available_at).exists()
+        )
+        ensure.assert_called_once()
+        self.assertTrue(recheck_case_search(self.case, self.owner, self.index.pk))
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 0)
+
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_unconfirmed_orphan_removal_cannot_publish_verification(
+        self, request, page
+    ):
+        key = uuid4().hex
+        orphan = {
+            "key": key + ".txt",
+            "id": key,
+            "source_id": "builtin",
+            "next_action": "DELETE",
+        }
+        checkpoint = HostedSearchRecheck.objects.create(
+            index=self.index, page=1, pending_delete_id=key
+        )
+        request.return_value = orphan
+        for _ in range(4):
+            self.deliver()
+        self.assertEqual(
+            (self.index.status, self.index.error_code),
+            ("failed", "search_cleanup_pending"),
+        )
+        page.assert_not_called()
+        self.assertTrue(resume_case_search(self.case, self.owner))
+        self.index.refresh_from_db()
+        request.return_value = None
+        page.return_value = ([], 0)
+        self.deliver()
+        checkpoint.refresh_from_db()
+        self.assertEqual(self.index.status, "ready")
+        self.assertIsNotNone(checkpoint.rechecked_at)
+
+    @patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 1)
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_incomplete_early_page_waits_for_canonical_metadata(self, request, page):
+        first, second = self.stage_passages(2)
+        for item in (first, second):
+            item.status, item.remote_id = "completed", item.pk.hex
+            item.save()
+        checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        row = self.inventory_row(material.current_upload(self.case, first))
+        page.return_value = ([row | {"status": "running"}], 2)
+        self.deliver()
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 1)
+        self.items.filter(pk=first.pk).update(
+            checked_at=timezone.now() - timedelta(minutes=2)
+        )
+        row["file_size"] += 1
+        request.return_value = row
+        self.deliver()
+        first.refresh_from_db()
+        self.assertEqual(first.status, "check")
+        page.return_value = ([row], 2)
+        self.deliver()
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 1)
+        self.assertEqual(checkpoint.pending_delete_id, row["id"])
+        self.assertIsNone(checkpoint.rechecked_at)
+
+    @patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 1)
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_duplicate_provider_page_is_incomplete_even_when_totals_match(
+        self, request, page
+    ):
+        first, omitted = self.stage_passages(2)
+        for item in (first, omitted):
+            item.status, item.remote_id = "completed", item.pk.hex
+            item.save()
+        checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        page.return_value = (
+            [self.inventory_row(material.current_upload(self.case, first))],
+            2,
+        )
+        request.return_value = self.response(omitted)
+        for _ in range(5):
+            self.deliver()
+        checkpoint.refresh_from_db()
+        self.assertEqual(
+            (self.index.status, self.index.error_code),
+            ("failed", "search_inventory_changed"),
+        )
+        self.assertEqual(checkpoint.page, 2)
+        self.assertIsNone(checkpoint.rechecked_at)
+        self.assertTrue(resume_case_search(self.case, self.owner))
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 1)
+
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_unmanaged_remote_files_stop_verification_without_deleting(
+        self, request, page
+    ):
+        checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        for key, source in (
+            ("manual.txt", "builtin"),
+            (uuid4().hex + ".txt", "r2:external"),
+        ):
+            with self.subTest(source=source):
+                page.return_value = (
+                    [{"key": key, "id": "item", "source_id": source}],
+                    1,
+                )
+                self.deliver()
+                self.assertEqual(self.index.error_code, "search_inventory_unmanaged")
+        request.assert_not_called()
+        checkpoint.refresh_from_db()
+        self.assertIsNone(checkpoint.rechecked_at)
+
+    def test_recheck_request_commits_while_worker_holds_the_index_lock(self):
+        entered, release = Event(), Event()
+        initial_step = lifecycle.step
+
+        def hold_step(index, **kwargs):
+            entered.set()
+            if not release.wait(8):
+                self.fail("The request did not finish while the worker was busy.")
+            return initial_step(index, **kwargs)
+
+        def run_worker():
+            try:
+                return lifecycle.sync_index.call(
+                    str(self.index.pk), str(self.index.token)
+                )
+            finally:
+                connections.close_all()
+
+        with (
+            patch.object(lifecycle, "step", side_effect=hold_step),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            worker = pool.submit(run_worker)
+            try:
+                self.assertTrue(entered.wait(5))
+                with transaction.atomic(), connections["default"].cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '2s'")
+                    self.assertTrue(
+                        recheck_case_search(self.case, self.owner, self.index.pk)
+                    )
+            finally:
+                release.set()
+            self.assertEqual(worker.result(timeout=8), "queued")
+        self.assertEqual(HostedSearchRecheck.objects.get(index=self.index).page, 1)
+
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_stale_after_repair_fails_without_repeated_uploads(self, request, page):
+        (item,) = self.stage_passages(1)
+        item.status, item.remote_id = "completed", item.pk.hex
+        item.save()
+        row = self.inventory_row(material.current_upload(self.case, item))
+        row["file_size"] += 1
+        page.return_value = ([row], 1)
+        request.side_effect = [row, {}, None, row, row, row, row, row]
+        checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        for _ in range(7):
+            self.deliver()
+        self.assertEqual(
+            (self.index.status, self.index.error_code),
+            ("failed", "search_inventory_changed"),
+        )
+        self.assertEqual(
+            sum(call.args[1] == "POST" for call in request.call_args_list), 1
+        )
+        checkpoint.refresh_from_db()
+        self.assertIsNone(checkpoint.rechecked_at)
 
     def assert_passage_preserved(self, item, offset):
         self.assertEqual(
@@ -401,10 +671,11 @@ class HostedIndexDeliveryTests(TransactionTestCase):
     def test_exhausted_delete_preserves_receipt_until_resume(self, request):
         (item,) = self.archive_indexed_passages(1)
         path = cloudflare.item_path(item.remote_id)
+        pending = self.response(item, "skipped") | {"next_action": "DELETE"}
         request.side_effect = [
             cloudflare.HostedSearchError("search_unavailable"),
-            self.response(item, "skipped") | {"next_action": "DELETE"},
-        ] * 4
+            *([pending] * 4),
+        ]
 
         now = timezone.now()
         with patch("core.case_search.lifecycle.timezone.now") as clock:
@@ -427,7 +698,11 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             ("failed", "search_delete_failed"),
         )
         self.assertEqual((item.status, item.remote_id), ("delete", item.pk.hex))
-        self.assertEqual(request.call_count, 8)
+        self.assertEqual(
+            request.call_args_list,
+            [call(self.index, "DELETE", path, missing_ok=True)]
+            + [call(self.index, "GET", path, missing_ok=True)] * 4,
+        )
         receipt_source = item.source
         phase, cursor = self.index.phase, self.index.cursor
 
@@ -444,7 +719,50 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(item.delete_failures, 0)
         self.deliver()
         self.assertFalse(self.items.filter(pk=item.pk).exists())
-        request.assert_called_once_with(self.index, "DELETE", path, missing_ok=True)
+        request.assert_called_once_with(self.index, "GET", path, missing_ok=True)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_deferred_delete_verifies_identity_before_reissuing_delete(self, request):
+        (item,) = self.archive_indexed_passages(1)
+        self.items.filter(pk=item.pk).update(delete_retry_at=timezone.now())
+        path = cloudflare.item_path(item.remote_id)
+        for change in ({"id": "different-id"}, {"key": uuid4().hex + ".txt"}):
+            with self.subTest(change=change):
+                request.return_value = self.response(item) | change
+                self.deliver()
+                request.assert_called_once_with(
+                    self.index, "GET", path, missing_ok=True
+                )
+                self.assertEqual(self.index.error_code, "search_response_invalid")
+                self.assertTrue(self.items.filter(pk=item.pk, status="delete").exists())
+                request.reset_mock()
+
+        request.side_effect = [self.response(item), None]
+        self.deliver()
+        self.assertEqual(
+            request.call_args_list,
+            [
+                call(self.index, "GET", path, missing_ok=True),
+                call(self.index, "DELETE", path, missing_ok=True),
+            ],
+        )
+        self.assertFalse(self.items.filter(pk=item.pk).exists())
+
+    @patch("core.case_search.cloudflare.request")
+    def test_deferred_delete_rechecks_case_approval_after_read(self, request):
+        (item,) = self.archive_indexed_passages(1)
+        self.items.filter(pk=item.pk).update(delete_retry_at=timezone.now())
+        path = cloudflare.item_path(item.remote_id)
+
+        def revoke_after_read(*args, **kwargs):
+            Case.objects.filter(pk=self.case.pk).update(external_ai_enabled=False)
+            return self.response(item)
+
+        request.side_effect = revoke_after_read
+        self.deliver()
+        request.assert_called_once_with(self.index, "GET", path, missing_ok=True)
+        self.assertTrue(self.items.filter(pk=item.pk, status="delete").exists())
+        self.assertEqual(self.index.error_code, "search_disabled")
 
     @patch("core.case_search.cloudflare.request")
     def test_restore_waits_for_pending_delete_before_staging_fresh_receipt(
@@ -478,7 +796,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             clock.return_value = item.delete_retry_at
             request.return_value = None
             self.deliver()
-            request.assert_called_once_with(self.index, "DELETE", path, missing_ok=True)
+            request.assert_called_once_with(self.index, "GET", path, missing_ok=True)
             self.assertFalse(self.items.filter(pk=item.pk).exists())
             for _ in range(4):
                 if self.items.filter(source_id=item.source_id).exists():
@@ -519,12 +837,14 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             thread = get_ident()
             if path.endswith(namespace_path):
                 checks[thread].append("namespace")
-                return {"name": self.index.namespace}, 50
+                return {"result": {"name": self.index.namespace}}, 50
             if path.endswith(instance_path):
                 checks[thread].append("instance")
                 return {
-                    "id": self.index.instance,
-                    "public_endpoint_params": {"enabled": False},
+                    "result": {
+                        "id": self.index.instance,
+                        "public_endpoint_params": {"enabled": False},
+                    }
                 }, 50
             self.assertTrue(path.endswith(instance_path + "/items"))
             self.assertEqual(request.get_method(), "POST")
@@ -539,7 +859,9 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             try:
                 if first_batch:
                     simultaneous.wait(timeout=10)
-                return {"key": key, "id": key[:-4], "status": "completed"}, 50
+                return {
+                    "result": {"key": key, "id": key[:-4], "status": "completed"}
+                }, 50
             finally:
                 with lock:
                     in_flight -= 1
@@ -573,11 +895,13 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             self.assertIsNone(request.data)
             path = urlsplit(request.full_url).path
             if path.endswith(namespace_path):
-                return {"name": self.index.namespace}, 50
+                return {"result": {"name": self.index.namespace}}, 50
             self.assertTrue(path.endswith(instance_path))
             return {
-                "id": self.index.instance,
-                "public_endpoint_params": {"enabled": True},
+                "result": {
+                    "id": self.index.instance,
+                    "public_endpoint_params": {"enabled": True},
+                }
             }, 50
 
         exchange.side_effect = privacy_check
@@ -690,6 +1014,75 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(due.status, "completed")
         self.assertEqual(recent.status, "poll")
         self.assertEqual(recent.checked_at, now)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_full_recheck_removes_four_due_items_per_delivery(self, request):
+        items = self.archive_indexed_passages(5)
+        HostedSearchRecheck.objects.create(index=self.index, page=1)
+        simultaneous = Barrier(4)
+
+        def remove(index, method, path, *, missing_ok):
+            self.assertEqual(index.pk, self.index.pk)
+            self.assertEqual(method, "DELETE")
+            self.assertTrue(missing_ok)
+            self.assertIn(
+                path, [cloudflare.item_path(item.remote_id) for item in items[:4]]
+            )
+            simultaneous.wait(timeout=10)
+
+        request.side_effect = remove
+        self.deliver()
+
+        self.assertEqual(request.call_count, 4)
+        self.assertEqual(list(self.items.values_list("pk", flat=True)), [items[4].pk])
+        self.assertEqual(self.index.status, "queued")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_full_recheck_saves_delete_outcomes_before_backing_off(self, request):
+        removed, pending, deferred, throttled = self.archive_indexed_passages(4)
+        HostedSearchRecheck.objects.create(index=self.index, page=1)
+        deadline = timezone.now() + timedelta(minutes=5)
+
+        def provider(index, method, path, *, missing_ok):
+            self.assertEqual(index.pk, self.index.pk)
+            self.assertTrue(missing_ok)
+            if method == "GET":
+                self.assertEqual(path, cloudflare.item_path(pending.remote_id))
+                return self.response(pending) | {"next_action": "DELETE"}
+            self.assertEqual(method, "DELETE")
+            if path == cloudflare.item_path(pending.remote_id):
+                raise cloudflare.HostedSearchError("search_unavailable")
+            if path == cloudflare.item_path(deferred.remote_id):
+                raise cloudflare.HostedSearchError(
+                    "search_rate_limit", retry_at=deadline
+                )
+            if path == cloudflare.item_path(throttled.remote_id):
+                raise cloudflare.HostedSearchError(
+                    "search_rate_limit", retry_at=deadline, provider_throttled=True
+                )
+            self.assertEqual(path, cloudflare.item_path(removed.remote_id))
+
+        request.side_effect = provider
+        self.deliver()
+
+        self.assertFalse(self.items.filter(pk=removed.pk).exists())
+        pending.refresh_from_db()
+        self.assertEqual(pending.delete_failures, 1)
+        self.assertIsNotNone(pending.delete_retry_at)
+        self.assertEqual(
+            self.items.filter(
+                pk__in=[deferred.pk, throttled.pk], status="delete", delete_failures=0
+            ).count(),
+            2,
+        )
+        self.assertEqual(
+            (self.index.failures, self.index.error_code), (1, "search_rate_limit")
+        )
+        delivery = TaskDelivery.objects.get(
+            task_path=lifecycle.sync_index.module_path,
+            args_kwargs__args=[str(self.index.pk), str(self.index.token)],
+        )
+        self.assertGreaterEqual(delivery.run_after, deadline)
 
     @patch("core.case_search.cloudflare.request")
     def test_rate_limited_upload_keeps_the_other_receipt_and_delays_delivery(

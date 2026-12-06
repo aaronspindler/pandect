@@ -124,8 +124,28 @@ relationship suggestions have a separate passage-linked review workflow.
 
 In **Processing → Cloudflare AI Search indexing**, see preparation, upload,
 indexing and failures. Current sources can produce several passages, so the
-passage count can grow during preparation. The panel shows the last available
-Cloudflare status and identifies previously indexed passages under recheck.
+passage count can grow during preparation. **Latest passage check** is the last
+recorded status check for an individual passage. Previously indexed passages
+under recheck can still supply results after Pandect verifies the current source.
+An indexing request can time out while removing an obsolete passage. The panel
+reports the indexing error and shows how many known passages await removal.
+
+Case owners and editors can select **Recheck and resync index**, including while
+ordinary indexing is underway. The worker compares the current eligible case
+records with the items in this case’s private Cloudflare instance. It restores
+missing passages and removes obsolete indexed copies, including Pandect passages
+whose local indexing records were lost. The panel shows the request’s progress
+and the time of the last completed full recheck. That time describes the
+completed comparison. Later case changes queue their own updates.
+
+The worker checks each listed item's versioned Pandect receipt, current source,
+UTF-8 byte length, search filter metadata, and provider indexing status. It uses
+the [item inventory](https://developers.cloudflare.com/api/resources/ai_search/subresources/namespaces/subresources/instances/subresources/items/methods/list/)
+and keeps a checkpoint between pages. This detects deleted or superseded case
+material and discrepancies in the listed metadata. A same-length change made
+directly to a remote file under the same receipt key would require a separate
+byte-for-byte comparison. Unrecognized files, incomplete provider responses and
+unconfirmed removals leave the recheck unfinished.
 
 If progress appears stuck, case owners and editors can select **Nudge
 indexing**. Pandect resumes interrupted background work from its last saved
@@ -143,8 +163,11 @@ record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
 
-If Cloudflare marks a passage for deletion and the request fails to finish,
-Pandect retries that passage while other removals and indexing continue. If
+During a full recheck, the worker can remove up to four obsolete passages
+concurrently within the shared Cloudflare request budget. If a deletion times
+out and Cloudflare marks the passage for removal, the worker checks the item
+by ID on its next attempt. It waits while removal is pending and clears the
+local receipt when Cloudflare confirms the item is gone. If
 cleanup still needs attention after the retries, the Processing panel reports
 it. Owners and editors can select **Resume indexing** to retry pending cleanup
 and failed passages from the saved indexing position.

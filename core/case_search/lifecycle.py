@@ -4,6 +4,7 @@ import json
 import logging
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 from math import ceil
 from urllib.parse import urlencode
@@ -20,6 +21,7 @@ from cases.permissions import get_case_for_verified_user
 from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchRefresh,
     HostedSearchSource,
 )
@@ -29,7 +31,7 @@ from . import cloudflare, material
 from .cloudflare import HostedSearchError
 
 PREPARE_LIMIT = 16
-UPLOAD_LIMIT = 4
+TRANSFER_LIMIT = 4
 STATUS_LIMIT = 50
 # Cloudflare accepts at most ten values in an item metadata $in filter.
 STATUS_FILTER_LIMIT = 10
@@ -81,7 +83,10 @@ def case_setting_changed(case):
         }:
             if old.revision != case.external_ai_revision:
                 old.revision = case.external_ai_revision
-                if old.status == "queued":
+                if (
+                    old.status == "queued"
+                    or HostedSearchRecheck.objects.filter(index=old, page=0).exists()
+                ):
                     enqueue(old)
                 else:
                     old.token = uuid4()
@@ -298,43 +303,63 @@ def reset_delete_retries(items):
     )
 
 
-def delete_passage(index, item):
+def read_deletion_target(index, item, remote_id):
     active(index)
+    current = cloudflare.request(
+        index, "GET", cloudflare.item_path(remote_id), missing_ok=True
+    )
+    if current is not None and (
+        not isinstance(current, dict)
+        or current.get("id") != remote_id
+        or current.get("key") != item.filename
+    ):
+        raise HostedSearchError("search_response_invalid")
+    return current
+
+
+def delete_remote_passage(index, item):
+    """Return the remote ID only when the provider confirms deletion is pending."""
     remote_id = item.remote_id
     if not remote_id:
         # A timed-out upload may have succeeded with a lost receipt.
-        if row := remote_item(index, item):
-            remote_id = row.get("id")
-            if not isinstance(remote_id, str):
-                raise HostedSearchError("search_response_invalid")
-    if remote_id:
         active(index)
-        path = cloudflare.item_path(remote_id)
-        try:
-            cloudflare.request(index, "DELETE", path, missing_ok=True)
-        except HostedSearchError as error:
-            if error.code != "search_unavailable":
+        row = remote_item(index, item)
+        if row is None:
+            return None
+        remote_id = row.get("id")
+        if not isinstance(remote_id, str):
+            raise HostedSearchError("search_response_invalid")
+    if item.delete_retry_at is not None:
+        current = read_deletion_target(index, item, remote_id)
+        if current is None:
+            return None
+        if current.get("next_action") == "DELETE":
+            return remote_id
+    active(index)
+    try:
+        cloudflare.request(
+            index, "DELETE", cloudflare.item_path(remote_id), missing_ok=True
+        )
+    except HostedSearchError as error:
+        if error.code != "search_unavailable":
+            raise
+        current = read_deletion_target(index, item, remote_id)
+        if current is not None:
+            if current.get("next_action") != "DELETE":
                 raise
-            current = cloudflare.request(index, "GET", path, missing_ok=True)
-            if current is not None:
-                # Only separate this retry from the index when Cloudflare confirms
-                # the specific item is already pending deletion.
-                if (
-                    not isinstance(current, dict)
-                    or current.get("id") != remote_id
-                    or current.get("key") != item.filename
-                    or current.get("next_action") != "DELETE"
-                ):
-                    raise
-                item.remote_id = remote_id
-                item.delete_failures += 1
-                item.delete_retry_at = timezone.now() + timedelta(
-                    seconds=(*RETRY_DELAYS, 0)[item.delete_failures - 1]
-                )
-                item.save(
-                    update_fields=["remote_id", "delete_failures", "delete_retry_at"]
-                )
-                return
+            return remote_id
+    return None
+
+
+def apply_passage_deletion(item, pending_id):
+    if pending_id is not None:
+        item.remote_id = pending_id
+        item.delete_failures += 1
+        item.delete_retry_at = timezone.now() + timedelta(
+            seconds=(*RETRY_DELAYS, 0)[item.delete_failures - 1]
+        )
+        item.save(update_fields=["remote_id", "delete_failures", "delete_retry_at"])
+        return
     if item.delete_retry_at is not None:
         # A restore can make this source eligible while Cloudflare is deleting
         # the old item. Reprepare it using a fresh receipt key.
@@ -344,6 +369,10 @@ def delete_passage(index, item):
     item.delete()
 
 
+def delete_passage(index, item):
+    apply_passage_deletion(item, delete_remote_passage(index, item))
+
+
 def upload_file(index, item):
     case = active(index)
     if item.status == "recover" or (index.failures and item.status == "queued"):
@@ -351,27 +380,13 @@ def upload_file(index, item):
         if row:
             receipt(item, row)
             return None
-    found = material.read(case, item.source, item.start)
-    if (
-        not found
-        or found.locator["version"] != item.version
-        or material.corpus.digest(found.text) != item.digest
-        or material.event_dates(case, item.source, found.locator)
-        != (item.event_start, item.event_end)
-    ):
+    upload = material.current_upload(case, item)
+    if upload is None:
         item.status = "delete"
         item.save(update_fields=["status"])
         item.source.dirty, item.source.offset = True, 0
         item.source.save(update_fields=["dirty", "offset"])
-        return None
-    metadata = {
-        "pub": str(item.available_at.timestamp()),
-        "from_at": str(item.event_start.timestamp()),
-        "to_at": str(item.event_end.timestamp()),
-        "kind": found.locator["kind"],
-        "surface": item.source.surface,
-    }
-    return item.filename, found.text, metadata
+    return upload
 
 
 def send_file(index, file, **kwargs):
@@ -385,11 +400,11 @@ def send_file(index, file, **kwargs):
     )
 
 
-def send_file_in_thread(index, file, usage):
-    # The caller holds the index lock. Threads recheck the grant and do network
-    # I/O, while the caller owns receipt writes and post-commit usage accounting.
+def request_in_thread(operation, *args, **kwargs):
+    # Threads use independent connections to recheck the grant. The caller
+    # holds the index lock and owns receipt writes and post-commit accounting.
     try:
-        return send_file(index, file, usage_callback=usage.append)
+        return operation(*args, **kwargs)
     finally:
         connections.close_all()
 
@@ -418,27 +433,50 @@ def send_passages(index, pending):
             raise error
         return
     errors = []
-    with ThreadPoolExecutor(max_workers=UPLOAD_LIMIT) as pool:
+    with ThreadPoolExecutor(max_workers=TRANSFER_LIMIT) as pool:
         uploads = []
         for item, file in files:
             usage = []
-            future = pool.submit(send_file_in_thread, index, file, usage)
+            future = pool.submit(
+                request_in_thread, send_file, index, file, usage_callback=usage.append
+            )
             uploads.append((item, future, usage))
         for item, future, usage in uploads:
             if error := finish_upload(item, future.result, attempted_at):
                 errors.append(error)
             for record in usage:
                 transaction.on_commit(record)
-    if errors:
-        # Give an actual provider cooldown priority over a local deferral.
-        error = next(
-            (err for err in errors if getattr(err, "provider_throttled", False)), None
-        )
-        if not error:
-            error = next(
-                (err for err in errors if not getattr(err, "retry_at", None)), errors[0]
-            )
-        raise error
+    raise_batch_error(errors)
+
+
+def raise_batch_error(errors):
+    if not errors:
+        return
+    # A provider cooldown takes priority over ordinary errors and local deferrals.
+    throttled = [err for err in errors if getattr(err, "provider_throttled", False)]
+    if throttled:
+        raise max(throttled, key=lambda err: err.retry_at)
+    raise next((err for err in errors if not getattr(err, "retry_at", None)), errors[0])
+
+
+def delete_passages(index, pending):
+    if len(pending) == 1:
+        delete_passage(index, pending[0])
+        return
+    errors = []
+    with ThreadPoolExecutor(max_workers=TRANSFER_LIMIT) as pool:
+        futures = [
+            pool.submit(request_in_thread, delete_remote_passage, index, item)
+            for item in pending
+        ]
+        for item, future in zip(pending, futures, strict=True):
+            try:
+                pending_id = future.result()
+            except DELIVERY_ERRORS as exc:
+                errors.append(exc)
+            else:
+                apply_passage_deletion(item, pending_id)
+    raise_batch_error(errors)
 
 
 def list_passage_statuses(index, targets=()):
@@ -520,14 +558,28 @@ def sources_with_receipts(index):
     return sources.filter(Exists(receipts.exclude(status="queued")), offset=0)
 
 
-def advance_passages(index, case, *, refresh_page=None):
+@contextmanager
+def defer_inventory_confirmation(items, candidates, rechecking):
+    try:
+        yield
+    finally:
+        if rechecking:
+            # Upload and poll acknowledgements may cover only part of a batch.
+            # Their delivery status alone cannot verify the canonical metadata.
+            items.filter(
+                pk__in=[item.pk for item in candidates], status="completed"
+            ).update(status="check")
+
+
+def advance_passages(index, case, *, refresh_page=None, rechecking=False):
     from .archive import apply_refresh
 
     sources = HostedSearchSource.objects.filter(index=index)
     items = HostedSearchItem.objects.filter(source__index=index)
     now = timezone.now()
-    if item := due_deletions(items, now).order_by("pk").first():
-        delete_passage(index, item)
+    delete_limit = TRANSFER_LIMIT if rechecking else 1
+    if pending := list(due_deletions(items, now).order_by("pk")[:delete_limit]):
+        delete_passages(index, pending)
         return 0
     # Recheck existing remote material before polling or uploading unrelated work.
     # Only the first window needs to decide which earlier receipts are obsolete.
@@ -538,6 +590,9 @@ def advance_passages(index, case, *, refresh_page=None):
     # When the oldest check is due, reconcile neighboring receipts in the same
     # request so recently submitted items do not each trigger their own poll.
     checks = items.filter(status__in=("poll", "check")).order_by("checked_at", "pk")
+    if rechecking:
+        # A full inventory checks these in provider pages of 50.
+        checks = checks.exclude(status="check")
     due = checks.filter(
         Q(status="check") | Q(checked_at__lte=timezone.now() - POLL_INTERVAL)
     )
@@ -547,7 +602,10 @@ def advance_passages(index, case, *, refresh_page=None):
                 : STATUS_LIMIT - len(pending_checks)
             ]
         )
-        check_passages(index, pending_checks, neighbors)
+        with defer_inventory_confirmation(
+            items, pending_checks + neighbors, rechecking
+        ):
+            check_passages(index, pending_checks, neighbors)
         return 0
 
     uploads = (
@@ -555,12 +613,13 @@ def advance_passages(index, case, *, refresh_page=None):
         .select_related("source")
         .order_by("checked_at", "pk")
     )
-    pending = list(uploads[:UPLOAD_LIMIT])
-    if len(pending) < UPLOAD_LIMIT and prepare_passages(case, sources):
+    pending = list(uploads[:TRANSFER_LIMIT])
+    if len(pending) < TRANSFER_LIMIT and prepare_passages(case, sources):
         # Commit newly staged receipt keys before any upload can reach Cloudflare.
         return 0
     if pending:
-        send_passages(index, pending)
+        with defer_inventory_confirmation(items, pending, rechecking):
+            send_passages(index, pending)
         return 0
     if index.phase < len(material.surfaces()):
         discover_sources(index, case)
@@ -584,6 +643,8 @@ def advance_passages(index, case, *, refresh_page=None):
 
 
 def step(index, *, refresh_page=None):
+    from .recheck import compare_page, restart
+
     if index.retired:
         cloudflare.request(index, "DELETE", missing_ok=True)
         if cloudflare.request(index, "GET", missing_ok=True) is not None:
@@ -591,12 +652,18 @@ def step(index, *, refresh_page=None):
         index.delete()
         return False
     case = active(index)
+    checkpoint = getattr(index, "recheck", None)
+    rechecking = checkpoint is not None and checkpoint.page is not None
     delay = 0
-    if not index.provisioned:
+    if rechecking and checkpoint.page == 0:
+        restart(index, checkpoint)
+    elif not index.provisioned:
         cloudflare.ensure_instance(index, lambda: active(index))
         index.provisioned = True
     else:
-        delay = advance_passages(index, case, refresh_page=refresh_page)
+        delay = advance_passages(
+            index, case, refresh_page=refresh_page, rechecking=rechecking
+        )
         if delay is None:
             items = HostedSearchItem.objects.filter(source__index=index)
             index.error_code = ""
@@ -604,9 +671,15 @@ def step(index, *, refresh_page=None):
                 index.error_code = "search_delete_failed"
             elif items.filter(status="error").exists():
                 index.error_code = "search_item_failed"
-            index.status = "failed" if index.error_code else "ready"
-            index.save()
-            return True
+            if (
+                index.error_code
+                or not rechecking
+                or compare_page(case, index, checkpoint, items)
+            ):
+                index.status = "failed" if index.error_code else "ready"
+                index.save()
+                return True
+            delay = 0
     had_error = bool(index.error_code)
     index.failures = 0
     index.error_code = ""
@@ -635,7 +708,7 @@ def sync_index(index_id, token):
     # same instance or immutable item key, including after a process crash.
     with transaction.atomic():
         index = (
-            HostedSearchIndex.objects.select_for_update()
+            HostedSearchIndex.objects.select_for_update(no_key=True)
             .filter(pk=index_id, token=token)
             .first()
         )

@@ -11,6 +11,7 @@ from cases.permissions import get_case, require_verified_email
 from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchRefresh,
     HostedSearchSource,
 )
@@ -146,15 +147,34 @@ def result_published(result):
 def search_index_status(case, *, count_passages=True):
     index = None
     if case.external_ai_enabled:
-        index = HostedSearchIndex.objects.filter(
-            case_key=case.pk, retired=False, revision=case.external_ai_revision
-        ).first()
+        index = (
+            HostedSearchIndex.objects.filter(
+                case_key=case.pk, retired=False, revision=case.external_ai_revision
+            )
+            .select_related("recheck")
+            .first()
+        )
+    recheck = getattr(index, "recheck", None)
     status = (
         "disabled"
         if not case.external_ai_enabled
         else (index.status if index else "unprepared")
     )
-    reason = (index.error_code if index else "") or ""
+    code = index.error_code if index else ""
+    if (
+        recheck
+        and recheck.page == 0
+        and not (status == "failed" and index.failures and code)
+    ):
+        status, code = "queued", ""
+    if code == "search_unavailable":
+        reason = "The last Cloudflare indexing request did not complete."
+    elif code == "search_item_failed":
+        reason = "Cloudflare could not index some passages."
+    else:
+        reason = NOTICES.get(
+            code, "Cloudflare search indexing was interrupted." if code else ""
+        )
     counts = {"documents": 0, "passages": 0}
     sources_in_scope = None
     if index:
@@ -170,6 +190,7 @@ def search_index_status(case, *, count_passages=True):
                 indexing=Count("pk", filter=Q(status="poll")),
                 rechecking=Count("pk", filter=Q(status="check")),
                 failed=Count("pk", filter=Q(status="error") | exhausted_deletions()),
+                pending_removal=Count("pk", filter=Q(status="delete")),
                 checked_at=Max("checked_at", filter=~Q(status="delete")),
             )
             counts["preparing"] = status == "queued" and (
@@ -188,13 +209,12 @@ def search_index_status(case, *, count_passages=True):
             "ready": "Cloudflare search is ready.",
             "failed": "Cloudflare search indexing needs attention.",
         }[status],
-        "reason": "Cloudflare could not index some passages."
-        if reason == "search_item_failed"
-        else NOTICES.get(
-            reason, "Cloudflare search indexing was interrupted." if reason else ""
-        ),
+        "reason": reason,
         "provisioned": bool(index and index.provisioned),
         "sources_in_scope": sources_in_scope,
+        "index_id": index.pk if index else None,
+        "recheck_page": recheck.page if recheck else None,
+        "rechecked_at": recheck.rechecked_at if recheck else None,
         **counts,
         "can_retry": status == "failed",
         "token": index.token if index else None,
@@ -209,13 +229,13 @@ def nudge_case_search(case, actor, token):
         return False
     # Workers hold this lock throughout each step, including provider requests.
     index = (
-        HostedSearchIndex.objects.select_for_update(skip_locked=True)
+        HostedSearchIndex.objects.select_for_update(skip_locked=True, of=("self",))
         .filter(
+            Q(status="queued") | Q(recheck__page=0),
             case_key=case.pk,
             retired=False,
             revision=case.external_ai_revision,
             token=token,
-            status="queued",
         )
         .first()
     )
@@ -237,6 +257,27 @@ def nudge_case_search(case, actor, token):
         status="recover"
     )
     enqueue(index)
+    return True
+
+
+@transaction.atomic
+def recheck_case_search(case, actor, index_id):
+    case = get_case(actor, case.pk, edit=True, lock=True)
+    require_verified_email(actor)
+    index = HostedSearchIndex.objects.filter(
+        pk=index_id, case_key=case.pk, revision=case.external_ai_revision, retired=False
+    ).first()
+    if not case.external_ai_enabled or not index:
+        return False
+    authorize(case, index)
+    _, created = HostedSearchRecheck.objects.get_or_create(index=index)
+    if not created and not HostedSearchRecheck.objects.filter(
+        index=index, page__isnull=True
+    ).update(page=0):
+        return False
+    # A worker holding the index lock will either consume this token or publish
+    # its successor. Both read the durable request before doing further work.
+    sync_index.enqueue(str(index.pk), str(index.token))
     return True
 
 
@@ -263,6 +304,12 @@ def resume_case_search(case, actor):
     errors.filter(remote_id="").update(status="recover", attempt_started_at=None)
     errors.update(status="queued", attempt_started_at=None)
     reset_delete_retries(items)
+    if index.error_code == "search_inventory_changed":
+        from .recheck import restart_inventory
+
+        checkpoint = getattr(index, "recheck", None)
+        if checkpoint and checkpoint.page:
+            restart_inventory(checkpoint)
     index.failures, index.error_code = 0, ""
     enqueue(index)
     return True
@@ -287,15 +334,10 @@ def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
     if index.status == "queued" and not interrupted_token:
         return False
     if retry or interrupted_token or index.status == "ready":
-        items = HostedSearchItem.objects.filter(source__index=index)
-        items.filter(status="error").update(status="queued", attempt_started_at=None)
-        items.filter(status="completed").update(status="check")
-        reset_delete_retries(items)
-        if interrupted_token:
-            items.filter(status="queued").update(status="recover")
-        HostedSearchSource.objects.filter(index=index).update(dirty=True, offset=0)
-        index.provisioned = False
-        index.phase, index.cursor, index.failures, index.error_code = 0, None, 0, ""
+        from .recheck import restart
+
+        checkpoint, _ = HostedSearchRecheck.objects.get_or_create(index=index)
+        restart(index, checkpoint)
         enqueue(index)
         return True
     return False

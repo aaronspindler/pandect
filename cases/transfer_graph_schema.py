@@ -289,6 +289,7 @@ OMIT = {
     "core.gatewayrequest",
     "core.hostedsearchindex",
     "core.hostedsearchitem",
+    "core.hostedsearchrecheck",
     "core.hostedsearchrefresh",
     "core.hostedsearchrefreshresult",
     "core.hostedsearchsource",
