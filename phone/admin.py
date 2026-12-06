@@ -1,14 +1,34 @@
-from django.contrib import admin
+import json
+from collections import Counter
+from uuid import UUID
+
+from django.contrib import admin, messages
+from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
+from django.core.exceptions import PermissionDenied
 from django.db.models import F, Q
-from django.urls import reverse
+from django.db.models.functions import Greatest, Least
+from django.http import StreamingHttpResponse
+from django.shortcuts import redirect
+from django.template.response import TemplateResponse
+from django.urls import path, reverse
+from django.utils.decorators import method_decorator
 from django.utils.html import format_html
+from django.views.decorators.http import require_http_methods
 
 from cases.admin_access import CaseScopedReadOnlyAdmin
 from cases.permissions import accessible_cases
 from core.evidence.admin import EvidenceAdmin
 from core.evidence.queries import same_case_evidence
+from people.models import Person
+from phone.conversation_deletion import (
+    confirm_conversation_deletion,
+    conversation_label,
+    get_conversation_deletion,
+    get_conversation_deletion_target,
+    start_conversation_deletion,
+)
 from phone.conversation_instances import instance_url
-from phone.conversations import pair_messages
+from phone.conversations import pair_messages, reported_pair
 from phone.forms import (
     FaceTimeEvidenceForm,
     PhoneCallEvidenceForm,
@@ -105,11 +125,223 @@ class FaceTimeAttachmentInline(CallAttachmentInline):
     fk_name = "facetime"
 
 
+def _message_filter_people(messages):
+    return (
+        Person.objects.using(messages.db)
+        .select_related("case")
+        .only("first_name", "last_name", "email", "phone_number", "case__name")
+    )
+
+
+class MessageParticipantFilter(admin.SimpleListFilter):
+    def has_output(self):
+        # Keep applying a selected filter even after its choices disappear.
+        return self.value() is not None or super().has_output()
+
+    @staticmethod
+    def disambiguate_labels(choices):
+        counts = Counter(label for _, label in choices)
+        return [
+            (
+                value,
+                f"{label} [{value.replace(',', ', ')}]" if counts[label] > 1 else label,
+            )
+            for value, label in choices
+        ]
+
+
+class MessageSenderFilter(MessageParticipantFilter):
+    title = "sender"
+    parameter_name = "sender"
+
+    def lookups(self, request, model_admin):
+        messages = model_admin.get_queryset(request)
+        senders = _message_filter_people(messages).filter(
+            pk__in=messages.order_by().values("sender_id")
+        )
+        return self.disambiguate_labels(
+            [(str(sender.pk), f"{sender} ({sender.case})") for sender in senders]
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() is None:
+            return queryset
+        try:
+            sender_id = UUID(self.value())
+        except ValueError:
+            return queryset.none()
+        return queryset.filter(sender_id=sender_id)
+
+
+class MessageConversationFilter(MessageParticipantFilter):
+    title = "conversation pair"
+    parameter_name = "conversation_pair"
+
+    def lookups(self, request, model_admin):
+        messages = model_admin.get_queryset(request)
+        pairs = list(
+            messages.filter(recipient_id__isnull=False)
+            .order_by()
+            .values_list(
+                Least("sender_id", "recipient_id"),
+                Greatest("sender_id", "recipient_id"),
+            )
+            .distinct()
+        )
+        people = _message_filter_people(messages).in_bulk(
+            {person_id for pair in pairs for person_id in pair}
+        )
+        choices = []
+        for first_id, second_id in pairs:
+            if first_id not in people or second_id not in people:
+                continue
+            first, second = people[first_id], people[second_id]
+            names = sorted((str(first), str(second)), key=str.casefold)
+            choices.append(
+                (f"{first_id},{second_id}", f"{' ↔ '.join(names)} ({first.case})")
+            )
+        return sorted(
+            self.disambiguate_labels(choices), key=lambda choice: choice[1].casefold()
+        )
+
+    def queryset(self, request, queryset):
+        if self.value() is None:
+            return queryset
+        try:
+            first_id, second_id = map(UUID, self.value().split(","))
+        except ValueError:
+            return queryset.none()
+        return queryset.filter(reported_pair(first_id, second_id))
+
+
 @admin.register(TextMessageEvidence)
 class TextMessageEvidenceAdmin(EvidenceAdmin):
     kind = "text-message"
     original_fields = TextMessageEvidenceForm.original_fields
     type_fields = TextMessageEvidenceForm.type_fields
+    list_filter = (
+        MessageSenderFilter,
+        MessageConversationFilter,
+        *EvidenceAdmin.list_filter,
+    )
+    # Django adds a separate aggregate expression for each filter choice.
+    show_facets = admin.ShowFacets.NEVER
+
+    def get_urls(self):
+        return [
+            path(
+                "<uuid:message_id>/delete-conversation/",
+                self.admin_site.admin_view(self.delete_conversation_view),
+                name="phone_textmessageevidence_delete_conversation",
+            ),
+            path(
+                "conversation-deletion/<uuid:deletion_id>/",
+                self.admin_site.admin_view(self.conversation_deletion_view),
+                name="phone_textmessageevidence_conversation_deletion",
+            ),
+            *super().get_urls(),
+        ]
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
+    def delete_conversation_view(self, request, message_id):
+        if not self.has_delete_permission(request):
+            raise PermissionDenied
+        if request.method == "POST":
+            job = start_conversation_deletion(request.user, message_id)
+            return self._conversation_deletion_redirect(request, job.pk)
+        message = get_conversation_deletion_target(request.user, message_id)
+        return self._conversation_deletion_page(
+            request,
+            case=message.case,
+            label=conversation_label(message),
+            anchor_id=message.pk,
+            is_group=message.recipient_id is None,
+        )
+
+    @method_decorator(require_http_methods(["GET", "POST"]))
+    def conversation_deletion_view(self, request, deletion_id):
+        if not self.has_delete_permission(request):
+            raise PermissionDenied
+        if request.method == "POST" and request.POST.get("confirm") == "yes":
+            confirm_conversation_deletion(
+                request.user, deletion_id, request.POST.get("fingerprint", "")
+            )
+            return self._conversation_deletion_redirect(request, deletion_id)
+        download = request.method == "GET" and request.GET.get("download") == "manifest"
+        job = get_conversation_deletion(
+            request.user, deletion_id, include_entries=download
+        )
+        if download and job.status == "review":
+            return self._conversation_deletion_manifest(job)
+        if request.method == "POST":
+            self.message_user(
+                request, "Check the confirmation box to continue.", level=messages.ERROR
+            )
+        anchor_id = None
+        if (
+            job.status != "done"
+            and self.get_queryset(request).filter(pk=job.anchor_id).exists()
+        ):
+            anchor_id = job.anchor_id
+        return self._conversation_deletion_page(
+            request,
+            job=job,
+            case=job.case,
+            label=job.label,
+            anchor_id=anchor_id,
+            is_group=job.second_id is None,
+        )
+
+    def _conversation_deletion_redirect(self, request, deletion_id):
+        url = reverse(
+            "admin:phone_textmessageevidence_conversation_deletion",
+            args=(deletion_id,),
+            current_app=self.admin_site.name,
+        )
+        return redirect(
+            add_preserved_filters(
+                {
+                    "opts": self.opts,
+                    "preserved_filters": self.get_preserved_filters(request),
+                },
+                url,
+            )
+        )
+
+    def _conversation_deletion_page(self, request, **context):
+        request.current_app = self.admin_site.name
+        return TemplateResponse(
+            request,
+            "phone/admin/conversation_deletion.html",
+            {
+                **self.admin_site.each_context(request),
+                "opts": self.opts,
+                "title": "Delete conversation messages",
+                "preserved_filters": self.get_preserved_filters(request),
+                **context,
+            },
+        )
+
+    @staticmethod
+    def _conversation_deletion_manifest(job):
+        response = StreamingHttpResponse(
+            json.JSONEncoder().iterencode(
+                {
+                    "schema": "pandect.conversation-deletion.v1",
+                    "case_id": str(job.case_id),
+                    "fingerprint": job.fingerprint,
+                    "message_count": job.message_count,
+                    "counts": job.counts,
+                    "entries": job.entries,
+                }
+            ),
+            content_type="application/octet-stream",
+        )
+        response["Content-Disposition"] = (
+            f'attachment; filename="conversation-deletion-{job.pk}.json"'
+        )
+        response["X-Content-Type-Options"] = "nosniff"
+        return response
 
 
 class CallEvidenceAdmin(EvidenceAdmin):

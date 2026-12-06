@@ -21,6 +21,7 @@
       {% for item in selected_items %}<input type="hidden" name="{{ action_checkbox_name }}" value="{{ item.pk }}">{% endfor %}
       {% for revision in revisions %}<input type="hidden" name="revision" value="{{ revision }}">{% endfor %}
       {% include "core/admin/deletion_summary.html" %}
+      {% if use_worker %}<p>The worker will recheck the inventory and delete this selection after confirmation. You can follow its progress on the status page.</p>{% endif %}
       <p><label class="evidence-delete-confirm"><input type="checkbox" name="confirm" value="yes" required> I confirm permanent deletion.</label></p>
       <button type="submit" name="post" value="yes">Permanently delete selected evidence</button>
       <a role="button" class="button evidence-delete-cancel" href="{% add_preserved_filters cancel_url %}">Cancel</a>

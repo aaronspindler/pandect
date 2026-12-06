@@ -6,6 +6,7 @@ from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
+from django.db.models import F, Q
 from django.db.models.functions import Length
 
 from core.analysis.errors import AnalysisError
@@ -15,6 +16,48 @@ from core.evidence.queries import scoped_evidence
 from core.storage import canonical_bytes
 
 MAX_WRITING_MESSAGES = 10_000
+
+
+def writing_originals(case):
+    return (
+        scoped_evidence(case, "text-message")
+        .filter(
+            is_archived=False,
+            screenshot_context__isnull=True,
+        )
+        .exclude(body="")
+    )
+
+
+def confirmed_writing_originals(case):
+    """Check import provenance before using a confirmed example's conversation."""
+    return writing_originals(case).filter(
+        Q(communication_context__isnull=True)
+        | (
+            Q(
+                communication_context__case=case,
+                communication_context__message_id=F("pk"),
+                communication_context__source_document__case=case,
+                communication_context__source_sha256=F(
+                    "communication_context__source_document__sha256"
+                ),
+            )
+            & (
+                Q(communication_context__import_run__isnull=True)
+                | Q(communication_context__import_run__case=case)
+            )
+        )
+    )
+
+
+def check_writing_case_revision(case, current):
+    if (case.activity.evidence, case.activity.people) != (
+        current.activity.evidence,
+        current.activity.people,
+    ):
+        raise ValidationError(
+            "The case changed during comparison. Compare the sample again."
+        )
 
 
 def check_message_count(count):
@@ -27,13 +70,28 @@ def check_message_count(count):
 
 def writing_scope(operation, parameters):
     scope = parameters.get("writing_scope", {})
+    if operation == "full_writing_search" and isinstance(scope, dict):
+        return scope if scope.get("version") == 2 else None
     if (
-        operation in {"style_profiles", "style_change"}
+        operation in {"style_profiles", "style_change", "contact_writing_search"}
         and isinstance(scope, dict)
         and scope.get("version") == 1
     ):
         return scope
     return None
+
+
+def message_snapshot(identifier, checksum):
+    return {
+        "id": source_id({"kind": "text-message", "id": identifier}),
+        "kind": "text-message",
+        "evidence_id": str(identifier),
+        "attachment_id": None,
+        "result_id": None,
+        "review_id": None,
+        "geocode_candidate": None,
+        "sha256": checksum,
+    }
 
 
 def snapshot_messages(case, scope, selections):
@@ -43,7 +101,7 @@ def snapshot_messages(case, scope, selections):
     total_bytes = 0
     person_id = UUID(scope["person_id"])
     messages = scoped_evidence(case, "text-message").filter(
-        sender_id=person_id, is_archived=False
+        sender_id=person_id, is_archived=False, voice_note__isnull=True
     )
     for batch in batched(selections, 500, strict=False):
         check_message_count(len(snapshots) + len(batch))
@@ -62,22 +120,11 @@ def snapshot_messages(case, scope, selections):
                 "Narrow the date range.",
                 code="source_material_limit",
             )
-        for choice, identifier in zip(batch, identifiers, strict=True):
+        for identifier in identifiers:
             if identifier in seen or identifier not in checksums:
                 raise AnalysisError("source_changed")
             seen.add(identifier)
-            snapshots.append(
-                {
-                    "id": source_id(choice),
-                    "kind": "text-message",
-                    "evidence_id": str(identifier),
-                    "attachment_id": None,
-                    "result_id": None,
-                    "review_id": None,
-                    "geocode_candidate": None,
-                    "sha256": checksums[identifier],
-                }
-            )
+            snapshots.append(message_snapshot(identifier, checksums[identifier]))
     period_split = scope.get("period_split")
     if not snapshots or (
         "period_split" in scope
@@ -91,7 +138,15 @@ def source_batches(case, scope, inputs, *, with_content=True):
     """Resolve ordered pages, reading large messages individually."""
     from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
 
-    person_id = UUID(scope["person_id"])
+    if scope.get("version") == 2:
+        for page in batched(inputs, 128, strict=False):
+            # The attributed passage has its own frozen bounds and checksum.
+            # Source navigation resolves the original evidence only.
+            snapshots = [row | {"result_id": None} for row in page]
+            cache = SourceResolutionCache(case, active_only=True, with_content=False)
+            yield resolve_snapshots(snapshots, case, cache=cache)
+        return
+    person_id = UUID(scope["person_id"]) if "person_id" in scope else None
     for page in batched(inputs, 128, strict=False):
         if with_content:
             originals = scoped_evidence(case, "text-message").filter(
@@ -123,7 +178,7 @@ def source_batches(case, scope, inputs, *, with_content=True):
             resolved = resolve_snapshots(group, case, cache=cache)
             if any(
                 source.kind != "text-message"
-                or source.item.sender_id != person_id
+                or (person_id is not None and source.item.sender_id != person_id)
                 or source.derived_result_id
                 for source in resolved
             ):
@@ -131,8 +186,17 @@ def source_batches(case, scope, inputs, *, with_content=True):
             yield resolved
 
 
-def verify_membership(case, scope, inputs):
+def verify_membership(case, scope, inputs, *, saved=False):
     """Recheck attributed membership and the exact retained bytes."""
+    if scope.get("version") == 2:
+        from text.analysis.full_writing_search import verify_full_membership
+
+        verify_full_membership(case, inputs, saved=saved)
+        return
+    if "contact_id" in scope:
+        from text.analysis.contact_search import check_contact_membership
+
+        check_contact_membership(case, scope, inputs)
     for _ in source_batches(case, scope, inputs):
         pass
 
@@ -144,13 +208,15 @@ def verify_saved_membership(case, scope, inputs, result_id):
     index = AnalysisReportIndex.objects.filter(
         result_id=result_id, result__case=case, result__run__case=case
     )
-    digest = sha256(canonical_bytes([scope["person_id"], inputs])).hexdigest()
+    digest = sha256(
+        canonical_bytes([scope.get("person_id") or scope, inputs])
+    ).hexdigest()
     for _ in range(2):
         row = index.values_list(
             "result__case__activity__evidence", "verified_messages"
         ).first()
         if row is None:
-            verify_membership(case, scope, inputs)
+            verify_membership(case, scope, inputs, saved=True)
             return
         revision, prior = row
         stamp = {
@@ -160,7 +226,7 @@ def verify_saved_membership(case, scope, inputs, result_id):
         }
         if revision is not None and stamp == prior:
             return
-        verify_membership(case, scope, inputs)
+        verify_membership(case, scope, inputs, saved=True)
         if index.filter(
             result__case__activity__evidence=revision, verified_messages=prior
         ).update(verified_messages=stamp):

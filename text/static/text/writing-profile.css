@@ -174,3 +174,113 @@
 .match-features :is(th, td) { padding: .4rem; text-align: end; border-bottom: 1px solid var(--divider); }
 .match-features tr > :first-child { text-align: start; }
 .match-features tbody th { font-weight: 400; }
+
+.sequence-sources {
+  list-style: none;
+  margin: 1rem 0;
+  padding: 0;
+}
+.sequence-sources > li {
+  display: grid;
+  gap: .5rem 1rem;
+  align-items: start;
+  padding-block: .75rem;
+  border-block-start: 1px solid var(--divider);
+}
+.sequence-sources p { margin: .25rem 0; max-width: 68ch; }
+.sequence-sources .field { margin: 0; }
+.sequence-text p { white-space: pre-wrap; }
+@media (min-width: 48rem) {
+  .sequence-sources > li { grid-template-columns: minmax(0, 1fr) minmax(12rem, 16rem); }
+}
+
+.contact-report {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.contact-assessment {
+  padding: 1.25rem 1.5rem;
+  margin: 1rem 0 1.5rem;
+  background: var(--background);
+  border-block: 1px solid var(--divider);
+  border-inline-start: .25rem solid var(--accent);
+}
+
+.contact-assessment h2,
+.contact-pane h2,
+.contact-pane .match-people :is(h3, h4) { margin: 0; }
+.contact-assessment h2 { font-size: 1.5rem; }
+.contact-assessment p, .contact-pane > p { margin: .5rem 0; max-width: 66ch; }
+.contact-assessment p:last-child { margin-bottom: 0; }
+.contact-assessment .contact-caption { margin-top: 0; }
+.contact-caption, .contact-message-date {
+  color: var(--secondary);
+  font-size: .875rem;
+  font-variant-numeric: tabular-nums;
+}
+.contact-overview-links { font-size: .875rem; }
+.contact-columns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 2rem;
+  margin-block: 1.5rem;
+}
+.contact-pane { min-width: 0; }
+.contact-messages { list-style: none; margin: .75rem 0; padding: 0; }
+.contact-messages > li { padding: .75rem 0; border-block-start: 1px solid var(--divider); }
+.contact-message-date { margin: 0 0 .25rem; }
+.contact-messages blockquote,
+.contact-reference blockquote,
+.contact-message-preview {
+  display: block;
+  white-space: pre-wrap;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  max-width: 68ch;
+}
+.contact-reference { margin: .75rem 0; padding-inline-start: .75rem; border-inline-start: 2px solid var(--boundary); }
+.contact-report .record-link { font-size: .875rem; }
+.contact-long-message summary { min-height: 44px; cursor: pointer; }
+.contact-long-message[open] .contact-message-preview { display: none; }
+.contact-read-more { text-decoration: underline; color: var(--accent); }
+.contact-sample-views { display: flex; flex-wrap: wrap; gap: .75rem; }
+.contact-sample-views a { display: inline-flex; align-items: center; min-height: 44px; }
+.contact-sample-views [aria-current] { font-weight: 650; text-decoration-thickness: 2px; }
+.contact-writer-measures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem 1.5rem;
+  margin-block: .5rem;
+  font-variant-numeric: tabular-nums;
+}
+.contact-writer-measures dt { color: var(--secondary); font-size: .875rem; }
+.contact-writer-measures dd { margin: 0; }
+.contact-writer-measures strong { font-size: 1.25rem; }
+.contact-unranked { margin-block-start: 1.5rem; }
+.contact-report .match-features { font-size: .875rem; }
+.contact-report .match-features :is(td, th) { overflow-wrap: anywhere; }
+.contact-exclusions { padding-block: .75rem; border-block-end: 1px solid var(--divider); }
+.contact-exclusions h2 { font-size: 1.25rem; }
+.contact-comparison-columns { grid-template-columns: minmax(0, 1fr); }
+.contact-comparison-table { position: relative; max-width: 100%; overflow-x: auto; }
+.contact-comparison-table .match-features { min-width: 34rem; max-width: none; }
+.contact-comparison-table .match-features :is(th, td) { vertical-align: top; }
+.contact-comparison-table .match-features tbody th { width: 29%; }
+.contact-comparison-table .disclosure { margin-block: .25rem 0; }
+.contact-method-rank { display: block; color: var(--secondary); }
+@media (min-width: 76rem) {
+  .contact-comparison-columns { grid-template-columns: minmax(0, 1fr) minmax(14rem, .45fr); }
+}
+@media (max-width: 64rem) {
+  .contact-columns { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
+}
+@media (max-width: 48rem) {
+  .contact-assessment { padding: 1rem; }
+}
+
+.contact-pasted-sample {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

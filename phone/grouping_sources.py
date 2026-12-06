@@ -30,7 +30,7 @@ def matching_originals(originals):
     # Words influence a limited set of boundaries. A very long original only
     # needs its ends for greeting/farewell checks; never load its entire body.
     return (
-        originals.select_related("communication_context__source_document")
+        originals.select_related("communication_context__source_document", "voice_note")
         .only(
             "id",
             "case_id",
@@ -39,6 +39,8 @@ def matching_originals(originals):
             "group_source_id",
             "occurred_at",
             "sha256",
+            "image_source_anchor",
+            "voice_note__sha256",
             "communication_context__case_id",
             "communication_context__message_id",
             "communication_context__source_document__case_id",

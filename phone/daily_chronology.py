@@ -192,6 +192,7 @@ def attach_daily_message_previews(case, rows):
         .select_related("sender", "recipient")
         .only(
             "is_archived",
+            "voice_note_id",
             "sender__first_name",
             "sender__last_name",
             "sender__email",
@@ -212,7 +213,9 @@ def attach_daily_message_previews(case, rows):
         if first is None:
             raise Http404("Message unavailable. Reopen the timeline.")
         row["preview_label"] = str(first.sender)
-        row["preview"] = message_excerpt(first.preview_body)
+        row["preview"] = message_excerpt(
+            first.preview_body, voice_note=first.voice_note_id is not None
+        )
         if row["kind"] == "message":
             row["title"] = f"{first.sender} to {message_destination(first)}"
             row["url"] = message_url(case, first)

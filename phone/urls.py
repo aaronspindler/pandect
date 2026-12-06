@@ -11,7 +11,9 @@ from phone import (
     screenshot_retained,
     screenshot_views,
     views,
+    voice_note_views,
 )
+from text.contact_search_views import contact_search
 
 app_name = "phone"
 urlpatterns = [
@@ -24,6 +26,11 @@ urlpatterns = [
         "conversations/", conversation_views.conversation_list, name="conversation_list"
     ),
     path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/find-similar-writers/",
+        contact_search,
+        name="conversation_writing_search",
+    ),
+    path(
         "conversations/matches/<uuid:message_id>/remove/",
         conversation_views.remove_conversation_match,
         name="remove_conversation_match",
@@ -32,6 +39,11 @@ urlpatterns = [
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/compare-pane/",
         conversation_views.conversation_compare_pane,
         name="conversation_compare_pane",
+    ),
+    path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/voice-notes/new/",
+        voice_note_views.add_voice_note,
+        name="add_voice_note",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/daily/retry/",

@@ -264,6 +264,146 @@ cannot supply an authorship probability for the paste. Shared accounts, quotatio
 and a change in language, audience or genre can affect the result.
 [Evaluation across short texts and different types of writing](https://downloads.webis.de/pan/publications/papers/stamatatos_2022.pdf).
 
+### Compare two writers
+
+From **People** or a person’s **Writing style** page, choose **Compare two
+writers**. Use this when you believe one of two named people wrote a whole
+sequence of messages. Case owners and editors can run the comparison locally.
+It creates no evidence, saved analysis or change to a message’s recorded sender.
+
+1. Choose both people. Paste the disputed messages in order, one message per
+   line, or mark original case messages as **Disputed message**. For a paste
+   from a known conversation, select an original message from that conversation
+   to identify the origin. Selected case messages supply their own context.
+2. In **Choose case messages**, assign examples you can confirm to the first or
+   second writer. Search or page through originals as needed. You can assign
+   an example to a different person from the recorded sender. Confirm that you
+   know who wrote the examples and that they are outside the disputed exchange.
+   A paste has no reported time for Pandect to check. Choose **Compare sequence**.
+3. Read one result for the whole sequence. **Favors [writer] in this
+   conversation** means comparable tests from both writers supported the lead.
+   Read each writer’s count to see how often their confirmed test sequences
+   favored that person as strongly as the disputed sequence did.
+   **Closer to [writer] · confidence undetermined** means there was a clear
+   style difference but insufficient validation in that context. **Inconclusive**
+   gives the reason, such as a near tie, too little writing or a poor fit.
+
+The method verifies the selected originals and compares the same six writing
+habits as the pasted-sample tool. It supports up to 72 messages per role, 8,000
+disputed characters in total, and 24,000 reference characters per writer with
+at most 2,048 in each reference. The sequence and each profile need 30 usable
+words and 12 distinct words after exclusions. Quotations, copied wording and
+references overlapping a dated disputed period can reduce coverage.
+
+The confidence check uses confirmed sequences from the disputed conversation.
+Each trial matches the usable message count and contains 75–150% of the
+disputed word count. A gap of at least 12 hours between confirmed examples
+starts a new test period. When possible, the writer’s profile comes from other
+conversations. Otherwise, the earliest third of periods (at least one) is
+reserved for profile building before later periods are tested.
+
+Version 1 requires a one-percentage-point lead and a fit within the closer
+writer’s observed variation, allowing one point of tolerance. Both writers
+need at least three comparable test periods and at least 75% correct outcomes
+each. A lead as strong as the disputed one must occur more often as a share of
+the favored writer’s tests than of the other writer’s. These are decision
+rules. Several periods in one conversation still represent one context. If a
+writer has confirmed examples only in another conversation, confidence is
+undetermined. Actual counts and original links let investigators inspect what
+the result rests on. The tool provides no calibrated authorship probability.
+
+### Find similar writers
+
+Choose **Find similar writers** from People to compare one unknown writer with
+the rest of the case. Paste a passage, select original messages, or choose
+attributed passages. A direct conversation and the **Writing style** page
+also open a picker for a particular contact. Choose their whole side, select
+messages, or enter a count to preview evenly spaced originals. Review and
+adjust the selection before starting the search.
+
+A report retains the exact pasted text as a private analysis input. Pandect
+explains this before submission. Authorized case members can reopen it in the
+report and its download. Identify the source message or passage when known
+so Pandect can exclude that conversation or document from the references.
+
+#### Reference writing
+
+Pandect uses the eligible writing of every included case person. Recorded
+message senders and unambiguous recorded plain-text email senders qualify for
+style comparison. Use **Attribute writing** to assign the writer of a
+passage in a letter, note, email, or other retained written source. Assign
+different spans when a source contains more than one writer. Author
+assignments preserve the source and exact passage bounds and distinguish
+recorded attribution from confirmed authorship. A mixed or ambiguous source
+needs an attribution decision before its affected words can enter a profile.
+
+The search excludes both sides of each identified disputed conversation, the
+disputed written source, quotations, forwarded wording, and matching copies.
+Image-only messages and screenshot transcriptions provide no original
+message writing. A readable, attributed written passage can have its own
+retained source. Owners and editors can rule people out for an individual
+search. A report records those exclusions and the versioned original
+inventory, and processing checks the current case and retained sources.
+
+#### Reading the result
+
+The report compares six writing habits, four-character patterns, and the
+same character patterns after masking topic words. Each uses the same
+contributing originals. The character methods mask recorded name components
+from the saved case roster as well as numbers, email addresses, and links.
+Reference groups balance writing across contexts.
+
+Inspect each similarity score and rank beside the combined ranking. The
+combined rank gives each method equal weight and averages their ranks. A
+lower average rank means a closer measured style. A tie or a change of
+leader when the weights change produces **Too close to call**. Pandect checks
+what happens when each method is omitted and when writing habits receive
+half the weight. Authorship remains **Inconclusive** for a rankable sample.
+A calibrated authorship estimate or a conclusion that no case writer fits
+requires independent validation on comparable writing.
+
+Read the sample and its original links, review the visible exclusions, and
+inspect coverage by source type and attribution. A sample and a ranked
+profile each need 30 usable words and 12 distinct words. People with sparse
+writing remain visible. Earlier reports retain their original scores. On a
+saved full-history report with writing-habit scores, owners and editors can
+choose **Compare all three methods** to queue a linked report with the same
+sample, exclusions, and reference inventory.
+
+Owners and editors queue one local job for the whole sample. The report
+accounts for all eligible reference originals without sampling a fixed number
+per writer. The case inventory, sample, and individual sources are subject to
+configured byte limits. The questioned sample supports up to 10,000 selected
+originals or 65,536 pasted characters. Material above capacity produces an
+error with its reason. Reports and downloads recheck case access and
+retained source availability. Find saved reports in **Processing** or on the
+contact’s **Writing style** page.
+
+### Two-writer validation pilot
+
+Run the local pilot with wholly verified examples for two people from one
+case. An active, verified case owner or editor is required. Keep the JSON
+manifest and results in private storage outside the repository. The manifest
+has a `writers` list of two objects, each with a `person_id` and a list of
+confirmed `message_ids`. Use only originals whose author you can confirm.
+
+```sh
+python manage.py run_authorship_pilot --case CASE_UUID --actor ACTOR_UUID \
+  --manifest /path/to/private-manifest.json --counts 2 5 10 25 50 all
+```
+
+The command compares the existing writing habits with masked character
+four-grams using cosine similarity. It evaluates both methods on the same
+held-out writing. It reserves complete conversations where there are several,
+and earlier periods for reference and later periods for testing when there is
+one. It reports these two contexts separately. **All** uses the usable
+messages in a held-out set within the supplied manifest. With the real writer
+withheld, only one writer remains, so the pilot checks whether that other
+profile fits on its own. It reports that separately from runner-up comparisons.
+The output includes counts and coverage and omits message text. This two-writer
+pilot measures performance on the confirmed examples and does not establish a
+case-wide probability or a minimum that applies to other cases.
+
 ## Daily conversation analysis
 
 [Daily breakdown](evidence.md#daily-breakdown) analyzes the active transcript

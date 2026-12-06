@@ -1,0 +1,158 @@
+<div class="contact-report">
+  <section class="contact-assessment" aria-labelledby="contact-outcome">
+    {% if report.comparison %}
+      <h2 id="contact-outcome">{% if report.comparison.status == 'too_close' %}Too close to call{% elif report.comparison.status == 'closest' %}Closest writing style{% elif report.status == 'insufficient' %}Insufficient writing{% else %}Combined ranking unavailable{% endif %}</h2>
+      {% if report.combined_leaders and report.comparison.status != 'unavailable' %}
+        <p><strong>{% if report.combined_leaders|length == 1 %}Leads by average rank{% else %}Tied by average rank{% endif %}</strong> · {% for person in report.combined_leaders %}{% if not forloop.first %}, {% endif %}{% if person %}{{ person }}{% else %}Person unavailable{% endif %}{% endfor %}</p>
+      {% endif %}
+      <p><strong>Authorship</strong> · Inconclusive</p>
+    {% else %}
+      <h2 id="contact-outcome">{% if report.status == 'no_fit' %}No case writer fits{% elif report.status == 'insufficient' %}Insufficient writing{% else %}Inconclusive{% endif %}</h2>
+      {% if report.full_sample_tied %}
+        <p><strong>Tied for closest writing style.</strong></p>
+      {% elif report.nearest %}
+        <p><strong>Closest writing style</strong> · {{ report.nearest }} · {{ report.nearest_score|floatformat:'-3' }}/100</p>
+      {% endif %}
+    {% endif %}
+    <p>{{ report.reason }}</p>
+    {% if not report.comparison and can_edit and can_retry %}
+      {% include 'core/analysis/detail.html#retry_form' with retry_button='Compare all three methods' %}
+    {% endif %}
+    <p class="contact-overview-links"><a href="#contact-sample">{% if report.pasted_text %}Saved pasted text{% else %}{{ report.sample_used }} contributing sample source{{ report.sample_used|pluralize }}{% endif %}</a> · <a href="#contact-ranking">{{ report.ranked.paginator.count }} ranked writer{{ report.ranked.paginator.count|pluralize }}</a>{% if report.ruled_out %} · <a href="#contact-ruled-out">{% if report.ruled_out|length == 1 and report.ruled_out.0 %}{{ report.ruled_out.0 }}{% else %}{{ report.ruled_out|length }} people{% endif %} ruled out</a>{% endif %}</p>
+  </section>
+
+  <section class="contact-pane contact-exclusions" id="contact-ruled-out" aria-labelledby="contact-exclusions-heading">
+    <h2 id="contact-exclusions-heading">{% if report.ruled_out or report.disputed_conversation_count or report.unidentified_group or report.disputed_written_count or report.references_used != report.reference_count %}Reference exclusions{% else %}Reference coverage{% endif %}</h2>
+    {% if report.ruled_out %}
+      <p><strong>People ruled out</strong> · {% for person in report.ruled_out %}{% if not forloop.first %}, {% endif %}{% if person %}<a href="{% url 'people:detail' case.pk person.pk %}">{{ person }}</a>{% else %}Person unavailable{% endif %}{% endfor %}</p>
+    {% endif %}
+    {% if report.disputed_pair.0 and report.disputed_pair.1 and report.disputed_pair.0 != report.disputed_pair.1 %}
+      <p>Both sides of the conversation between {{ report.disputed_pair.0 }} and {{ report.disputed_pair.1 }} were excluded.</p>
+    {% elif report.disputed_conversation_count %}
+      <p>Writing from {{ report.disputed_conversation_count }} identified conversation{{ report.disputed_conversation_count|pluralize }} was excluded for all participants.</p>
+    {% endif %}
+    {% if report.unidentified_group %}
+      <p>Group conversations were excluded because the sample includes a group message without a recorded thread.</p>
+    {% endif %}
+    {% if report.disputed_written_count %}
+      <p>{% if report.disputed_written_count == 1 %}The identified written original was excluded.{% else %}All {{ report.disputed_written_count }} identified written originals were excluded.{% endif %}</p>
+    {% endif %}
+    <p>{{ report.references_used }} of {{ report.reference_count }} reference source{{ report.reference_count|pluralize }} contributed after checks for usable writing, quotations and copies.{% if report.reference_count %} <a href="{% querystring source_page=1 %}#writing-selected-sources">View the saved source inventory</a>{% endif %}</p>
+  </section>
+
+  <div class="contact-columns{% if report.comparison %} contact-comparison-columns{% endif %}">
+    {% if not report.comparison %}{% partial sample %}{% endif %}
+    <section class="contact-pane" id="contact-ranking" aria-labelledby="contact-ranking-heading">
+      <h2 id="contact-ranking-heading">Writers by style similarity</h2>
+      {% if report.comparison %}
+        <p class="match-scope" id="contact-method-scales">Each method has its own 100-point scale. Pandect ranks unrounded scores and averages the three ranks with equal weight. Lower average ranks are closer.</p>
+        {% if report.ranked %}
+          <div class="contact-comparison-table" tabindex="0" role="region" aria-label="Writing method scores" aria-describedby="contact-method-scales">
+            <table class="match-features" aria-label="Writers by style similarity">
+              <thead><tr>
+                <th scope="col">Writer</th>
+                <th scope="col">Combined rank</th>
+                <th scope="col">Writing habits</th>
+                <th scope="col">Character patterns</th>
+                <th scope="col">Topic-masked patterns</th>
+              </tr></thead>
+              <tbody>
+                {% for row in report.ranked %}
+                  <tr>
+                    <th scope="row">
+                      {% partial person_link %}
+                      {% partial reference_details %}
+                    </th>
+                    <td>{% if report.comparison.status != 'unavailable' and row.combined_rank != None %}<strong>{{ row.combined_rank }}</strong><span class="contact-method-rank">Average {{ row.average_rank|floatformat:2 }}</span>{% else %}Unavailable{% endif %}</td>
+                    {% for method in row.method_columns %}
+                      <td>{% if method %}<strong>{{ method.score|floatformat:'-3' }}</strong><span class="contact-method-rank">Rank {{ method.rank|floatformat:'-1' }}</span>{% else %}Unavailable{% endif %}</td>
+                    {% endfor %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+      {% else %}
+        <p class="match-scope">Authorship estimates require validation on comparable writing.</p>
+        {% if report.ranked %}
+          <ol class="match-people" start="{{ report.ranked.start_index }}">
+            {% for row in report.ranked %}
+              <li>
+                <h3>{{ forloop.counter0|add:report.ranked.start_index }}. {% partial person_link %}</h3>
+                <dl class="contact-writer-measures">
+                  <div><dt>Style match</dt><dd><strong>{{ row.style_match|floatformat:'-3' }}/100</strong></dd></div>
+                  <div><dt>Authorship estimate</dt><dd>Unavailable</dd></div>
+                </dl>
+                {% partial reference_details %}
+              </li>
+            {% endfor %}
+          </ol>
+        {% endif %}
+      {% endif %}
+      {% include 'ui/components/pagination.html' with page=report.ranked label='Ranked writer pages' query=request.GET parameter='writer_page' anchor='contact-ranking' item_label='writers' only %}
+      {% if report.excluded %}
+        <section class="contact-unranked" aria-labelledby="contact-unranked-heading" id="contact-unranked">
+          <h3 id="contact-unranked-heading">People who could not be ranked</h3>
+          <ul class="match-people">
+            {% for row in report.excluded %}
+              <li>
+                <h4>{% if row.person %}<a href="{% url 'people:detail' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}</h4>
+                <p>{{ row.reason }} {{ row.messages }} of {{ row.available }} reference source{{ row.available|pluralize }} contributed.</p>
+              </li>
+            {% endfor %}
+          </ul>
+          {% include 'ui/components/pagination.html' with page=report.excluded label='Unranked writer pages' query=request.GET parameter='excluded_page' anchor='contact-unranked' item_label='people' only %}
+        </section>
+      {% endif %}
+    </section>
+    {% if report.comparison %}{% partial sample %}{% endif %}
+  </div>
+
+  <details class="disclosure">
+    <summary>How the comparison was made</summary>
+    <p>{% if report.comparison %}Writing habits compare six measured traits. Character patterns compare groups of four characters. The topic-masked method replaces topic words with markers before comparing the patterns. Pandect checks whether the same writer leads when it leaves out one method at a time and when it gives the two character methods half the weight together.{% else %}Style match is 100 minus the average gap across six writing habits.{% endif %}</p>
+    <p>The comparison uses all eligible reference writing, balances well represented contexts, and leaves open the possibility that someone outside the case wrote the sample.</p>
+  </details>
+</div>
+
+{% partialdef person_link %}
+  {% if row.person %}<a href="{% url 'people:writing_style' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}
+{% endpartialdef %}
+
+{% partialdef reference_details %}
+  <details class="disclosure">
+    <summary>Inspect comparison{% if row.person %}<span class="visually-hidden"> for {{ row.person }}</span>{% endif %}</summary>
+    <p class="match-scope">{{ row.messages }} of {{ row.available }} reference source{{ row.available|pluralize }} contributed · {{ row.words }} usable words · {{ row.conversations }} writing context{{ row.conversations|pluralize }}</p>
+    <ul>
+      {% for group in row.coverage %}<li>{{ group.source_type }} · {{ group.count }} with {% if group.attribution == 'confirmed' %}confirmed authorship{% else %}recorded attribution{% endif %}</li>{% endfor %}
+    </ul>
+    {% if row.originals %}
+      <p><strong>Contributing originals</strong></p>
+      <ul>{% for source in row.originals %}<li><a class="record-link" href="{{ source.original_url }}">{{ source.item.title }}</a></li>{% endfor %}</ul>
+    {% endif %}
+    {% if can_edit and row.person and contact_search_url %}<a class="record-link" href="{{ contact_search_url }}&amp;rule_out={{ row.person.pk }}">Compare without {{ row.person }}</a>{% endif %}
+  </details>
+{% endpartialdef %}
+
+{% partialdef sample %}
+  <section class="contact-pane" id="contact-sample" aria-labelledby="contact-sample-heading">
+    <h2 id="contact-sample-heading">Sample {% if report.pasted_text %}text{% else %}messages and passages{% endif %}</h2>
+    <p class="contact-caption">{% if not report.pasted_text %}{{ report.sample_used }} of {{ report.originals_count }} selected sources contributed · {% endif %}{{ report.sample_words }} usable word{{ report.sample_words|pluralize }}</p>
+    {% if report.pasted_text %}
+      <pre class="contact-pasted-sample"><code>{{ report.pasted_text }}</code></pre>
+    {% else %}
+      <ol class="contact-messages" start="{{ report.sample_page.start_index }}">
+        {% for sample in report.sample_page %}
+          <li>
+            <h3><a href="{{ sample.original.original_url }}">{{ sample.original.item.title }}</a></h3>
+            {% if not sample.contributed %}<p class="contact-caption">Excluded from scoring after quotation and copy checks.</p>{% endif %}
+            <blockquote>{{ sample.body|linebreaksbr }}</blockquote>
+            <a class="record-link" href="{{ sample.original.original_url }}">Open original<span class="visually-hidden"> for {{ sample.original.item.title }}</span></a>
+          </li>
+        {% endfor %}
+      </ol>
+      {% include 'ui/components/pagination.html' with page=report.sample_page label='Sample source pages' query=request.GET parameter='sample_page' anchor='contact-sample' item_label='sources' only %}
+    {% endif %}
+  </section>
+{% endpartialdef %}

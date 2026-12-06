@@ -188,7 +188,7 @@ def refresh_archive_derivatives(case, actor, kind, item):
         from phone.daily_tasks import wake_case_daily_analysis
 
         wake_case_daily_analysis(case.pk)
-        if not item.is_archived:
+        if not item.is_archived and item.voice_note_id is None:
             from phone.message_lead_jobs import wake_message_lead_scan
 
             wake_message_lead_scan(case.pk, added_message=item.pk)

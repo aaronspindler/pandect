@@ -1,4 +1,11 @@
 {% load audio_reader %}
 <div class="file-original"><h3>{{ item.original_filename }}</h3><p class="muted">{{ item.byte_size|filesizeformat }}</p></div>
 {% audio_reader item %}
+{% if voice_note_source %}
+<section aria-labelledby="voice-note-source-heading">
+  <h3 id="voice-note-source-heading">Conversation voice note</h3>
+  <p>Reported sender {{ voice_note_source.sender }} · Reported recipient {{ voice_note_source.recipient }}</p>
+  <a class="record-link" data-workspace-link href="{{ voice_note_source.url }}">{% if voice_note_source.is_archived %}Open archived voice note{% else %}View in conversation{% endif %}</a>
+</section>
+{% endif %}
 {% include 'phone/message_attachment_sources.html' %}

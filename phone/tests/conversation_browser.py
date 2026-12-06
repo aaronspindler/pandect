@@ -11,6 +11,7 @@ from django.test import override_settings
 from django.urls import reverse
 from playwright.sync_api import expect
 
+from audio.tests.testing import m4a_bytes
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase, DrainableBrowserLiveServerThread
 from core.analysis.bulk import prepare_case_analysis_batch
@@ -311,6 +312,105 @@ class ConversationBrowserTests(BrowserTestCase):
                     expect(
                         page.get_by_role("heading", name="Conversations", exact=True)
                     ).to_be_visible()
+
+    def test_editor_saves_and_reads_voice_note_without_javascript(self):
+        editor = self.make_user("conversation-voice-note-editor")
+        CaseMembership.objects.create(case=self.case, user=editor, role="editor")
+        recording = m4a_bytes(seconds=2, channels=2, rate=44100)
+        sizes = ((1440, 900), (1440, 1024), (768, 1024), (390, 844), (320, 844))
+
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page, editor)
+                page.goto(self.live_server_url + self.reader_path + "?list_page=2")
+                page.get_by_role("link", name="Add voice note", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Add voice note")
+                ).to_be_visible()
+                direction = page.get_by_label("Sender and recipient", exact=True)
+                for width, height in sizes:
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assert_reflow(page, width)
+                    self.capture(page, engine, f"voice-note-form-{width}x{height}")
+                expect(
+                    direction.get_by_role("option", name="Alex to Blair", exact=True)
+                ).to_have_count(1)
+                expect(
+                    direction.get_by_role("option", name="Blair to Alex", exact=True)
+                ).to_have_count(1)
+                direction.select_option(str(self.blair.pk))
+                page.get_by_label(re.compile(r"^Sent at\b")).fill("2026-11-11T12:34")
+                page.get_by_label("Original recording", exact=True).set_input_files(
+                    {
+                        "name": "voice-note.m4a",
+                        "mimeType": "audio/mp4",
+                        "buffer": recording,
+                    }
+                )
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.get_by_role("button", name="Save voice note").press("Enter")
+
+                panel = page.get_by_role("complementary", name="Message details")
+                expect(panel.get_by_role("heading", name="Voice note")).to_be_visible()
+                destination = urlsplit(page.url)
+                params = parse_qs(destination.query)
+                message_id = params["message"][0]
+                self.assertEqual(destination.fragment, f"message-{message_id}")
+                self.assertEqual(params["list_page"], ["2"])
+                expect(
+                    page.get_by_role("link", name="Earlier messages")
+                ).to_be_visible()
+                row = page.locator(f"#message-{message_id}")
+                expect(row).to_contain_text("Voice note")
+                expect(row.locator("[data-message-select]")).to_have_attribute(
+                    "aria-current", "true"
+                )
+                expect(
+                    panel.locator("dt:text-is('Reported sender') + dd")
+                ).to_have_text("Blair")
+                expect(
+                    panel.locator("dt:text-is('Reported recipient') + dd")
+                ).to_have_text("Alex")
+
+                audio_id = self.db(
+                    TextMessageEvidence.objects.get, pk=message_id
+                ).voice_note_id
+                audio = panel.locator("audio")
+                expect(audio).to_be_visible()
+                expect(audio.locator("source")).to_have_attribute("type", "audio/mp4")
+                expect(audio.locator("source")).to_have_attribute(
+                    "src",
+                    reverse("core:evidence:audio_play", args=(self.case.pk, audio_id)),
+                )
+                audio.evaluate("node => { node.preload = 'metadata'; node.load(); }")
+                expect(audio).not_to_have_js_property("readyState", 0)
+                self.assertAlmostEqual(
+                    audio.evaluate("node => node.duration"), 2, delta=0.1
+                )
+                expect(
+                    panel.get_by_role("link", name="Open recording", exact=False)
+                ).to_have_attribute(
+                    "href",
+                    reverse(
+                        "core:evidence:detail", args=(self.case.pk, "audio", audio_id)
+                    ),
+                )
+                for width, height in sizes:
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assert_reflow(page, width)
+                    expect(audio).to_be_visible()
+                    self.capture(page, engine, f"voice-note-details-{width}x{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "voice-note-details-dark")
+                page.emulate_media(forced_colors="active")
+                self.capture(page, engine, "voice-note-details-forced-colors")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assert_reflow(page, 320)
 
     def open_comparison(self, page, anchor, other_name, *, reader_query=""):
         page.goto(

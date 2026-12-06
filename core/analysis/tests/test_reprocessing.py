@@ -8,6 +8,7 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import TestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
@@ -31,6 +32,8 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
             {name for name, spec in OPERATIONS.items() if spec.context_required},
             {
                 "claim_comparison",
+                "contact_writing_search",
+                "full_writing_search",
                 "question_synthesis",
                 "sighting_group",
                 "style_change",
@@ -40,6 +43,28 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "imessage_import",
                 "screenshot_messages",
             },
+        )
+
+    def test_case_writing_requires_its_dedicated_setup(self):
+        self.login("editor")
+        original = self.text()
+        url = reverse("core:analysis:create", args=[self.case.pk])
+        self.assertNotContains(
+            self.client.get(url, {"operation": "full_writing_search"}),
+            "full_writing_search",
+        )
+        response = self.client.post(
+            url,
+            {
+                "operation": "full_writing_search",
+                "submission_id": uuid4(),
+                "sources": [f"text:{original.pk}"],
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("operation", response.context["form"].errors)
+        self.assertFalse(
+            AnalysisRun.objects.filter(operation="full_writing_search").exists()
         )
 
     def start(self, *, role="owner", kinds=("text",), approved=False, **kwargs):

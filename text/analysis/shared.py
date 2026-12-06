@@ -22,6 +22,13 @@ STOPWORDS = FUNCTION_WORDS | set(
 )
 
 
+def spread_indices(total, count):
+    """Choose count positions in order, using the lower middle for one."""
+    if count == 1:
+        return [(total - 1) // 2]
+    return [index * (total - 1) // (count - 1) for index in range(count)]
+
+
 def phrase_spans(text, ranges):
     """Yield case-folded three-word phrases and exact contiguous source spans."""
     for start, end in ranges:

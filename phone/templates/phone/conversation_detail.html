@@ -7,6 +7,12 @@
 {% if citation_back_url %}<a data-workspace-link class="back-link" href="{{ citation_back_url }}" data-compare-single>{{ citation_back_label }}</a>{% else %}<a data-workspace-link class="back-link" href="{{ conversation_list_url }}" data-compare-single>All conversations</a>{% endif %}
 <header class="page-header conversation-header">
   <div><h1>{{ first_person }}{% if first_person.pk != second_person.pk %} and {{ second_person }}{% endif %}</h1><p class="muted">Messages grouped by reported participants. Retained exports may overlap.</p></div>
+  {% if can_edit %}
+  <div class="actions" data-compare-single>
+    {% if first_person.pk != second_person.pk %}<a class="button button-primary" href="{% url 'phone:add_voice_note' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Add voice note</a>{% endif %}
+    <a class="button button-secondary" href="{% url 'phone:conversation_writing_search' case.pk first_person.pk second_person.pk %}{% querystring %}">Find similar writers</a>
+  </div>
+  {% endif %}
 </header>
 <nav class="section-nav" data-compare-single aria-label="Conversation views">
   <a data-workspace-link href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}"{% if not instances_tab and not daily_tab %} aria-current="page"{% endif %}>Messages</a>

@@ -6,19 +6,22 @@ from collections import Counter
 from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.admin.helpers import ACTION_CHECKBOX_NAME
+from django.contrib.admin.templatetags.admin_urls import add_preserved_filters
 from django.contrib.admin.widgets import AdminTextareaWidget
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.http import StreamingHttpResponse
-from django.shortcuts import get_object_or_404
+from django.shortcuts import get_object_or_404, redirect
 from django.template.response import TemplateResponse
-from django.urls import reverse
+from django.urls import path, reverse
+from django.utils.decorators import method_decorator
+from django.views.decorators.http import require_safe
 
 from cases.admin_access import CaseScopedAdmin
 from cases.deletion import deletion_records
 from cases.permissions import get_case
 from core.analysis.automatic import start_added_evidence_analysis
-from core.evidence import deletion
+from core.evidence import bulk_deletion
 from core.evidence.deletion import (
     CHANGED,
     deletion_manifest_response,
@@ -26,7 +29,6 @@ from core.evidence.deletion import (
     execute_deletion,
     get_deletion_target,
     plan_deletion,
-    plan_deletions,
 )
 from core.evidence.forms import BaseEvidenceForm
 from core.evidence.queries import same_case_evidence
@@ -209,6 +211,34 @@ class EvidenceAdmin(CaseScopedAdmin):
     def has_delete_permission(self, request, obj=None):
         return request.user.is_superuser and self.has_view_permission(request, obj)
 
+    def get_urls(self):
+        return [
+            path(
+                "bulk-deletion/<uuid:delivery_id>/",
+                self.admin_site.admin_view(self.bulk_deletion_status),
+                name=f"{self.opts.app_label}_{self.opts.model_name}_bulk_deletion_status",
+            ),
+            *super().get_urls(),
+        ]
+
+    @method_decorator(require_safe)
+    def bulk_deletion_status(self, request, delivery_id):
+        if not settings.DEBUG or not self.has_delete_permission(request):
+            raise PermissionDenied
+        delivery = bulk_deletion.get_bulk_deletion(request.user, self.kind, delivery_id)
+        request.current_app = self.admin_site.name
+        return TemplateResponse(
+            request,
+            "core/admin/bulk_deletion_status.html",
+            {
+                **self.admin_site.each_context(request),
+                "title": "Bulk evidence deletion",
+                "opts": self.opts,
+                "preserved_filters": self.get_preserved_filters(request),
+                "delivery": delivery,
+            },
+        )
+
     def get_actions(self, request, action_location=admin.ActionLocation.CHANGE_LIST):
         if not settings.DEBUG or not self.has_delete_permission(request):
             return {}
@@ -222,15 +252,14 @@ class EvidenceAdmin(CaseScopedAdmin):
         if not settings.DEBUG or not self.has_delete_permission(request):
             raise PermissionDenied
         confirming = request.POST.get("post") == "yes"
-        row_limit = deletion.DELETION_ROW_LIMIT
-        byte_limit = deletion.DELETION_BYTE_LIMIT
+        row_limit = bulk_deletion.BULK_DELETION_ROW_LIMIT
         locked_cases = set()
         # Lock cases in a stable order before rebuilding the complete inventory.
         if confirming:
             case_ids = list(queryset.values_list("case_id", flat=True)[: row_limit + 1])
             if len(case_ids) > row_limit:
                 self.message_user(
-                    request, deletion.DELETION_TOO_LARGE, level=messages.ERROR
+                    request, bulk_deletion.BULK_DELETION_TOO_LARGE, level=messages.ERROR
                 )
                 return None
             locked_cases = set(case_ids)
@@ -249,30 +278,17 @@ class EvidenceAdmin(CaseScopedAdmin):
         )
         if len(items) > row_limit:
             self.message_user(
-                request, deletion.DELETION_TOO_LARGE, level=messages.ERROR
+                request, bulk_deletion.BULK_DELETION_TOO_LARGE, level=messages.ERROR
             )
             return None
-        groups = {}
-        for item in items:
-            groups.setdefault(item.case_id, []).append(item)
-        plans = []
-        for group in groups.values():
-            plan = plan_deletions(
-                group, self.kind, row_limit=row_limit, byte_limit=byte_limit
-            )
-            plans.append(plan)
-            if plan.blocker:
-                break
-            row_limit = plan.collector.rows_left
-            byte_limit -= plan.inventory_bytes
+        plans = bulk_deletion.plan_bulk_deletion(items, self.kind)
         blockers = {plan.blocker for plan in plans if plan.blocker}
+        use_worker = not blockers and bulk_deletion.needs_worker(plans)
         revisions = request.POST.getlist("revision")
         changed = bool(revisions or confirming) and (
-            (confirming and not groups.keys() <= locked_cases)
-            or len(revisions) != len(plans)
-            or any(
-                not plan.matches(revision, request.user)
-                for plan, revision in zip(plans, revisions, strict=False)
+            (confirming and not {item.case_id for item in items} <= locked_cases)
+            or not bulk_deletion.matches_review(
+                plans, revisions, request.user, self.kind
             )
         )
         if (
@@ -281,13 +297,38 @@ class EvidenceAdmin(CaseScopedAdmin):
             and not changed
             and not blockers
         ):
-            self.log_deletions(request, items)
-            for plan in plans:
-                execute_deletion(plan, request.user)
-            self.message_user(
-                request, f"Permanently deleted {len(items)} evidence records."
-            )
-            return None
+            if use_worker:
+                try:
+                    delivery = bulk_deletion.queue_bulk_deletion(
+                        request.user, self.kind, plans, revisions
+                    )
+                except PermissionDenied as error:
+                    blockers.add(str(error))
+                else:
+                    url = reverse(
+                        f"admin:{self.opts.app_label}_{self.opts.model_name}_bulk_deletion_status",
+                        args=(delivery.pk,),
+                        current_app=self.admin_site.name,
+                    )
+                    return redirect(
+                        add_preserved_filters(
+                            {
+                                "opts": self.opts,
+                                "preserved_filters": self.get_preserved_filters(
+                                    request
+                                ),
+                            },
+                            url,
+                        )
+                    )
+            else:
+                self.log_deletions(request, items)
+                for plan in plans:
+                    execute_deletion(plan, request.user)
+                self.message_user(
+                    request, f"Permanently deleted {len(items)} evidence records."
+                )
+                return None
         # A blocked cascade must never disclose labels from inconsistent links.
         counts = (
             sum((plan.counts for plan in plans), Counter())
@@ -332,7 +373,10 @@ class EvidenceAdmin(CaseScopedAdmin):
                 if request.POST.get("select_across") == "1"
                 else items,
                 "action_checkbox_name": ACTION_CHECKBOX_NAME,
-                "revisions": [plan.revision(request.user) for plan in plans],
+                "revisions": [
+                    bulk_deletion.review_revision(plans, request.user, self.kind)
+                ],
+                "use_worker": use_worker,
                 "select_across": request.POST.get("select_across", "0"),
                 "blockers": blockers,
                 "deletion_plan": {"counts": counts},

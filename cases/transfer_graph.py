@@ -50,6 +50,8 @@ MESSAGE_ATTACHMENT = "phone.messageimageattachment"
 MESSAGE_GROUP = "phone.conversationmessagegroup"
 MESSAGE_MEMBERSHIP = "phone.conversationmessagemembership"
 MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
+TEXT_MESSAGE = "phone.textmessageevidence"
+WRITTEN_ATTRIBUTION = "text.writtenattribution"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
 CALL_EVIDENCE = {"phone.phonecallevidence", "phone.facetimeevidence"}
 BATCH = 500
@@ -424,6 +426,8 @@ def capture(case, *, records=None):
                 for name in MESSAGE_MEDIA_FIELDS:
                     if wire[name] is None:
                         wire.pop(name)
+            if label == TEXT_MESSAGE and row.voice_note_id is None:
+                wire.pop("voice_note_id")
             if label == SHERLOCK_SCAN and row.status in ACTIVE_SCAN_STATUSES:
                 # The retained selection includes active rows only after expiry.
                 wire.update(
@@ -756,6 +760,8 @@ def _instances(graph, actors, files):
         allowed_names = [names]
         if label == MESSAGE_ATTACHMENT:
             allowed_names.append(names - MESSAGE_MEDIA_FIELDS)
+        elif label == TEXT_MESSAGE:
+            allowed_names.append(names - {"voice_note_id"})
         relations = [
             (field.attname, field.related_model._meta.label_lower)
             for field in fields
@@ -899,7 +905,7 @@ def _validated(graph):
         records.validation_keys()
         if disk
         and not (
-            CALL_EVIDENCE | {MESSAGE_GROUP, "phone.communicationcontext"}
+            CALL_EVIDENCE | {MESSAGE_GROUP, TEXT_MESSAGE, "phone.communicationcontext"}
         ).isdisjoint(records)
         else nullcontext({})
     )
@@ -1007,9 +1013,22 @@ def _domain(instances, relationships):
                 raise GraphError("Invalid original SHA-256.")
             if isinstance(item, FileEvidence):
                 continue
-            if label == "phone.textmessageevidence":
+            if label == TEXT_MESSAGE:
                 if (item.recipient_id is None) == (item.group_source_id is None):
                     raise GraphError("A message has an invalid destination.")
+                has_recording = item.voice_note_id is not None
+                originals = (
+                    bool(item.body),
+                    item.image_source_anchor is not None,
+                    has_recording,
+                )
+                if sum(originals) != 1 or (has_recording and item.recipient_id is None):
+                    raise GraphError("A message has invalid original material.")
+                if has_recording:
+                    key = b"v" + item.voice_note_id.bytes
+                    if key in relationships:
+                        raise GraphError("Voice notes use the same original recording.")
+                    relationships[key] = b""
                 if (
                     item.group_source_id
                     and _group_source_key(item.pk, item.group_source_id)
@@ -1045,6 +1064,9 @@ def _domain(instances, relationships):
             )
             if hashlib.sha256(content).hexdigest() != item.sha256:
                 raise GraphError("A retained original no longer matches its checksum.")
+
+    for row in instances[WRITTEN_ATTRIBUTION].values():
+        _check_written_attribution(row, instances)
 
     for link in instances["phone.callpersonlink"].values():
         if (
@@ -1210,6 +1232,50 @@ def _domain(instances, relationships):
             raise GraphError("Invalid published screenshot decisions in case package.")
 
 
+def _check_written_attribution(row, instances):
+    if (row.text_evidence_id is None) == (row.passage_id is None):
+        raise GraphError("A written attribution needs one retained source.")
+    if row.text_evidence_id is not None:
+        version = row.text_evidence.sha256
+        texts = [row.text_evidence.body]
+    else:
+        from text.analysis.written_communication import _email_body
+
+        passage = row.passage
+        if (
+            passage.kind not in {"document", "image"}
+            or passage.result.run.operation not in {"native_text", "ocr"}
+            or passage.attachment_id is not None
+        ):
+            raise GraphError("A written attribution has an unsupported passage.")
+        version = hashlib.sha256(passage.text.encode()).hexdigest()
+        texts = [passage.text]
+        originals = instances[_typed_kind(passage.kind)]
+        if passage.evidence_id in originals:
+            original = originals[passage.evidence_id]
+            if original.sha256 != passage.evidence_sha256:
+                raise GraphError("A written passage no longer matches its original.")
+            if (
+                passage.kind == "document"
+                and passage.result.run.operation == "native_text"
+                and original.original_filename.lower().endswith(".eml")
+            ):
+                texts = [_email_body(passage.text, {})[0]]
+        elif (
+            passage.kind == "document" and passage.result.run.operation == "native_text"
+        ):
+            # A historical extraction may have lost its original and its filename.
+            texts.append(_email_body(passage.text, {})[0])
+    if row.source_sha256 != version or not any(
+        0 <= row.start < row.end <= len(body)
+        and body[row.start : row.end].strip()
+        and row.text_sha256
+        == hashlib.sha256(body[row.start : row.end].encode()).hexdigest()
+        for body in texts
+    ):
+        raise GraphError("A written attribution no longer matches its retained source.")
+
+
 def _check_call(item, calls):
     if not item.import_row_id:
         if item.sender_id is None or item.recipient_id is None:
@@ -1316,6 +1382,26 @@ def _typed_kind(kind):
     return KINDS[kind]._meta.label_lower
 
 
+def _written_references(source):
+    writing = source["written"]
+    if type(writing) is not dict or type(writing.get("explicit")) is not bool:
+        raise GraphError("A saved written comparison has an invalid attribution.")
+    kind = writing.get("kind")
+    identifier = writing.get("source_id")
+    _uuid(identifier)
+    if kind == "text" and source["kind"] == "text":
+        if identifier != source.get("evidence_id"):
+            raise GraphError("A saved writing span points to a different original.")
+    elif kind == "passage" and source["kind"] in {"document", "image"}:
+        yield "core.extractedpassage", identifier
+    else:
+        raise GraphError("A saved written comparison has an unsupported source.")
+    if writing.get("person_id") is not None:
+        yield "people.person", writing["person_id"]
+    if writing["explicit"]:
+        yield WRITTEN_ATTRIBUTION, writing.get("attribution_id")
+
+
 def _typed_references(rows):
     for label, kind_field, id_field in (
         ("core.analysisfindingsource", "kind", "evidence_id"),
@@ -1384,6 +1470,8 @@ def _typed_references(rows):
             ):
                 if source.get(field):
                     yield model, source[field]
+            if "written" in source:
+                yield from _written_references(source)
             if "call_person_ids" in source:
                 parties = source["call_person_ids"]
                 if type(parties) is not list or len(parties) != 2:

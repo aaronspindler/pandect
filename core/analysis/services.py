@@ -29,7 +29,14 @@ from core.analysis.source_selection import selection_uuid, snapshot_source_refer
 from core.analysis.transcripts import follow_up_transcription
 from core.models import AnalysisRun
 from core.tasks import ANALYSIS_QUEUE
-from text.analysis.attributed_sources import snapshot_messages, writing_scope
+from text.analysis.attributed_sources import (
+    snapshot_messages,
+    writing_scope,
+)
+from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
+from text.analysis.contact_search import freeze_contact_request
+from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
+from text.analysis.full_writing_search import freeze_full_writing_request
 
 INHERIT_BATCH = object()
 FINISHED = set(AnalysisRun.Status.values) - {"queued", "running"}
@@ -84,9 +91,15 @@ def start_run(
     specification = get_operation(operation)
     parameters = {} if parameters is None else parameters
     try:
-        valid_parameters = isinstance(parameters, dict) and len(
-            json.dumps(parameters, allow_nan=False).encode()
-        ) <= (65536 if operation == "question_synthesis" else 32768)
+        parameter_limit = (
+            1_048_576
+            if operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}
+            else (65_536 if operation == "question_synthesis" else 32_768)
+        )
+        valid_parameters = (
+            isinstance(parameters, dict)
+            and len(json.dumps(parameters, allow_nan=False).encode()) <= parameter_limit
+        )
     except ValueError, TypeError:
         valid_parameters = False
     if not valid_parameters:
@@ -113,8 +126,23 @@ def start_run(
             raise ValidationError(
                 "Select one claim source and one to five other sources."
             )
+    submission_id = UUID(selection_uuid(submission_id or uuid4()))
+    submissions = AnalysisRun.objects.filter(
+        case=case, requested_by=actor, submission_id=submission_id
+    )
+    existing = submissions.first()
     attributed = writing_scope(operation, parameters)
-    if attributed:
+    if operation == CONTACT_SEARCH:
+        attributed, snapshots = freeze_contact_request(
+            case, parameters, selections, previous_run, existing
+        )
+        parameters = {"writing_scope": attributed}
+    elif operation == FULL_WRITING_SEARCH:
+        attributed, snapshots = freeze_full_writing_request(
+            case, parameters, selections, previous_run, existing
+        )
+        parameters = {"writing_scope": attributed}
+    elif attributed:
         if ("period_split" in attributed) != (operation == "style_change"):
             raise ValidationError("Choose the required message periods.")
         snapshots = snapshot_messages(case, attributed, selections)
@@ -136,11 +164,6 @@ def start_run(
         and (previous_run.operation != operation or previous_run.inputs != snapshots)
     ):
         raise AnalysisError("source_changed")
-    submission_id = UUID(selection_uuid(submission_id or uuid4()))
-    submissions = AnalysisRun.objects.filter(
-        case=case, requested_by=actor, submission_id=submission_id
-    )
-    existing = submissions.first()
     if existing:
 
         def comparable(values):
@@ -190,9 +213,7 @@ def start_run(
         parameters["_external_approval"] = {
             key: approval[key] for key in ("revision", "approved_by", "approved_at")
         }
-    if len(json.dumps(parameters, allow_nan=False).encode()) > (
-        65536 if operation == "question_synthesis" else 32768
-    ):
+    if len(json.dumps(parameters, allow_nan=False).encode()) > parameter_limit:
         raise ValidationError("Analysis settings exceed the supported limit.")
     run = AnalysisRun(
         case=case,

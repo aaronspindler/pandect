@@ -65,6 +65,8 @@ from phone.models import (
     CallHistoryRow,
     CallPersonLink,
     CommunicationContext,
+    ConversationDeletion,
+    ConversationGrouping,
     ConversationMessageGroup,
     ConversationMessageMembership,
     ConversationSession,
@@ -509,6 +511,8 @@ def _include_message_attachment_dependents(roots, kind, items, collector):
                         ScreenshotMessageSource.objects.filter(image_id=OuterRef("pk"))
                     )
                 )
+            elif file_kind == "audio":
+                unused = unused.filter(voice_message__isnull=True)
             if file_kind == kind:
                 unused = unused.exclude(pk__in=[item.pk for item in items])
             roots.setdefault(file_kind, []).extend(
@@ -516,7 +520,31 @@ def _include_message_attachment_dependents(roots, kind, items, collector):
             )
 
 
-def plan_deletions(items, kind, *, row_limit=None, byte_limit=None):
+def _include_voice_note_dependents(roots, kind, items, collector):
+    if kind == "audio":
+        messages = roots.setdefault("text-message", [])
+        voice_messages = (
+            KINDS["text-message"]
+            .objects.filter(voice_note__in=items)
+            .exclude(pk__in=[message.pk for message in messages])
+            .only("id", "case_id")
+        )
+        messages.extend(_bounded_rows(voice_messages, collector))
+    elif kind == "text-message":
+        surviving = MessageImageAttachment.objects.filter(
+            audio_id=OuterRef("pk")
+        ).exclude(context__message__in=items)
+        recordings = KINDS["audio"].objects.filter(
+            ~Exists(surviving), voice_message__in=items
+        )
+        roots.setdefault("audio", []).extend(
+            _bounded_rows(recordings.only("id", "case_id", "file"), collector)
+        )
+
+
+def plan_deletions(
+    items, kind, *, row_limit=None, byte_limit=None, conversation_pair=None
+):
     """Plan one evidence type within one case, collecting shared dependents once."""
     item = items[0]
     collector = BoundedCaseDelete(
@@ -529,13 +557,15 @@ def plan_deletions(items, kind, *, row_limit=None, byte_limit=None):
     try:
         collector.reserve(len(items))
         return _inventory(
-            plan, DELETION_BYTE_LIMIT if byte_limit is None else byte_limit
+            plan,
+            DELETION_BYTE_LIMIT if byte_limit is None else byte_limit,
+            conversation_pair=conversation_pair,
         )
     except CaseDeletionTooLarge:
         return DeletionPlan(items, kind, None, blocker=DELETION_TOO_LARGE)
 
 
-def _inventory(plan, byte_limit):
+def _inventory(plan, byte_limit, *, conversation_pair):
     item, items, kind, collector = plan.item, plan.items, plan.kind, plan.collector
     if any(source.case_id != item.case_id for source in items):
         raise ValueError("A deletion plan must belong to one case.")
@@ -604,6 +634,7 @@ def _inventory(plan, byte_limit):
                 collector,
             )
     _include_message_attachment_dependents(roots, kind, items, collector)
+    _include_voice_note_dependents(roots, kind, items, collector)
     screenshot_messages = _screenshot_message_ids(roots, item.case_id, collector)
     if screenshot_messages is None:
         plan.blocker = CASE_CONFLICT
@@ -638,6 +669,7 @@ def _inventory(plan, byte_limit):
         plan.blocker = CASE_CONFLICT
         return plan
     message_ids = [source.pk for source in roots.get("text-message", [])]
+    groupings = ConversationGrouping.objects.none()
     empty_match_groups = ConversationMessageGroup.objects.none()
     surviving_matches = []
     if message_ids:
@@ -660,6 +692,14 @@ def _inventory(plan, byte_limit):
         from phone.daily_conversations import daily_reports_for_deletion
 
         daily_reports = daily_reports_for_deletion(item.case, message_ids)
+        if conversation_pair is not None:
+            first, second = conversation_pair
+            groupings = ConversationGrouping.objects.filter(
+                first_person_id=first, second_person_id=second
+            )
+            daily_reports |= DailyConversationReport.objects.filter(
+                pair__first_person_id=first, pair__second_person_id=second
+            )
         if outside_case(daily_reports, item.case_id):
             plan.blocker = CASE_CONFLICT
             return plan
@@ -720,6 +760,7 @@ def _inventory(plan, byte_limit):
         )
     sessions = ConversationSession.objects.filter(
         Q(members__message_id__in=message_ids)
+        | Q(grouping__in=groupings)
         | Q(
             members__message_id__in=[pk for pk, _ in plan.message_source_updates],
             members__context_id_snapshot__in=removed_contexts.values("pk"),
@@ -864,10 +905,14 @@ def _inventory(plan, byte_limit):
         if message_ids or plan.message_source_updates:
             # Include every member of each affected session in the reviewed
             # inventory. An individual source deletion cannot shorten a session.
+            individual_sessions = sessions.exclude(grouping__in=groupings)
             collect_query(
-                ConversationSessionMember.objects.filter(session__in=sessions)
+                ConversationSessionMember.objects.filter(
+                    session__in=individual_sessions
+                )
             )
-            collect_query(sessions)
+            collect_query(individual_sessions)
+            collect_query(groupings)
         # Evidence kinds have separate tables, so these targets use typed UUIDs.
         # Collect before the scope checks to detect inconsistent case links.
         collect_query(ImportantItem.objects.filter(marked_evidence))
@@ -1066,6 +1111,12 @@ def execute_deletion(plan, actor):
         else f"Case/{case.pk}"
     )
     DeletionReview.objects.filter(case=case).delete()
+    ConversationDeletion.objects.filter(
+        case=case, status=ConversationDeletion.Status.REVIEW
+    ).update(status=ConversationDeletion.Status.FAILED, entries=[], notice=CHANGED)
+    ConversationDeletion.objects.filter(
+        case=case, status=ConversationDeletion.Status.DELETING
+    ).update(entries=[])
     removes_messages = KINDS["text-message"] in plan.collector.data
     deleted_count, _ = plan.collector.delete()
     if plan.message_source_updates:

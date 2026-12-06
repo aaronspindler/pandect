@@ -1,0 +1,128 @@
+{% load history_actors %}
+<div class="contact-report">
+  <section class="contact-assessment" aria-labelledby="contact-outcome">
+    <h2 id="contact-outcome">{% if report.status == 'no_fit' %}No comparable writer fits{% elif report.status == 'insufficient' %}Insufficient writing{% elif report.status == 'lead' and report.closest.person %}One writing profile stood out{% else %}No clear match{% endif %}</h2>
+    {% if report.full_sample_tied %}
+      <p><strong>Tied for closest{% if report.tied_at_saved_precision %} at saved precision{% endif %}.</strong></p>
+    {% elif report.closest %}
+      <p><strong>Closest writing style</strong> · {{ report.closest.person|default:'Person unavailable' }} · {% if report.closest.style_match_approximate %}About {% endif %}{{ report.closest.style_match|floatformat:'-3' }}/100</p>
+    {% endif %}
+    <p>{{ report.reason }}</p>
+    <p class="contact-overview-links"><a href="#contact-sample">{{ report.sample_used }} contributing message{{ report.sample_used|pluralize }}</a> · {% if report.ranked %}<a href="#contact-ranking">{{ report.ranked.paginator.count }} ranked writer{{ report.ranked.paginator.count|pluralize }}</a>{% else %}0 ranked writers{% endif %}{% if report.ruled_out %} · <a href="#contact-ruled-out">{% if report.ruled_out.paginator.count == 1 and report.ruled_out.0 %}{{ report.ruled_out.0 }}{% else %}{{ report.ruled_out.paginator.count }}{% endif %} ruled out</a>{% endif %}</p>
+  </section>
+
+  <div class="contact-columns">
+    <section class="contact-pane" id="contact-sample" aria-labelledby="contact-sample-heading">
+      <h2 id="contact-sample-heading">Sample messages</h2>
+      <p class="contact-caption">{{ report.sample_used }} of {{ report.sample_messages }} selected message{{ report.sample_messages|pluralize }} contributed · {{ report.sample_words }} usable word{{ report.sample_words|pluralize }}</p>
+      <p class="match-scope">A recommended minimum sample size still needs validation.</p>
+      {% if report.sample_view == 'selected' %}
+        <p>This older run records the total used. Individual contributions are unavailable, so all selected originals are shown.</p>
+      {% elif report.sample_omitted and report.sample_used %}
+        <nav class="contact-sample-views" aria-label="Sample message selection">
+          <a href="{% querystring sample_view=None sample_page=None %}#contact-sample"{% if report.sample_view == 'used' %} aria-current="page"{% endif %}>Used ({{ report.sample_used }})</a>
+          <a href="{% querystring sample_view='omitted' sample_page=None %}#contact-sample"{% if report.sample_view == 'omitted' %} aria-current="page"{% endif %}>Unused ({{ report.sample_omitted }})</a>
+        </nav>
+      {% endif %}
+      {% if report.sample_view == 'omitted' %}<p>These selected messages added no words after quotation and duplicate checks.</p>{% endif %}
+      <ol class="contact-messages" aria-label="Original contact messages" start="{{ report.sample_page.start_index }}">
+        {% for message in report.sample_page %}
+          <li>
+            <p class="contact-message-date">{% if message.date_only and message.recorded_day %}<time datetime="{{ message.recorded_day|date:'Y-m-d' }}">{{ message.recorded_day|date:'d M Y' }}</time>{% elif message.occurred_at and not message.date_only %}<time datetime="{{ message.occurred_at|date:'c' }}">{{ message.occurred_at|date:'d M Y, H:i T' }}</time>{% else %}Date unavailable{% endif %}</p>
+            {% if message.body|length > 500 %}
+              <details class="contact-long-message"><summary><span class="contact-message-preview">{{ message.body|truncatechars:480 }}</span><span class="contact-read-more">Full message</span></summary><blockquote>{{ message.body }}</blockquote></details>
+            {% else %}
+              <blockquote>{{ message.body }}</blockquote>
+            {% endif %}
+            <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' message.pk %}">Open original<span class="visually-hidden"> for {{ message.title }}</span></a>
+          </li>
+        {% endfor %}
+      </ol>
+      {% include 'ui/components/pagination.html' with page=report.sample_page label='Sample message pages' query=request.GET parameter='sample_page' anchor='contact-sample' item_label='messages' only %}
+      {% if report.sample_skipped %}<p class="match-scope">{{ report.sample_skipped }} image-only or screenshot message{{ report.sample_skipped|pluralize }} excluded before comparison.</p>{% endif %}
+    </section>
+
+    <section class="contact-pane" id="contact-ranking" aria-labelledby="contact-ranking-heading">
+      <h2 id="contact-ranking-heading">Writers by style similarity</h2>
+      <p class="contact-caption">{{ report.ranked.paginator.count }} of {{ report.other_people }} considered writer{{ report.other_people|pluralize }} ranked{% if report.ruled_out %} · {{ report.ruled_out.paginator.count }} ruled out before comparison{% endif %}</p>
+      {% if report.ranked %}<p>A style match of 100 means all six measured habit rates agree. Lower scores indicate a larger gap.</p>{% endif %}
+      {% if report.ranked or report.excluded %}<p class="match-scope">{{ report.authorship_estimate_reason }}</p>{% endif %}
+      {% if report.ranked %}
+        <ol class="match-people" start="{{ report.ranked.start_index }}">
+          {% for row in report.ranked %}
+            <li>
+              <h3>{{ forloop.counter0|add:report.ranked.start_index }}. {% if row.person %}<a href="{% url 'people:writing_style' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}</h3>
+              <p class="match-scope">{{ row.messages }} reference message{{ row.messages|pluralize }}{% if row.conversations != None %} · {{ row.conversations }} identified conversation{{ row.conversations|pluralize }}{% endif %}</p>
+              {% partial comparison-values %}
+              <details class="disclosure">
+                <summary>Inspect comparison{% if row.person %}<span class="visually-hidden"> for {{ row.person }}</span>{% endif %}</summary>
+                {% if row.closest_percent != None %}<p><strong>Ranking stability.</strong> Ranked closest in {{ row.closest_count }} of {{ report.stability.trials }} checks.</p>{% endif %}
+                <p>Mean gap of {{ row.distance|floatformat:'-3' }} percentage points across the measured habits. {{ row.examined }} of {{ row.available }} available reference message{{ row.available|pluralize }} examined · {{ row.words }} usable word{{ row.words|pluralize }}.</p>
+                {% if row.unknown_conversation_messages %}<p>{{ row.unknown_conversation_messages }} usable group message{{ row.unknown_conversation_messages|pluralize }} could not be assigned to a specific conversation.</p>{% elif row.conversations == 1 %}<p>All usable reference writing comes from one conversation. It may reflect this writer’s habits with that audience.</p>{% endif %}
+                {% if row.examples %}<h4>Original reference messages</h4>
+                  {% for message in row.examples %}<figure class="contact-reference"><blockquote>{{ message.body|truncatechars:210 }}</blockquote><figcaption><a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' message.pk %}">{{ message.title }}</a></figcaption></figure>{% endfor %}
+                {% endif %}
+                <table class="match-features"><caption>Share of usable words (%)</caption>
+                  <thead><tr><th scope="col">Writing habit</th><th scope="col">Contact sample</th><th scope="col">Reference writing</th></tr></thead>
+                  <tbody>{% for label, sample, reference in row.features %}<tr><th scope="row">{{ label }}</th><td>{{ sample|floatformat:'-1' }}</td><td>{{ reference|floatformat:'-1' }}</td></tr>{% endfor %}</tbody>
+                </table>
+                {% if can_edit and row.person and contact_search_url %}<a class="record-link" href="{{ contact_search_url }}&amp;rule_out={{ row.person.pk }}">Compare without {{ row.person }}</a>{% endif %}
+              </details>
+            </li>
+          {% endfor %}
+        </ol>
+        {% include 'ui/components/pagination.html' with page=report.ranked label='Ranked writer pages' query=request.GET parameter='writer_page' anchor='contact-ranking' item_label='writers' only %}
+      {% endif %}
+      {% if report.ruled_out %}
+        <details class="disclosure" id="contact-ruled-out" open>
+          <summary>Ruled out for this search · {{ report.ruled_out.paginator.count }}</summary>
+          <p>Left out of the comparison requested by {{ run.requested_by|history_name:case }}.</p>
+          <ul>{% for person in report.ruled_out %}<li>{% if person %}<a href="{% url 'people:detail' case.pk person.pk %}">{{ person }}</a>{% else %}Person unavailable{% endif %}</li>{% endfor %}</ul>
+          {% include 'ui/components/pagination.html' with page=report.ruled_out label='Ruled-out people pages' query=request.GET parameter='ruled_out_page' anchor='contact-ruled-out' item_label='people' only %}
+        </details>
+      {% endif %}
+      {% if report.excluded %}
+        <section class="contact-unranked" id="contact-excluded" aria-labelledby="contact-excluded-heading">
+          <h3 id="contact-excluded-heading">People who could not be ranked · {{ report.excluded.paginator.count }}</h3>
+          <ul class="match-people">
+            {% for row in report.excluded %}
+              <li>
+                <h4>{% if row.person %}<a href="{% url 'people:detail' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}</h4>
+                {% partial comparison-values %}
+                <p class="match-scope">{{ row.reason }}{% if row.conversations %} {{ row.conversations }} identified reference conversation{{ row.conversations|pluralize }}.{% endif %}{% if row.unknown_conversation_messages %} {{ row.unknown_conversation_messages }} usable group message{{ row.unknown_conversation_messages|pluralize }} with an unknown conversation.{% endif %}</p>
+              </li>
+            {% endfor %}
+          </ul>
+          {% include 'ui/components/pagination.html' with page=report.excluded label='Unranked people pages' query=request.GET parameter='excluded_page' anchor='contact-excluded' item_label='people' only %}
+        </section>
+      {% endif %}
+    </section>
+  </div>
+
+  <details class="disclosure">
+    <summary>How the comparison was made</summary>
+    {% if report.ranked %}<p>Style match is 100 minus the mean gap in percentage points across the six writing habits. The actual writer may be absent from the case.</p>{% endif %}
+    <h3>Ranking stability</h3>
+    {% if report.stability.trials %}
+      <p>Pandect ran {{ report.stability.trials }} checks by recombining the {{ report.sample_used }} contributing messages, allowing repeats. The reference profiles stayed fixed. The checks count how often each person ranked closest. {{ report.stability.tied }} check{{ report.stability.tied|pluralize }} tied and {{ report.stability.insufficient }} had insufficient writing. Both count toward the total.</p>
+    {% elif report.stability %}
+      <p>{{ report.stability.reason }}</p>
+    {% else %}
+      <p>This saved comparison predates the ranking stability checks.{% if can_edit and contact_search_url %} <a href="{{ contact_search_url }}">Start a new search</a> to calculate them.{% endif %}</p>
+    {% endif %}
+    <p>{{ report.reference_count }} of {{ report.reference_available }} available reference message{{ report.reference_available|pluralize }} examined.{% if report.reference_count < report.reference_available %} The search samples up to {{ writing_scope.reference_limit }} messages per person across their writing history and excludes long reference messages.{% endif %} <a href="{% querystring source_page=1 %}#writing-selected-sources">See the saved source inventory</a>.</p>
+  </details>
+</div>
+
+{% partialdef comparison-values %}
+  <dl class="contact-writer-measures">
+    <div>
+      <dt>Style match</dt>
+      <dd>{% if row.style_match != None %}<strong>{% if row.style_match_approximate %}About {% endif %}{{ row.style_match|floatformat:'-3' }}/100</strong>{% else %}Unavailable{% endif %}</dd>
+    </div>
+    <div>
+      <dt>Authorship estimate</dt>
+      <dd>Unavailable</dd>
+    </div>
+  </dl>
+{% endpartialdef %}

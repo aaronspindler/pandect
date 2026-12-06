@@ -1,0 +1,143 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Compare two writers · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  <a class="back-link" href="{% url 'people:list' case.pk %}">Back to people</a>
+  <header class="page-header">
+    <div><h1>Compare two writers</h1>
+      <p>Assess a sequence you believe one of two people wrote. Use confirmed examples of each person’s writing.</p>
+    </div>
+  </header>
+  {% if result %}
+    <section class="match-outcome" aria-labelledby="sequence-result">
+      <p class="match-scope">Whole sequence · {{ result.message_count }} message{{ result.message_count|pluralize }} · {{ result.sample_words }} usable word{{ result.sample_words|pluralize }}</p>
+      <h2 id="sequence-result">{% if result.status == 'supported' %}Favors {{ result.leader }} in this conversation{% elif result.status == 'descriptive' %}Closer to {{ result.leader }} · confidence undetermined{% else %}Inconclusive{% endif %}</h2>
+      <p>{{ result.reason }}</p>
+      {% if result.status == 'supported' %}
+        <p>These counts show how often confirmed sequences in this conversation favored {{ result.leader }} at least this strongly. The probability of authorship for the disputed sequence is unknown.</p>
+        <ul>{% for row in result.rows %}<li>{{ row.as_strong }} of {{ row.trials }} confirmed sequences by {{ row.person }}</li>{% endfor %}</ul>
+      {% endif %}
+      <details class="disclosure"{% if result.message_count <= 4 and result.sample_words <= 120 %} open{% endif %}>
+        <summary>Read the disputed sequence · {{ result.message_count }} message{{ result.message_count|pluralize }}</summary>
+        <ol class="sequence-text">{% for message in result.sequence_messages %}
+          <li>{% if message.id %}<a href="{% url 'core:evidence:detail' case.pk 'text-message' message.id %}">{{ message.title }}</a>{% endif %}<p>{{ message.body }}</p></li>
+        {% endfor %}</ol>
+      </details>
+      <details class="disclosure">
+        <summary>Comparison details</summary>
+        <p>Method {{ result.version }}. A smaller average gap means the sequence is closer to that writer’s measured habits.</p>
+        <ul>{% for row in result.rows %}
+          <li><strong>{{ row.person }}</strong>
+            {% if row.distance != None %} · average gap {{ row.distance|floatformat:'-2' }} percentage points{% endif %}
+            <p>{{ row.messages }} eligible reference message{{ row.messages|pluralize }} · {{ row.words }} usable word{{ row.words|pluralize }} · {{ row.conversations }} known conversation{{ row.conversations|pluralize }}. {{ row.profile_messages }} message{{ row.profile_messages|pluralize }} used in the profile.</p>
+            {% if row.trials %}<p>Of {{ row.trials }} confirmed test sequence{{ row.trials|pluralize }} across {{ row.test_conversations }} conversation{{ row.test_conversations|pluralize }}, {{ row.favors_first }} favored {{ first_person }}, {{ row.favors_second }} favored {{ second_person }}, and {{ row.inconclusive }} {{ row.inconclusive|pluralize:'was,were' }} inconclusive.</p>
+            {% else %}<p>No comparable test sequences.</p>{% endif %}
+            {% if row.sources %}<details class="disclosure">
+              <summary>Reference messages for {{ row.person }} · {{ row.sources|length }}</summary>
+              <ul>{% for source in row.sources %}<li><a href="{% url 'core:evidence:detail' case.pk 'text-message' source.id %}">{{ source.title }}</a> · {{ source.state_display }}</li>{% endfor %}</ul>
+            </details>{% endif %}
+          </li>
+        {% endfor %}</ul>
+      </details>
+      <a class="record-link" href="#sequence-input">Edit comparison</a>
+    </section>
+  {% endif %}
+
+  <form method="post" class="analysis-form" autocomplete="off" novalidate id="sequence-input">
+    {% csrf_token %}
+    {% include 'ui/components/form_errors.html' with error_heading='Review your comparison' %}
+    {% if people_count < 2 %}<p class="notice">This comparison needs two people in the case. <a href="{% url 'people:create' case.pk %}">Add a person</a>.</p>{% endif %}
+    <fieldset class="form-layout">
+      <legend>Writers</legend>
+      {% if name_filter_needed %}
+        {% include 'ui/components/form_field.html' with field=form.names only %}
+        <button class="button button-secondary" type="submit" name="action" value="search">Find writers</button>
+      {% endif %}
+      <div class="field-grid">
+        {% with field=form.first_writer %}{% partial writer-field %}{% endwith %}
+        {% with field=form.second_writer %}{% partial writer-field %}{% endwith %}
+      </div>
+    </fieldset>
+    <fieldset class="form-layout">
+      <legend>Disputed sequence</legend>
+      <p>Paste the sequence or <a href="#sequence-picker">choose case messages</a>. The comparison runs locally.</p>
+      {% include 'ui/components/form_field.html' with field=form.sample only %}
+      <div class="field{% if form.context_message.errors %} field-error{% endif %}">
+        <label for="{{ form.context_message.id_for_label }}">Conversation of pasted messages</label><span class="optional">Optional</span>
+        <select name="context_message" id="{{ form.context_message.id_for_label }}" aria-describedby="paste-conversation-help{% if form.context_message.errors %} {{ form.context_message.auto_id }}_error{% endif %}"{% if form.context_message.errors %} aria-invalid="true"{% endif %}>
+          <option value="">Unknown or outside the case</option>
+          {% for row in selected_rows %}{% partial context-option %}{% endfor %}
+          {% for row in message_rows %}{% partial context-option %}{% endfor %}
+        </select>
+        <p id="paste-conversation-help" class="help-text">Choose an original message from the same conversation. Use the search below to find it. Selected case messages supply their own conversation.</p>
+        {{ form.context_message.errors }}
+      </div>
+    </fieldset>
+    <section class="analysis-section" id="sequence-picker" aria-labelledby="sequence-picker-heading">
+      <h2 id="sequence-picker-heading">Choose case messages</h2>
+      <p>Choose confirmed examples from outside the disputed exchange. Pasted and undated messages have no timestamp to check for overlap. The sender shown is the one recorded on the original.</p>
+      <details class="disclosure">
+        <summary>Selection limits</summary>
+        <p>Choose up to {{ message_limit }} messages in each role. Each confirmed example can contain up to {{ message_char_limit|floatformat:'0g' }} characters, with {{ person_char_limit|floatformat:'0g' }} per writer. The disputed sequence can contain up to {{ sample_char_limit|floatformat:'0g' }} characters.</p>
+      </details>
+      <div class="form-layout">
+        {% include 'ui/components/form_field.html' with field=form.search only %}
+        <div class="actions">
+          <button class="button button-secondary" type="submit" name="action" value="search" formaction="#sequence-picker">Find messages</button>
+          {% if form.search.value or form.names.value %}<button class="button button-secondary" type="submit" name="action" value="clear" formaction="#sequence-picker">Clear filters</button>{% endif %}
+        </div>
+      </div>
+      {% if selected_rows %}
+        <h3>Selections outside this page</h3>
+        <ul class="sequence-sources">{% for row in selected_rows %}{% partial assignment-row %}{% endfor %}</ul>
+      {% endif %}
+      {% if form.is_bound %}<p class="match-scope">Last submitted selection · {{ selection_counts.first }} first-writer example{{ selection_counts.first|pluralize }} · {{ selection_counts.second }} second-writer example{{ selection_counts.second|pluralize }} · {{ selection_counts.disputed }} disputed case message{{ selection_counts.disputed|pluralize }}</p>{% endif %}
+      {% if message_rows %}
+        <p>{{ page.paginator.count }} matching message{{ page.paginator.count|pluralize }} · <a href="#run-sequence">Go to comparison</a></p>
+        <ul class="sequence-sources" aria-label="Matching messages">{% for row in message_rows %}{% partial assignment-row %}{% endfor %}</ul>
+      {% elif form.search.value %}<p>No matching messages. Change the search or clear the filters.</p>
+      {% else %}<p>No active original messages are available for this comparison.</p>{% endif %}
+      <input type="hidden" name="page" value="{{ page.number }}">
+      {% if page.has_other_pages %}
+        <nav class="pagination" aria-label="Case message pages">
+          {% if page.has_previous %}<button class="button button-secondary" type="submit" name="action" value="previous" formaction="#sequence-picker">Previous</button>{% endif %}
+          <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+          {% if page.has_next %}<button class="button button-secondary" type="submit" name="action" value="next" formaction="#sequence-picker">Next</button>{% endif %}
+        </nav>
+      {% endif %}
+    </section>
+    <div id="run-sequence" class="form-layout">
+      {% include 'ui/components/form_field.html' with field=form.confirmed only %}
+      <button type="submit" class="button button-primary" name="action" value="compare" formaction="#sequence-result">Compare sequence</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% partialdef writer-field %}
+  <div class="field{% if field.errors %} field-error{% endif %}">
+    <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{{ field.errors }}
+  </div>
+{% endpartialdef %}
+{% partialdef context-option %}
+  {% if row.has_context %}<option value="{{ row.pk }}"{% if row.is_context %} selected{% endif %}>{{ row.title }} · {{ row.sender }}{% if row.recipient %} to {{ row.recipient }}{% endif %}</option>{% endif %}
+{% endpartialdef %}
+{% partialdef assignment-row %}
+  <li>
+    <div>
+      <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' row.pk %}" target="_blank" rel="noopener">{{ row.title }}<span class="visually-hidden"> (opens original in a new tab)</span></a>
+      <p class="match-scope">Recorded sender · {{ row.sender|default:'Unknown' }}{% if row.recipient %} to {{ row.recipient }}{% endif %}{% if row.date_only and row.recorded_day %} · <time datetime="{{ row.recorded_day|date:'Y-m-d' }}">{{ row.recorded_day|date:'j M Y' }}</time>{% elif row.occurred_at and not row.date_only %} · <time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:'j M Y, H:i T' }}</time>{% endif %}</p>
+      <p>{{ row.preview }}</p>
+    </div>
+    <div class="field">
+      <label for="role-{{ row.pk }}">Use as<span class="visually-hidden"> for {{ row.title }}</span></label>
+      <select id="role-{{ row.pk }}" name="role_{{ row.pk }}">
+        <option value="">Leave out</option>
+        <option value="disputed"{% if row.role == 'disputed' %} selected{% endif %}>Disputed message</option>
+        <option value="first"{% if row.role == 'first' %} selected{% endif %}>First writer’s example</option>
+        <option value="second"{% if row.role == 'second' %} selected{% endif %}>Second writer’s example</option>
+      </select>
+    </div>
+  </li>
+{% endpartialdef %}

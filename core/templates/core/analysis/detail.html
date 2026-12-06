@@ -3,7 +3,7 @@
 {% block title %}{{ operation_label }} · {{ case.name }}{% endblock %}
 {% block extra_head %}
   {{ block.super }}
-  {% if run.operation == 'style_profiles' %}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endif %}
+  {% if run.operation == 'style_profiles' or run.operation == 'contact_writing_search' or run.operation == 'full_writing_search' %}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endif %}
   {% if load_observation_map %}{% include 'geo/analysis/position_map_assets.html' %}{% endif %}
 {% endblock %}
 {% block content %}
@@ -15,7 +15,8 @@
 <div id="analysis-result"{% if focused_finding %} class="analysis-focused-result"{% endif %} data-live-region data-live-poll="{% if run.status == 'queued' or run.status == 'running' %}true{% else %}false{% endif %}">
 {% if not focused_finding %}
 <header class="page-header analysis-result-header">
-  <div><h1>{% if writing_profile %}Writing style results{% else %}{{ operation_label }}{% endif %}</h1>{% if writing_person %}<p>Attributed sender · {{ writing_person }} · <a href="{{ writing_url }}">Writing style</a></p>{% endif %}</div>
+  <div><h1>{% if contact_search or full_writing %}Writing comparison{% elif writing_profile %}Writing style results{% else %}{{ operation_label }}{% endif %}</h1>{% if writing_person %}<p>Attributed sender · {{ writing_person }} · <a href="{{ writing_url }}">Writing style</a></p>{% endif %}{% if writing_contact %}<p>Sample from <a href="{% url 'people:detail' case.pk writing_contact.pk %}">{{ writing_contact }}</a>{% if contact_conversation_url %} · <a href="{{ contact_conversation_url }}">Open conversation</a>{% endif %}</p>{% endif %}</div>
+  {% if contact_search or full_writing %}{% if can_edit and contact_search_url %}<a class="button button-secondary" href="{{ contact_search_url }}">Edit search</a>{% endif %}{% endif %}
   {% if writing_profile and can_edit %}
     <div class="actions">
       <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Compare a writing sample</a>
@@ -29,7 +30,8 @@
 <section class="analysis-section">
   <div role="status"><h2>{{ run.progress_label }}</h2></div>
   {% include 'core/analysis/run_progress.html' %}
-  {% if writing_source_page %}<p>{{ writing_source_page.paginator.count }} selected messages. You can leave and follow this analysis in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
+  {% if run.operation == 'full_writing_search' %}<p>Comparing one sample with the case writing inventory. You can leave and follow this analysis in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
+  {% elif writing_source_page %}<p>{% if writing_contact %}Comparing {{ writing_scope.sample_count }} outgoing message{{ writing_scope.sample_count|pluralize }} from {{ writing_contact }}. {% else %}{{ writing_source_page.paginator.count }} selected messages. {% endif %}You can leave and follow this analysis in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
   {% else %}<p>Checks run in the background. You can leave and return to this result.</p>{% endif %}
   <div class="actions">
     {% if can_edit %}<form method="post" action="{% url 'core:analysis:cancel' case.pk run.pk %}{{ history_suffix }}">{% csrf_token %}<button class="button button-secondary" type="submit">Cancel processing</button></form>{% endif %}
@@ -46,7 +48,7 @@
 {% if source_archived %}<p class="notice">A selected source is archived. Restore the evidence to view this result.</p>{% elif source_unavailable %}<p class="notice">A selected source is unavailable or changed. The result is withheld until its exact retained inputs can be verified.</p>{% endif %}
 {% if run.status == 'complete' and not result and not source_unavailable %}<p class="notice">No result was saved for this run.</p>{% endif %}
 
-{% if result and writing_scope and not writing_profile %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
+{% if result and writing_scope and not writing_profile and run.operation != 'contact_writing_search' and run.operation != 'full_writing_search' %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
 {% if focused_finding %}
   {% include 'core/analysis/finding.html' with item=items.0 %}
   {% if finding_page.paginator.count > 1 %}<a class="record-link" href="{% querystring run_query page=finding_page.number %}#finding-link-{{ items.0.number }}">{% if has_run_details %}All entries in this result{% else %}All findings in this result{% endif %}</a>{% elif run.operation == 'style_profiles' %}<a class="record-link" href="{% querystring run_query %}">Back to writing profile</a>{% endif %}
@@ -57,6 +59,10 @@
   {% partial import_controls %}
 {% if writing_profile %}
   {% include 'text/writing_profile.html' %}
+{% elif full_writing %}
+  {% include 'text/full_writing_result.html' with report=full_writing %}
+{% elif contact_search %}
+  {% include 'text/contact_search_result.html' with report=contact_search %}
 {% elif result %}
 <section class="analysis-result-overview" aria-labelledby="analysis-result-summary">
   <h2 id="analysis-result-summary">{% if run.operation == 'question_synthesis' %}AI suggestions{% else %}{{ data.summary }}{% endif %}</h2>
@@ -118,11 +124,19 @@
   <ul class="analysis-notes">{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   {% endif %}
   {% if focused_finding %}{% partial references %}{% endif %}
-{% if writing_sources %}
+{% if full_writing_inventory %}
+<details class="analysis-run-sources disclosure" id="writing-selected-sources"{% if request.GET.source_page %} open{% endif %}>
+  <summary>Writing inventory · {{ writing_source_page.paginator.count }} originals and passages</summary>
+  <ul class="source-list">
+    {% for row in full_writing_inventory %}<li><a href="{{ row.source.original_url }}">{{ row.source.item.title }}</a> · {% if row.role == 'origin' %}Disputed context{% elif row.role == 'sample' %}Sample{% else %}Reference{% endif %}{% if row.used %} · Contributed{% elif row.role != 'origin' %} · Excluded from scoring{% endif %}</li>{% endfor %}
+  </ul>
+  {% include 'ui/components/pagination.html' with page=writing_source_page label='Writing inventory pages' query=request.GET parameter='source_page' anchor='writing-selected-sources' item_label='sources' only %}
+</details>
+{% elif writing_sources %}
 <details class="analysis-run-sources disclosure" id="writing-selected-sources"{% if request.GET.source_page %} open{% endif %}>
   <summary>Selected messages · {{ writing_source_page.paginator.count }}</summary>
   <ul class="source-list">
-    {% for source in writing_sources %}<li><a href="{{ source.url }}">{{ source.item.title }}</a></li>{% endfor %}
+    {% for source in writing_sources %}<li><a href="{{ source.url }}">{{ source.item.title }}</a>{% if writing_contact %} · {% if source.item.sender_id == writing_contact.pk %}Contact sample{% else %}Case reference{% endif %}{% endif %}</li>{% endfor %}
   </ul>
   {% include 'ui/components/pagination.html' with page=writing_source_page label='Selected message pages' query=request.GET parameter='source_page' anchor='writing-selected-sources' item_label='messages' only %}
 </details>
@@ -154,16 +168,22 @@
   </details>
 {% if retry_blocked and run.status == 'complete' or retry_blocked and focused_finding %}<p>{{ retry_blocked }}{% if run.external_processing and is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Case settings</a>{% endif %}</p>{% endif %}
 {% if can_edit and can_retry %}
+{% if not full_writing or full_writing.comparison %}
 <section class="analysis-section" id="run-again" aria-labelledby="run-again-heading">
 <h2 id="run-again-heading">Run again</h2>
-<form class="form-layout" method="post" action="{% url 'core:analysis:retry' case.pk run.pk %}{{ history_suffix }}">
-  {% csrf_token %}<input type="hidden" name="submission_id" value="{{ retry_submission_id }}">
-  <button class="button button-secondary" type="submit">{% if retry_current_messages %}Start another run with active messages{% else %}Start another run with these inputs{% endif %}</button>
-</form>
+{% partial retry_form %}
 </section>
+{% endif %}
 {% endif %}
 </details>
 </div>
+{% endpartialdef %}
+
+{% partialdef retry_form %}
+<form class="form-layout" method="post" action="{% url 'core:analysis:retry' case.pk run.pk %}{{ history_suffix }}">
+  {% csrf_token %}<input type="hidden" name="submission_id" value="{{ retry_submission_id }}">
+  <button class="button button-secondary" type="submit">{% if retry_button %}{{ retry_button }}{% elif retry_current_messages %}Start another run with active messages{% else %}Start another run with these inputs{% endif %}</button>
+</form>
 {% endpartialdef %}
 
 {% partialdef import_controls %}

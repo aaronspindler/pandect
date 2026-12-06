@@ -14,10 +14,10 @@
       {% for message in page_obj %}
       <li>
         <div class="instance-message-meta">
-          <strong>{{ message.sender }}</strong> ·
+          <strong>{{ message.sender }}</strong>{% if message.voice_note_id %} to {{ message.recipient }}{% endif %} ·
           {% if message.date_only %}Time not recorded{% else %}<time datetime="{{ message.occurred_at|date:'c' }}">{{ message.occurred_at|date:'H:i:s T' }}</time>{% endif %}
         </div>
-        <div class="conversation-message-body">{{ message.body_preview }}</div>
+        {% if message.voice_note_id %}<strong>Voice note</strong>{% else %}<div class="conversation-message-body">{{ message.body_preview }}</div>{% endif %}
         {% if message.body_is_excerpt %}<a class="record-link" data-workspace-link href="{{ message.evidence_url }}">Read full original</a>{% endif %}
         <div class="instance-message-meta">
           {% if message.imported_source %}{{ message.imported_source.source_document.title }} · Row {{ message.imported_source.source_row }}{% else %}{{ message.source|default:'Individually retained message' }}{% endif %}

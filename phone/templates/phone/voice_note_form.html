@@ -1,0 +1,13 @@
+{% extends 'ui/base.html' %}
+{% block title %}Add voice note · {{ first_person }} and {{ second_person }}{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ back_url }}">Back to conversation</a>
+  <header class="page-header"><div><p class="eyebrow">{{ first_person }} and {{ second_person }}</p><h1>Add voice note</h1><p>Upload the original recording and report who sent it to whom.</p></div></header>
+  <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
+    {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
+    {% if form.errors %}<p class="muted">Select the original file again before retrying.</p>{% endif %}
+    <div class="actions"><button class="button button-primary" type="submit">Save voice note</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
+  </form>
+</div>
+{% endblock %}

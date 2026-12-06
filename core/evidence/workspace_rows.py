@@ -24,7 +24,7 @@ def _page_records(case, kind, ids):
         if kind == "text-message":
             return (
                 records.select_related("sender")
-                .only(*fields)
+                .only(*fields, "voice_note_id")
                 .annotate(label_body=Substr("body", 1, 81))
             )
         return records.select_related("sender", "recipient", "import_row__batch").only(
@@ -106,4 +106,6 @@ def attach_workspace_rows(case, rows):
                 time_date_only=kind == "text-message" and record.pk in message_dates,
             )
             if kind == "text-message":
-                row["title"] = message_excerpt(record.label_body)
+                row["title"] = message_excerpt(
+                    record.label_body, voice_note=record.voice_note_id is not None
+                )

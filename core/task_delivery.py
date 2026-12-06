@@ -22,10 +22,12 @@ TASK_MODULES = {
     "cases.transfer_tasks",
     "core.analysis.tasks",
     "core.case_search.lifecycle",
+    "core.evidence.bulk_deletion",
     "core.evidence_chat.tasks",
     "core.tasks",
     "geo.tasks",
     "phone.call_history_jobs",
+    "phone.conversation_deletion",
     "phone.daily_tasks",
     "phone.message_import_files",
     "phone.message_lead_jobs",
@@ -192,8 +194,8 @@ def execute_delivery(delivery_id, *, retry_if_early=False):
             _record_failure(delivery)
             failure_type = type(error).__name__
         else:
-            # Only short database-only dispatches opt in. Losing the worker before
-            # commit leaves the original delivery ready for broker redelivery.
+            # This keeps the claim and database work in one transaction. Losing
+            # the worker before commit leaves the delivery ready for redelivery.
             if definition.atomic_dispatch:
                 failure_type = _run_claimed(delivery, definition)
     if delivery.status == TaskStatus.RUNNING:

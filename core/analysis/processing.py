@@ -17,7 +17,7 @@ from django.db.models import (
     When,
 )
 from django.db.models.fields.json import KeyTextTransform
-from django.db.models.functions import Cast
+from django.db.models.functions import Cast, Coalesce
 from django.http import Http404
 from django.utils import timezone
 from django.views.decorators.http import require_safe
@@ -248,7 +248,10 @@ def index(request, case_id):
         second_kind=F("inputs__1__kind"),
         import_phase=F("parameters__phase"),
         execution=F("parameters___execution"),
-        writing_person=F("parameters__writing_scope__person_id"),
+        writing_person=Coalesce(
+            F("parameters__writing_scope__person_id"),
+            F("parameters__writing_scope__contact_id"),
+        ),
         writing_scope_version=F("parameters__writing_scope__version"),
         has_saved_result=Exists(
             AnalysisResult.objects.filter(case=case, run=OuterRef("pk"))
@@ -795,7 +798,9 @@ def _label_work(case, runs, reports):
         for person in Person.objects.filter(
             case=case,
             pk__in={
-                run.writing_person for run in runs if run.writing_scope_version == 1
+                run.writing_person
+                for run in runs
+                if run.writing_scope_version in {1, 2}
             }
             | {
                 person_id
@@ -831,7 +836,7 @@ def _label_work(case, runs, reports):
         if run.operation == "imessage_import" and run.import_phase == "preview":
             run.label = "Prepare message review"
         run.failure_message = error_message(run.error_code) if run.error_code else ""
-        if run.writing_scope_version == 1:
+        if run.writing_scope_version in {1, 2}:
             run.source_title = people.get(run.writing_person, "Selected messages")
         else:
             run.source_title = titles.get(

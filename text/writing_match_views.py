@@ -14,8 +14,11 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.evidence.queries import scoped_evidence
 from people.models import Person
+from text.analysis.attributed_sources import (
+    check_writing_case_revision,
+    writing_originals,
+)
 from text.analysis.writing_match import compare_writing
 
 MAX_PEOPLE = 12
@@ -102,6 +105,29 @@ def _name_choices(senders, query, selected, focus):
     return list(senders.only(*fields)[: MAX_CHOICES + 1])
 
 
+def writing_conversation(message):
+    if message.recipient_id:
+        return ("pair", *sorted((message.sender_id, message.recipient_id)))
+    # An export may contain multiple groups. Only an identified thread can
+    # be compared as one conversation.
+    thread = (message.native_thread or "").strip()
+    return ("group", thread) if thread else None
+
+
+def verify_writing_original(message, body):
+    message.body = body
+    if sha256(message.original_bytes()).hexdigest() != message.sha256:
+        raise ValidationError(
+            "A selected message could not be verified. "
+            "Review the original evidence before comparing this sample."
+        )
+
+
+def require_current_writing_case(actor, case):
+    current = get_case(actor, case.pk, edit=True)
+    check_writing_case_revision(case, current)
+
+
 def _references(originals, people):
     writing, sources = {}, {}
     coverage = {"sampled_messages": 0, "limited_people": 0, "long_messages": 0}
@@ -137,22 +163,9 @@ def _references(originals, people):
             if characters + len(body) > MAX_PERSON_CHARS:
                 limited = True
                 continue
-            message.body = body
-            if sha256(message.original_bytes()).hexdigest() != message.sha256:
-                raise ValidationError(
-                    "A reference message could not be verified. "
-                    "Review the original evidence before comparing this sample."
-                )
+            verify_writing_original(message, body)
             characters += len(body)
-            if message.recipient_id:
-                key = ("pair", *sorted((message.sender_id, message.recipient_id)))
-            else:
-                # An export can contain multiple threads and different exports can
-                # describe the same conversation. Only a reported thread ID can
-                # distinguish a group for the conversation-held-out check.
-                thread = (message.native_thread or "").strip()
-                key = ("group", thread) if thread else None
-            texts.append((key, body))
+            texts.append((writing_conversation(message), body))
             links.append({"id": message.pk, "title": message.title})
         writing[person.pk] = texts
         sources[person.pk] = links
@@ -164,14 +177,7 @@ def _references(originals, people):
 def _compare(actor, case, originals, people, sample):
     writing, sources, coverage = _references(originals, people.values())
     result = compare_writing(sample, writing)
-    current = get_case(actor, case.pk, edit=True)
-    if (case.activity.evidence, case.activity.people) != (
-        current.activity.evidence,
-        current.activity.people,
-    ):
-        raise ValidationError(
-            "The case changed during comparison. Compare the sample again."
-        )
+    require_current_writing_case(actor, case)
     for position, row in enumerate(result["rows"], start=1):
         row["rank"] = position
     by_person = {}
@@ -202,11 +208,7 @@ def writing_match(request, case_id):
         focus = get_object_or_404(roster, pk=person_id)
 
     # Exclude image-only messages and writing transcribed from screenshots.
-    originals = scoped_evidence(case, "text-message").filter(
-        is_archived=False,
-        image_source_anchor__isnull=True,
-        screenshot_context__isnull=True,
-    )
+    originals = writing_originals(case)
     senders = roster.filter(Exists(originals.filter(sender_id=OuterRef("pk"))))
     sender_count = senders.count()
     submitted = request.method == "POST"

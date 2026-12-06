@@ -132,6 +132,7 @@ class AdminInspectionTests(TestCase):
             "phone.CallHistoryRow",  # Paginated import review
             "phone.CallImportSource",  # Case import source chooser
             "phone.CallPersonLink",  # Attributed links in the call reader
+            "phone.ConversationDeletion",  # Private conversation deletion review
             "phone.ConversationMessageGroup",  # Confirmed in screenshot review
             "phone.ConversationMessageMembership",  # Case conversation source details
             "phone.ConversationPairRevision",  # Conversation processing marker
@@ -146,6 +147,7 @@ class AdminInspectionTests(TestCase):
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage
             "socialmedia.SherlockReview",  # Attributed review history
+            "text.WrittenAttribution",  # Source attribution in the case reader
         }
         self.assertEqual(
             {

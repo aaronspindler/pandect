@@ -121,7 +121,8 @@ FIELDS = {
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "
         "is_archived archive_changed_at archive_changed_by_id sender_id "
-        "occurred_at recipient_id group_source_id body image_source_anchor"
+        "occurred_at recipient_id group_source_id body image_source_anchor "
+        "voice_note_id"
     ),
     "core.caseanalysisbatch": (
         "id case_id requested_by_id submission_id status source_kind "
@@ -149,6 +150,10 @@ FIELDS = {
     "core.extractedpassage": (
         "id case_id result_id kind evidence_id evidence_sha256 attachment_id text "
         "item_index anchors"
+    ),
+    "text.writtenattribution": (
+        "id case_id person_id text_evidence_id passage_id start end source_sha256 "
+        "text_sha256 confirmed attributed_by_id created_at updated_at"
     ),
     "core.analysisartifact": (
         "id case_id result_id source_id kind file sha256 width height metadata"
@@ -302,5 +307,6 @@ OMIT = {
     "core.hostedsearchrefreshresult",
     "core.hostedsearchsource",
     "core.pendingfiledeletion",
+    "phone.conversationdeletion",
     "phone.messageimportfile",
 }

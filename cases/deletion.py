@@ -9,7 +9,7 @@ from itertools import batched
 
 from django.contrib.auth import get_user_model
 from django.db import connection, router, transaction
-from django.db.models import F, FileField, QuerySet
+from django.db.models import F, FileField, Q, QuerySet
 from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
 
@@ -46,6 +46,7 @@ CASE_DELETION_MESSAGES = {
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "text.writtenattribution": ("case_id", "person__case_id"),
     "core.chatanalysisproposal": (
         "parent__case_id",
         "parent__chat__case_id",
@@ -98,6 +99,17 @@ CASE_PATHS = {
         "person__case_id",
     ),
     "phone.dailyconversationreport": ("case_id", "pair__case_id"),
+    "phone.conversationgrouping": (
+        "case_id",
+        "batch__case_id",
+        "first_person__case_id",
+        "second_person__case_id",
+    ),
+    "phone.conversationgroupingrequest": (
+        "case_id",
+        "batch__case_id",
+        "grouping__case_id",
+    ),
     "phone.conversationmessagegroup": (
         "case_id",
         "sender__case_id",
@@ -317,6 +329,25 @@ def _case_paths(model):
     return ("case_id",) if hasattr(model, "case_id") else ()
 
 
+def _outside_written_sources(rows, lookup, value):
+    return any(
+        rows.filter(**{f"{field}__isnull": False})
+        .exclude(**dict.fromkeys((f"{path}{lookup}" for path in paths), value))
+        .exists()
+        for field, paths in (
+            ("text_evidence", ("text_evidence__case_id",)),
+            (
+                "passage",
+                (
+                    "passage__case_id",
+                    "passage__result__case_id",
+                    "passage__result__run__case_id",
+                ),
+            ),
+        )
+    )
+
+
 def outside_case(rows, case_id):
     paths = _case_paths(rows.model)
     if not paths:
@@ -324,6 +355,8 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "text.writtenattribution":
+        return _outside_written_sources(rows, "", case_id)
     if label == "phone.conversationmessagegroup":
         return (
             rows.filter(anchor__isnull=False)
@@ -363,8 +396,10 @@ def outside_case(rows, case_id):
     if label == "phone.textmessageevidence":
         from core.evidence.queries import same_case_evidence
 
-        groups = rows.filter(group_source__isnull=False)
-        return groups.exclude(pk__in=same_case_evidence(groups).values("pk")).exists()
+        sourced = rows.filter(
+            Q(group_source__isnull=False) | Q(voice_note__isnull=False)
+        )
+        return sourced.exclude(pk__in=same_case_evidence(sourced).values("pk")).exists()
     return False
 
 
@@ -378,6 +413,11 @@ def inaccessible_case_records(objects, cases, using):
             and rows.exclude(
                 **dict.fromkeys((f"{path}__in" for path in paths), case_ids)
             ).exists()
+        ):
+            return True
+        if (
+            rows.model._meta.label_lower == "text.writtenattribution"
+            and _outside_written_sources(rows, "__in", case_ids)
         ):
             return True
     return False
