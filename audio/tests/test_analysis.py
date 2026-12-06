@@ -3,11 +3,12 @@
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from django.test import SimpleTestCase
 
+from audio import parsers
 from audio.analysis.ai import transcription
 from audio.analysis.metadata import audio_metadata
 from core.analysis.errors import AnalysisError
@@ -87,6 +88,67 @@ class AudioAnalysisTests(SimpleTestCase):
             decoded["items"][0]["values"]["Audio-byte SHA-256"], addition.audio_sha256
         )
         self.assertEqual(addition.transcript, "Supplied transcript stays unchanged")
+
+    def test_wav_above_16_mib_and_30_minutes_reaches_inference(self):
+        content = wav_bytes(seconds=1801, value=0)
+        source = file_source(content[:-2] + b"\x01\x00", "audio")
+        client = Mock()
+        client.request.return_value = {
+            "text": "Synthetic candidate",
+            "segments": [{"start": 0, "end": 1, "text": "Synthetic candidate"}],
+        }
+
+        result = transcription([source], {}, client=client)
+
+        client.request.assert_called_once()
+        self.assertEqual(result["outcome"], "complete")
+        self.assertEqual(len(result["items"]), 61)
+        self.assertEqual(
+            result["items"][-1]["anchors"],
+            [source.anchor(start_seconds=1800, end_seconds=1801)],
+        )
+        self.assertEqual(
+            result["items"][-1]["values"]["Audio-byte SHA-256"], source.item.sha256
+        )
+
+    def test_transcription_rejects_recordings_over_source_limit_before_open(self):
+        source = file_source(wav_bytes(), "audio")
+        source.item.byte_size = 64 * 1024 * 1024 + 1
+        client = Mock()
+        with (
+            patch.object(source.item.file.storage, "open") as open_original,
+            self.assertRaisesMessage(AnalysisError, "input_limit"),
+        ):
+            transcription([source], {}, client=client)
+
+        open_original.assert_not_called()
+        client.request.assert_not_called()
+
+    def test_zero_after_downmix_is_an_unresolved_interval(self):
+        frames = 16000
+        content = wav_bytes(rate=frames, channels=2)
+        opposite_channels = b"\xc8\x00\x38\xff" * frames
+        source = file_source(
+            content[: -len(opposite_channels)] + opposite_channels, "audio"
+        )
+        client = Mock()
+
+        with (
+            patch.object(parsers, "MAX_TRANSCRIPTION_PCM_BYTES", 32000),
+            patch(
+                "audio.analysis.ai.run_parser",
+                side_effect=lambda operation, content: parsers.parse(
+                    operation, content, {}
+                ),
+            ),
+        ):
+            result = transcription([source], {}, client=client)
+
+        client.request.assert_not_called()
+        self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(
+            result["items"][0]["label"], "Digital-zero prepared audio interval"
+        )
 
     def test_untranscribed_intervals_remain_partial_and_provider_failure_aborts(self):
         source = file_source(wav_bytes(seconds=31), "audio")

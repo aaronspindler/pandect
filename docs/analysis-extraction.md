@@ -89,19 +89,27 @@ nor presence. Large/deep values show labelled prefixes/counts/omitted-depth mark
 bounded views never replace original bytes.
 
 Transcription prepares one validated PCM copy of each selection in the isolated
-parser. It sends self-contained WAV chunks up to 30 seconds, validating segment
-times against chunks and offsetting them onto the original timeline. Chunk-only
-text has labelled coarse intervals/partial coverage; timed-segment gaps remain
-unresolved/partial. Nonzero signals yielding empty text remain unresolved.
-All-zero PCM chunks are not sent. Zero/near-full-scale observations diagnose no
-silence, editing, dropout, noise, speech or event. Reported call duration never
-substitutes for recording duration.
+parser. It supports originals up to 64 MiB and 45 minutes. When the recording
+declares enough frames to exceed 42 MiB of native PCM, preparation downmixes
+and resamples to 8 kHz mono. AAC with no declared duration is decoded at its
+native rate and must fit the PCM limit. Review the original for details reduced
+by conversion. The result records both audio profiles when conversion occurs.
+Pandect sends self-contained WAV chunks up to 30 seconds under the existing
+[external AI usage limits](analysis.md#limits-retention-and-recovery). It validates
+segment times against chunks and offsets them onto the original timeline.
+Chunk-only text has labelled coarse intervals and partial coverage. Timed-segment
+gaps and nonzero signals yielding empty text remain unresolved. All-zero PCM
+chunks are skipped. When conversion was used, these intervals remain unresolved
+because conversion can suppress a signal. Zero/near-full-scale observations
+diagnose no silence, editing, dropout, noise, speech or event. Reported call
+duration never substitutes for recording duration.
 
 ## Resource and privacy bounds
 
-Private-storage reads allow 16 MiB or the configured lower limit, verifying size
-and file-byte SHA-256. Call audio uses its **audio-byte** checksum; call-record and
-attachment-manifest hashes have different domains.
+Private-storage reads allow 16 MiB or the configured lower limit for other checks
+and up to 64 MiB for transcription. All reads verify size and file-byte SHA-256.
+Call audio uses its **audio-byte** checksum. Call-record and attachment-manifest
+hashes have different domains.
 
 Fresh isolated-mode Python parsers receive stdin bytes without case records,
 paths, Django settings or provider secrets. stderr is discarded; safe codes replace
@@ -109,14 +117,15 @@ exceptions. Workers stop and reap parser process groups after 20
 seconds. CPU allows 15 seconds; core dumps are disabled and descriptors bounded.
 Output uses a private temporary file that closes on success or failure. Structured
 output is limited to 8 MiB. For transcription, the parser can also return up to
-16 MiB of validated PCM through that file. Linux enforces 1 GiB address space. macOS
+42 MiB of validated PCM through that file. Linux enforces 1 GiB address space. macOS
 samples group RSS and terminates above 1 GiB, without a hard instantaneous ceiling.
 
 Format limits: 100 PDF pages, 4 MiB/decompressed stream, 16 MiB accumulated streams,
 2 MiB derived text, 50 million image pixels, 256 KiB image metadata and 30 minutes
-of decoded audio. Decompression warnings fail closed. Unsupported encodings, encrypted
-PDFs, malformed/truncated files and limits produce visible outcomes/recoverable
-failures, never replaced originals or incomplete publication labelled complete.
+of decoded audio for metadata and preview. Decompression warnings fail closed.
+Unsupported encodings, encrypted PDFs, malformed or truncated files and limits
+produce visible outcomes or recoverable failures. Original files remain intact
+and results record incomplete coverage.
 
 PDF OCR renders one page at a time. OCR sends prepared images, and transcription
 sends bounded recording chunks, through the

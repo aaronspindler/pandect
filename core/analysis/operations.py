@@ -92,10 +92,10 @@ INPUT_GUIDANCE = {
         "date to the configured service. Map features are contextual candidates."
     ),
     "transcription": (
-        "English PCM WAV or AAC M4A, mono/stereo at 8–48 kHz, up to 30 minutes. "
-        "Original and decoded audio are each limited to 16 MiB. Supplied "
-        "transcripts remain separate. Automatic text, uncertain intervals and "
-        "omissions require review."
+        "English PCM WAV or AAC M4A, mono/stereo at 8–48 kHz, up to 45 minutes "
+        "and 64 MiB per original. Larger decoded recordings use an 8 kHz mono "
+        "copy for transcription. Supplied transcripts remain separate. Review "
+        "automatic text and coverage against the original."
     ),
     "sessions": (
         "Retained text messages, grouped by reported participants and message "

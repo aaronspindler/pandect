@@ -9,7 +9,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.analysis.sources import source_item as _item
 from core.analysis.sources import unsupported_source as _unsupported
-from core.parser_contract import MAX_AUDIO_SECONDS, MAX_TEXT
+from core.parser_contract import MAX_TEXT, MAX_TRANSCRIPTION_SECONDS
 from core.parsers import read_source, run_parser
 
 from .sources import _audio_input
@@ -91,6 +91,7 @@ def transcription(sources, parameters, *, client):
     items, warnings = [], []
     unsupported = partial = supported = 0
     total_text = 0
+    normalized = False
     language = parameters.get("language", "en")
     if language != "en":
         return output(
@@ -108,8 +109,9 @@ def transcription(sources, parameters, *, client):
                 )
             )
             continue
-        content, checksum = read_source(source)
+        content, checksum = read_source(source, operation="audio_transcription")
         metadata, pcm = run_parser("audio_transcription", content)
+        del content
         if metadata["status"] == "unsupported":
             unsupported += 1
             items.append(_unsupported(source, metadata["reason"]))
@@ -122,13 +124,35 @@ def transcription(sources, parameters, *, client):
             or type(rate) is not int
             or not 8000 <= rate <= 48000
             or type(frames) is not int
-            or not 0 < frames <= rate * MAX_AUDIO_SECONDS
+            or not 0 < frames <= rate * MAX_TRANSCRIPTION_SECONDS
             or type(channels) is not int
             or channels not in {1, 2}
             or metadata.get("sample_width_bytes") != 2
             or len(pcm) != frames * channels * 2
         ):
             raise AnalysisError("parser_failed")
+        preparation = {}
+        if "source_sample_rate" in metadata:
+            source_rate = metadata["source_sample_rate"]
+            source_channels = metadata.get("source_channels")
+            source_duration = metadata.get("source_duration_seconds")
+            if (
+                (rate, channels) != (8000, 1)
+                or type(source_rate) is not int
+                or not 8000 <= source_rate <= 48000
+                or type(source_channels) is not int
+                or source_channels not in {1, 2}
+                or not _number(source_duration)
+                or not frames / rate <= source_duration <= MAX_TRANSCRIPTION_SECONDS
+                or source_duration - frames / rate >= 1 / rate + 1e-9
+            ):
+                raise AnalysisError("parser_failed")
+            source_layout = "mono" if source_channels == 1 else "stereo"
+            preparation = {
+                "Source audio": f"{source_rate:,} Hz, {source_layout}",
+                "Inference audio": "8,000 Hz, mono",
+            }
+            normalized = True
         frame_width = channels * 2
         samples = memoryview(pcm)
         for start_frame in range(0, frames, rate * 30):
@@ -143,15 +167,23 @@ def transcription(sources, parameters, *, client):
                 start_frame * frame_width : (start_frame + frame_count) * frame_width
             ]
             if not any(chunk):
+                coverage = "No inference requested for zero-valued PCM samples"
+                if preparation:
+                    partial += 1
+                    coverage = (
+                        "Unresolved. Prepared audio has only zero-valued samples."
+                    )
                 items.append(
                     _item(
                         source,
-                        "Digital-zero recording interval",
+                        "Digital-zero prepared audio interval"
+                        if preparation
+                        else "Digital-zero recording interval",
                         anchors=[interval],
                         values={
-                            "Coverage": "No inference requested for "
-                            "zero-valued PCM samples",
+                            "Coverage": coverage,
                             "Audio-byte SHA-256": checksum,
+                            **preparation,
                         },
                     )
                 )
@@ -179,6 +211,7 @@ def transcription(sources, parameters, *, client):
                 "Audio-byte SHA-256": checksum,
                 "Preparation parser": metadata["version"],
                 "Chunk offset (seconds)": offset,
+                **preparation,
             }
             if not segments:
                 partial += 1
@@ -292,6 +325,11 @@ def transcription(sources, parameters, *, client):
                 raise AnalysisError("extracted_text_limit")
             if len(items) > 5000:
                 raise AnalysisError("result_limit")
+    if normalized:
+        warnings.append(
+            "Pandect prepared longer or higher-bandwidth audio as 8 kHz mono. "
+            "This can reduce speech detail. Timestamps refer to the original."
+        )
     warnings.append(
         "Transcription is a candidate reading of English PCM WAV or AAC M4A audio. "
         "Names, accents, overlap and chunk boundaries can introduce errors. "

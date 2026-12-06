@@ -233,6 +233,8 @@ ERROR_MESSAGES = {
         "A selected source differs from the retained processing input. Review "
         "the source and start a new selection."
     ),
+    "input_limit": "A selected file exceeds the size limit for this check.",
+    "audio_duration_limit": "A recording exceeds the duration limit for this check.",
     "writing_evidence_changed": (
         "Case evidence changed while this result was being verified."
     ),

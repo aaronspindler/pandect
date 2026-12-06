@@ -24,7 +24,13 @@ from threading import BoundedSemaphore, Condition
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.parser_contract import MAX_BYTES, MAX_OUTPUT, ParserFailure
+from core.parser_contract import (
+    MAX_BYTES,
+    MAX_OUTPUT,
+    MAX_TRANSCRIPTION_PCM_BYTES,
+    MAX_TRANSCRIPTION_SOURCE_BYTES,
+    ParserFailure,
+)
 
 PARSER_SECONDS = 20
 PREVIEW_CONCURRENCY = 2
@@ -97,7 +103,13 @@ def preview_slot(actor_id, case_id):
             _preview_condition.notify_all()
 
 
-def read_source(source, *, maximum=None):
+def _input_byte_limit(operation):
+    if operation == "audio_transcription":
+        return MAX_TRANSCRIPTION_SOURCE_BYTES
+    return MAX_BYTES
+
+
+def read_source(source, *, maximum=None, operation=None):
     """Read retained bytes through case-scoped storage and verify their digest."""
     from django.conf import settings
 
@@ -108,9 +120,14 @@ def read_source(source, *, maximum=None):
     original = getattr(record, "file", None)
     if not original:
         raise AnalysisError("retained_file_required")
+    byte_limit = _input_byte_limit(operation)
     if maximum is None:
-        maximum = settings.PANDECT_ANALYSIS_MAX_BYTES
-    maximum = min(MAX_BYTES, maximum)
+        maximum = (
+            byte_limit
+            if operation == "audio_transcription"
+            else settings.PANDECT_ANALYSIS_MAX_BYTES
+        )
+    maximum = min(byte_limit, maximum)
     if getattr(record, "byte_size", maximum + 1) > maximum:
         raise AnalysisError("input_limit")
     expected = record.audio_sha256 if source.attachment is not None else record.sha256
@@ -135,7 +152,7 @@ def run_parser(operation, content, *, options=None):
 
     if operation not in PARSER_MODULES:
         raise AnalysisError("unsupported_parser")
-    if not isinstance(content, bytes) or len(content) > MAX_BYTES:
+    if not isinstance(content, bytes) or len(content) > _input_byte_limit(operation):
         raise AnalysisError("input_limit")
     # The child's file-size limit applies to a regular file, while a pipe
     # would let communicate() buffer stdout before checking its length.
@@ -153,8 +170,8 @@ def run_parser(operation, content, *, options=None):
             # One metadata line followed by raw PCM avoids base64 overhead for
             # the full recording. Keep the metadata and PCM limits independent.
             stdout = output.readline(MAX_OUTPUT + 1).removesuffix(b"\n")
-            pcm = output.read(MAX_BYTES + 1)
-            if len(pcm) > MAX_BYTES:
+            pcm = output.read(MAX_TRANSCRIPTION_PCM_BYTES + 1)
+            if len(pcm) > MAX_TRANSCRIPTION_PCM_BYTES:
                 raise AnalysisError("parser_resource_limit")
         else:
             stdout = output.read(MAX_OUTPUT + 1)
@@ -248,7 +265,7 @@ def _child():
 
     operation = sys.argv[1]
     has_pcm = operation == "audio_transcription"
-    file_limit = MAX_OUTPUT + 1 + MAX_BYTES if has_pcm else MAX_OUTPUT
+    file_limit = MAX_OUTPUT + 1 + MAX_TRANSCRIPTION_PCM_BYTES if has_pcm else MAX_OUTPUT
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
     resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
@@ -272,15 +289,16 @@ def _child():
                 )
             except OSError:
                 raise ParserFailure("parser_unavailable") from None
-        content = sys.stdin.buffer.read(MAX_BYTES + 1)
-        if len(content) > MAX_BYTES:
+        byte_limit = _input_byte_limit(operation)
+        content = sys.stdin.buffer.read(byte_limit + 1)
+        if len(content) > byte_limit:
             raise ParserFailure("input_limit")
         parser = import_module(module_name)
         value = parser.parse(operation, content, json.loads(sys.argv[2]))
         if has_pcm:
             value, pcm = value
         result = json.dumps(value, ensure_ascii=False, allow_nan=False).encode()
-        if len(result) > MAX_OUTPUT or len(pcm) > MAX_BYTES:
+        if len(result) > MAX_OUTPUT or len(pcm) > MAX_TRANSCRIPTION_PCM_BYTES:
             raise ParserFailure("parser_output_limit")
     except ParserFailure as error:
         result = json.dumps({"error": str(error)}).encode()

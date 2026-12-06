@@ -73,6 +73,35 @@ class M4AAudioTests(SimpleTestCase):
             self.assertEqual(item["values"]["Audio-byte SHA-256"], source.item.sha256)
         self.assertEqual(source.item.file.storage.content, content)
 
+    def test_expanded_aac_is_resampled_with_anchors_on_the_original_timeline(self):
+        content = m4a_bytes(seconds=31, channels=2, rate=48000)
+        source = file_source(content, "audio")
+        client = Mock()
+        client.request.return_value = {"text": "Synthetic candidate", "segments": []}
+
+        def prepare(operation, content):
+            return parsers.parse(operation, content, {})
+
+        with (
+            patch.object(parsers, "MAX_TRANSCRIPTION_PCM_BYTES", 1024 * 1024),
+            patch("audio.analysis.ai.run_parser", side_effect=prepare),
+        ):
+            result = transcription([source], {}, client=client)
+
+        self.assertEqual(client.request.call_count, 2)
+        payload = client.request.call_args.args[1]
+        with wave.open(io.BytesIO(base64.b64decode(payload["audio"])), "rb") as wav:
+            self.assertEqual((wav.getframerate(), wav.getnchannels()), (8000, 1))
+            self.assertEqual(wav.getnframes(), 8000)
+        self.assertEqual(
+            result["items"][-1]["anchors"],
+            [source.anchor(start_seconds=30, end_seconds=31)],
+        )
+        values = result["items"][-1]["values"]
+        self.assertEqual(values["Audio-byte SHA-256"], source.item.sha256)
+        self.assertIn("Source audio", values)
+        self.assertIn("Inference audio", values)
+
     def test_corrupt_m4a_is_rejected_before_inference(self):
         content = m4a_bytes()
         client = Mock()
