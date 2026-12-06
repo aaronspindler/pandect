@@ -35,4 +35,5 @@ urlpatterns = [
     path("self-hosting/", views.page, name="self_hosting"),
     path("robots.txt", views.robots, name="robots"),
     path("sitemap.xml", views.sitemap, name="sitemap"),
+    path("sitemap.xml/", views.sitemap_redirect),
 ]

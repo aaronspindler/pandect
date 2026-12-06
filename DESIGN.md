@@ -75,8 +75,8 @@ system-font text in forced colors and the standalone arch on ivory for app icons
 
 ## Marketing identity
 
-Public pages introduce Pandect as a workspace for organizing evidence in private
-cases. Show the product and the records behind a finding. Use confident
+Public pages introduce Pandect as an AI-enabled platform for investigations and
+evidence analysis. Show the product and the records behind a finding. Use confident
 typography, aligned columns, fine rules, and reviewed product illustrations.
 Keep the arch identity prominent. Avoid surveillance imagery, fake terminal
 output, decorative network graphs, and generic claims about discovering truth.

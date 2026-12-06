@@ -197,7 +197,11 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         )
         response = self.client.get(self.review_url(batch))
         fields = {
-            group["identifier"]: field for group, field in response.context["groups"]
+            group["identifier"]: field
+            for group, field in (
+                response.context["automatic_groups"]
+                + response.context["unmatched_groups"]
+            )
         }
         person_id = str(self.person.pk)
         self.assertEqual(fields[NUMBER].value(), person_id)
@@ -222,6 +226,95 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.person.refresh_from_db()
         self.assertEqual(self.person.phone_number, saved_number)
+
+    def test_review_prioritizes_automatic_matches_and_ranks_remaining_groups(self):
+        self.login("editor")
+        matched = "+17055550199"
+        unmatched = [f"+1705555{line:04d}" for line in range(100, 126)]
+        most_common = unmatched[-1]
+        Person.objects.create(case=self.case, phone_number=matched)
+        batch = self.prepare(
+            call_history_csv(
+                *(
+                    {"Number": number}
+                    for number in (*unmatched, matched, most_common, most_common)
+                )
+            )
+        )
+
+        first_page = self.client.get(self.review_url(batch))
+        automatic_groups = first_page.context["automatic_groups"]
+        unmatched_groups = first_page.context["unmatched_groups"]
+        self.assertEqual(
+            [group["identifier"] for group, _ in automatic_groups], [matched]
+        )
+        self.assertEqual(unmatched_groups[0][0]["call_count"], 3)
+        expected_unmatched_order = [most_common, *unmatched[:-1]]
+        self.assertEqual(
+            [group["identifier"] for group, _ in unmatched_groups],
+            expected_unmatched_order[:24],
+        )
+        second_page = self.client.get(self.review_url(batch, "?page=2"))
+        self.assertEqual(second_page.context["automatic_groups"], [])
+        self.assertEqual(
+            [
+                group["identifier"]
+                for group, _ in second_page.context["unmatched_groups"]
+            ],
+            expected_unmatched_order[24:],
+        )
+
+        Person.objects.create(case=self.case, phone_number=expected_unmatched_order[24])
+        moved_group, moved_field = unmatched_groups[-1]
+        self.assertNotIn(
+            moved_field.name,
+            self.client.get(self.review_url(batch)).context["form"].fields,
+        )
+        self.choose(batch, **{moved_field.name: self.person.pk})
+        self.assertEqual(
+            batch.selection["group_people"],
+            {moved_group["identifier"]: str(self.person.pk)},
+        )
+
+    def test_review_refuses_unknown_or_over_limit_groups_and_restores_suggestions(self):
+        self.login("editor")
+        self.person.phone_number = NUMBER
+        self.person.save(update_fields=("phone_number",))
+        extra_numbers = [f"+1705555{line:04d}" for line in range(101, 126)]
+        batch = self.prepare(
+            call_history_csv(
+                *({"Number": number} for number in (NUMBER, *extra_numbers))
+            )
+        )
+        url = self.review_url(batch)
+        first = self.client.get(url)
+        second = self.client.get(self.review_url(batch, "?page=2"))
+        match = first.context["automatic_groups"][0][1]
+        all_names = [
+            name
+            for response in (first, second)
+            for name in response.context["form"].fields
+            if name.startswith("group_")
+        ]
+        previous_selection = batch.selection
+        previous_attempt = batch.attempt_id
+        for names in ([match.name, "group_9999"], all_names):
+            with self.subTest(groups=len(names)):
+                rejected = self.client.post(
+                    url,
+                    {
+                        "action": "publish",
+                        "reviewed_attempt": previous_attempt,
+                        **dict.fromkeys(names, ""),
+                    },
+                )
+                self.assertContains(rejected, "Person matches changed", status_code=400)
+                refreshed = rejected.context["form"]
+                self.assertFalse(refreshed.is_bound)
+                self.assertEqual(refreshed[match.name].value(), str(self.person.pk))
+                batch.refresh_from_db()
+                self.assertEqual(batch.selection, previous_selection)
+                self.assertEqual(batch.attempt_id, previous_attempt)
 
     def test_group_choices_and_overlaps_allow_individual_exceptions(self):
         self.login("editor")
@@ -254,7 +347,8 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(overlaps, f"{self.review_url(prior)}?view=rows")
 
-        self.choose(batch, group_0=self.person.pk)
+        _, match_field = grouped.context["unmatched_groups"][0]
+        self.choose(batch, **{match_field.name: self.person.pk})
         self.choose(batch, "?view=rows&group=2", person_2="")
         self.publish(batch, "?view=overlaps", overlap_keep="skip", overlap_2="keep")
         calls = PhoneCallEvidence.objects.filter(import_row__batch=batch).order_by(

@@ -111,6 +111,14 @@ class MarketingSearchTests(SimpleTestCase):
             [PUBLIC_ORIGIN + path for path in PUBLIC_PAGES.values()],
         )
 
+    def test_sitemap_trailing_slash_redirects_to_the_xml_resource(self):
+        path = "/sitemap.xml/"
+        canonical = reverse("marketing:sitemap")
+        for method in (self.client.get, self.client.head):
+            with self.subTest(method=method.__name__):
+                self.assertRedirects(method(path), canonical, status_code=301)
+        self.assertEqual(self.client.post(path).status_code, 405)
+
     def test_unknown_investigation_returns_not_found(self):
         self.assertEqual(self.client.get("/investigations/unknown/").status_code, 404)
 

@@ -56,7 +56,7 @@ The AAC recording probe uses the isolated transcription parser and WAV encoder.
 The smoke test checks that Flower shows distinct task types without exposing
 domain arguments. It also verifies explicit dispatch recovery after a broker
 outage, retained messages after a Redis restart, and queue execution through
-the hosted worker entrypoint.
+the hosted worker entrypoint after it migrates an empty database.
 On exit, the [smoke script](../scripts/compose-smoke.sh) removes its temporary
 stack and volumes. When it builds the application image, it also removes that
 image, its dedicated builder, and its build cache.

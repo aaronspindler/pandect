@@ -1,11 +1,11 @@
 {
   "home": {
     "id": "home",
-    "title": "Put records in order.",
-    "heading_tail": "Trace each detail to its source.",
-    "intro": "Pandect is an open-source workspace for organizing evidence in private cases.",
-    "seo_title": "Open-source investigation workspace · Pandect",
-    "seo_description": "Organize evidence in private cases, compare messages and events, and trace findings to their sources. Explore how Pandect works through fictional examples.",
+    "title": "Investigate complex cases.",
+    "heading_tail": "Follow the evidence.",
+    "intro": "Pandect is an AI-enabled platform for investigations and evidence analysis. Build private cases, compare conversations, reconstruct timelines, and map vehicle activity. Ask questions with optional AI and follow citations to the original records.",
+    "seo_title": "AI-enabled investigation and evidence analysis · Pandect",
+    "seo_description": "Investigate in private cases. Compare conversations, build timelines, map vehicle activity, and get answers with citations using optional AI.",
     "primary": {
       "label": "See a worked example",
       "route": "marketing:investigation_communications"
@@ -149,8 +149,13 @@
     ],
     "links": [
       {
-        "label": "View all tools and analysis",
+        "label": "Explore investigation and analysis tools",
         "route": "marketing:evidence"
+      },
+      {
+        "label": "See an AI answer and its sources",
+        "route": "marketing:evidence",
+        "fragment": "case-chat-example"
       },
       {
         "label": "Browse all examples",
@@ -161,16 +166,16 @@
   },
   "features": {
     "id": "features",
-    "title": "From records to findings",
-    "intro": "Keep evidence in a private case, compare records and check what they support. Browse the tools by record type to see what each one does and what it needs.",
-    "seo_title": "Investigation workspace and evidence tools · Pandect",
-    "seo_description": "Organize evidence in a private case, put events in order and check original sources. Browse supported records, analysis tools and setup requirements.",
+    "title": "Investigation and analysis tools",
+    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Compare accounts, trace timelines, map recorded activity, and share selected evidence. With setup and case-owner approval, use AI to search case material, ask questions with cited answers, read scans, and transcribe audio.",
+    "seo_title": "Investigation tools, evidence analysis and Case Chat · Pandect",
+    "seo_description": "Explore tools for timelines, conversation comparison, vehicle maps, and evidence reports. See the setup for case search, cited AI answers, OCR, and transcription.",
     "workflow": {
       "title": "Work in a private case",
       "rows": [
         {
-          "label": "Keep the original",
-          "text": "Bring documents, messages, photos and other records into a case. Pandect retains original files so you can check the page or row behind a detail."
+          "label": "Build the case",
+          "text": "Organize records around people and vehicles, and invite collaborators to review the case. Pandect keeps original files so you can check the page or row behind a detail."
         },
         {
           "label": "Put events in order",
@@ -255,7 +260,7 @@
           },
           {
             "label": "Ask a question about a case",
-            "text": "Follow Case Chat’s numbered citations to the original wording. In this example, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
+            "text": "With the operator’s setup and case-owner approval, Case Chat can look for passages, compare accounts, and answer questions about a timeline. Follow its numbered citations to the original wording. Here, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
             "id": "case-chat"
           },
           {
@@ -328,9 +333,9 @@
   "trust": {
     "id": "trust",
     "title": "Trust and privacy",
-    "intro": "Case owners control access. Pandect retains original files. External processing depends on services the operator configures and approvals granted by the case owner.",
+    "intro": "Keep evidence in private cases and check findings against the original records. Case owners control who has access and approve any external processing the operator configures, including AI.",
     "seo_title": "Case access, originals and privacy · Pandect",
-    "seo_description": "See who can open a private case, how Pandect retains original records and when configured outside services may receive case material.",
+    "seo_description": "See who can open a private case, how Pandect keeps original evidence, and what case owners approve before AI or other external services receive case material.",
     "sections": [
       {
         "id": "access",
@@ -452,7 +457,7 @@
         "id": "available",
         "title": "Available today",
         "paras": [
-          "Keep original records, review recorded events in Chronology and share selected evidence excerpts. Configured services can add search and AI assistance for approved cases."
+          "Build timelines, compare conversations, map recorded vehicle activity, and share selected evidence with source references. With configured services and case-owner approval, search case material and ask Case Chat for answers with citations."
         ],
         "links": [
           {
@@ -525,7 +530,7 @@
   "examples": {
     "id": "examples",
     "title": "Investigation examples",
-    "intro": "Choose a task to see how it works in Pandect. Each example starts with fictional records and shows what they support and what still needs checking.",
+    "intro": "Follow an investigation from the original records to the findings. Build a timeline, compare accounts, or trace a detail across sources. Each example uses fictional records and shows what still needs checking.",
     "seo_title": "Investigation examples by task · Pandect",
     "seo_description": "Explore fictional cases by task. Put events in order, compare sources, check what was approved, or reconcile payments and income.",
     "task_groups": [
@@ -623,14 +628,14 @@
   "self-hosting": {
     "id": "self-hosting",
     "title": "Self-host Pandect",
-    "intro": "Run Pandect on infrastructure you control. The open-source workspace lets you organize evidence, retain original files and review cases with invited collaborators.",
+    "intro": "Run Pandect’s investigation and analysis tools on infrastructure you control. Set up private cases and choose which optional AI and geographic services to make available.",
     "seo_title": "Self-hosting · Pandect",
     "seo_description": "Run Pandect on your infrastructure. Read the GitHub guides for setup, operating an installation and configuring optional services.",
     "sections": [
       {
         "title": "Set up and maintain your installation",
         "paras": [
-          "The project documents setup with Docker Compose. The operator maintains the installation, manages backups and configures any services the installation uses."
+          "Pandect is open source and installs with Docker Compose. The operator maintains the installation, manages backups, and configures optional services."
         ],
         "links": [
           {"label": "Get started on GitHub", "target": "https://github.com/aaronspindler/pandect/blob/main/README.md#get-started"},

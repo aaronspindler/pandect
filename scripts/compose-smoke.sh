@@ -638,14 +638,32 @@ YAML
         --project-name "$project" --env-file "$smoke_env"
 fi
 
-# Verify the hosted entrypoint using the same disposable stack and image.
+# Verify that hosted startup migrates a fresh database before accepting jobs.
 compose stop worker
-hosted_worker=$(compose run --detach --no-deps worker sh /app/scripts/docker-entrypoint-worker.sh)
+hosted_database=pandect_hosted_worker_smoke
+hosted_broker=redis://redis:6379/1
+compose exec -T db createdb --username pandect_smoke --template template0 "$hosted_database"
+hosted_worker=$(compose run --detach --no-deps -e "POSTGRES_DB=$hosted_database" \
+    -e "PANDECT_CELERY_BROKER_URL=$hosted_broker" worker sh /app/scripts/docker-entrypoint-worker.sh)
 hosted_revision=$(compose exec -T web printenv APP_COMMIT_SHA)
-hosted_container=$(docker inspect --format '{{.Id}}' "$hosted_worker" | cut -c 1-12)
-if ! compose exec -T web python manage.py check_task_worker --timeout 90 ||
-   ! compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30 ||
-   ! docker logs "$hosted_worker" 2>&1 | grep -Fx "PANDECT_WORKER_READY $hosted_revision default,analysis container=$hosted_container"; then
+hosted_container=$(docker inspect --format '{{.Id}}' "$hosted_worker")
+hosted_marker=$(printf 'PANDECT_WORKER_READY %s default,analysis container=%.12s' "$hosted_revision" "$hosted_container")
+hosted_deadline=$(($(date +%s) + 180))
+while ! docker logs "$hosted_worker" 2>&1 | grep -Fxq "$hosted_marker"; do
+    if [ "$(date +%s)" -ge "$hosted_deadline" ] ||
+       [ "$(docker inspect --format '{{.State.Running}}' "$hosted_worker")" != true ]; then
+        docker logs --tail 100 "$hosted_worker" || true
+        exit 1
+    fi
+    sleep 2
+done
+hosted_manage() {
+    compose exec -T -e "POSTGRES_DB=$hosted_database" \
+        -e "PANDECT_CELERY_BROKER_URL=$hosted_broker" web python manage.py "$@"
+}
+if ! hosted_manage migrate --check --noinput ||
+   ! hosted_manage check_task_worker --timeout 90 ||
+   ! hosted_manage check_task_worker --queue-name analysis --timeout 30; then
     docker logs --tail 100 "$hosted_worker" || true
     exit 1
 fi
