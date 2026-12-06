@@ -16,6 +16,7 @@ from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
+from audio.models import AudioEvidence
 from cases.deletion import outside_case
 from cases.models import Case, CaseMembership
 from cases.transfer_graph import GraphError, capture, insert, inventory, validate
@@ -40,6 +41,7 @@ from core.models import (
     ImportantItem,
     ImportantNote,
 )
+from core.storage import original_upload_path
 from document.models import DocumentEvidence
 from geo.models import (
     VehicleLocationEvidence,
@@ -334,6 +336,59 @@ class TransferGraphTests(TestCase):
                 GraphError, "no longer matches its retained source"
             ):
                 validate(graph)
+
+    def test_roundtrip_preserves_voice_note_original_and_legacy_message_shape(self):
+        with TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):
+            sender = Person.objects.create(case=self.case, first_name="Sender")
+            recipient = Person.objects.create(case=self.case, first_name="Recipient")
+            originals = {"case": self.case, "uploaded_by": self.editor}
+            recording = b"Synthetic voice note bytes"
+            audio = AudioEvidence.objects.create(
+                **originals,
+                title="Retained audio",
+                file=ContentFile(recording, name="voice-note.m4a"),
+            )
+            direction = {"sender": sender, "recipient": recipient}
+            note = TextMessageEvidence.objects.create(
+                **originals, **direction, title="Voice note", voice_note=audio
+            )
+            text = TextMessageEvidence.objects.create(
+                **originals, **direction, title="Text message", body="Text follows"
+            )
+            graph, (file,) = capture(self.case)
+            messages = {
+                row["id"]: row for row in graph["records"]["phone.textmessageevidence"]
+            }
+            self.assertEqual(messages[str(note.pk)]["voice_note_id"], str(audio.pk))
+            self.assertNotIn("voice_note_id", messages[str(text.pk)])
+            with DiskRecords.open(1024**2) as records:
+                for model, rows in graph["records"].items():
+                    for row in rows:
+                        records.add(model, row)
+                with self.assertNumQueries(0):
+                    validate({**graph, "records": records})
+
+            inconsistent = deepcopy(graph)
+            inconsistent["files"][0]["sha256"] = "0" * 64
+            inconsistent["records"]["audio.audioevidence"][0]["sha256"] = "0" * 64
+            with self.assertRaisesMessage(GraphError, "no longer matches its checksum"):
+                validate(inconsistent)
+
+            self.case.delete()
+            storage_key = audio.file.storage.save(
+                original_upload_path(audio, audio.original_filename),
+                ContentFile(recording),
+            )
+            with transaction.atomic():
+                insert(
+                    graph, self.importer, "Destination case", {file["id"]: storage_key}
+                )
+
+            restored = TextMessageEvidence.objects.get(pk=note.pk)
+            self.assertEqual(restored.original_bytes(), note.original_bytes())
+            self.assertEqual(restored.sha256, note.sha256)
+            with restored.voice_note.file.open("rb") as original:
+                self.assertEqual(original.read(), recording)
 
     @override_settings(PANDECT_GEOCODER_LOCAL=False)
     def test_roundtrip_preserves_saved_possible_trip_citation(self):

@@ -16,6 +16,9 @@ from core.storage import (
     new_file_save,
     original_upload_path,
 )
+from phone.conversation_deletion_models import (
+    ConversationDeletion as ConversationDeletion,
+)
 from phone.grouping_models import (
     ConversationGrouping as ConversationGrouping,
 )
@@ -109,7 +112,7 @@ class CommunicationEvidence(Evidence):
             raise ValidationError({"occurred_at": "Supply a time with a timezone."})
         if self.communication_kind == "text-message":
             if not isinstance(self.body, str) or (
-                not self.body and not self.image_source_anchor
+                not self.body and not (self.image_source_anchor or self.voice_note_id)
             ):
                 raise ValidationError({"body": "Supply the original message."})
         else:
@@ -138,11 +141,19 @@ class TextMessageEvidence(CommunicationEvidence):
     # An HTML image-only message is bound to its original source row. Its
     # ordered, independently retained image bytes belong to source occurrences.
     image_source_anchor = models.UUIDField(null=True, editable=False)
+    voice_note = models.OneToOneField(
+        "audio.AudioEvidence",
+        on_delete=models.RESTRICT,
+        related_name="voice_message",
+        null=True,
+        editable=False,
+    )
     immutable_fields = (
         *CommunicationEvidence.immutable_fields,
         "group_source_id",
         "body",
         "image_source_anchor",
+        "voice_note_id",
     )
 
     class Meta(CommunicationEvidence.Meta):
@@ -171,10 +182,20 @@ class TextMessageEvidence(CommunicationEvidence):
             *CommunicationEvidence.Meta.constraints,
             models.CheckConstraint(
                 condition=(
-                    (~models.Q(body="") & models.Q(image_source_anchor__isnull=True))
-                    | models.Q(body="", image_source_anchor__isnull=False)
+                    models.Q(voice_note__isnull=True)
+                    & (
+                        ~models.Q(body="") & models.Q(image_source_anchor__isnull=True)
+                        | models.Q(body="", image_source_anchor__isnull=False)
+                    )
+                    | models.Q(
+                        body="",
+                        image_source_anchor__isnull=True,
+                        voice_note__isnull=False,
+                        group_source__isnull=True,
+                        recipient__isnull=False,
+                    )
                 ),
-                name="message_text_or_image_source",
+                name="message_one_original",
             ),
             models.CheckConstraint(
                 condition=(
@@ -186,6 +207,21 @@ class TextMessageEvidence(CommunicationEvidence):
         ]
 
     def _check_original(self, using):
+        if self.voice_note_id is not None:
+            from audio.models import AudioEvidence
+
+            if self.body or self.image_source_anchor or self.group_source_id:
+                raise ValidationError(
+                    "A voice note is the original of a direct message."
+                )
+            audio = (
+                AudioEvidence.objects.using(using)
+                .filter(pk=self.voice_note_id, case_id=self.case_id)
+                .first()
+            )
+            if audio is None:
+                raise ValidationError("Choose an original recording from this case.")
+            self.voice_note = audio
         if self.image_source_anchor and self._state.adding:
             raise ValidationError(
                 "Retain attachment-only messages through a reviewed HTML import."
@@ -208,6 +244,13 @@ class TextMessageEvidence(CommunicationEvidence):
 
     def original_data(self):
         data = super().original_data()
+        if self.voice_note_id is not None:
+            del data["body"]
+            return data | {
+                "schema": "pandect.voice-note.v1",
+                "audio_id": str(self.voice_note_id),
+                "audio_sha256": self.voice_note.sha256,
+            }
         if self.group_source_id is not None:
             data["schema"] = "pandect.group-text-message.v1"
             data["group_source_id"] = str(self.group_source_id)

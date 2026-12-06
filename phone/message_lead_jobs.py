@@ -45,7 +45,9 @@ def _scope(case):
 
 
 def _messages(case, scope, batch):
-    messages = scoped_evidence(case, "text-message").filter(is_archived=False)
+    messages = scoped_evidence(case, "text-message").filter(
+        is_archived=False, voice_note__isnull=True
+    )
     if batch and batch.source_cursor:
         created_at = retained_cursor_time(batch)
         messages = messages.filter(created_at__gte=created_at).exclude(

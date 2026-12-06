@@ -2,8 +2,10 @@
 
 import json
 from unittest.mock import patch
+from urllib.parse import urlsplit
 from uuid import uuid4
 
+from allauth.account.models import EmailAddress
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
@@ -16,13 +18,16 @@ from django.utils import timezone
 
 from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
-from core.evidence import deletion
+from core.evidence import bulk_deletion, deletion
 from core.evidence.deletion import CHANGED, execute_deletion
 from core.models import AnalysisRun, SavedSelection
+from core.models.task_delivery import TaskDelivery, TaskStatus
+from core.task_delivery import execute_delivery
 from core.tests.testing import ALL_MODELS, EvidenceTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationImport
-from phone.models import CallEvidenceAttachment, PhoneCallEvidence
+from people.models import Person
+from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
 
 
 @override_settings(DEBUG=True)
@@ -38,7 +43,7 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
         )
         self.client.force_login(self.operator)
 
-    def submit(self, items, **extra):
+    def submit(self, items, *, query_params=None, **extra):
         model = type(items[0])
         return self.client.post(
             reverse(
@@ -49,6 +54,7 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
                 "_selected_action": [str(item.pk) for item in items],
                 **extra,
             },
+            query_params=query_params,
         )
 
     def confirmation(self, items):
@@ -59,6 +65,31 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
             "post": "yes",
             "confirm": "yes",
         }
+
+    def queue_deletion(self, items, **selection):
+        review = self.submit(items, **selection)
+        self.assertEqual(review.status_code, 200)
+        response = self.submit(
+            items,
+            **selection,
+            revision=review.context["revisions"],
+            post="yes",
+            confirm="yes",
+        )
+        self.assertEqual(response.status_code, 302)
+        delivery = TaskDelivery.objects.get(
+            task_path=bulk_deletion.finish_bulk_deletion.module_path
+        )
+        self.assertEqual(delivery.status, TaskStatus.READY)
+        model = type(items[0])
+        self.assertEqual(
+            urlsplit(response.url).path,
+            reverse(
+                f"admin:{model._meta.app_label}_{model._meta.model_name}_bulk_deletion_status",
+                args=[delivery.pk],
+            ),
+        )
+        return delivery, response.url
 
     def test_every_evidence_type_requires_review_and_deletes_only_selected(self):
         for model in ALL_MODELS:
@@ -112,15 +143,109 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
         first = self.create_evidence()
         second = self.create_evidence(case=self.other_case, uploaded_by=self.outsider)
         confirmation = self.confirmation([first, second])
-        with patch.object(deletion, "DELETION_ROW_LIMIT", 3):
+        with patch.object(bulk_deletion, "BULK_DELETION_ROW_LIMIT", 3):
             response = self.submit([first, second], **confirmation)
-        self.assertContains(response, deletion.DELETION_TOO_LARGE, status_code=409)
+        self.assertContains(
+            response, bulk_deletion.BULK_DELETION_TOO_LARGE, status_code=409, html=True
+        )
         self.assertNotContains(
             response, "Permanently delete selected evidence", status_code=409
         )
         self.assertEqual(
             type(first).objects.filter(pk__in=[first.pk, second.pk]).count(), 2
         )
+
+    @patch.object(deletion, "DELETION_ROW_LIMIT", 3)
+    @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 3)
+    def test_large_filtered_selection_deletes_reviewed_messages_in_worker(self):
+        peer = Person.objects.create(case=self.case, first_name="Synthetic peer")
+        first = self.create_evidence(TextMessageEvidence, recipient=peer)
+        reply = self.create_evidence(TextMessageEvidence, sender=peer)
+        unrelated = self.create_evidence(TextMessageEvidence)
+        delivery, status_url = self.queue_deletion(
+            [first],
+            select_across="1",
+            query_params={"conversation_pair": f"{self.person.pk},{peer.pk}"},
+        )
+        self.assertEqual(self.client.get(status_url).status_code, 200)
+        self.assertEqual(TextMessageEvidence.objects.count(), 3)
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
+
+        later_match = self.create_evidence(TextMessageEvidence, recipient=peer)
+        self.assertTrue(execute_delivery(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.return_value, {"deleted": 2})
+        self.assertCountEqual(
+            TextMessageEvidence.objects.values_list("pk", flat=True),
+            [unrelated.pk, later_match.pk],
+        )
+        self.assertCountEqual(
+            LogEntry.objects.filter(user=self.operator, action_flag=DELETION)
+            .order_by()
+            .values_list("object_id", flat=True),
+            [str(first.pk), str(reply.pk)],
+        )
+
+    @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 1)
+    def test_confirmation_rechecks_verification_before_queueing_large_deletion(self):
+        items = [self.create_evidence() for _ in range(2)]
+        confirmation = self.confirmation(items)
+        plan_bulk_deletion = bulk_deletion.plan_bulk_deletion
+
+        def prepare_with_verification_revoked(*args, **kwargs):
+            plans = plan_bulk_deletion(*args, **kwargs)
+            EmailAddress.objects.filter(user=self.operator).update(verified=False)
+            return plans
+
+        # Verification can change after the admin site has admitted the request.
+        with patch.object(
+            bulk_deletion,
+            "plan_bulk_deletion",
+            side_effect=prepare_with_verification_revoked,
+        ):
+            response = self.submit(items, **confirmation)
+
+        self.assertContains(response, bulk_deletion.VERIFY_BEFORE_QUEUEING)
+        self.assertNotContains(response, "Permanently delete selected evidence")
+        self.assertFalse(
+            TaskDelivery.objects.filter(
+                task_path=bulk_deletion.finish_bulk_deletion.module_path
+            ).exists()
+        )
+        self.assertEqual(type(items[0]).objects.count(), 2)
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
+
+    @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 1)
+    def test_queued_worker_requires_review_again_when_related_analysis_changes(self):
+        first, second = (self.create_evidence() for _ in range(2))
+        delivery, status_url = self.queue_deletion([first, second])
+        newer = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.operator,
+            operation="native_text",
+            inputs=[{"id": str(uuid4()), "kind": "text", "evidence_id": str(first.pk)}],
+        )
+
+        self.assertTrue(execute_delivery(delivery.pk))
+        self.assertContains(self.client.get(status_url), CHANGED)
+        self.assertEqual(type(first).objects.count(), 2)
+        self.assertTrue(AnalysisRun.objects.filter(pk=newer.pk).exists())
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
+
+    @patch.object(bulk_deletion, "BULK_DELETION_SYNC_ROWS", 1)
+    def test_queued_worker_rechecks_access_to_every_case(self):
+        CaseMembership.objects.create(case=self.other_case, user=self.operator)
+        first = self.create_evidence()
+        second = self.create_evidence(case=self.other_case, uploaded_by=self.outsider)
+        delivery, status_url = self.queue_deletion([first, second])
+        self.membership.delete()
+
+        self.assertTrue(execute_delivery(delivery.pk))
+        delivery.refresh_from_db()
+        self.assertIn("notice", delivery.return_value)
+        self.assertEqual(self.client.get(status_url).status_code, 404)
+        self.assertEqual(type(first).objects.count(), 2)
+        self.assertFalse(LogEntry.objects.filter(action_flag=DELETION).exists())
 
     def test_staff_permissions_do_not_grant_bulk_delete(self):
         items = [self.create_evidence()]

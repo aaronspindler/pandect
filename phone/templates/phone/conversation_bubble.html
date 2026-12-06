@@ -1,7 +1,7 @@
 {% load search_matches %}
-<article class="conversation-bubble" aria-label="{{ message.sender }}">
+<article class="conversation-bubble" aria-label="{% if message.voice_note_id %}Voice note from {{ message.sender }} to {{ message.recipient }}{% else %}{{ message.sender }}{% endif %}">
   <header class="conversation-message-header">
-    <strong>{{ message.sender }}</strong>
+    <strong>{{ message.sender }}</strong>{% if message.voice_note_id %}<span>to {{ message.recipient }}</span>{% endif %}
     {% if message.estimated_date %}
     <span>Estimated date · <time datetime="{{ message.estimated_date|date:'Y-m-d' }}">{{ message.estimated_date|date:'j M Y' }}</time></span>
     {% elif message.estimated_at %}
@@ -13,11 +13,15 @@
     {% endif %}
     <span class="conversation-selected-label">Selected</span>
     <a data-workspace-link class="conversation-select" data-message-select data-tooltip="Message details" title="Message details" href="{% if comparison %}{{ conversation_url }}?message={{ message.pk }}{% else %}{% querystring transcript_query message=message.pk page=None analysis_page=message.analysis.page_obj.number|default:None %}{% endif %}#message-{{ message.pk }}"{% if selected_message.pk == message.pk %} aria-current="true"{% endif %}>
-      <span class="sr-only">Message details for {{ message.sender }}{% if message.estimated_date %}, estimated {{ message.estimated_date|date:'j M Y' }}{% elif message.estimated_at %}, estimated {{ message.estimated_at|date:'j M Y, H:i T' }}{% elif message.date_only %}{% if message.recorded_day %}, {{ message.recorded_day|date:'j M Y' }}{% endif %}{% elif message.occurred_at %}, {{ message.occurred_at|date:'j M Y, H:i:s T' }}{% else %}, {{ message.title }}{% endif %}</span>
+      <span class="sr-only">Message details for {% if message.voice_note_id %}voice note from {% endif %}{{ message.sender }}{% if message.voice_note_id %} to {{ message.recipient }}{% endif %}{% if message.estimated_date %}, estimated {{ message.estimated_date|date:'j M Y' }}{% elif message.estimated_at %}, estimated {{ message.estimated_at|date:'j M Y, H:i T' }}{% elif message.date_only %}{% if message.recorded_day %}, {{ message.recorded_day|date:'j M Y' }}{% endif %}{% elif message.occurred_at %}, {{ message.occurred_at|date:'j M Y, H:i:s T' }}{% elif not message.voice_note_id %}, {{ message.title }}{% endif %}</span>
       {% include 'ui/components/icon.html' with name='chevron-right' %}
     </a>
   </header>
+  {% if message.voice_note_id %}
+  <strong>Voice note</strong>{% if message.voice_recording.is_archived %} <span class="small muted">· Recording archived</span>{% endif %}
+  {% else %}
   <div class="conversation-message-body">{% if jump_to_match and match_message.pk == message.timeline_id %}{% highlight_match message.body_preview message.body_match_offset search_query 'conversation-search-result' %}{% else %}{% highlight_match message.body_preview message.body_match_offset search_query %}{% endif %}</div>
+  {% endif %}
   {% if message.body_is_excerpt %}<a class="small" data-workspace-link href="{{ message.evidence_url }}">Read full original</a>{% endif %}
   {% include 'phone/message_images.html' %}
   <small class="conversation-message-source">{% if message.screenshot_provenance %}{{ message.screenshot_provenance.get_app_display }} · Screenshot{% elif message.imported_source %}{{ message.imported_source.source_document.title }} · Row {{ message.imported_source.source_row }}{% else %}{{ message.source|default:'Individually retained message' }}{% endif %}</small>

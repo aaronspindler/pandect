@@ -1,0 +1,77 @@
+{% extends "admin/base_site.html" %}
+{% load admin_urls admin_filters static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'core/admin.css' %}">
+{% endblock %}
+
+{% block bodyclass %}{{ block.super }} delete-confirmation{% endblock %}
+
+{% block breadcrumbs %}
+  {% url opts|admin_urlname:'changelist' as list_url %}
+  <ol class="breadcrumbs">
+    <li><a href="{% url 'admin:index' %}">Home</a></li>
+    <li><a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a></li>
+    <li><a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a></li>
+    <li aria-current="page">Delete conversation messages</li>
+  </ol>
+{% endblock %}
+
+{% block content %}
+  {% url opts|admin_urlname:'changelist' as list_url %}
+  {% if anchor_id %}{% url opts|admin_urlname:'change' anchor_id as anchor_url %}{% endif %}
+  <p><strong>{{ label }}</strong> in <strong>{{ case }}</strong></p>
+  {% if job.notice %}<p role="alert">{{ job.notice }}</p>{% endif %}
+
+  {% if not job or job.status == "review" %}
+    {% if is_group %}
+      <p>Deletion includes all group messages from this export, including archived messages.</p>
+    {% else %}
+      <p>Deletion includes all messages between these two people in this case, in both directions and including archived messages.</p>
+    {% endif %}
+    <p>Related findings, analysis, and unshared attachments are included. Source exports and unrelated originals stay in the case.</p>
+  {% endif %}
+
+  {% if not job %}
+    <form method="post">
+      {% csrf_token %}
+      <input type="submit" value="Prepare deletion review">
+      <a class="button evidence-delete-cancel" href="{% add_preserved_filters anchor_url %}">Cancel</a>
+    </form>
+  {% elif job.status == "failed" or job.interrupted %}
+    {% if not job.notice %}<p role="alert">The deletion job stopped before it finished.</p>{% endif %}
+    {% if anchor_id %}
+      {% url opts|admin_urlname:'delete_conversation' anchor_id as retry_url %}
+      <p><a href="{% add_preserved_filters retry_url %}">Start a new review</a></p>
+    {% else %}
+      <p>Open a remaining message in the conversation to start a new review.</p>
+    {% endif %}
+    <p><a href="{% add_preserved_filters list_url %}">Back to text messages</a></p>
+  {% elif job.status == "preparing" or job.status == "deleting" %}
+    {% if job.status == "preparing" %}
+      <p role="status">The worker is preparing the deletion inventory.</p>
+    {% else %}
+      <p role="status">The worker is rechecking the inventory and deleting the messages.</p>
+    {% endif %}
+    <p><a href="{% add_preserved_filters request.path %}">Refresh status</a></p>
+    <p><a href="{% add_preserved_filters list_url %}">Back to text messages</a></p>
+  {% elif job.status == "review" %}
+    <section class="deletion-summary" aria-labelledby="deletion-summary-heading">
+      <h2 id="deletion-summary-heading">Deletion summary</h2>
+      <p><strong>{{ job.message_count }} conversation message{{ job.message_count|pluralize }}</strong> out of {{ job.counts.records }} total record{{ job.counts.records|pluralize }} will be deleted{% if job.counts.files %}, along with {{ job.counts.files }} stored file{{ job.counts.files|pluralize }}{% endif %}.</p>
+      {% include "core/admin/deletion_record_counts.html" with record_counts=job.record_counts only %}
+      <p><a href="?download=manifest">Download full inventory (JSON)</a></p>
+    </section>
+    <form method="post">
+      {% csrf_token %}
+      <input type="hidden" name="fingerprint" value="{{ job.fingerprint }}">
+      <p><label class="evidence-delete-confirm"><input type="checkbox" name="confirm" value="yes" required> I confirm permanent deletion.</label></p>
+      <button type="submit" name="post" value="yes">Permanently delete conversation messages</button>
+      <a class="button evidence-delete-cancel" href="{% add_preserved_filters anchor_url|default:list_url %}">Cancel</a>
+    </form>
+  {% elif job.status == "done" %}
+    <p role="status">Permanently deleted {{ job.message_count }} conversation message{{ job.message_count|pluralize }} and related records.</p>
+    <p><a href="{% add_preserved_filters list_url %}">Back to text messages</a></p>
+  {% endif %}
+{% endblock %}

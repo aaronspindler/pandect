@@ -16,7 +16,7 @@ register = template.Library()
 
 @register.inclusion_tag("audio/player.html", takes_context=True)
 def audio_reader(context, item, attachment=None):
-    kind = context.get("kind", "audio")
+    kind = context.get("kind", "audio") if attachment else "audio"
     result = {
         "label": attachment.original_filename if attachment else item.title,
         "standalone": attachment is None,

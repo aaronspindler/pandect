@@ -112,7 +112,7 @@ def _key(kind, identifier):
 
 def _source_rows(case, kind, *, query="", author=None, identifiers=None):
     if kind == "message":
-        rows = confirmed_writing_originals(case)
+        rows = confirmed_writing_originals(case).filter(voice_note__isnull=True)
         if author:
             rows = rows.filter(sender=author)
         if query:

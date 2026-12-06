@@ -101,7 +101,7 @@ def snapshot_messages(case, scope, selections):
     total_bytes = 0
     person_id = UUID(scope["person_id"])
     messages = scoped_evidence(case, "text-message").filter(
-        sender_id=person_id, is_archived=False
+        sender_id=person_id, is_archived=False, voice_note__isnull=True
     )
     for batch in batched(selections, 500, strict=False):
         check_message_count(len(snapshots) + len(batch))

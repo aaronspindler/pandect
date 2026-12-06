@@ -3,8 +3,13 @@
   <a class="record-link" data-message-close href="{% querystring transcript_query message=None analysis_page=None page=page_obj.number %}#message-{{ message.timeline_id|default:message.pk }}"><span class="conversation-close-wide">Close</span><span class="conversation-close-narrow">Back to messages</span></a>
 </header>
 <section class="conversation-panel-section">
+  {% if message.voice_note_id %}
+  <h3>Voice note</h3>
+  {% include 'phone/voice_note_original.html' %}
+  {% else %}
   <h3>{% if message.body_is_excerpt %}Message excerpt{% else %}Original message{% endif %}</h3>
   <div class="conversation-message-body">{% if selected_message.pk == message.pk %}{{ message.body_preview }}{% endif %}</div>
+  {% endif %}
   {% include 'phone/message_images.html' %}
   <dl class="conversation-message-meta">
     <div><dt>Reported sender</dt><dd><a data-workspace-link href="{% url 'people:detail' case.pk message.sender_id %}">{{ message.sender }}</a></dd></div>

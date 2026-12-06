@@ -6,6 +6,7 @@ from django.template.defaultfilters import filesizeformat
 from django.utils.formats import date_format
 
 from core.evidence.forms import EvidenceForm, validate_file, validate_text
+from ui.forms import localize_datetime_labels
 
 
 class ConversationDayForm(forms.Form):
@@ -26,6 +27,39 @@ class ConversationSearchForm(forms.Form):
         required=False,
         widget=forms.SearchInput,
     )
+
+
+class VoiceNoteForm(forms.Form):
+    sender = forms.ChoiceField(label="Sender and recipient")
+    occurred_at = forms.DateTimeField(
+        label="Sent at (UTC)",
+        required=False,
+        widget=forms.DateTimeInput(attrs={"type": "datetime-local", "step": "1"}),
+        help_text="Leave blank if the sent time is unknown.",
+    )
+    file = forms.FileField(label="Original recording")
+    submission_id = forms.UUIDField(initial=uuid4, widget=forms.HiddenInput)
+
+    def __init__(self, *args, first, second, **kwargs):
+        super().__init__(*args, **kwargs)
+        first_label, second_label = str(first), str(second)
+        if first_label == second_label:
+            first_label = f"{first} ({first.pk})"
+            second_label = f"{second} ({second.pk})"
+        self.fields["sender"].choices = (
+            ("", "Choose who sent the voice note"),
+            (str(first.pk), f"{first_label} to {second_label}"),
+            (str(second.pk), f"{second_label} to {first_label}"),
+        )
+        self.fields["file"].help_text = (
+            f"Up to {filesizeformat(settings.PANDECT_MAX_FILE_BYTES)}. "
+            "Supported WAV and M4A recordings play here. "
+            "Other formats can be downloaded."
+        )
+        localize_datetime_labels(self)
+
+    def clean_file(self):
+        return validate_file(self.cleaned_data["file"])
 
 
 class CommunicationEvidenceForm(EvidenceForm):

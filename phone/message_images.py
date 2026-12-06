@@ -1,4 +1,4 @@
-"""Case-scoped navigation between an imported attachment and its message."""
+"""Case-scoped navigation between retained files and their messages."""
 
 from django.core.paginator import Paginator
 from django.db.models import F, Q
@@ -20,8 +20,11 @@ def _occurrences(case):
 
 def attach_message_attachments(case, messages):
     by_id = {message.pk: message for message in messages}
+    recording_ids = {message.voice_note_id for message in by_id.values()} - {None}
+    recordings = scoped_evidence(case, "audio").in_bulk(recording_ids)
     for message in by_id.values():
         message.imported_attachments = []
+        message.voice_recording = recordings.get(message.voice_note_id)
     occurrences = (
         _occurrences(case)
         .filter(
@@ -49,6 +52,19 @@ def attach_message_attachments(case, messages):
             )
         )
         by_id[occurrence.context.message_id].imported_attachments.append(occurrence)
+
+
+def voice_note_source(case, audio):
+    message = (
+        scoped_evidence(case, "text-message")
+        .filter(voice_note=audio)
+        .select_related("sender", "recipient")
+        .defer("body")
+        .first()
+    )
+    if message:
+        message.url = message_url(case, message)
+    return message
 
 
 def message_attachment_sources(case, kind, evidence, page):

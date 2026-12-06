@@ -28,9 +28,15 @@
     box-sizing: border-box;
 }
 
-.delete-confirmation form .evidence-delete-cancel {
+.delete-confirmation form .evidence-delete-cancel,
+.deletion-status-link {
     display: inline-flex;
     align-items: center;
+}
+
+.deletion-status-link {
+    min-width: 44px;
+    min-height: 44px;
 }
 
 .delete-confirmation button[name="post"] {
@@ -53,7 +59,8 @@
     min-height: 44px;
 }
 
-.delete-confirmation form :focus-visible {
+.delete-confirmation form :focus-visible,
+.deletion-status-link:focus-visible {
     outline: 3px solid var(--link-fg);
     outline-offset: 2px;
 }

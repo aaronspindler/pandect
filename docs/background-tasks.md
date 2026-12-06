@@ -13,7 +13,7 @@ Existing broker messages published as `pandect.execute` can still run.
 | Queue | Work |
 | --- | --- |
 | `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search |
-| `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, Sherlock scans, case transfers, and large case deletions |
+| `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, Sherlock scans, case transfers, large case deletions, and large admin evidence deletions |
 
 The local Compose `worker` consumes both queues with one Celery prefork pool.
 
@@ -42,6 +42,21 @@ Each installation processes at most one import or large case deletion at a
 time. If the worker stops before confirming an outcome, the status page offers
 recovery after 45 minutes. Cases above the worker budget require operator
 assistance.
+
+[Admin conversation deletion](evidence.md#django-admin) queues inventory
+preparation and confirmed deletion separately. The status page shows the
+review and reports completion or an interruption. After an interruption,
+start a new review from a message in the conversation. The worker checks the
+same case access and admin eligibility for both jobs. Confirmed deletion and
+its completion record commit together. The worker expires each review after
+24 hours.
+
+Large [admin bulk evidence deletions](evidence.md#django-admin) queue the
+confirmed selection. The worker rechecks current admin and case access, locks
+the reviewed cases, and deletes the complete selection in one transaction when
+the inventory still matches. The status page shows whether the work completed
+or needs another review. A delivery that waits more than one hour to start
+requires renewed confirmation.
 
 Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.

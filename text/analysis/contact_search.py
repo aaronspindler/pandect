@@ -96,7 +96,7 @@ def prepare_contact_search(
         raise ValidationError("Leave at least one person in the comparison.")
     candidates -= ruled_out
     active = scoped_evidence(case, "text-message").filter(
-        is_archived=False, sender_id=contact
+        is_archived=False, sender_id=contact, voice_note__isnull=True
     )
     originals = writing_originals(case)
     sample = originals.filter(sender_id=contact)

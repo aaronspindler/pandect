@@ -139,9 +139,10 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         for name in TYPE_FIELDS[kind]
         if getattr(item, name) not in (None, "")
     ]
+    is_voice_note = kind == "text-message" and item.voice_note_id is not None
     context.update(
         {
-            "kind_label": KIND_LABELS[kind],
+            "kind_label": "Voice note" if is_voice_note else KIND_LABELS[kind],
             "reader_template": READER_TEMPLATES[kind],
             "technical_details": technical,
             "nav_section": "evidence",
@@ -182,7 +183,10 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             from phone.presentation import message_evidence_label
 
             context["display_title"] = message_evidence_label(
-                item.body, item.sender, item.occurred_at
+                item.body,
+                item.sender,
+                item.occurred_at,
+                voice_note=is_voice_note,
             )
         return render_record(request, "core/evidence/workspace.html", context)
     reader_params = list_params(request)
@@ -250,6 +254,10 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["attachment_message_sources"] = message_attachment_sources(
             case, kind, item, request.GET.get("message_source_page")
         )
+    if kind == "audio":
+        from phone.message_images import voice_note_source
+
+        context["voice_note_source"] = voice_note_source(case, item)
     if kind in COMMUNICATION_KINDS:
         from phone.conversations import conversation_list_page
         from phone.presentation import reader_context

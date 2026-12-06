@@ -17,7 +17,9 @@ window.PandectPage((signal) => {
       // Keep one live copy of each server-rendered message inspector.
       if (row !== selected) {
         if (selected) {
-          panel.querySelector(".conversation-message-body").textContent = "";
+          const body = panel.querySelector(".conversation-message-body");
+          if (body) body.textContent = "";
+          panel.querySelector("audio")?.pause();
           selected.querySelector("[data-message-content]").content.append(...panel.childNodes);
           selected.removeAttribute("data-selected-message");
           selected.querySelector("[data-message-select]").removeAttribute("aria-current");

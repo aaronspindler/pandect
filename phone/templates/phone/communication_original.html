@@ -17,7 +17,10 @@
   <p><a data-collection-context class="button button-secondary" href="{% url 'phone:link_imported_person' case_id=case.pk kind=kind evidence_id=item.pk %}{{ list_suffix }}">Link a person</a></p>
   {% endif %}
   {% endif %}
-  {% if not is_call %}<div class="section-header"><h3>Original message</h3>{% if conversation_url %}<a data-workspace-link class="record-link" href="{{ conversation_url }}">View in conversation</a>{% endif %}</div><div class="original-text">{{ item.body }}</div>{% endif %}
+  {% if not is_call %}
+  <div class="section-header"><h3>{% if item.voice_note_id %}Voice note{% else %}Original message{% endif %}</h3>{% if conversation_url %}<a data-workspace-link class="record-link" href="{{ conversation_url }}">View in conversation</a>{% endif %}</div>
+  {% if item.voice_note_id %}{% include 'phone/voice_note_original.html' with message=item %}{% else %}<div class="original-text">{{ item.body }}</div>{% endif %}
+  {% endif %}
   {% include 'phone/message_images.html' with message=item %}
 </section>
 {% if item.screenshot_provenance %}

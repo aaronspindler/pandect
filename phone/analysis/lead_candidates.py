@@ -89,8 +89,9 @@ def select_message_lead_sources(case, message):
 
     active = (
         scoped_evidence(case, "text-message")
-        .filter(is_archived=False, image_source_anchor__isnull=True)
+        .filter(is_archived=False)
         .exclude(pk=message.pk)
+        .exclude(body="")
     )
     moment = message_event_time(message)
 

@@ -10,6 +10,7 @@ from phone import (
     instance_views,
     screenshot_views,
     views,
+    voice_note_views,
 )
 from text.contact_search_views import contact_search
 
@@ -32,6 +33,11 @@ urlpatterns = [
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/compare-pane/",
         conversation_views.conversation_compare_pane,
         name="conversation_compare_pane",
+    ),
+    path(
+        "conversations/<uuid:first_person_id>/<uuid:second_person_id>/voice-notes/new/",
+        voice_note_views.add_voice_note,
+        name="add_voice_note",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/daily/retry/",

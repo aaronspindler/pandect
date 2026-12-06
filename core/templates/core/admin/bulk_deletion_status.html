@@ -1,0 +1,38 @@
+{% extends "admin/base_site.html" %}
+{% load admin_urls static %}
+
+{% block extrastyle %}
+  {{ block.super }}
+  <link rel="stylesheet" href="{% static 'core/admin.css' %}">
+{% endblock %}
+
+{% block bodyclass %}{{ block.super }} delete-confirmation{% endblock %}
+
+{% block breadcrumbs %}
+  {% url opts|admin_urlname:'changelist' as list_url %}
+  <ol class="breadcrumbs">
+    <li><a href="{% url 'admin:index' %}">Home</a></li>
+    <li><a href="{% url 'admin:app_list' app_label=opts.app_label %}">{{ opts.app_config.verbose_name }}</a></li>
+    <li><a href="{% add_preserved_filters list_url %}">{{ opts.verbose_name_plural|capfirst }}</a></li>
+    <li aria-current="page">Bulk evidence deletion</li>
+  </ol>
+{% endblock %}
+
+{% block content %}
+  {% url opts|admin_urlname:'changelist' as list_url %}
+  {% if delivery.status == "READY" or delivery.status == "RUNNING" %}
+    <p role="status">Deletion is queued or in progress.</p>
+    <p>Pandect checks the inventory again before deleting the selected evidence.</p>
+    <p><a class="deletion-status-link" href="{% add_preserved_filters request.path %}">Refresh status</a></p>
+  {% elif delivery.return_value.deleted %}
+    <p role="status">Permanently deleted {{ delivery.return_value.deleted }} evidence record{{ delivery.return_value.deleted|pluralize }}.</p>
+  {% else %}
+    {% if delivery.return_value.notice %}
+      <p role="alert">{{ delivery.return_value.notice }}</p>
+    {% else %}
+      <p role="alert">The deletion job stopped before it finished.</p>
+    {% endif %}
+    <p>Return to the evidence list to start a new review.</p>
+  {% endif %}
+  <p><a class="deletion-status-link" href="{% add_preserved_filters list_url %}">Back to evidence list</a></p>
+{% endblock %}
