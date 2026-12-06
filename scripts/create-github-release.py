@@ -228,7 +228,9 @@ def main(prepare=False, verify_promotion=False):
     output_path = runner_file("GITHUB_OUTPUT") if prepare else None
     tag, published = allocate_version(sha)
     if expected and tag != expected:
-        raise ReleaseError("Release history changed; prepare the version again.")
+        raise ReleaseError(
+            "Release history changed; re-run all jobs to build with the next version."
+        )
     if prepare:
         if verify_promotion and not published:
             verified_rollout(sha, tag)

@@ -250,7 +250,9 @@ capitalization and punctuation patterns, and the writer may be absent from the
 comparison.
 
 The **Held-out sender agreement** check compares passages from one conversation
-against writing from other conversations. A result of 4 out of 5 means five
+against writing from other conversations. It selects whole messages within
+75–150% of the pasted word count, with a minimum of 30 usable words and 12
+distinct words. A result of 4 out of 5 means five
 test passages clearly favored that person and four carried their sender label.
 The detail for each sender also shows how often passages attributed to them
 correctly picked them. A supported lead requires at least three testable

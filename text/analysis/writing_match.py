@@ -87,19 +87,18 @@ def _distance(first, second):
 def _held_out_sample(passages, size):
     # Whole messages from one conversation within 75–150% of the paste length.
     minimum = max(30, math.ceil(size * 0.75))
-    group = []
+    maximum = size * 1.5
+    start = 0
     words = 0
-    for passage in passages:
-        count = len(passage.tokens)
-        if words + count > size * 1.5:
-            group = []
-            words = 0
-        if count > size * 1.5:
-            continue
-        group.append(passage)
-        words += count
-        if words >= minimum and _enough([token for p in group for token in p.tokens]):
-            return group
+    for end, passage in enumerate(passages, 1):
+        words += len(passage.tokens)
+        while words > maximum:
+            words -= len(passages[start].tokens)
+            start += 1
+        if words >= minimum:
+            group = passages[start:end]
+            if _enough([token for p in group for token in p.tokens]):
+                return group
     return []
 
 

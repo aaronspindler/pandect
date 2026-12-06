@@ -3,6 +3,7 @@
 import logging
 import os
 import re
+import socket
 from logging.config import dictConfig
 
 from celery import Celery, signals
@@ -49,7 +50,15 @@ def log_worker_ready(sender, **kwargs):
     if queues == {"default", "analysis"} and re.fullmatch(
         r"[0-9a-f]{40}|unknown", revision
     ):
-        print(f"PANDECT_WORKER_READY {revision} default,analysis", flush=True)
+        # Docker's default hostname is the container ID prefix. Other hostnames
+        # do not identify a container in a Swarm task and cannot qualify CD.
+        hostname = socket.gethostname()
+        if re.fullmatch(r"[0-9a-f]{12}", hostname):
+            print(
+                f"PANDECT_WORKER_READY {revision} default,analysis container="
+                f"{hostname}",
+                flush=True,
+            )
 
 
 @signals.worker_shutdown.connect

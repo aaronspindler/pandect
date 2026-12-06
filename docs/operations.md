@@ -520,11 +520,14 @@ private **PostgreSQL** and **Redis** resources.
    Keep the worker, database, and broker private.
 6. Set up the [GitHub production environment](#continuous-deployment). CD
    starts the singleton worker from the staged image. The worker applies
-   [migrations](#hosted-migrations) before accepting jobs, and CD waits for
-   worker readiness before rolling out web. Confirm the running tasks use the
-   expected digest and check both `/health/` and `/events/health/` through the
-   public route. The latter becomes ready once the web process subscribes to
-   PostgreSQL notifications.
+   [migrations](#hosted-migrations) before accepting jobs. Once Celery consumes
+   both queues, it emits
+   `PANDECT_WORKER_READY <APP_COMMIT_SHA> default,analysis container=<12-hex-ID>`.
+   Keep Docker's default worker hostname so CD can match the marker to the
+   running Swarm task's container before rolling out web. Confirm the running
+   tasks use the expected image digest and check `/health/` and `/events/health/`
+   through the public route. The latter becomes ready once the web process
+   subscribes to PostgreSQL notifications.
 
 Each ASGI web worker maintains one PostgreSQL LISTEN connection and admits up to
 64 simultaneous case streams, up to four per account and sixteen per case.
@@ -664,15 +667,21 @@ tested commit, image digest, CI and CD attempts, and candidate version. The newe
 informs future CI classification. It stays uncertain until both services pass
 verification and the helper records success.
 
+CD checks the staged version against published releases again before changing
+either service. If another source consumed the version while this run waited,
+use **Re-run all jobs** to allocate the next version and rebuild both images.
+An already-published version of the same source skips activation.
+
 The singleton worker updates stop-first and applies pending migrations before
-starting Celery. The Celery ready signal reports the revision once the worker
-consumes `default` and `analysis`. Its Swarm task must stay on the expected image
-for 60 seconds before web updates start-first. CD checks web task stability,
-the expected image digest, and both public readiness endpoints. Run a worker
-probe per queue to verify queue execution. On a retry after web failure, CD can
-reuse the independently verified worker when the previous attempt matches the
-staged release and the same task still runs that exact digest. The workflow
-summary reports worker and web timings.
+starting Celery. CD verifies that the candidate supports the container-specific
+readiness marker before updating either service. CD matches the marker to the
+exact running container and requires its Swarm task to stay on the expected
+image for 60 seconds before web updates start-first. CD checks web task
+stability, the expected image digest, and both public readiness endpoints.
+Run a worker probe per queue to verify queue execution. On a retry after web
+failure, CD can reuse the independently verified worker when the previous
+attempt matches the staged release and the same task still runs that exact
+digest. The workflow summary reports worker and web timings.
 
 Successful GitHub releases use consecutive `v1.N` versions beginning at `v1.0`.
 After deployment, CD promotes the verified digest to the candidate version tag

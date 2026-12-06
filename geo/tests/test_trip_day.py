@@ -8,7 +8,8 @@ from django.test import TestCase
 from django.utils import timezone
 
 from cases.models import CaseMembership
-from geo.report_forms import trip_day_bounds
+from geo.models import VehicleLocationEvidence
+from geo.report_forms import trip_day_intervals
 from geo.tests.test_map import SavedTripFixtures
 from geo.trip_models import VehicleTripInput
 from vehicle.models import Vehicle
@@ -44,8 +45,70 @@ class TripDayTests(SavedTripFixtures, TestCase):
         default = self.client.get(self.url, {"mode": "day"})
         self.assertRedirects(default, response.context["next_day_url"])
         with timezone.override("America/Toronto"):
-            start, end = trip_day_bounds(date(2026, 3, 8))
+            [(start, end)] = trip_day_intervals(date(2026, 3, 8))
         self.assertEqual(end - start, timedelta(hours=23))
+
+    def test_day_and_overview_follow_a_clock_rollback_across_midnight(self):
+        self.client.cookies["pandect_timezone"] = "America/St_Johns"
+        # Nov 7 reached midnight at 02:30 UTC, went back to Nov 6 at
+        # 02:31 UTC, and reached midnight a second time at 03:30 UTC.
+        times = (
+            datetime(2010, 11, 7, 2, 30, tzinfo=UTC),
+            datetime(2010, 11, 7, 3, 0, tzinfo=UTC),
+        )
+        trips = []
+        for instant in times:
+            with patch("geo.tests.test_map.INSTANT", instant):
+                trip, _ = self.add_trip()
+            trips.append(str(trip.pk))
+        for day, expected in (("2010-11-06", trips[1]), ("2010-11-07", trips[0])):
+            with self.subTest(day=day):
+                self.assertEqual(
+                    [row["id"] for row in self.day_page(day).context["trips"]],
+                    [expected],
+                )
+                self.assertEqual(
+                    self.client.get(self.url, {"day": day}).context["day_trip"]["id"],
+                    expected,
+                )
+
+    def test_partial_coverage_is_scoped_to_the_selected_vehicles(self):
+        other = Vehicle.objects.create(case=self.case, make="Awaiting preparation")
+        original = VehicleLocationEvidence(
+            case=self.case,
+            uploaded_by=self.owner,
+            vehicle=other,
+            title="Unprepared observation",
+            latitude="43.64",
+            longitude="-79.38",
+            observed_at=self.trip.start_at,
+        )
+        original._prepare_original()
+        VehicleLocationEvidence.objects.bulk_create([original])
+        response = self.day_page()
+        self.assertTrue(response.context["trips"])
+        self.assertContains(response, "Partial coverage")
+        self.assertNotContains(
+            self.day_page(vehicle_id=str(self.vehicle.pk)), "Partial coverage"
+        )
+
+    def test_forward_midnight_transition_and_repeated_date(self):
+        with timezone.override("America/Sao_Paulo"):
+            self.assertEqual(
+                trip_day_intervals(date(2018, 11, 4)),
+                [
+                    (
+                        datetime(2018, 11, 4, 3, tzinfo=UTC),
+                        datetime(2018, 11, 5, 2, tzinfo=UTC),
+                    )
+                ],
+            )
+        with timezone.override("Pacific/Apia"):
+            intervals = trip_day_intervals(date(1892, 7, 4))
+        self.assertEqual(
+            sum((end - start for start, end in intervals), timedelta()),
+            timedelta(days=2),
+        )
 
     def test_day_numbering_paging_and_return_to_source_trip(self):
         for minute in range(1, 14):
@@ -107,8 +170,7 @@ class TripDayTests(SavedTripFixtures, TestCase):
         self.assertFalse(self.day_page("9999-12-30").context["next_day_url"])
         self.client.cookies["pandect_timezone"] = "Pacific/Apia"
         skipped = self.day_page("2011-12-30")
-        start, end = skipped.context["form"].day_bounds
-        self.assertEqual(start, end)
+        self.assertEqual(skipped.context["form"].day_intervals, [])
         self.assertEqual(skipped.context["trips"], [])
         self.client.cookies["pandect_timezone"] = "America/Toronto"
         VehicleTripInput.objects.filter(generation=self.generation).update(

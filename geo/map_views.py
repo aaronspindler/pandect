@@ -157,7 +157,7 @@ def case_map(request, case_id):
             vehicle_id=form.cleaned_data["vehicle_id"] or None,
             page=params.get("page"),
             gap_page=params.get("gap_page"),
-            day_bounds=form.day_bounds,
+            day_intervals=form.day_intervals,
         )
     summaries = trip_report["items"] if trip_report else []
     map_url = reverse("geo:case_map", args=(case.pk,))

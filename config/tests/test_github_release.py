@@ -238,6 +238,26 @@ class GitHubReleaseCommandTests(TestCase):
             self.prepare([], None, None, expected="v1.1")
         self.assertFalse(self.output.exists())
 
+    def test_partial_deploy_retry_rejects_version_consumed_by_another_source(self):
+        earlier_sha = "b" * 40
+        published = {**PUBLISHED, "target_commitish": earlier_sha}
+        with self.assertRaisesRegex(release.ReleaseError, "re-run all jobs"):
+            self.prepare([published], {"sha": earlier_sha}, None, None, expected=TAG)
+        self.assertFalse(self.output.exists())
+
+    def test_deploy_rechecks_version_before_activating_a_staged_image(self):
+        workflow = (SCRIPT.parents[1] / ".github/workflows/cd.yml").read_text()
+        deploy_job = workflow.split("\n  deploy:\n")[1].split("\n  release:\n")[0]
+        preparation, activation = deploy_job.split(
+            "run: python3 scripts/create-github-release.py --prepare"
+        )
+        self.assertIn(
+            "PANDECT_VERSION: ${{ needs.verify.outputs.version }}", preparation
+        )
+        self.assertIn("id: release_version", preparation)
+        gate, _ = activation.split("run: python3 scripts/deploy-dokploy.py")
+        self.assertIn("if: steps.release_version.outputs.published == 'false'", gate)
+
     def test_promotion_check_reuses_the_verified_deployment_on_release_only_retry(self):
         with (
             patch.object(

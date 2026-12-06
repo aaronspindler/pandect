@@ -90,8 +90,10 @@ current finding eligibility before returning indexed matches, including when an
 older receipt is still present at the provider.
 
 Each UTF-8 receipt contains up to 2,048 Unicode characters from one source
-version. Its filename is opaque. Typed metadata supplies record kind, surface,
-availability time and event date interval. Filters use the observed or occurred
+version. New receipt filenames include an opaque signature for the specific
+private instance. Existing receipts keep their original filenames. Typed
+metadata supplies record kind, surface, availability time and event date
+interval. Filters use the observed or occurred
 time, then collection or creation time as available. Date-only message text
 preserves the source calendar date. Its search date uses the collection or
 creation time. Evidence Chat date filters that require an occurrence time
@@ -133,10 +135,12 @@ reports the indexing error and shows how many known passages await removal.
 Case owners and editors can select **Recheck and resync index**, including while
 ordinary indexing is underway. The worker compares the current eligible case
 records with the items in this case’s private Cloudflare instance. It restores
-missing passages and removes obsolete indexed copies, including Pandect passages
-whose local indexing records were lost. The panel shows the request’s progress
-and the time of the last completed full recheck. That time describes the
-completed comparison. Later case changes queue their own updates.
+missing passages and removes obsolete copies. When the local receipt is missing,
+Pandect removes a remote copy only after verifying its filename signature for
+this instance. Before removal it reads the item by ID and checks the saved
+filename. An unsigned file without a local receipt requires operator review.
+The panel shows progress and the time of the last verified full recheck.
+Later case changes queue their own updates.
 
 The worker checks each listed item's versioned Pandect receipt, current source,
 UTF-8 byte length, search filter metadata, and provider indexing status. It uses
@@ -146,6 +150,21 @@ material and discrepancies in the listed metadata. A same-length change made
 directly to a remote file under the same receipt key would require a separate
 byte-for-byte comparison. Unrecognized files, incomplete provider responses and
 unconfirmed removals leave the recheck unfinished.
+The inventory scan can remove verified orphan files even when other passages
+have unresolved indexing or deletion failures. The recheck remains incomplete
+until those failures are resolved.
+
+Deploy the migration and use the same Pandect version for web and workers
+before resuming deliveries. An interrupted deletion from an earlier release
+restarts inventory verification if its checkpoint lacks the exact filename.
+After signed uploads exist, rolling back to code that only recognizes unsigned
+filenames requires a compatible private index or a rebuild from retained case
+evidence before resuming search and indexing.
+
+Receipt signatures use Django's signing secret. Key rotation preserves lookups
+and retries for existing local receipts because Pandect stores their signatures.
+Older signed files without a local receipt require a matching signing key or
+configured Django signing fallback. Without one they require operator review.
 
 If progress appears stuck, case owners and editors can select **Nudge
 indexing**. Pandect resumes interrupted background work from its last saved

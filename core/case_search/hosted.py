@@ -13,6 +13,7 @@ from core.usage_budget import reserve
 from . import cloudflare, material
 from .cloudflare import HostedSearchError
 from .lifecycle import case_setting_changed  # noqa: F401
+from .receipt_keys import RECEIPT_FILENAME
 
 NOTICES = {
     "search_disabled": "The case owner can enable external AI in Case settings.",
@@ -30,8 +31,8 @@ NOTICES = {
         "Resume indexing to verify it again."
     ),
     "search_inventory_unmanaged": (
-        "The private index contains a file or data source Pandect does not manage. "
-        "Review it in Cloudflare before resuming."
+        "Pandect could not verify ownership of a file or data source in the private "
+        "index. Review it in Cloudflare before resuming."
     ),
     "search_cleanup_pending": "Cloudflare has yet to confirm passage removal.",
     "search_item_failed": "Cloudflare could not index some passages. See Processing.",
@@ -160,18 +161,10 @@ def hits(
         if not isinstance(hit, dict) or not isinstance(hit.get("item"), dict):
             continue
         key, text = hit["item"].get("key"), hit.get("text")
-        if (
-            not isinstance(key, str)
-            or not key.endswith(".txt")
-            or not isinstance(text, str)
-            or not text.strip()
-        ):
+        if not isinstance(key, str) or not isinstance(text, str) or not text.strip():
             continue
-        try:
-            item_id = UUID(hex=key[:-4])
-        except ValueError:
-            continue
-        candidates.append((item_id, key, text))
+        if match := RECEIPT_FILENAME.fullmatch(key):
+            candidates.append((UUID(hex=match[1]), key, text))
 
     items = (
         HostedSearchItem.objects.select_related("source")

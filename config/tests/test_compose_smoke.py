@@ -42,15 +42,18 @@ elif args[:2] == ["image", "ls"] and not os.environ.get("SMOKE_BUILD_FAILURE"):
     print(os.environ["SMOKE_IMAGE_ID"])
 elif args[:2] == ["image", "rm"] and os.environ.get("SMOKE_IMAGE_REMOVE_FAILURE"):
     sys.exit(1)
+elif args[:3] == ["inspect", "--format", "{{.Id}}"]:
+    print("a" * 64)
 elif args[:3] == ["inspect", "--format", "{{.State.Running}}"]:
-    print("false" if os.environ.get("SMOKE_MISSING_READY") else "true")
+    print("false" if os.environ.get("SMOKE_HOSTED_WORKER_EXITED") else "true")
 elif args[0] == "inspect":
     if args[-1] == os.environ.get("SMOKE_WRONG_WORKER_IMAGE"):
         print("sha256:" + "b" * 64)
     else:
         print(os.environ.get("SMOKE_RUNNING_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
-elif args[0] == "logs" and not os.environ.get("SMOKE_MISSING_READY"):
-    print("PANDECT_WORKER_READY unknown default,analysis")
+elif args[0] == "logs":
+    container = os.environ.get("SMOKE_READY_CONTAINER", "aaaaaaaaaaaa")
+    print(f"PANDECT_WORKER_READY unknown default,analysis container={container}")
 elif args[0] == "compose":
     command = args[args.index("--env-file") + 2:]
     if command[:1] == ["config"]:
@@ -165,8 +168,10 @@ class ComposeSmokeCommandTests(TestCase):
             entries[-len(cleanup) - 1]["args"][-3:], self.compose_commands(entries)[-1]
         )
 
-    def test_exited_hosted_worker_fails_before_hosted_queue_probes(self):
-        result, entries = self.run_smoke(SMOKE_MISSING_READY="1")
+    def test_exited_hosted_worker_with_wrong_marker_fails_before_queue_probes(self):
+        result, entries = self.run_smoke(
+            SMOKE_HOSTED_WORKER_EXITED="1", SMOKE_READY_CONTAINER="bbbbbbbbbbbb"
+        )
         self.assertEqual(result.returncode, 1)
         self.assertFalse(
             any(

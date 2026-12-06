@@ -396,6 +396,29 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     page.go_back()
                     expect(day).to_have_value("2026-11-01")
                     expect(rows).to_have_count(6)
+                    # No fragment changes between these entries, so Account must
+                    # sync on Back itself, independently of hashchange.
+                    page.locator("#day-next").press("Enter")
+                    expect(day).to_have_value("2026-11-02")
+                    restored_day = re.compile(r"[?&]day=2026-11-01(?:&|$)")
+                    requests = []
+
+                    def hold_restored_day(route, *, requests=requests):
+                        requests.append(route)
+
+                    page.route(restored_day, hold_restored_day, times=1)
+                    with page.expect_request(restored_day):
+                        page.go_back()
+                    expect(page.locator("#day-navigation-status")).to_have_text(
+                        "Loading day…"
+                    )
+                    expect(
+                        page.get_by_role("link", name="Account", exact=True)
+                    ).to_have_attribute("href", re.compile(r"day%3D2026-11-01"))
+                    expect(day).to_have_value("2026-11-02")
+                    self.assertEqual(len(requests), 1)
+                    requests[0].continue_()
+                    expect(day).to_have_value("2026-11-01")
                     day.fill("2026-11-03")
                     page.get_by_role("button", name="Show day").press("Enter")
                     expect(rows).to_have_count(0)

@@ -646,8 +646,10 @@ compose exec -T db createdb --username pandect_smoke --template template0 "$host
 hosted_worker=$(compose run --detach --no-deps -e "POSTGRES_DB=$hosted_database" \
     -e "PANDECT_CELERY_BROKER_URL=$hosted_broker" worker sh /app/scripts/docker-entrypoint-worker.sh)
 hosted_revision=$(compose exec -T web printenv APP_COMMIT_SHA)
+hosted_container=$(docker inspect --format '{{.Id}}' "$hosted_worker")
+hosted_marker=$(printf 'PANDECT_WORKER_READY %s default,analysis container=%.12s' "$hosted_revision" "$hosted_container")
 hosted_deadline=$(($(date +%s) + 180))
-while ! docker logs "$hosted_worker" 2>&1 | grep -Fxq "PANDECT_WORKER_READY $hosted_revision default,analysis"; do
+while ! docker logs "$hosted_worker" 2>&1 | grep -Fxq "$hosted_marker"; do
     if [ "$(date +%s)" -ge "$hosted_deadline" ] ||
        [ "$(docker inspect --format '{{.State.Running}}' "$hosted_worker")" != true ]; then
         docker logs --tail 100 "$hosted_worker" || true
