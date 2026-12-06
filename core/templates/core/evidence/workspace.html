@@ -3,7 +3,7 @@
 {% block page_search_notice %}{% endblock %}
 {% block title %}{% if item %}{{ display_title|default:item.title }}{% else %}Evidence{% endif %} · {{ case.name }}{% endblock %}
 {% block body_class %}workspace-page{% endblock %}
-{% block extra_head %}{% if item %}<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">{% endif %}<link rel="stylesheet" href="{% static 'core/workspace.css' %}">{% endblock %}
+{% block extra_head %}{% if images_workspace %}<link rel="stylesheet" href="{% static 'image/viewer.css' %}">{% endif %}{% if item %}<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">{% endif %}<link rel="stylesheet" href="{% static 'core/workspace.css' %}">{% endblock %}
 {% block extra_js %}{% include 'core/evidence/assets.html' only %}{% include 'ui/components/collection_script.html' %}{% endblock %}
 {% block content %}
 <div class="evidence-workspace{% if item %} has-selection{% endif %}">
@@ -13,7 +13,7 @@
     <a class="skip-link" href="#evidence-records">Skip to evidence list</a>
     <div class="evidence-list-toolbar">
       <div class="evidence-list-heading">
-        {% if item %}<h2>Evidence</h2>{% else %}<h1>Evidence</h1>{% endif %}
+        {% if item %}<h2>{% if images_workspace %}Images{% else %}Evidence{% endif %}</h2>{% else %}<h1>Evidence</h1>{% endif %}
         {% if can_edit %}<a data-collection-context class="button button-primary" href="{% url 'core:evidence:create' case.pk %}{% if item %}{% querystring intake_query from_kind=kind from_evidence=item.pk %}{% elif intake_query %}{% querystring intake_query %}{% endif %}">Add evidence</a>{% endif %}
         {% if can_edit and not item %}<a class="record-link evidence-packet-link" href="{% url 'core:evidence:packet' case.pk %}">Prepare evidence packet</a>{% endif %}
       </div>
@@ -98,6 +98,7 @@
       {% partialdef findings_link inline %}<span id="evidence-findings-link" data-live-region data-live-poll="false"><a class="record-link" href="#evidence-findings-heading">Findings ({{ findings_page.paginator.count }})</a></span>{% endpartialdef %}
       {% if not item.is_archived %}{% include 'core/important/reader_actions.html' with important_status_only=important_marked %}{% endif %}
       {% if can_edit and not item.is_archived %}
+      {% if images_workspace %}<a class="button button-primary" href="{% url 'phone:screenshot_import_retained' case.pk %}?image={{ item.pk }}">Extract messages</a>{% endif %}
       <a data-quick-form="Edit evidence details" data-collection-context class="button button-secondary" href="{% url 'core:evidence:edit' case_id=case.pk kind=kind evidence_id=item.pk %}{{ list_suffix }}">Edit details</a>
       <details class="evidence-analyze" data-disclosure>
         <summary class="button button-secondary">Analyze evidence</summary>

@@ -40,7 +40,9 @@ case and unsubmitted work remain available.
 
 Large cases use a newer encrypted package format. Check that the destination
 supports version 2 and has enough capacity for the package and its expanded
-metadata. See [case transfer limits](operations.md#case-transfer).
+metadata. Packages with investigator-confirmed conversation matches require
+a destination that supports those matches. They carry retained memberships and
+decision attribution. See [case transfer limits](operations.md#case-transfer).
 
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit, upload the

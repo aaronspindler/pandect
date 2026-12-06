@@ -1,0 +1,42 @@
+{% load history_actors %}
+<section id="matched-message-sources" tabindex="-1" aria-labelledby="matched-message-heading">
+  <h3 id="matched-message-heading">Matched sources</h3>
+  {% if matched_sources.different_times %}<p class="muted">The sources show different sent times.</p>{% endif %}
+  <ul class="record-list">
+    {% for source in matched_sources.page %}
+    <li>
+      <a class="record-link" data-workspace-link href="{{ source.url }}"{% if source.pk == item.pk %} aria-current="true"{% endif %}>{{ source.title }}</a>
+      {% if source.pk == item.timeline_id %}<span class="muted"> · Sets the conversation position</span>{% endif %}
+      <p class="muted">
+        {% if source.estimated_date %}Estimated date · <time datetime="{{ source.estimated_date|date:'Y-m-d' }}">{{ source.estimated_date|date:'j M Y' }}</time>
+        {% elif source.estimated_at %}Estimated sent time · <time datetime="{{ source.estimated_at|date:'c' }}">{{ source.estimated_at|date:'j M Y, H:i:s T' }}</time>
+        {% elif source.date_only %}{% if source.recorded_day %}<time datetime="{{ source.recorded_day|date:'Y-m-d' }}">{{ source.recorded_day|date:'j M Y' }}</time> · {% endif %}Time not recorded
+        {% elif source.occurred_at %}Sent at <time datetime="{{ source.occurred_at|date:'c' }}">{{ source.occurred_at|date:'j M Y, H:i:s T' }}</time>
+        {% else %}Time not recorded{% endif %}
+      </p>
+      {% if source.membership.matched_by and not source.membership.is_anchor_copy %}
+      <p class="muted">Matched by {{ source.membership.matched_by|history_name:case }} · <time datetime="{{ source.membership.matched_at|date:'c' }}">{{ source.membership.matched_at|date:'j M Y, H:i T' }}</time></p>
+      {% endif %}
+      {% if can_edit and source.membership and not source.membership.is_anchor_copy %}
+      <form method="post" action="{% url 'phone:remove_conversation_match' case.pk source.pk %}">
+        {% csrf_token %}
+        {% if list_page > 1 %}<input type="hidden" name="list_page" value="{{ list_page }}">{% endif %}
+        <button class="button button-secondary" type="submit" aria-label="Remove match for {{ source.title }}">Remove match</button>
+      </form>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% include 'ui/components/pagination.html' with page=matched_sources.page query=matched_source_query parameter='source_page' label='Matched source pages' anchor='matched-message-sources' %}
+  {% if matched_sources.history.object_list %}
+  <details>
+    <summary>Removed matches</summary>
+    <ul class="record-list">
+      {% for member in matched_sources.history %}
+      <li>{{ member.message.title }} · Removed {% if member.removed_by %}by {{ member.removed_by|history_name:case }} · {% endif %}<time datetime="{{ member.removed_at|date:'c' }}">{{ member.removed_at|date:'j M Y, H:i T' }}</time></li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=matched_sources.history query=matched_source_query parameter='match_history_page' label='Removed match pages' anchor='matched-message-sources' %}
+  </details>
+  {% endif %}
+</section>

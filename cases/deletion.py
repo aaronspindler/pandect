@@ -9,7 +9,7 @@ from itertools import batched
 
 from django.contrib.auth import get_user_model
 from django.db import connection, router, transaction
-from django.db.models import FileField, QuerySet
+from django.db.models import F, FileField, QuerySet
 from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
 
@@ -98,6 +98,12 @@ CASE_PATHS = {
         "person__case_id",
     ),
     "phone.dailyconversationreport": ("case_id", "pair__case_id"),
+    "phone.conversationmessagegroup": (
+        "case_id",
+        "sender__case_id",
+        "recipient__case_id",
+    ),
+    "phone.conversationmessagemembership": ("group__case_id", "message__case_id"),
     "phone.conversationsession": ("case_id", "grouping__case_id"),
     "phone.communicationcontext": (
         "case_id",
@@ -318,6 +324,23 @@ def outside_case(rows, case_id):
     if rows.exclude(**dict.fromkeys(paths, case_id)).exists():
         return True
     label = rows.model._meta.label_lower
+    if label == "phone.conversationmessagegroup":
+        return (
+            rows.filter(anchor__isnull=False)
+            .exclude(
+                anchor__case_id=case_id,
+                anchor__sender_id=F("sender_id"),
+                anchor__recipient_id=F("recipient_id"),
+            )
+            .exists()
+        )
+    if label == "phone.conversationmessagemembership":
+        return rows.exclude(
+            message__sender_id=F("group__sender_id"),
+            message__recipient_id=F("group__recipient_id"),
+            group__sender__case_id=case_id,
+            group__recipient__case_id=case_id,
+        ).exists()
     if label == "phone.messageimageattachment":
         return any(
             rows.filter(**{f"{kind}__isnull": False})

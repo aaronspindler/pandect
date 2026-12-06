@@ -3,7 +3,7 @@
 from datetime import UTC, date, datetime
 from io import BytesIO
 from unittest.mock import patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
@@ -26,6 +26,7 @@ from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.case_search.indexing import add_sources
 from core.evidence.deletion import execute_deletion, plan_deletion
+from core.evidence.retention import set_evidence_archive
 from core.evidence_chat.corpus import original_metadata
 from core.models import (
     AnalysisRun,
@@ -40,7 +41,15 @@ from document.models import DocumentEvidence
 from image.models import ImageEvidence
 from people.models import Person
 from phone.analysis.screenshot_messages import OPERATION
+from phone.grouping_models import ConversationPairRevision
+from phone.message_groups import (
+    remove_message_group_match,
+    resolve_message_match,
+)
 from phone.models import (
+    CommunicationContext,
+    ConversationMessageGroup,
+    ConversationMessageMembership,
     ScreenshotImportReview,
     ScreenshotMessageSource,
     TextMessageEvidence,
@@ -49,9 +58,11 @@ from phone.screenshot_imports import (
     ScreenshotDuplicates,
     get_review,
     publish_ready,
+    save_group_match,
     save_review,
     start_import,
 )
+from phone.screenshot_matches import confirmation_proof
 
 OVERLAP = "The longer message appears at the overlap."
 
@@ -86,9 +97,9 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
         self.clock_source = self.text()
         external_grant_kwargs(self.case, OPERATION)
 
-    def prepare(self, *recognitions):
+    def prepare(self, *recognitions, image_offset=0):
         files = [
-            upload(f"chat-{index}.png", (120, 140 + index))
+            upload(f"chat-{index}.png", (120, 140 + index + image_offset))
             for index, _ in enumerate(recognitions)
         ]
         run = start_import(self.editor, self.case.pk, files, "imessage", uuid4())
@@ -115,6 +126,304 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             people={"left": str(self.person.pk), "right": str(self.other.pk)},
             order=[str(entry["image"].pk) for entry in draft["images"]],
         )
+
+    def ready_single(self, body, *, image_offset):
+        run = self.prepare([bubble(body)], image_offset=image_offset)
+        review = self.setup_review(run)
+        row = review["rows"][0]
+        review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            run.pk,
+            review["revision"],
+            rows={
+                row["id"]: {"time_kind": "estimated_date", "time_value": "2026-11-12"}
+            },
+        )
+        return run, review
+
+    def compare_group_target(self, run, review, row, target):
+        candidate = row["group_candidate"]
+        resolved = resolve_message_match(
+            self.case, candidate["sender"], candidate["recipient"], target.pk
+        )
+        self.assertIsNotNone(resolved)
+        return confirmation_proof(run, review["revision"], candidate, resolved)
+
+    def confirm_group_target(self, run, review, row, target):
+        proof = self.compare_group_target(run, review, row, target)
+        save_group_match(
+            self.editor,
+            self.case.pk,
+            run.pk,
+            review["revision"],
+            row["id"],
+            target_id=target.pk,
+            proof=proof,
+        )
+        return get_review(self.editor, self.case.pk, run.pk)
+
+    def test_match_approval_is_atomic_audited_and_replay_preserves_later_removal(self):
+        original, original_review = self.ready_single("Anchor", image_offset=43)
+        publish_ready(
+            self.editor, self.case.pk, original.pk, original_review["revision"]
+        )
+        anchor = TextMessageEvidence.objects.get(case=self.case)
+
+        run, review = self.ready_single("Screenshot corroboration", image_offset=44)
+        review = self.confirm_group_target(run, review, review["rows"][0], anchor)
+        self.assertEqual(review["counts"]["ready"], 1)
+        self.assertFalse(ConversationMessageGroup.objects.exists())
+        revision = review["revision"]
+        approved = [review["rows"][0]["approval"]]
+        publish_ready(self.owner, self.case.pk, run.pk, revision, approved=approved)
+        group = ConversationMessageGroup.objects.get(case=self.case)
+        match = group.memberships.get(is_anchor_copy=False)
+        self.assertEqual(group.anchor, anchor)
+        self.assertEqual(match.matched_by, self.editor)
+        self.assertLessEqual(match.matched_at, match.created_at)
+        self.assertEqual(match.message.body, "Screenshot corroboration")
+        self.assertEqual(match.message.screenshot_sources.count(), 1)
+        pair = ConversationPairRevision.objects.get(case=self.case)
+        source_revision, display_revision = pair.revision, pair.display_revision
+        remove_message_group_match(self.editor, self.case.pk, match.message_id)
+        publish_ready(self.owner, self.case.pk, run.pk, revision, approved=approved)
+        pair.refresh_from_db()
+        match.refresh_from_db()
+        self.assertEqual(pair.revision, source_revision)
+        self.assertNotEqual(pair.display_revision, display_revision)
+        self.assertIsNotNone(match.removed_at)
+        self.assertEqual(match.removed_by, self.editor)
+        self.assertEqual(group.memberships.count(), 2)
+        self.assertEqual(TextMessageEvidence.objects.filter(case=self.case).count(), 2)
+
+    def test_matching_requires_fresh_confirmation_after_edit_or_target_archive(self):
+        original, original_review = self.ready_single("Anchor", image_offset=43)
+        publish_ready(
+            self.editor, self.case.pk, original.pk, original_review["revision"]
+        )
+        anchor = TextMessageEvidence.objects.get(case=self.case)
+        run, review = self.ready_single("Screenshot", image_offset=44)
+        row_id = review["rows"][0]["id"]
+        proof = self.compare_group_target(run, review, review["rows"][0], anchor)
+        review = self.confirm_group_target(run, review, review["rows"][0], anchor)
+        for body in ("Edited screenshot", "Screenshot"):
+            review = save_and_reopen(
+                self.editor,
+                self.case.pk,
+                run.pk,
+                review["revision"],
+                rows={row_id: {"text": body}},
+            )
+            self.assertEqual(review["counts"]["ready"], 0)
+            self.assertIn("Review its match again", review["rows"][0]["reasons"][0])
+        with self.assertRaisesMessage(ValidationError, "Reopen it before confirming"):
+            save_group_match(
+                self.editor,
+                self.case.pk,
+                run.pk,
+                review["revision"],
+                row_id,
+                target_id=anchor.pk,
+                proof=proof,
+            )
+        review = self.confirm_group_target(run, review, review["rows"][0], anchor)
+        approved = [review["rows"][0]["approval"]]
+        set_evidence_archive(
+            self.editor, self.case.pk, "text-message", anchor.pk, archived=True
+        )
+        with self.assertRaisesMessage(ValidationError, "ready messages have changed"):
+            publish_ready(
+                self.editor,
+                self.case.pk,
+                run.pk,
+                review["revision"],
+                approved=approved,
+            )
+        self.assertEqual(TextMessageEvidence.objects.filter(case=self.case).count(), 1)
+        self.assertFalse(ConversationMessageGroup.objects.exists())
+
+    def test_conflicting_existing_targets_hold_a_resolved_screenshot_overlap(self):
+        earlier = self.prepare(
+            [bubble("First target"), bubble("Second target", y=0.5)],
+            image_offset=43,
+        )
+        earlier_review = self.setup_review(earlier)
+        estimate = {"time_kind": "estimated_date", "time_value": "2026-11-12"}
+        earlier_review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            earlier.pk,
+            earlier_review["revision"],
+            rows={row["id"]: estimate for row in earlier_review["rows"]},
+        )
+        publish_ready(self.editor, self.case.pk, earlier.pk, earlier_review["revision"])
+        anchors = TextMessageEvidence.objects.filter(case=self.case).order_by("body")
+
+        run = self.prepare([bubble(OVERLAP)], [bubble(OVERLAP)], image_offset=44)
+        review = self.setup_review(run)
+        (pair,) = review["suggestions"]
+        first, second = review["rows"]
+        review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            run.pk,
+            review["revision"],
+            matches={pair["id"]: "separate"},
+            rows={first["id"]: estimate, second["id"]: estimate},
+        )
+        for index, target in enumerate(anchors):
+            review = self.confirm_group_target(
+                run, review, review["rows"][index], target
+            )
+        review = save_and_reopen(
+            self.editor,
+            self.case.pk,
+            run.pk,
+            review["revision"],
+            matches={pair["id"]: "match"},
+            rows={second["id"]: {"time_kind": ""}},
+        )
+        self.assertEqual(review["counts"]["ready"], 0)
+        self.assertIn("Choose one existing entry", review["rows"][0]["reasons"][0])
+        review = self.confirm_group_target(run, review, review["rows"][0], anchors[0])
+        self.assertEqual(review["counts"]["ready"], 1)
+        publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        member = ConversationMessageMembership.objects.get(is_anchor_copy=False)
+        self.assertEqual(member.group.anchor, anchors[0])
+        self.assertEqual(member.message.screenshot_sources.count(), 2)
+
+    def legacy_export_copies(self):
+        copies = []
+        for position in (1, 2):
+            message = TextMessageEvidence.objects.create(
+                id=UUID(int=position),
+                case=self.case,
+                uploaded_by=self.owner,
+                sender=self.person,
+                recipient=self.other,
+                title="Retained export message",
+                body="Two retained export copies",
+                occurred_at=datetime(2026, 11, 12, 20, 14, tzinfo=UTC),
+            )
+            source = DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=f"Retained export {position}",
+                file=ContentFile(b"Exported source", name=f"export-{position}.csv"),
+            )
+            CommunicationContext.objects.create(
+                case=self.case,
+                message=message,
+                source_document=source,
+                source_sha256=source.sha256,
+                source_row=1,
+                source_start=0,
+                source_end=1,
+                parser_version="synthetic-v1",
+                timezone="UTC",
+                raw_sender="Synthetic",
+                native_message_id="source-message-copy",
+            )
+            copies.append(message)
+        return copies
+
+    def test_selecting_visible_export_entry_also_presents_exact_verified_copies(self):
+        visible, hidden = self.legacy_export_copies()
+        run, review = self.ready_single("Screenshot", image_offset=45)
+        row = review["rows"][0]
+        self.login("editor")
+        path = reverse(
+            "phone:screenshot_review",
+            args=(self.case.pk, run.pk),
+            query={"message": row["id"], "target": visible.pk},
+        )
+        response = self.client.get(path)
+        self.assertContains(response, "Retained export copies in this match")
+        self.assertContains(response, "Retained export 2")
+        self.assertEqual(
+            [copy.pk for copy in response.context["group_target"]["alternates"]],
+            [hidden.pk],
+        )
+        review = self.confirm_group_target(run, review, row, visible)
+        publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        group = ConversationMessageGroup.objects.get(case=self.case)
+        self.assertCountEqual(
+            group.memberships.filter(is_anchor_copy=True).values_list(
+                "message_id", flat=True
+            ),
+            [visible.pk, hidden.pk],
+        )
+
+    def test_native_match_review_confirms_exact_legacy_export_copies(self):
+        visible, hidden = self.legacy_export_copies()
+        run, review = self.ready_single(
+            "Screenshot of exported message", image_offset=45
+        )
+        row_id = review["rows"][0]["id"]
+        self.assertIsNone(
+            resolve_message_match(self.case, self.other.pk, self.person.pk, hidden.pk)
+        )
+        self.login("editor")
+        path = reverse("phone:screenshot_review", args=(self.case.pk, run.pk))
+        comparison = reverse(
+            "phone:screenshot_review",
+            args=(self.case.pk, run.pk),
+            query={"message": row_id, "target": hidden.pk},
+        )
+        response = self.client.get(comparison)
+        self.assertContains(response, "Entry shown in Conversations")
+        self.assertContains(
+            response,
+            f'href="{
+                reverse(
+                    "core:evidence:detail",
+                    args=(self.case.pk, "text-message", hidden.pk),
+                )
+            }"',
+        )
+        self.assertEqual(response.context["group_target"]["anchor"].pk, visible.pk)
+        self.assertRedirects(
+            self.client.post(
+                comparison,
+                response.context["forms"]["group_match"].initial
+                | {"action": "group_match"},
+            ),
+            path,
+        )
+        review = get_review(self.editor, self.case.pk, run.pk)
+        publish_ready(self.editor, self.case.pk, run.pk, review["revision"])
+        group = ConversationMessageGroup.objects.get(case=self.case)
+        self.assertEqual(group.anchor, visible)
+        self.assertCountEqual(
+            group.memberships.filter(is_anchor_copy=True).values_list(
+                "message_id", flat=True
+            ),
+            [visible.pk, hidden.pk],
+        )
+        set_evidence_archive(
+            self.editor,
+            self.case.pk,
+            "text-message",
+            visible.pk,
+            archived=True,
+        )
+        target = resolve_message_match(
+            self.case, self.person.pk, self.other.pk, hidden.pk
+        )
+        self.assertEqual(target["anchor"].pk, hidden.pk)
+        self.assertEqual(target["data"]["group"], str(group.pk))
+        set_evidence_archive(
+            self.editor,
+            self.case.pk,
+            "text-message",
+            visible.pk,
+            archived=False,
+        )
+        target = resolve_message_match(
+            self.case, self.person.pk, self.other.pk, hidden.pk
+        )
+        self.assertEqual(target["anchor"].pk, visible.pk)
 
     def test_batch_overlap_and_held_rows_are_saved_atomically_and_replay_safe(self):
         run = self.prepare(

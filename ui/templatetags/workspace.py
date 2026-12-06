@@ -10,6 +10,7 @@ SHORTCUTS = (
     ("core:important:list", "Important items", "circle-check"),
     ("phone:conversation_list", "Conversations", "phone"),
     ("geo:case_map", "Trips", "map"),
+    ("core:evidence:list", "Images", "photo"),
     ("core:evidence:chronology", "Chronology", "stack"),
     ("people:list", "People", "users"),
     ("vehicle:list", "Vehicles", "car"),
@@ -29,6 +30,8 @@ def workspace_destination(route, section):
         return section
     if section == "people":
         return "people:list"
+    if section == "images":
+        return "core:evidence:list"
     if section == "trips":
         return "geo:case_map"
     if section == "chronology":

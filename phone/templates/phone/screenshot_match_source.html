@@ -1,0 +1,3 @@
+<p class="screenshot-source-text">{{ message.body_preview }}{% if message.body_is_excerpt %}…{% endif %}</p>
+{% if message.transcript_at %}<p>{{ message.transcript_at|date:"Y-m-d H:i e" }}{% if message.estimated_at %} · Estimated{% endif %}</p>{% elif message.transcript_day %}<p>{{ message.transcript_day|date:"Y-m-d" }}{% if message.estimated_date %} · Estimated date{% endif %}</p>{% else %}<p>Sent time unavailable.</p>{% endif %}
+<a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' message.pk %}">Open retained message</a>

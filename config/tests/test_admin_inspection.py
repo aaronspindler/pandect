@@ -132,6 +132,8 @@ class AdminInspectionTests(TestCase):
             "phone.CallHistoryRow",  # Paginated import review
             "phone.CallImportSource",  # Case import source chooser
             "phone.CallPersonLink",  # Attributed links in the call reader
+            "phone.ConversationMessageGroup",  # Confirmed in screenshot review
+            "phone.ConversationMessageMembership",  # Case conversation source details
             "phone.ConversationPairRevision",  # Conversation processing marker
             "phone.ConversationSessionMember",  # Paginated session reader
             "phone.DailyConversationReport",  # Case conversation breakdown

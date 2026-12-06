@@ -13,7 +13,7 @@
     {% workspace_shortcuts as shortcuts %}
     <nav class="case-shortcuts" aria-label="Case destinations">
       {% for route,label,icon in shortcuts %}
-      <a class="app-rail-link" id="rail-{{ route|slugify }}" href="{% url route case.pk %}{% if route == 'core:evidence:chronology' %}?view=day{% endif %}"{% if route == 'geo:case_map' or route == 'core:chat:list' %} data-workspace-document{% endif %}{% if route == destination %} aria-current="location"{% endif %}>{% include 'ui/components/icon.html' with name=icon %}<span>{{ label }}</span></a>
+      <a class="app-rail-link" id="rail-{{ route|slugify }}" href="{% url route case.pk %}{% if route == 'core:evidence:chronology' %}?view=day{% elif route == 'core:evidence:list' %}?type=image&amp;view=gallery{% endif %}"{% if route == 'geo:case_map' or route == 'core:chat:list' %} data-workspace-document{% endif %}{% if route == destination %} aria-current="location"{% endif %}>{% include 'ui/components/icon.html' with name=icon %}<span>{{ label }}</span></a>
       {% endfor %}
     </nav>
   {% endif %}

@@ -34,6 +34,7 @@ from core.important.reader import reader_context as important_reader_context
 from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
 from image.previews import image_preview
+from image.reader import image_metadata_panel
 from ui.dialogs import render_record, wants_record
 from ui.live import render_live
 from ui.navigation import AUDIO_INTERVAL_PATTERN
@@ -73,7 +74,7 @@ def evidence_list(request, case_id):
     context = case_context(case, request.user) | _list_context(
         request, case, workspace_rows=not gallery
     )
-    context["nav_section"] = "evidence"
+    context["nav_section"] = "images" if gallery else "evidence"
     if gallery:
         return render_live(request, "image/gallery.html", context, collection=True)
     state = context["state"]
@@ -115,6 +116,11 @@ def detail(request, case_id, kind, evidence_id):
 def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
     """Render the complete reader for an already-authorized case and original."""
     context = case_context(case, request.user) | {"item": item, "kind": kind}
+    images_workspace = (
+        kind == "image"
+        and request.GET.get("type") == "image"
+        and request.GET.get("view") == "gallery"
+    )
     mode = (
         request.headers.get("X-Pandect-Live")
         if request.method in {"GET", "HEAD"}
@@ -144,7 +150,8 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
             "kind_label": KIND_LABELS[kind],
             "reader_template": READER_TEMPLATES[kind],
             "technical_details": technical,
-            "nav_section": "evidence",
+            "nav_section": "images" if images_workspace else "evidence",
+            "images_workspace": images_workspace,
             "is_location": kind in LOCATION_KINDS,
             "is_communication": kind in COMMUNICATION_KINDS,
             "is_call": kind in CALL_KINDS,
@@ -185,6 +192,8 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 item.body, item.sender, item.occurred_at
             )
         return render_record(request, "core/evidence/workspace.html", context)
+    if images_workspace:
+        context["image_metadata"] = image_metadata_panel(item)
     reader_params = list_params(request)
     for key in (
         "findings_page",

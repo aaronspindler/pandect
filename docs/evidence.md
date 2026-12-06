@@ -316,6 +316,15 @@ available, and who confirmed or estimated the time. For CSV imports, **View
 source metadata** opens Info with native IDs, reactions, status and attachment
 references. Import retains those references without fetching attachments.
 
+An investigator can confirm that a screenshot message matches a message from
+an export or an earlier screenshot review. **Messages** and comparison show
+the resulting group once at the existing entry's time and position. **Match
+details** shows the retained messages, their clocks, and any differences.
+Open a source to inspect its exact export row or screenshot regions. Search
+matches wording from any active source in the entry. Owners and editors can
+use **Remove match** to show a screenshot message separately again. Saved
+Daily and session analysis cite their original source records.
+
 Messages cited together in a saved inferred session share a colour.
 **Session starts** and **Session ends** mark its first and last cited messages.
 Expand **Inferred session** for the finding link and its boundary reason.
@@ -509,6 +518,13 @@ message region links. The inventory includes a published screenshot message
 when deletion removes its last source region or the evidence used to confirm
 its sent time. When another region preserves the message, the inventory still
 includes chat turns that cited the deleted screenshot and their follow-ups.
+
+For a confirmed conversation match, the inventory includes the affected
+memberships and the surviving message that will set the group's position.
+Pandect calculates that survivor after checking all dependencies, including
+screenshot messages that use a deleted message as their confirmed time source.
+An active retained export copy can preserve the original position. Otherwise
+the first surviving active member supplies its own time.
 
 Daily reports record their source message IDs. Older over-limit reports omitted
 those IDs. The deletion inventory labels a **possible source match** when the

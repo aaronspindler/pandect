@@ -13,7 +13,16 @@ from django.core import signing
 from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import connection, transaction
-from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Subquery, Value
+from django.db.models import (
+    Exists,
+    F,
+    Func,
+    JSONField,
+    OuterRef,
+    Q,
+    Subquery,
+    Value,
+)
 from django.db.models.deletion import Collector, ProtectedError
 from django.db.models.functions import JSONObject, Substr
 from django.http import Http404, StreamingHttpResponse
@@ -50,11 +59,14 @@ from geo.models import (
     VehicleTripGeneration,
 )
 from phone.message_csv import source_row_description
+from phone.message_groups import order_message_group_members
 from phone.models import (
     CallHistoryImport,
     CallHistoryRow,
     CallPersonLink,
     CommunicationContext,
+    ConversationMessageGroup,
+    ConversationMessageMembership,
     ConversationSession,
     ConversationSessionMember,
     DailyConversationReport,
@@ -94,6 +106,8 @@ INVENTORY_LABELS = {
     "screenshotimportreview": "Screenshot import review",
     "screenshotmessagecontext": "Screenshot message context",
     "screenshotmessagesource": "Screenshot message region",
+    "conversationmessagegroup": "Conversation match",
+    "conversationmessagemembership": "Conversation match membership",
     "callevidenceattachment": "Retained call material",
     "callhistoryimport": "Call history import",
     "callhistoryrow": "Call import review row",
@@ -441,6 +455,22 @@ def _screenshot_message_ids(roots, case_id, collector):
     return deleting
 
 
+def _affected_message_groups(message_ids):
+    groups = ConversationMessageGroup.objects.filter(
+        Q(anchor_id__in=message_ids) | Q(memberships__message_id__in=message_ids)
+    ).distinct()
+    members = ConversationMessageMembership.objects.filter(
+        group_id=OuterRef("pk")
+    ).exclude(message_id__in=message_ids)
+    representatives = order_message_group_members(
+        members.filter(removed_at__isnull=True, message__is_archived=False)
+    )
+    return groups.annotate(
+        has_survivors=Exists(members),
+        representative=Subquery(representatives.values("message_id")[:1]),
+    )
+
+
 def _include_message_attachment_dependents(roots, kind, items, collector):
     attachments = MessageImageAttachment.objects.all()
     if kind in FILE_KINDS:
@@ -608,6 +638,23 @@ def _inventory(plan, byte_limit):
         plan.blocker = CASE_CONFLICT
         return plan
     message_ids = [source.pk for source in roots.get("text-message", [])]
+    empty_match_groups = ConversationMessageGroup.objects.none()
+    surviving_matches = []
+    if message_ids:
+        affected_matches = _affected_message_groups(message_ids)
+        if outside_case(affected_matches, item.case_id) or outside_case(
+            ConversationMessageMembership.objects.filter(group__in=affected_matches),
+            item.case_id,
+        ):
+            plan.blocker = CASE_CONFLICT
+            return plan
+        empty_match_groups = affected_matches.filter(has_survivors=False)
+        surviving_matches = _bounded_rows(
+            affected_matches.filter(has_survivors=True).values_list(
+                "pk", "anchor_id", "representative"
+            ),
+            collector,
+        )
     daily_reports = DailyConversationReport.objects.none()
     if message_ids:
         from phone.daily_conversations import daily_reports_for_deletion
@@ -813,6 +860,7 @@ def _inventory(plan, byte_limit):
         )
         collect_query(generations)
         collect_query(daily_reports)
+        collect_query(empty_match_groups)
         if message_ids or plan.message_source_updates:
             # Include every member of each affected session in the reviewed
             # inventory. An individual source deletion cannot shorten a session.
@@ -853,6 +901,23 @@ def _inventory(plan, byte_limit):
             plan.blocker = CASE_CONFLICT
             return plan
     plan.counts["updates"] = 0
+    for group_id, anchor_id, representative in surviving_matches:
+        name = (
+            f"Keep the match with message {representative}"
+            if representative
+            else "Keep the match in history with no active message"
+        )
+        add_entry(
+            {
+                "action": "Update",
+                "type": "Conversation match",
+                "name": name,
+                "id": str(group_id),
+                "anchor": str(anchor_id) if anchor_id else None,
+                "representative": str(representative) if representative else None,
+            }
+        )
+        plan.counts["updates"] += 1
     for pk in plan.clear_source_descriptions:
         add_entry(
             {

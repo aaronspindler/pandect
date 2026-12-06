@@ -18,6 +18,7 @@ from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
+from core.models import AnalysisRun
 from core.parsers import MAX_BYTES
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
@@ -183,6 +184,95 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
                 self.url("preview", first, kind="image"), {"size": "thumbnail"}
             ).status_code,
             404,
+        )
+
+    def test_images_reader_shows_only_exact_saved_metadata_including_when_archived(
+        self,
+    ):
+        exif = Image.Exif()
+        exif[271] = "Field Camera"
+        exif[272] = "<Test Model>"
+        exif[306] = "2026:11:12 12:34:56"
+        selected = self.image(image_bytes("JPEG", size=(2200, 50), exif=exif))
+        exif[271], exif[272] = "Other Camera", "Other Model"
+        sibling = self.image(image_bytes("JPEG", exif=exif))
+        run, _ = start_run(
+            self.users["owner"],
+            self.case.pk,
+            "image_metadata",
+            [{"kind": "image", "id": str(photo.pk)} for photo in (selected, sibling)],
+        )
+        process_run(run.pk)
+        url = self.url("detail", selected, kind="image")
+        params = {"type": "image", "view": "gallery"}
+        self.login("editor")
+        extract = reverse("phone:screenshot_import_retained", args=[self.case.pk])
+        self.assertContains(
+            self.client.get(url, params), f"{extract}?image={selected.pk}"
+        )
+        self.login("viewer")
+        self.assertNotContains(self.client.get(url, params), "Extract messages")
+        self.login("owner")
+        self.client.post(self.url("archive", selected, kind="image"))
+        params["state"] = "archived"
+        self.assertNotContains(self.client.get(url, params), "Extract messages")
+        self.login("viewer")
+        run_count = AnalysisRun.objects.count()
+
+        detail = self.client.get(url, params)
+        self.assertContains(detail, "Image metadata")
+        self.assertContains(detail, "Archived image")
+        self.assertContains(detail, "Field Camera &lt;Test Model&gt;")
+        self.assertContains(detail, "Time zone missing")
+        self.assertContains(detail, "Resized preview")
+        self.assertNotContains(detail, "Other Camera")
+        self.assertNotContains(detail, "Extract messages")
+        self.assertEqual(AnalysisRun.objects.count(), run_count)
+        self.assertContains(detail, 'id="rail-coreevidencelist"')
+        self.assertEqual(detail.context["nav_section"], "images")
+        self.assertEqual(self.client.get(url).context["nav_section"], "evidence")
+
+        inputs = run.inputs
+        inputs[0]["sha256"] = "0" * 64
+        AnalysisRun.objects.filter(pk=run.pk).update(inputs=inputs)
+        self.assertContains(
+            self.client.get(url, params), "No saved metadata check for this image."
+        )
+        self.login("outsider")
+        self.assertEqual(self.client.get(url, params).status_code, 404)
+
+    def test_images_reader_distinguishes_pending_absent_and_unsupported_metadata(self):
+        empty = self.image()
+        unsupported = self.image(b"Unsupported")
+        multiple = self.image(jpeg_bytes(multiple_pictures=True))
+        run, _ = start_run(
+            self.users["owner"],
+            self.case.pk,
+            "image_metadata",
+            [
+                {"kind": "image", "id": str(photo.pk)}
+                for photo in (empty, unsupported, multiple)
+            ],
+        )
+        self.login("viewer")
+        params = {"type": "image", "view": "gallery"}
+        url = self.url("detail", empty, kind="image")
+        pending = self.client.get(url, params)
+        self.assertContains(pending, "A metadata check is pending.")
+        self.assertNotContains(pending, "No embedded metadata was found")
+
+        process_run(run.pk)
+        self.assertContains(
+            self.client.get(url, params),
+            "No embedded metadata was found in the inspected image.",
+        )
+        self.assertContains(
+            self.client.get(self.url("detail", unsupported, kind="image"), params),
+            "This image format or profile is unsupported.",
+        )
+        self.assertContains(
+            self.client.get(self.url("detail", multiple, kind="image"), params),
+            "Primary image (1 of 2)",
         )
 
     @override_settings(PANDECT_AI_GATEWAY=OPENAI)
