@@ -62,7 +62,6 @@
 }
 .marketing-footer h2 { color: var(--text); font-size: 1.15rem; }
 .marketing-footer ul { list-style: none; padding: 0; margin: .5rem 0 0; }
-.marketing-footer > p { margin-top: 1.2rem; padding-top: 1rem; border-top: 1px solid var(--divider); }
 @media (max-width: 23rem) {
   .marketing-footer nav { grid-template-columns: 1fr; }
 }

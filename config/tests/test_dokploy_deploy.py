@@ -86,7 +86,6 @@ class DeploymentCommandTests(TestCase):
         self.enterContext(
             patch.object(deploy, "previous_rollout", return_value=({}, {}))
         )
-        self.enterContext(patch.object(deploy, "confirm_schema"))
         self.enterContext(
             patch.object(deploy, "worker_marker", return_value=WORKER_MARKER)
         )
@@ -216,7 +215,11 @@ class DeploymentCommandTests(TestCase):
     def test_reattempt_resumes_only_the_checkpointed_worker(self):
         record = {
             "sha": SHA,
-            "payload": {**deploy.rollout_payload(IMAGE), "cd_run_attempt": "1"},
+            "payload": {
+                **deploy.rollout_payload(IMAGE),
+                "cd_run_attempt": "1",
+                "schema_checked": True,
+            },
         }
         status = {
             "state": "failure",
@@ -486,7 +489,6 @@ class RolloutMarkerTests(TestCase):
         self.enterContext(
             patch.object(deploy, "previous_rollout", return_value=({}, {}))
         )
-        self.enterContext(patch.object(deploy, "confirm_schema"))
         self.enterContext(
             patch.object(deploy, "worker_marker", return_value=WORKER_MARKER)
         )
@@ -547,7 +549,6 @@ class RolloutMarkerTests(TestCase):
                         "cd_run_attempt": "2",
                         "image": IMAGE,
                         "version": VERSION,
-                        "schema_checked": True,
                     },
                 },
             ),
@@ -759,61 +760,32 @@ class RolloutPreMutationTests(TestCase):
             ):
                 deploy.check_targets("worker-id", "web-id")
 
-    def test_schema_checkpoint_must_match_the_exact_digest(self):
-        with self.assertRaisesRegex(deploy.DeploymentError, IMAGE):
-            deploy.confirm_schema(SHA, IMAGE, {}, {})
-        with patch.dict(os.environ, {"PANDECT_PRODUCTION_MIGRATED_IMAGE": IMAGE}):
-            deploy.confirm_schema(SHA, IMAGE, {}, {})
-            with self.assertRaises(deploy.DeploymentError):
-                deploy.confirm_schema(SHA, IMAGE[:-1] + "c", {}, {})
+    def test_worker_configuration_must_allow_only_one_migrating_task(self):
+        self.worker["modeSwarm"] = {"Replicated": {"Replicas": 1}}
+        with patch.object(deploy, "dokploy", side_effect=self.request):
+            self.assertEqual(deploy.check_targets("worker-id", "web-id"), self.worker)
 
-    def test_checkpoint_reuses_the_same_staged_image_after_failure(self):
-        record = {"sha": SHA, "payload": deploy.rollout_payload(IMAGE)}
-        deploy.confirm_schema(SHA, IMAGE, record, {"state": "failure"})
-        with self.assertRaises(deploy.DeploymentError):
-            deploy.confirm_schema(SHA, IMAGE[:-1] + "c", record, {"state": "failure"})
-
-    def test_changed_migrations_require_manual_confirmation(self):
-        previous = "b" * 40
-        with patch.object(
-            deploy,
-            "git",
-            side_effect=[f"{SHA}\n{previous}\n".encode(), b"app/migrations/0001.py\0"],
+        for change in (
+            {"modeSwarm": {"Global": {}}},
+            {"modeSwarm": {"Replicated": {"Replicas": 2}}},
+            {"modeSwarm": None, "replicas": 2},
         ):
-            with self.assertRaisesRegex(deploy.DeploymentError, "Schema verification"):
-                deploy.confirm_schema(
-                    SHA, IMAGE, {"sha": previous}, {"state": "success"}
-                )
+            with (
+                self.subTest(change=change),
+                patch.dict(self.worker, change),
+                patch.object(deploy, "dokploy", side_effect=self.request) as request,
+                self.assertRaisesRegex(deploy.DeploymentError, "one replica"),
+            ):
+                deploy.check_targets("worker-id", "web-id")
+            self.assertEqual(
+                request.call_args_list,
+                [
+                    call("application.one", applicationId="worker-id"),
+                    call("application.one", applicationId="web-id"),
+                ],
+            )
 
-    def test_development_lock_update_keeps_verified_schema(self):
-        previous = "b" * 40
-        django = (
-            b'[[package]]\nname = "django"\nversion = "6.0"\n'
-            b'[[package]]\nname = "django-allauth"\nversion = "65.0"\n'
-        )
-        tblib = b'[[package]]\nname = "tblib"\nversion = "3.2.2"\n'
-        with patch.object(
-            deploy,
-            "git",
-            side_effect=[previous.encode(), b"uv.lock\0", django, django + tblib],
-        ):
-            deploy.confirm_schema(SHA, IMAGE, {"sha": previous}, {"state": "success"})
-        with patch.object(
-            deploy,
-            "git",
-            side_effect=[
-                previous.encode(),
-                b"uv.lock\0",
-                django,
-                django.replace(b"6.0", b"6.1"),
-            ],
-        ):
-            with self.assertRaises(deploy.DeploymentError):
-                deploy.confirm_schema(
-                    SHA, IMAGE, {"sha": previous}, {"state": "success"}
-                )
-
-    def test_only_the_known_legacy_worker_can_use_the_pre_start_marker(self):
+    def test_only_the_known_legacy_worker_can_check_schema_instead_of_migrating(self):
         startup = b"python manage.py migrate --check --noinput\n"
         with patch.object(
             deploy,
@@ -823,15 +795,19 @@ class RolloutPreMutationTests(TestCase):
             self.assertEqual(
                 deploy.worker_marker(SHA), f"PANDECT_WORKER_PREPARED {SHA}"
             )
-        with patch.object(deploy, "git", side_effect=[startup, b"b" * 40]):
-            self.assertEqual(deploy.worker_marker(SHA), WORKER_MARKER)
-        with (
-            patch.object(
-                deploy, "git", side_effect=[b"python manage.py migrate", b"c" * 40]
-            ),
-            self.assertRaisesRegex(deploy.DeploymentError, "schema readiness"),
+        with patch.object(
+            deploy,
+            "git",
+            side_effect=[b"python manage.py migrate --noinput\n", b"b" * 40],
         ):
-            deploy.worker_marker(SHA)
+            self.assertEqual(deploy.worker_marker(SHA), WORKER_MARKER)
+        for script in (startup, b"python manage.py migrate\n"):
+            with (
+                self.subTest(script=script),
+                patch.object(deploy, "git", side_effect=[script, b"c" * 40]),
+                self.assertRaisesRegex(deploy.DeploymentError, "must apply migrations"),
+            ):
+                deploy.worker_marker(SHA)
 
 
 class DeploymentPreflightTests(TestCase):

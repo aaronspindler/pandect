@@ -8,7 +8,7 @@ from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock, patch
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urljoin, urlsplit
 from uuid import UUID
 
 from django.conf import settings
@@ -640,9 +640,19 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(message_details.get_by_text(target_message.body)).to_be_visible()
                 transcript_row = page.locator(f"#message-{target_message.pk}")
                 expect(transcript_row).to_have_attribute("data-selected-message", "")
-                message_details.get_by_role("link", name="Back to messages").press(
-                    "Enter"
+                # Let the browser finish focusing the incoming message fragment.
+                page.wait_for_load_state("load")
+                back_to_messages = message_details.get_by_role(
+                    "link", name="Back to messages", exact=True
                 )
+                transcript_url = urljoin(
+                    page.url, back_to_messages.get_attribute("href")
+                )
+                back_to_messages.focus()
+                expect(back_to_messages).to_be_focused()
+                page.keyboard.press("Enter")
+                expect(page).to_have_url(transcript_url)
+                expect(message_details).to_be_hidden()
                 expect(transcript_row.get_by_text(target_message.body)).to_be_visible()
 
     def _many_findings(self):

@@ -24,9 +24,11 @@ capabilities. Preserve unrelated work.
   without a hosted subscription. Use stable Python and Django releases and check
   official compatibility guidance when upgrading runtime pins.
 - Ship migrations with model changes. Enforce integrity with transactions and
-  database constraints. Run migrations through documented
-  [setup](docs/development.md) and [release](docs/operations.md) steps before
-  starting web or workers. Never migrate or reset runtime data in startup hooks.
+  database constraints. Follow the documented [setup](docs/development.md) and
+  [release](docs/operations.md) steps. The singleton hosted worker may apply
+  migrations during its [stop-first startup](docs/operations.md#hosted-migrations)
+  before consuming jobs. All other deployments apply migrations explicitly
+  before starting web or workers. Never reset runtime data in startup hooks.
 
 ## Case authorization and evidence integrity
 

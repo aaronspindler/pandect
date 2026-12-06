@@ -86,10 +86,13 @@ their copyright notices and SIL Open Font License texts.
 
 `PANDECT_PUBLIC_ORIGIN` sets canonical URLs, Open Graph URLs, and the sitemap
 origin. Set it to `https://openpandect.com` for the official deployment.
-`/sitemap.xml` lists the canonical public pages. Homepage selections, catalogue filters, and tracking
-parameters retain the base page's canonical URL.
+`/sitemap.xml` lists the canonical public pages. `/sitemap.xml/` permanently
+redirects to `/sitemap.xml`. Homepage selections, catalogue filters, and
+tracking parameters retain the base page's canonical URL.
 Write page titles, descriptions, and sharing metadata for each page's purpose.
-The homepage metadata describes the investigation workspace.
+Lead the homepage and its metadata with investigation and evidence analysis.
+Describe AI through the work it supports, such as answering case questions with
+citations. Keep source and license information in the footer and on Self-hosting.
 
 The application serves a permissive `/robots.txt` with a sitemap link and adds
 `X-Robots-Tag: noindex` to private routes. Case authorization protects private

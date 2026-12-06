@@ -15,10 +15,11 @@ the person being edited.
 draft beside newer values for **Save reviewed changes**. Records belong to
 their original case.
 
-Details show related evidence/findings, populated contacts, social accounts,
-POIs, and an unverified-record caption. **Record details** holds saved read-only
-notes, name components, and timestamps. Owner-only **Delete person** is visible
-below that disclosure and opens the separate confirmation.
+The person page shows contact details, social accounts, and POIs first.
+**Record details** holds saved read-only notes, name components, and timestamps.
+**Related evidence** and **Related findings** follow these sections. The identity
+caption appears below the person's name. Owner-only **Delete person** is at the
+bottom of the page and opens the separate confirmation.
 
 Only owners can delete an individual person after named confirmation.
 Person locations and communication links block deletion even when archived.

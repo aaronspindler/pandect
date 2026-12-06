@@ -108,7 +108,7 @@ def _route_label(path):
         return PUBLIC_PAGES[path]
     if path in ("/health/", "/events/health/"):
         return "health"
-    if path in ("/robots.txt", "/sitemap.xml"):
+    if path in ("/robots.txt", "/sitemap.xml", "/sitemap.xml/"):
         return "site-metadata"
     area = path.split("/", 2)[1] if path.startswith("/") else ""
     return area if area in PRIVATE_AREAS else "other"

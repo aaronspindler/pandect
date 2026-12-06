@@ -93,6 +93,23 @@ class PersonInterfaceTests(TestCase):
                     "Unconfirmed public source contact.",
                 )
 
+    def test_person_details_precede_related_evidence_and_findings(self):
+        sections = [
+            'id="contact-heading"',
+            'id="social-accounts"',
+            'id="poi-list"',
+            'id="record-history"',
+            'id="related-evidence"',
+            'id="related-findings"',
+        ]
+        for user in (self.owner, self.editor, self.viewer):
+            with self.subTest(user=user.username):
+                self.client.force_login(user)
+                response = self.client.get(self.url("detail", person=self.person))
+                self.assertEqual(response.status_code, 200)
+                html = response.content.decode(response.charset)
+                self.assertEqual(sorted(sections, key=html.index), sections)
+
     def test_unrelated_users_and_superusers_cannot_inspect_or_write(self):
         for user in (self.outsider, self.operator):
             self.client.force_login(user)

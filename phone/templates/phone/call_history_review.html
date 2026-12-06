@@ -76,12 +76,13 @@
           <p>Review the suggested phone matches and save your choices before moving to another page. Each choice applies to rows with the same reported identifier. Use Source rows for individual exceptions.</p>
           {% include 'ui/components/form_field.html' with field=form.source_person only %}
         {% endif %}
-        {% for group,field in groups %}
-          <div class="import-observation">
-            {% if field %}{% include 'ui/components/form_field.html' with field=field only %}{% else %}<p>{{ group.identifier }}</p>{% endif %}
-            <p><a href="{% querystring view='rows' page=None row=None group=group.group_row %}#call-review-choices">View {{ group.call_count }} row{{ group.call_count|pluralize }} for {{ group.identifier }}</a></p>
-          </div>
-        {% empty %}<p>This export has no reported identifiers available for group matching.</p>{% endfor %}
+        {% if automatic_groups %}
+          {% with groups=automatic_groups heading="Automatic person matches" heading_id="call-automatic-matches" %}{% partial person_match_section %}{% endwith %}
+        {% endif %}
+        {% if unmatched_groups %}
+          {% with groups=unmatched_groups heading="Identifiers without an automatic match" heading_id="call-unmatched-identifiers" %}{% partial person_match_section %}{% endwith %}
+        {% endif %}
+        {% if not automatic_groups and not unmatched_groups %}<p>This export has no reported identifiers available for group matching.</p>{% endif %}
       {% else %}
         {% if view == "held" %}
           <p>These rows stay in review with their original values and a reason. Calls that are ready can publish.</p>
@@ -142,5 +143,16 @@
     </section>
   {% endif %}
 </div>
+{% endpartialdef %}
+{% partialdef person_match_section %}
+<section aria-labelledby="{{ heading_id }}">
+  <h3 id="{{ heading_id }}">{{ heading }}</h3>
+  {% for group,field in groups %}
+    <div class="import-observation">
+      {% if field %}{% include 'ui/components/form_field.html' with field=field only %}{% else %}<p>{{ group.identifier }}</p>{% endif %}
+      <p><a href="{% querystring view='rows' page=None row=None group=group.group_row %}#call-review-choices">View {{ group.call_count }} row{{ group.call_count|pluralize }} for {{ group.identifier }}</a></p>
+    </div>
+  {% endfor %}
+</section>
 {% endpartialdef %}
 {% endblock %}

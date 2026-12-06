@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import time
-import tomllib
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode, urlsplit
@@ -316,7 +315,6 @@ def rollout_payload(image):
         "cd_run_attempt": run_number("GITHUB_RUN_ATTEMPT"),
         "image": image,
         "version": release_version(),
-        "schema_checked": True,
     }
 
 
@@ -420,70 +418,6 @@ def git(*args):
     ).stdout
 
 
-def migration_packages(revision):
-    names = {"django", "django-allauth"}
-    packages = tomllib.loads(git("show", f"{revision}:uv.lock").decode())["package"]
-    selected = [package for package in packages if package["name"] in names]
-    if {package["name"] for package in selected} != names:
-        raise ValueError("Could not determine all third-party migration packages.")
-    return selected
-
-
-def schema_unchanged(previous_sha, sha):
-    # Inspect the exact candidate and production trees without checking out or
-    # executing anything from the candidate on the credentialed runner.
-    if previous_sha not in git("rev-list", "--first-parent", sha).decode().splitlines():
-        return False
-    paths = (
-        git(
-            "diff",
-            "--no-ext-diff",
-            "--name-only",
-            "--no-renames",
-            "-z",
-            previous_sha,
-            sha,
-        )
-        .decode()
-        .split("\0")
-    )
-    if any(
-        "migrations" in path.split("/")
-        or path.startswith("config/settings/")
-        or path in {"config/settings.py", "Dockerfile", ".python-version"}
-        for path in paths
-    ):
-        return False
-    return "uv.lock" not in paths or migration_packages(
-        previous_sha
-    ) == migration_packages(sha)
-
-
-def confirm_schema(sha, image, record, status):
-    if os.environ.get("PANDECT_PRODUCTION_MIGRATED_IMAGE") == image:
-        return
-    payload = record.get("payload", {})
-    if (
-        record.get("sha") == sha
-        and payload.get("image") == image
-        and (payload.get("schema_checked") is True or status.get("state") == "success")
-    ):
-        return
-    if status.get("state") == "success":
-        try:
-            if schema_unchanged(record["sha"], sha):
-                return
-        except (OSError, subprocess.SubprocessError, KeyError, ValueError):  # noqa: UP039  # fmt: skip
-            pass  # No verified comparison means manual confirmation is required.
-    checkpoint = (
-        f"Schema verification required for {image}. Run the private production "
-        "migration check from this digest, set PANDECT_PRODUCTION_MIGRATED_IMAGE "
-        "to the exact image reference, and re-run the failed deploy job. "
-        "See docs/operations.md."
-    )
-    raise DeploymentError(checkpoint)
-
-
 def worker_marker(sha):
     entrypoint = f"{sha}:scripts/docker-entrypoint-worker.sh"
     try:
@@ -491,12 +425,15 @@ def worker_marker(sha):
         blob = git("rev-parse", "--verify", entrypoint).decode().strip()
     except (OSError, subprocess.SubprocessError, ValueError):  # noqa: UP039  # fmt: skip
         raise DeploymentError("The tested worker entrypoint is unavailable.") from None
-    if b"python manage.py migrate --check --noinput" not in lines:
-        raise DeploymentError(
-            "The tested worker entrypoint must check schema readiness."
-        )
-    if blob == LEGACY_WORKER_ENTRYPOINT:
+    if (
+        blob == LEGACY_WORKER_ENTRYPOINT
+        and b"python manage.py migrate --check --noinput" in lines
+    ):
         return f"PANDECT_WORKER_PREPARED {sha}"
+    if b"python manage.py migrate --noinput" not in lines:
+        raise DeploymentError(
+            "The tested worker entrypoint must apply migrations before startup."
+        )
     return f"PANDECT_WORKER_READY {sha} default,analysis"
 
 
@@ -541,6 +478,13 @@ def check_targets(worker_id, web_id):
         raise DeploymentError(
             "Dokploy web and worker must share environment and placement."
         )
+    # Scaling down during rollout may update a slot before other slots stop.
+    if worker.get("replicas", 1) != 1 or worker.get("modeSwarm") not in (
+        None,
+        {},
+        {"Replicated": {"Replicas": 1}},
+    ):
+        raise DeploymentError("Dokploy worker must use one replica for migrations.")
     for application_id in (worker_id, web_id):
         idle_deployments(application_id)
     return worker
@@ -646,7 +590,8 @@ def worker_ready(application_id, marker, started_at):
 def wait_ready(
     application_id, image, sha, title, previous_ids, started_at, service, marker=None
 ):
-    timeout = WORKER_STOP_GRACE_SECONDS + 5 * 60 if service == "worker" else 12 * 60
+    # Allow time for the old worker to drain and the new one to migrate.
+    timeout = WORKER_STOP_GRACE_SECONDS + 20 * 60 if service == "worker" else 12 * 60
     deadline = time.monotonic() + timeout
     stable_task = None
     stable_since = None
@@ -821,7 +766,6 @@ def main():
     if worker_id == web_id:
         raise DeploymentError("Worker and web must use separate Dokploy applications.")
     record, status = previous_rollout()
-    confirm_schema(sha, image, record, status)
     marker = worker_marker(sha)
     worker = check_targets(worker_id, web_id)
     checkpoints = marker.startswith("PANDECT_WORKER_READY ")
