@@ -27,8 +27,6 @@ CI_FULL_JOBS = CI_APPLICATION_JOBS | {"Compose smoke (amd64)", "Compose smoke (a
 CI_RELEASE = "Require successful application and Compose smoke checks"
 CI_NO_ROLLOUT = "Require successful checks without a production rollout"
 CI_DOCS_ONLY = "Require deliberate documentation-only skips"
-# The last released entrypoint before Celery emitted its own readiness marker.
-LEGACY_WORKER_ENTRYPOINT = "caa451f1bf6e05eb182890184ef5e0346b486ce4"
 
 
 class DeploymentError(Exception):
@@ -488,15 +486,18 @@ def worker_marker(sha):
     entrypoint = f"{sha}:scripts/docker-entrypoint-worker.sh"
     try:
         lines = git("show", entrypoint).splitlines()
-        blob = git("rev-parse", "--verify", entrypoint).decode().strip()
+        celery = git("show", f"{sha}:config/celery.py")
     except (OSError, subprocess.SubprocessError, ValueError):  # noqa: UP039  # fmt: skip
         raise DeploymentError("The tested worker entrypoint is unavailable.") from None
     if b"python manage.py migrate --check --noinput" not in lines:
         raise DeploymentError(
             "The tested worker entrypoint must check schema readiness."
         )
-    if blob == LEGACY_WORKER_ENTRYPOINT:
-        return f"PANDECT_WORKER_PREPARED {sha}"
+    if b"default,analysis container=" not in celery:
+        raise DeploymentError(
+            "The candidate predates container-specific Celery readiness. "
+            "Build from a main commit with the current worker ready signal."
+        )
     return f"PANDECT_WORKER_READY {sha} default,analysis"
 
 
@@ -548,7 +549,7 @@ def check_targets(worker_id, web_id):
 
 def worker_checkpoint(task):
     digest = hashlib.sha256(task.encode()).hexdigest()
-    return f"Verified worker task sha256:{digest}"
+    return f"Verified container-ready worker task sha256:{digest}"
 
 
 def resume_worker(record, status, application, sha, image):
@@ -557,7 +558,8 @@ def resume_worker(record, status, application, sha, image):
         record.get("sha") != sha
         or status.get("state") not in {"in_progress", "failure", "success"}
         or not re.fullmatch(
-            r"Verified worker task sha256:[0-9a-f]{64}", str(description)
+            r"Verified container-ready worker task sha256:[0-9a-f]{64}",
+            str(description),
         )
     ):
         return None
@@ -621,10 +623,22 @@ def public_health_ready(path):
     return isinstance(health, dict) and health.get("status") == "ok"
 
 
-def worker_ready(application_id, marker, started_at):
+def worker_ready(application, task, marker, started_at):
+    # Dokploy can return service-wide logs when the task runs on another node.
+    # Match the container assigned to this exact Swarm task in every marker.
+    server = (
+        {"serverId": application["serverId"]} if application.get("serverId") else {}
+    )
+    inspection = dokploy("docker.getConfig", containerId=task, **server)
+    container = (
+        inspection.get("Status", {}).get("ContainerStatus", {}).get("ContainerID")
+    )
+    if not isinstance(container, str) or not re.fullmatch(r"[0-9a-f]{64}", container):
+        return False
+    marker = f"{marker} container={container[:12]}"
     logs = dokploy(
         "application.readLogs",
-        applicationId=application_id,
+        applicationId=application["applicationId"],
         tail=1000,
         since=f"{int(time.monotonic() - started_at) + 1}s",
         search=" ".join(marker.split()[:2]),
@@ -687,7 +701,7 @@ def wait_ready(
             if task and service == "worker":
                 waiting_for = "the worker startup marker for the expected commit"
                 ready = task == marker_task or worker_ready(
-                    application_id, marker, started_at
+                    application, task, marker, started_at
                 )
                 marker_task = task if ready else None
             elif task:
@@ -824,10 +838,7 @@ def main():
     confirm_schema(sha, image, record, status)
     marker = worker_marker(sha)
     worker = check_targets(worker_id, web_id)
-    checkpoints = marker.startswith("PANDECT_WORKER_READY ")
-    worker_task = (
-        resume_worker(record, status, worker, sha, image) if checkpoints else None
-    )
+    worker_task = resume_worker(record, status, worker, sha, image)
     deployment_id = create_rollout(sha, image)
     mark_rollout(deployment_id, "in_progress", worker_task)
     try:
@@ -846,8 +857,7 @@ def main():
                 worker_task = deploy(worker_id, image, sha, "worker", marker)
             finally:
                 summarize_elapsed(summary_path, "Worker rollout", started_at)
-            if checkpoints:
-                mark_rollout(deployment_id, "in_progress", worker_task)
+            mark_rollout(deployment_id, "in_progress", worker_task)
         started_at = time.monotonic()
         try:
             deploy(web_id, image, sha, "web")
@@ -858,13 +868,13 @@ def main():
             raise DeploymentError("The worker task changed during web activation.")
     except Exception:
         try:
-            mark_rollout(deployment_id, "failure", worker_task if checkpoints else None)
+            mark_rollout(deployment_id, "failure", worker_task)
         except Exception:
             print("Could not mark the failed rollout; it remains unverified.")
         raise
     # If this status write fails, leave the marker unverified and block release
     # publication even though all services may already be running the image.
-    mark_rollout(deployment_id, "success", worker_task if checkpoints else None)
+    mark_rollout(deployment_id, "success", worker_task)
     with open(output_path, "a", encoding="utf-8") as output:
         output.write(
             f"deployed=true\ndeployment_id={deployment_id}\n"

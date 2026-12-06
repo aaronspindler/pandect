@@ -42,13 +42,15 @@ elif args[:2] == ["image", "ls"] and not os.environ.get("SMOKE_BUILD_FAILURE"):
     print(os.environ["SMOKE_IMAGE_ID"])
 elif args[:2] == ["image", "rm"] and os.environ.get("SMOKE_IMAGE_REMOVE_FAILURE"):
     sys.exit(1)
+elif args[:3] == ["inspect", "--format", "{{.Id}}"]:
+    print("a" * 64)
 elif args[0] == "inspect":
     if args[-1] == os.environ.get("SMOKE_WRONG_WORKER_IMAGE"):
         print("sha256:" + "b" * 64)
     else:
         print(os.environ.get("SMOKE_RUNNING_IMAGE", os.environ["SMOKE_IMAGE_ID"]))
 elif args[0] == "logs" and not os.environ.get("SMOKE_MISSING_READY"):
-    print("PANDECT_WORKER_READY unknown default,analysis")
+    print("PANDECT_WORKER_READY unknown default,analysis container=aaaaaaaaaaaa")
 elif args[0] == "compose":
     command = args[args.index("--env-file") + 2:]
     if command[:1] == ["config"]:

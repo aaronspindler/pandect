@@ -1,13 +1,12 @@
 """Compare one page of the private instance with current, case-scoped receipts."""
 
-import re
-
 from django.utils import timezone
 
 from core.models import HostedSearchItem, HostedSearchSource
 
 from . import cloudflare, lifecycle, material
 from .cloudflare import HostedSearchError
+from .receipt_keys import RECEIPT_FILENAME, is_signed_receipt
 
 
 def restart_inventory(checkpoint):
@@ -37,15 +36,22 @@ def receipt_key(row):
     if not isinstance(row, dict) or not isinstance(row.get("id"), str):
         raise HostedSearchError("search_response_invalid")
     cloudflare.item_path(row["id"])
-    if (
-        row.get("source_id", "") not in ("builtin", None)
-        or not isinstance(row.get("key"), str)
-        or not re.fullmatch(r"[0-9a-f]{32}\.txt", row["key"])
-    ):
-        # External connectors can recreate items, and non-Pandect files have
-        # no receipt identity. Neither can safely be removed as a lost receipt.
+    key = row.get("key")
+    if row.get("source_id", "") not in ("builtin", None) or not isinstance(key, str):
         raise HostedSearchError("search_inventory_unmanaged")
-    return row["key"][:-4]
+    match = RECEIPT_FILENAME.fullmatch(key)
+    if match is None:
+        raise HostedSearchError("search_inventory_unmanaged")
+    return match
+
+
+def stage_removal(checkpoint, row, item=None):
+    checkpoint.pending_delete_id = row["id"]
+    checkpoint.pending_delete_key = row["key"]
+    checkpoint.repair_item = item.pk if item else None
+    checkpoint.save(
+        update_fields=["pending_delete_id", "pending_delete_key", "repair_item"]
+    )
 
 
 def remove_obsolete(case, index, items, checkpoint):
@@ -55,13 +61,11 @@ def remove_obsolete(case, index, items, checkpoint):
     row = cloudflare.request(index, "GET", path, missing_ok=True)
     if row is None:
         return True
-    key = receipt_key(row)
-    if row["id"] != remote_id or (
-        checkpoint.repair_item and key != checkpoint.repair_item.hex
-    ):
+    match = receipt_key(row)
+    if row["id"] != remote_id or row["key"] != checkpoint.pending_delete_key:
         raise HostedSearchError("search_inventory_changed")
-    if item := items.filter(pk=key).first():
-        if item.pk != checkpoint.repair_item:
+    if item := items.filter(pk=match[1]).first():
+        if item.pk != checkpoint.repair_item or item.filename != row["key"]:
             raise HostedSearchError("search_inventory_changed")
         if (
             row.get("next_action") != "DELETE"
@@ -69,6 +73,8 @@ def remove_obsolete(case, index, items, checkpoint):
             and material.matches_passage(case, item, row)
         ):
             return False
+    elif not (checkpoint.repair_item or is_signed_receipt(index, match)):
+        raise HostedSearchError("search_inventory_unmanaged")
     if row.get("next_action") != "DELETE":
         lifecycle.active(index)
         cloudflare.request(index, "DELETE", path, missing_ok=True)
@@ -82,7 +88,9 @@ def queue_repair(checkpoint, item):
     item.status, item.attempt_started_at = "queued", None
     item.save(update_fields=["status", "attempt_started_at"])
     checkpoint.repair_item = item.pk
-    checkpoint.save(update_fields=["repair_item", "pending_delete_id"])
+    checkpoint.save(
+        update_fields=["repair_item", "pending_delete_id", "pending_delete_key"]
+    )
 
 
 def confirm_repair(case, index, item):
@@ -92,7 +100,8 @@ def confirm_repair(case, index, item):
     )
     if (
         row is None
-        or receipt_key(row) != item.pk.hex
+        or receipt_key(row)[1] != item.pk.hex
+        or row["key"] != item.filename
         or row["id"] != item.remote_id
         or row.get("status") != "completed"
         or row.get("next_action") == "DELETE"
@@ -106,18 +115,32 @@ def compare_page(case, index, checkpoint, items):
     items = items.select_related("source")
     repaired = checkpoint.repair_item
     replacement = items.filter(pk=repaired).first() if repaired else None
+    if checkpoint.pending_delete_id and not checkpoint.pending_delete_key:
+        # Older deliveries pinned only the remote ID. Reclassify it from the
+        # inventory before considering any deletion on the upgraded worker.
+        checkpoint.page = 1
+        checkpoint.pending_delete_id = ""
+        checkpoint.repair_item = None
+        checkpoint.save(update_fields=["page", "pending_delete_id", "repair_item"])
+        return False
+    if replacement and replacement.status == "delete":
+        # Leave an obsolete receipt with the ordinary bounded deletion path.
+        checkpoint.pending_delete_id = ""
+        checkpoint.pending_delete_key = ""
     if checkpoint.pending_delete_id:
         removed = remove_obsolete(case, index, items, checkpoint)
         if replacement:
             checkpoint.pending_delete_id = ""
+            checkpoint.pending_delete_key = ""
             if removed:
                 queue_repair(checkpoint, replacement)
                 return False
-    elif replacement:
+    elif replacement and replacement.status not in ("delete", "error"):
         confirm_repair(case, index, replacement)
     lifecycle.active(index)
     rows, total = cloudflare.inventory_page(index, checkpoint.page)
-    keys = [receipt_key(row) for row in rows]
+    matches = [receipt_key(row) for row in rows]
+    keys = [match[1] for match in matches]
     if len(set(keys)) != len(keys) or len({row["id"] for row in rows}) != len(rows):
         raise HostedSearchError("search_response_invalid")
     if checkpoint.pending_delete_id and any(
@@ -125,23 +148,33 @@ def compare_page(case, index, checkpoint, items):
     ):
         raise HostedSearchError("search_cleanup_pending")
     checkpoint.pending_delete_id = ""
+    checkpoint.pending_delete_key = ""
     checkpoint.repair_item = None
     by_key = {item.pk.hex: item for item in items.filter(pk__in=keys)}
-    for key, row in zip(keys, rows, strict=True):
-        if key not in by_key:
-            # Commit the exact ID before deletion. A timeout or crash can only
-            # retry this item in this private instance. Reread the shifted page.
-            checkpoint.pending_delete_id = row["id"]
-            checkpoint.save(update_fields=["pending_delete_id", "repair_item"])
+    for match, row in zip(matches, rows, strict=True):
+        item = by_key.get(match[1])
+        if item is None or item.filename != row["key"]:
+            if not is_signed_receipt(index, match):
+                raise HostedSearchError("search_inventory_unmanaged")
+            # Commit the exact ID and filename before deletion. Reread the
+            # shifted inventory page after a confirmed removal.
+            if item is not None:
+                raise HostedSearchError("search_inventory_changed")
+            stage_removal(checkpoint, row)
             return False
 
     if checkpoint.page == 1:
         # Include receipts prepared/uploaded during local reconciliation.
         items.filter(status="completed").update(status="check")
+    waiting = False
     for key, row in zip(keys, rows, strict=True):
+        item = by_key[key]
+        if item.status in ("delete", "error"):
+            # The local delivery has already exhausted its attempts. Leave its
+            # failure in place while checking other receipts and removing orphans.
+            continue
         if row.get("next_action") == "DELETE":
             raise HostedSearchError("search_inventory_changed")
-        item = by_key[key]
         if row.get("status") == "completed" and not material.matches_passage(
             case, item, row
         ):
@@ -149,12 +182,11 @@ def compare_page(case, index, checkpoint, items):
                 raise HostedSearchError("search_inventory_changed")
             # Cloudflare rejects duplicate upload keys. Retain the immutable
             # local receipt and replace the old remote file only after its 404.
-            checkpoint.pending_delete_id = row["id"]
-            checkpoint.repair_item = item.pk
-            checkpoint.save(update_fields=["pending_delete_id", "repair_item"])
+            stage_removal(checkpoint, row, item)
             return False
         lifecycle.receipt(item, row)
-    if any(row.get("status") in ("queued", "running") for row in rows):
+        waiting = waiting or item.status == "poll"
+    if waiting:
         # Revisit the page after ordinary polling, once indexed metadata exists.
         checkpoint.save()
         return False
@@ -186,5 +218,9 @@ def compare_page(case, index, checkpoint, items):
                 raise HostedSearchError("search_inventory_changed")
             checkpoint.page = None
             checkpoint.rechecked_at = timezone.now()
+        # A full scan can finish with individual receipt failures. Keep the
+        # checkpoint and last successful timestamp while reporting the failures.
+        checkpoint.save()
+        return True
     checkpoint.save()
-    return checkpoint.page is None
+    return False

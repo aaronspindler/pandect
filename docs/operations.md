@@ -517,9 +517,11 @@ private **PostgreSQL** and **Redis** resources.
    Keep the worker, database, and broker private.
 6. Prepare the database using the [hosted migration procedure](#hosted-migrations).
    Deploy the singleton worker first. Its startup verifies the broker and
-   schema, emits `PANDECT_WORKER_PREPARED <APP_COMMIT_SHA>`, and starts one
-   Celery worker serving both `default` and `analysis`.
-   Confirm the new worker's running task, image digest, and release marker.
+   schema and starts one Celery worker serving both `default` and `analysis`.
+   Once connected, Celery emits
+   `PANDECT_WORKER_READY <APP_COMMIT_SHA> default,analysis container=<12-hex-ID>`.
+   Keep Docker's default worker hostname. Confirm the marker's ID matches the
+   running Swarm task's container ID prefix and check the expected image digest.
    Deploy web, verify the running task uses the expected image digest through
    Dokploy, and check both `/health/` and `/events/health/` through the public
    route. The latter becomes ready once the web process subscribes to PostgreSQL
@@ -670,9 +672,16 @@ tested commit, image digest, CI and CD attempts, and candidate version. The newe
 informs future CI classification. It stays uncertain until both services pass
 verification and the helper records success.
 
-The singleton worker updates stop-first and checks schema readiness. The Celery
-ready signal reports the revision once the worker consumes `default` and
-`analysis`. Its Swarm task must stay on the expected image for 60 seconds before
+CD checks the staged version against published releases again before changing
+either service. If another source consumed the version while this run waited,
+use **Re-run all jobs** to allocate the next version and rebuild both images.
+An already-published version of the same source skips activation.
+
+The singleton worker updates stop-first and checks schema readiness. CD requires
+a candidate that emits the container-specific Celery ready signal and checks
+the marker against the exact running task's container ID. Earlier candidates
+without that signal are rejected before either service changes.
+The task must stay on the expected image for 60 seconds before
 web updates start-first. CD checks web task stability, the expected image digest,
 and both public readiness endpoints. Run a worker probe per queue to verify queue
 execution. On a retry after web failure, CD can reuse the independently verified

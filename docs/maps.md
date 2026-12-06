@@ -16,7 +16,12 @@ Choose **By day** to see the most recent date with saved trips for the selected
 vehicle or all vehicles. If there are none, the view opens on today. **Show day**,
 **Previous day**, and **Next day** use the displayed timezone. Each day includes
 whole possible trips that overlap it, so an overnight trip can appear on both
-dates. The first and last observation times include their dates when needed.
+dates. A clock change across midnight can split one local date into two periods.
+The map and history date jump include trips from either period. The first and
+last observation times include their dates when needed.
+
+If vehicles in the selection have observations awaiting current trip results,
+the day shows **Partial coverage** beside the count and links to preparation status.
 
 The list runs from earliest to latest, with up to 12 trips per page. Each trip
 has a number and color shared by its list entry and map markers and lines.
@@ -28,7 +33,8 @@ mapped trips. **Show day** reloads the current selection if case records change.
 
 Lines connect observations in order. Missing positions and flagged estimates
 leave gaps. The map labels coverage for each trip. Trips with more than 2,000
-observations show their drawable reported endpoints only, without a line
+observations show their drawable reported endpoints, including verified linked
+miTrail GPS coordinates, without a line
 between them. **Open trip** shows the full trip map, speed readings, sources,
 and address checks. **Back to trips** returns to the originating day and page.
 The dated list and its source links also work without JavaScript.

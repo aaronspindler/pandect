@@ -29,6 +29,7 @@ from core.task_delivery import task
 
 from . import cloudflare, material
 from .cloudflare import HostedSearchError
+from .receipt_keys import receipt_signature
 
 PREPARE_LIMIT = 16
 TRANSFER_LIMIT = 4
@@ -199,11 +200,14 @@ def prepare_window(case, source):
         if source.offset == 0:
             items.exclude(**identity).update(status="delete")
         if found.text.strip():
+            key = uuid4()
             item, _ = items.get_or_create(
                 source=source,
                 **identity,
                 start=source.offset,
                 defaults={
+                    "id": key,
+                    "key_signature": lambda: receipt_signature(source.index, key.hex),
                     "length": len(found.text),
                     "digest": material.corpus.digest(found.text),
                     "available_at": timezone.now(),
@@ -218,7 +222,11 @@ def prepare_window(case, source):
 
 
 def prepare_passages(case, sources):
-    pending = deque(sources.filter(dirty=True).order_by("id")[:PREPARE_LIMIT])
+    pending = deque(
+        sources.filter(dirty=True)
+        .select_related("index")
+        .order_by("id")[:PREPARE_LIMIT]
+    )
     if not pending:
         return False
     for _ in range(PREPARE_LIMIT):
@@ -666,16 +674,12 @@ def step(index, *, refresh_page=None):
         )
         if delay is None:
             items = HostedSearchItem.objects.filter(source__index=index)
-            index.error_code = ""
-            if items.filter(exhausted_deletions()).exists():
-                index.error_code = "search_delete_failed"
-            elif items.filter(status="error").exists():
-                index.error_code = "search_item_failed"
-            if (
-                index.error_code
-                or not rechecking
-                or compare_page(case, index, checkpoint, items)
-            ):
+            if not rechecking or compare_page(case, index, checkpoint, items):
+                index.error_code = ""
+                if items.filter(exhausted_deletions()).exists():
+                    index.error_code = "search_delete_failed"
+                elif items.filter(status="error").exists():
+                    index.error_code = "search_item_failed"
                 index.status = "failed" if index.error_code else "ready"
                 index.save()
                 return True

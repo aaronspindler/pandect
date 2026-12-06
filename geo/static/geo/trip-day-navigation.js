@@ -92,7 +92,14 @@ window.PandectPage(lifecycle => {
   }, listeners);
   window.addEventListener("popstate", () => {
     // Same-document jumps to map/list headings already have native Back behavior.
-    pending?.abort();
-    if (location.search !== displayed) changeDay(new URL(location.href), true);
+    const url = new URL(location.href);
+    window.PandectWorkspace.replaceLocal(url);
+    if (url.search !== displayed) {
+      changeDay(url, true);
+    } else if (pending) {
+      pending.abort();
+      status.classList.add("sr-only");
+      status.textContent = "";
+    }
   }, listeners);
 });

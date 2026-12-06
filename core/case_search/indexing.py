@@ -304,12 +304,12 @@ def resume_case_search(case, actor):
     errors.filter(remote_id="").update(status="recover", attempt_started_at=None)
     errors.update(status="queued", attempt_started_at=None)
     reset_delete_retries(items)
-    if index.error_code == "search_inventory_changed":
-        from .recheck import restart_inventory
+    from .recheck import restart_inventory
 
-        checkpoint = getattr(index, "recheck", None)
-        if checkpoint and checkpoint.page:
-            restart_inventory(checkpoint)
+    # Retrying local receipts can reorder the provider inventory.
+    checkpoint = getattr(index, "recheck", None)
+    if checkpoint and checkpoint.page:
+        restart_inventory(checkpoint)
     index.failures, index.error_code = 0, ""
     enqueue(index)
     return True

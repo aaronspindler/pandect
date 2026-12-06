@@ -171,8 +171,17 @@ jobs:
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ && "${image}@${digest}" == "$EXPECTED_IMAGE" ]]
           printf 'PANDECT_IMAGE=%s@%s\n' "$image" "$digest" >> "$GITHUB_ENV"
 
+      - name: Recheck the staged version before changing production
+        id: release_version
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TESTED_SHA: ${{ needs.verify.outputs.source }}
+          CI_RUN_ID: ${{ github.event.workflow_run.id }}
+        run: python3 scripts/create-github-release.py --prepare
+
       - name: Deploy worker and web to Dokploy
         id: rollout
+        if: steps.release_version.outputs.published == 'false'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           TESTED_SHA: ${{ github.event.workflow_run.head_sha }}

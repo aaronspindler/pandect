@@ -642,9 +642,10 @@ fi
 compose stop worker
 hosted_worker=$(compose run --detach --no-deps worker sh /app/scripts/docker-entrypoint-worker.sh)
 hosted_revision=$(compose exec -T web printenv APP_COMMIT_SHA)
+hosted_container=$(docker inspect --format '{{.Id}}' "$hosted_worker" | cut -c 1-12)
 if ! compose exec -T web python manage.py check_task_worker --timeout 90 ||
    ! compose exec -T web python manage.py check_task_worker --queue-name analysis --timeout 30 ||
-   ! docker logs "$hosted_worker" 2>&1 | grep -Fx "PANDECT_WORKER_READY $hosted_revision default,analysis"; then
+   ! docker logs "$hosted_worker" 2>&1 | grep -Fx "PANDECT_WORKER_READY $hosted_revision default,analysis container=$hosted_container"; then
     docker logs --tail 100 "$hosted_worker" || true
     exit 1
 fi

@@ -300,6 +300,19 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
             self.run_job(batch)
         return response
 
+    def test_stale_recovery_forms_report_completed_import(self):
+        batch = self.new_batch()
+        self.complete(batch)
+        token = batch.job_token
+        for action in ("retry", "prepare"):
+            with self.subTest(action=action):
+                response = self.client.post(
+                    self.review_url(batch), {"action": action}, follow=True
+                )
+                self.assertContains(response, "This import was already completed.")
+                batch.refresh_from_db()
+                self.assertEqual(batch.job_token, token)
+
     def test_upload_preview_complete_and_repeat_preserve_source_and_provenance(self):
         batch = self.new_batch()
         original = csv_content()

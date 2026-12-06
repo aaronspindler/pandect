@@ -161,20 +161,26 @@ def vehicle_import_review(request, case_id, import_id):
                 raise ValidationError(ERROR_MESSAGES["source_archived"])
             action = request.POST.get("action")
             if action == "prepare":
-                enqueue_preparation(request.user, case.pk, batch.pk)
+                prepared = enqueue_preparation(request.user, case.pk, batch.pk)
                 messages.success(
-                    request, "The review is being prepared in the background."
+                    request,
+                    "This import was already completed."
+                    if prepared.completed_at
+                    else "The review is being prepared in the background.",
                 )
                 return redirect(review_url)
             if action == "retry":
-                retry_import(
+                retried = retry_import(
                     request.user,
                     case.pk,
                     batch.pk,
                     worker_stopped=request.POST.get("worker_stopped") == "on",
                 )
                 messages.success(
-                    request, "The import has been queued for another attempt."
+                    request,
+                    "This import was already completed."
+                    if retried.completed_at
+                    else "The import has been queued for another attempt.",
                 )
                 return redirect(review_url)
             if action == "add_vehicle" and form and not batch.invalid_count:

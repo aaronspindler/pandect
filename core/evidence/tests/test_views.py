@@ -20,6 +20,7 @@ from django.urls import reverse
 
 from cases.models import Case, CaseMembership
 from core.case_search.tests.fixtures import indexed
+from core.evidence.citation_navigation import citation_link
 from core.evidence.types import FILE_KINDS, KIND_LABELS, KINDS, LOCATION_KINDS
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
@@ -748,6 +749,68 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertContains(
                     response, self.url("detail", document, kind="document")
                 )
+
+    def test_important_actions_restore_current_call_attachment_and_citation(self):
+        call = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Retained call",
+            sender=self.person,
+            recipient=self.person,
+        )
+        attachments = [
+            CallEvidenceAttachment.objects.create(
+                case=self.case,
+                phone_call=call,
+                uploaded_by=self.users["owner"],
+                transcript=f"Retained synthetic transcript {index}.",
+            )
+            for index in range(11)
+        ]
+        detail = self.url("detail", call, kind="phone-call")
+        origin = reverse("core:analysis:detail", args=[self.case.pk, uuid4()])
+        cited = citation_link(
+            f"{detail}#attachment-{attachments[0].pk}",
+            origin,
+            self.case.pk,
+            "Back to analysis",
+        )
+        token = parse_qs(urlsplit(cited).query)["source_return"][0]
+        self.login("owner")
+        response = self.client.get(cited)
+        self.assertEqual(response.context["attachments"], [attachments[0]])
+
+        last = attachments[-1]
+        selections = (
+            ({"attachment_page": "2"}, "call-content-heading"),
+            (
+                {"attachment_page": "2", "audio_attachment": str(last.pk)},
+                f"attachment-{last.pk}",
+            ),
+        )
+        for query, fragment in selections:
+            with self.subTest(query=query):
+                params = query | {"source_return": token}
+                expected = reverse(
+                    "core:evidence:detail",
+                    args=[self.case.pk, "phone-call", call.pk],
+                    query=params,
+                    fragment=fragment,
+                )
+                response = self.client.get(detail, params)
+                self.assertEqual(list(response.context["attachments"]), [last])
+                marked = self.client.post(
+                    response.context["important_action_url"],
+                    {
+                        "action": "mark",
+                        "reader_return": response.context["important_reader_return"],
+                    },
+                )
+                self.assertRedirects(marked, expected, fetch_redirect_response=False)
+                reader = self.client.get(marked.url)
+                self.assertEqual(reader.context["citation_back_url"], origin)
+                notes = self.client.get(reader.context["important_notes_url"])
+                self.assertURLEqual(notes.context["source_url"], expected)
 
     def test_vehicle_receipt_time_is_retained_without_an_import(self):
         observation = VehicleLocationEvidence.objects.create(

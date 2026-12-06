@@ -11,6 +11,13 @@
 <script src="{% static 'geo/trip-day-map.js' %}" defer></script>
 <script src="{% static 'geo/trip-day-navigation.js' %}" defer></script>
 {% endblock %}
+{% partialdef endpoint %}
+<dd>
+  <a href="{{ edge.url }}" data-day-edge="{{ edge_name }}" data-latitude="{{ edge.latitude|default_if_none:''|unlocalize }}" data-longitude="{{ edge.longitude|default_if_none:''|unlocalize }}">{{ edge.place }}</a>
+  <time datetime="{{ time|date:'c' }}">{% if time.date != day %}{{ time|date:'j M Y' }}, {% endif %}{{ time|date:'H:i:s T' }}</time>
+  {% if edge.gps_url %}<a data-day-gps href="{{ edge.gps_url }}">miTrail GPS CSV row {{ edge.gps_row }}</a>{% endif %}
+</dd>
+{% endpartialdef %}
 {% block content %}
 <div id="day-browser">
   <header class="page-header trips-header">
@@ -71,13 +78,14 @@
     <section id="day-results" class="day-results" aria-labelledby="trip-list">
       <div class="day-list-heading">
         <h2 id="trip-list" tabindex="-1">{% if day %}<time datetime="{{ day|date:'Y-m-d' }}">{{ day|date:'l, j F Y' }}</time>{% else %}Trips for this day{% endif %}</h2>
+        {% if partial_coverage %}<p class="notice">Partial coverage. Some vehicles in this selection have observations without current trips. <a href="{{ history_url }}#map-progress">Check trip preparation</a>.</p>{% endif %}
         {% if page_obj %}<p>{{ page_obj.paginator.count }} possible trip{{ page_obj.paginator.count|pluralize }}{% if page_obj.has_other_pages %} · Showing {{ page_obj.start_index }}–{{ page_obj.end_index }}{% endif %}. Includes whole trips that overlap this day.</p>{% endif %}
       </div>
       {% if trips %}
         <ol class="day-trips" role="list" start="{{ page_obj.start_index }}">
         {% for trip in trips %}
           {% with start=trip.start.time|localtime end=trip.end.time|localtime %}
-          <li class="day-trip trip-day-color-{{ trip.day_color }}" id="trip-{{ trip.id }}" tabindex="-1" data-day-trip="{{ trip.id }}" data-day-number="{{ trip.day_number }}" data-day-color="{{ trip.day_color }}" data-source-count="{{ trip.source_count }}">
+          <li class="day-trip trip-day-color-{{ trip.day_color }}" id="trip-{{ trip.id }}" tabindex="-1" data-day-trip="{{ trip.id }}" data-day-number="{{ trip.day_number }}" data-day-color="{{ trip.day_color }}" data-source-count="{{ trip.source_count }}"{% if trip.endpoints_only %} data-endpoints-only{% endif %}>
             <div class="day-trip-heading">
               <h3><span class="day-number"><span class="sr-only">Trip </span>{{ trip.day_number }}</span><span>{{ trip.vehicle }}</span></h3>
               <div class="day-trip-actions">
@@ -86,8 +94,8 @@
               </div>
             </div>
             <dl class="day-endpoints">
-              <div><dt>First observation</dt><dd><a href="{{ trip.start.url }}" data-day-edge="first" data-latitude="{{ trip.start.latitude|default_if_none:''|unlocalize }}" data-longitude="{{ trip.start.longitude|default_if_none:''|unlocalize }}">{{ trip.start.place }}</a><time datetime="{{ start|date:'c' }}">{% if start.date != day %}{{ start|date:'j M Y' }}, {% endif %}{{ start|date:'H:i:s T' }}</time></dd></div>
-              <div><dt>Last observation</dt><dd><a href="{{ trip.end.url }}" data-day-edge="last" data-latitude="{{ trip.end.latitude|default_if_none:''|unlocalize }}" data-longitude="{{ trip.end.longitude|default_if_none:''|unlocalize }}">{{ trip.end.place }}</a><time datetime="{{ end|date:'c' }}">{% if end.date != day %}{{ end|date:'j M Y' }}, {% endif %}{{ end|date:'H:i:s T' }}</time></dd></div>
+              <div><dt>First observation</dt>{% with edge=trip.start time=start edge_name='first' %}{% partial endpoint %}{% endwith %}</div>
+              <div><dt>Last observation</dt>{% with edge=trip.end time=end edge_name='last' %}{% partial endpoint %}{% endwith %}</div>
             </dl>
             <div class="day-trip-footer"><p class="day-trip-meta">{{ trip.minutes|floatformat:'-1' }} min elapsed · {{ trip.source_count }} observation{{ trip.source_count|pluralize }} · {{ trip.basis }}</p><a class="record-link" href="{{ trip.detail_url }}" data-day-detail>Open trip</a></div>
             <p data-day-trip-status></p>

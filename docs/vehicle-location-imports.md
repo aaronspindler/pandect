@@ -171,6 +171,8 @@ access, integrity, and mappings before committing inserts/completion together.
 Repeated delivery and matching confirmation cannot duplicate rows or expose
 partial publication. Submitting different vehicle associations or a different
 duplicate choice after a confirmation reports a conflict with the saved choices.
+Submitting an earlier preparation or retry form after completion confirms the
+completed import.
 
 Keep the worker running; stopped workers leave jobs queued safely. Sanitized
 failures allow three attempts per phase. Fix the cause before retrying; malformed

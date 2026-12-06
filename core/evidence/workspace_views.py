@@ -1,5 +1,6 @@
 """Read the case evidence collection, originals, and their saved findings."""
 
+import re
 from uuid import UUID
 
 from django.http import Http404, HttpResponse
@@ -35,6 +36,7 @@ from geo.models import VehicleLocationImport
 from image.previews import image_preview
 from ui.dialogs import render_record, wants_record
 from ui.live import render_live
+from ui.navigation import AUDIO_INTERVAL_PATTERN
 
 EVIDENCE_SUMMARY_ICONS = {
     "image": "photo",
@@ -209,16 +211,31 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         else:
             reader_params["audio_attachment"] = attachment_id
             reader_fragment = f"attachment-{attachment_id}"
+            interval = request.GET.get("audio_interval", "")
+            if re.fullmatch(AUDIO_INTERVAL_PATTERN, interval):
+                reader_params["audio_interval"] = interval
+    elif kind in CALL_KINDS and "attachment_page" in reader_params:
+        reader_fragment = "call-content-heading"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
+    source_url = context.get("citation_reader_url")
+    if kind in CALL_KINDS and reader_params.keys() & {
+        "audio_attachment",
+        "attachment_page",
+    }:
+        if source_url:
+            # Keep the link to the referring screen while returning to the
+            # attachment or page the investigator actually opened.
+            reader_params["source_return"] = request.GET["source_return"]
+        source_url = None
     context.update(
         important_reader_context(
             request,
             case,
             evidence_kind=kind,
             evidence_id=item.pk,
-            source_url=context.get("citation_reader_url")
+            source_url=source_url
             or reverse(
                 "core:evidence:detail",
                 args=[case.pk, kind, item.pk],

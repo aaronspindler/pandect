@@ -184,6 +184,28 @@ class WritingMatchTests(TestCase):
             [(r["trials"], r["correct"]) for r in result["rows"]], [(8, 8), (8, 8)]
         )
 
+    def test_holdout_keeps_short_messages_when_the_oldest_message_overflows(self):
+        result = compare_writing(
+            message(80) + " four more distinct tokens",
+            {
+                "oak": [
+                    ("mixed length", " ".join(["alpha"] * 40)),
+                    (
+                        "mixed length",
+                        " ".join(["bravo citrus dawn flute iris jade"] * 3),
+                    ),
+                    (
+                        "mixed length",
+                        " ".join(["kite linen marble navy orbit quartz"] * 4),
+                    ),
+                    ("training", message(1)),
+                ],
+                "elm": [("separate", message(3, capitals=False))],
+            },
+        )
+        oak = next(row for row in result["rows"] if row["person_id"] == "oak")
+        self.assertEqual(oak["trials"], 2)
+
     def test_single_or_unknown_conversation_has_similarity_without_confidence(self):
         for context in ("one chat", None):
             with self.subTest(context=context):

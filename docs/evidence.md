@@ -393,6 +393,9 @@ Calls use ordinary forms. Uncertain submissions retry the original ID/content;
 new additions need new IDs. Failed file submissions may need reselection.
 Opening the attachment form from filtered Evidence preserves that collection
 through Back, Cancel, and save. Save returns to the new retained material.
+After following a citation to a call, marking it Important or returning from its
+notes keeps the current recording or attachment page and the link to the citing
+screen.
 
 **Download communication record** returns the hashed canonical UTF-8 JSON: sorted
 keys, compact separators, unescaped Unicode, participant UUIDs, UTC ISO event time

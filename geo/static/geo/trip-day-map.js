@@ -25,7 +25,6 @@ window.addEventListener("load", () => {
 
   // The full trip view streams larger histories. Keep the day overview bounded
   // even if every observation in all 12 trips is separated by a gap.
-  const maxSources = 2000;
   const pointRenderer = L.canvas();
   let trips = [], controller, initialFit = true;
   map.on("movestart zoomstart", () => { initialFit = false; });
@@ -61,6 +60,9 @@ window.addEventListener("load", () => {
     if (source.reason) content.append(document.createElement("br"), source.reason);
     linkTo(content, source.source_url, also ? "View first observation" : "View source observation");
     if (also) linkTo(content, also.source_url, "View last observation");
+    for (const endpoint of [source, also]) {
+      if (endpoint?.gps) linkTo(content, endpoint.gps.href, endpoint.gps.textContent);
+    }
     if (source.kind === "flagged") linkTo(content, source.url, "Review address");
     linkTo(content, trip.detailUrl, "Open trip");
     return content;
@@ -171,7 +173,9 @@ window.addEventListener("load", () => {
       if (!latitude?.trim() || !longitude?.trim()) continue;
       const position = [Number(latitude), Number(longitude)];
       if (!position.every(Number.isFinite) || Math.abs(position[0]) > 85.05112878 || Math.abs(position[1]) > 180) continue;
-      endpoints.push({position, edge: dayEdge, source_url: link.href, label: "Reported coordinates"});
+      const gps = link.parentElement.querySelector("[data-day-gps]");
+      endpoints.push({position, edge: dayEdge, source_url: link.href, gps,
+        label: gps ? "Reported miTrail GPS coordinates" : "Reported coordinates"});
       bounds.extend(position);
     }
     const [first, last] = endpoints;
@@ -272,7 +276,7 @@ window.addEventListener("load", () => {
 
   async function loadTrip(trip, signal) {
     try {
-      const sources = trip.count <= maxSources ? await geometry(trip, signal) : null;
+      const sources = trip.row.hasAttribute("data-endpoints-only") ? null : await geometry(trip, signal);
       signal.throwIfAborted();
       const {layer, bounds, coverage} = sources ? makeLayer(trip, sources) : reportedEndpoints(trip);
       trip.status.textContent = coverage;

@@ -175,6 +175,16 @@ class TripAddressReviewTests(SavedTripFixtures, TestCase):
                 timezone="America/Toronto",
                 observation_time_offset_minutes=60,
             )
+            with patch("geo.trip_reports.DAY_GEOMETRY_LIMIT", 2):
+                day = self.client.get(self.url, {"mode": "day", "day": "2026-11-01"})
+            day_trip = next(
+                row for row in day.context["trips"] if row["id"] == str(trip.pk)
+            )
+            self.assertTrue(day_trip["endpoints_only"])
+            self.assertEqual(day_trip["start"]["gps_url"], source_url)
+            self.assertEqual(float(day_trip["start"]["latitude"]), 43.66)
+            self.assertEqual(float(day_trip["start"]["longitude"]), -79.41)
+            self.assertContains(day, f'href="{source_url}">miTrail GPS CSV row 2</a>')
             now = self.client.get(trip_url, HTTP_ACCEPT="application/json").json()
             self.assertNotEqual(now["revision"], before["revision"])
             self.assertEqual(now["positions"][0]["position"], [43.66, -79.41])

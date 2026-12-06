@@ -9,7 +9,7 @@ from django.utils import timezone
 from cases.permissions import case_context
 from geo.map_navigation import map_query
 from geo.map_tiles import map_tile_context
-from geo.report_forms import TripMapForm, trip_day_bounds
+from geo.report_forms import TripMapForm, trip_day_intervals
 from geo.trip_processing import saved_trips
 from geo.trip_reports import DAY_PAGE_SIZE, saved_trip_day
 
@@ -17,7 +17,7 @@ from geo.trip_reports import DAY_PAGE_SIZE, saved_trip_day
 def _adjacent_day_url(case, params, day, step):
     try:
         adjacent = day + timedelta(days=step)
-        trip_day_bounds(adjacent)
+        trip_day_intervals(adjacent)
     except OverflowError:
         return ""
     return reverse(
@@ -63,10 +63,10 @@ def trip_day(request, case):
         "trips": [],
     }
     if valid:
-        page = saved_trip_day(
+        page, partial_coverage = saved_trip_day(
             case,
             vehicle_id=vehicle_id,
-            day_bounds=form.day_bounds,
+            day_intervals=form.day_intervals,
             page=map_query(request.GET).get("page"),
         )
         for number, trip in enumerate(page.object_list, page.start_index()):
@@ -81,6 +81,7 @@ def trip_day(request, case):
             )
         context.update(
             page_obj=page,
+            partial_coverage=partial_coverage,
             trips=page.object_list,
             previous_day_url=_adjacent_day_url(case, day_params, day, -1),
             next_day_url=_adjacent_day_url(case, day_params, day, 1),

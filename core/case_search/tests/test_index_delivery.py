@@ -20,6 +20,7 @@ from core.case_search.indexing import (
     recheck_case_search,
     resume_case_search,
 )
+from core.case_search.receipt_keys import receipt_signature
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import (
@@ -142,12 +143,21 @@ class HostedIndexDeliveryTests(TransactionTestCase):
     def inventory_row(upload):
         key, text, metadata = upload
         return {
-            "id": key[:-4],
+            "id": key[:32],
             "key": key,
             "status": "completed",
             "source_id": "builtin",
             "file_size": len(text.encode()),
             "metadata": metadata,
+        }
+
+    def orphan_row(self, index=None):
+        key = uuid4().hex
+        return {
+            "id": key,
+            "key": f"{key}-{receipt_signature(index or self.index, key)}.txt",
+            "source_id": "builtin",
+            "status": "completed",
         }
 
     @patch.object(cloudflare, "ensure_instance")
@@ -156,16 +166,13 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self, request, ensure
     ):
         kept, stale, missing = self.stage_passages(3)
-        orphan = uuid4().hex
-        remote = {
-            orphan: {
-                "key": orphan + ".txt",
-                "id": orphan,
-                "source_id": "builtin",
-                "status": "completed",
-            }
-        }
+        orphan_row = self.orphan_row()
+        orphan = orphan_row["id"]
+        remote = {orphan: orphan_row}
         for item in (kept, stale, missing):
+            if item == kept:
+                # Older local receipts retain their UUID-only filenames.
+                item.key_signature = ""
             item.status, item.remote_id = "completed", item.pk.hex
             item.save()
             if item != missing:
@@ -235,15 +242,12 @@ class HostedIndexDeliveryTests(TransactionTestCase):
     def test_unconfirmed_orphan_removal_cannot_publish_verification(
         self, request, page
     ):
-        key = uuid4().hex
-        orphan = {
-            "key": key + ".txt",
-            "id": key,
-            "source_id": "builtin",
-            "next_action": "DELETE",
-        }
+        orphan = self.orphan_row() | {"next_action": "DELETE"}
         checkpoint = HostedSearchRecheck.objects.create(
-            index=self.index, page=1, pending_delete_id=key
+            index=self.index,
+            page=1,
+            pending_delete_id=orphan["id"],
+            pending_delete_key=orphan["key"],
         )
         request.return_value = orphan
         for _ in range(4):
@@ -289,6 +293,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         checkpoint.refresh_from_db()
         self.assertEqual(checkpoint.page, 1)
         self.assertEqual(checkpoint.pending_delete_id, row["id"])
+        self.assertEqual(checkpoint.pending_delete_key, row["key"])
         self.assertIsNone(checkpoint.rechecked_at)
 
     @patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 1)
@@ -326,11 +331,16 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self, request, page
     ):
         checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        other_index = HostedSearchIndex(
+            account=self.index.account, namespace=self.index.namespace
+        )
         for key, source in (
             ("manual.txt", "builtin"),
+            (uuid4().hex + ".txt", "builtin"),
+            (self.orphan_row(other_index)["key"], "builtin"),
             (uuid4().hex + ".txt", "r2:external"),
         ):
-            with self.subTest(source=source):
+            with self.subTest(key=key, source=source):
                 page.return_value = (
                     [{"key": key, "id": "item", "source_id": source}],
                     1,
@@ -340,6 +350,97 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         request.assert_not_called()
         checkpoint.refresh_from_db()
         self.assertIsNone(checkpoint.rechecked_at)
+
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_legacy_pending_removal_requires_fresh_classification(self, request, page):
+        key = uuid4().hex
+        checkpoint = HostedSearchRecheck.objects.create(
+            index=self.index, page=3, pending_delete_id=key
+        )
+        self.deliver()
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 1)
+        self.assertEqual(checkpoint.pending_delete_id, "")
+        page.assert_not_called()
+
+        page.return_value = (
+            [{"id": key, "key": key + ".txt", "source_id": "builtin"}],
+            1,
+        )
+        self.deliver()
+        self.assertEqual(self.index.error_code, "search_inventory_unmanaged")
+        request.assert_not_called()
+
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_pending_orphan_removal_requires_same_provider_id_and_key(
+        self, request, page
+    ):
+        orphan = self.orphan_row()
+        HostedSearchRecheck.objects.create(
+            index=self.index,
+            page=1,
+            pending_delete_id=orphan["id"],
+            pending_delete_key=orphan["key"],
+        )
+        request.return_value = self.orphan_row() | {"id": orphan["id"]}
+
+        self.deliver()
+
+        self.assertEqual(self.index.error_code, "search_inventory_changed")
+        request.assert_called_once_with(
+            self.index, "GET", f"/items/{orphan['id']}", missing_ok=True
+        )
+        page.assert_not_called()
+
+    @patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 2)
+    @patch.object(cloudflare, "inventory_page")
+    @patch.object(cloudflare, "request")
+    def test_terminal_receipts_leave_recheck_failed_after_later_orphan_cleanup(
+        self, request, page
+    ):
+        rejected, pending = self.stage_passages(2)
+        rejected.status = "error"
+        rejected.save(update_fields=["status"])
+        pending.status = "delete"
+        pending.delete_failures = len(lifecycle.RETRY_DELAYS) + 1
+        pending.save(update_fields=["status", "delete_failures"])
+        checkpoint = HostedSearchRecheck.objects.create(index=self.index, page=1)
+        orphan = self.orphan_row()
+        rows = [
+            self.inventory_row(material.current_upload(self.case, rejected))
+            | {"status": "error"},
+            self.inventory_row(material.current_upload(self.case, pending))
+            | {"next_action": "DELETE"},
+        ]
+        page.side_effect = [(rows, 3), ([orphan], 3), ([], 2)]
+        request.side_effect = [orphan, {}, None]
+
+        self.deliver()
+        self.deliver()
+        self.deliver()
+
+        checkpoint.refresh_from_db()
+        self.assertEqual(
+            (self.index.status, self.index.error_code),
+            ("failed", "search_delete_failed"),
+        )
+        self.assertEqual(checkpoint.page, 2)
+        self.assertEqual(checkpoint.pending_delete_id, "")
+        self.assertIsNone(checkpoint.rechecked_at)
+        self.assertCountEqual(
+            self.items.values_list("status", flat=True), ["error", "delete"]
+        )
+        path = f"/items/{orphan['id']}"
+        self.assertEqual(
+            request.call_args_list,
+            [
+                call(self.index, "GET", path, missing_ok=True),
+                call(self.index, "DELETE", path, missing_ok=True),
+                call(self.index, "GET", path, missing_ok=True),
+            ],
+        )
 
     def test_recheck_request_commits_while_worker_holds_the_index_lock(self):
         entered, release = Event(), Event()

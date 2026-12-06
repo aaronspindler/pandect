@@ -44,6 +44,7 @@ ENVIRONMENT = {
 }
 ROLLOUT_OUTPUT = "deployed=true\ndeployment_id=77\ndeployment_attempt=2\n"
 WORKER_MARKER = f"PANDECT_WORKER_READY {SHA} default,analysis"
+CONTAINER_ID = "a" * 64
 
 
 def applications(role, application_id):
@@ -813,21 +814,21 @@ class RolloutPreMutationTests(TestCase):
                     SHA, IMAGE, {"sha": previous}, {"state": "success"}
                 )
 
-    def test_only_the_known_legacy_worker_can_use_the_pre_start_marker(self):
+    def test_candidate_must_report_container_specific_celery_readiness(self):
         startup = b"python manage.py migrate --check --noinput\n"
-        with patch.object(
-            deploy,
-            "git",
-            side_effect=[startup, deploy.LEGACY_WORKER_ENTRYPOINT.encode()],
-        ):
-            self.assertEqual(
-                deploy.worker_marker(SHA), f"PANDECT_WORKER_PREPARED {SHA}"
-            )
-        with patch.object(deploy, "git", side_effect=[startup, b"b" * 40]):
+        celery = b'f"PANDECT_WORKER_READY {revision} default,analysis container="'
+        with patch.object(deploy, "git", side_effect=[startup, celery]):
             self.assertEqual(deploy.worker_marker(SHA), WORKER_MARKER)
+        for old in (b"", b'print(f"PANDECT_WORKER_READY {revision} default,analysis")'):
+            with (
+                self.subTest(old=old),
+                patch.object(deploy, "git", side_effect=[startup, old]),
+                self.assertRaisesRegex(deploy.DeploymentError, "container-specific"),
+            ):
+                deploy.worker_marker(SHA)
         with (
             patch.object(
-                deploy, "git", side_effect=[b"python manage.py migrate", b"c" * 40]
+                deploy, "git", side_effect=[b"python manage.py migrate", celery]
             ),
             self.assertRaisesRegex(deploy.DeploymentError, "schema readiness"),
         ):
@@ -1318,8 +1319,12 @@ class ReleaseReadinessTests(TestCase):
             return [{"deploymentId": "new", "title": "release", "status": "done"}]
         if path == "application.one":
             return applications(self.service, "app")
+        if path == "docker.getConfig":
+            self.assertEqual(query, {"containerId": "task", "serverId": "production"})
+            return {"Status": {"ContainerStatus": {"ContainerID": CONTAINER_ID}}}
         if path == "application.readLogs":
-            return f"2026-11-06T00:00:00Z {WORKER_MARKER}\n"
+            marker = f"{WORKER_MARKER} container={CONTAINER_ID[:12]}"
+            return f"2026-11-06T00:00:00Z {marker}\n"
         self.fail(f"Unexpected API path: {path}")
 
     def wait(self, service="web"):
@@ -1366,7 +1371,12 @@ class ReleaseReadinessTests(TestCase):
             self.assertEqual(self.wait("worker"), "task")
         self.assertEqual(
             [query.args[0] for query in remote.call_args_list],
-            ["deployment.all", "application.one", "application.readLogs"],
+            [
+                "deployment.all",
+                "application.one",
+                "docker.getConfig",
+                "application.readLogs",
+            ],
         )
         self.assertGreaterEqual(task.call_count, 2)
         public.assert_not_called()
@@ -1436,6 +1446,19 @@ class ReleaseReadinessTests(TestCase):
                     f"PANDECT_WORKER_READY {SHA} default\n"
                 )
             return self.request(path, data, **query)
+
+        with (
+            patch.object(deploy, "dokploy", side_effect=request),
+            patch.object(deploy, "current_task", return_value="task"),
+            self.assertRaisesRegex(deploy.DeploymentError, "worker startup marker"),
+        ):
+            self.wait("worker")
+
+    def test_service_logs_from_an_exited_container_do_not_qualify_its_replacement(self):
+        def request(path, **query):
+            if path == "application.readLogs":
+                return f"{WORKER_MARKER} container=bbbbbbbbbbbb\n{WORKER_MARKER}\n"
+            return self.request(path, **query)
 
         with (
             patch.object(deploy, "dokploy", side_effect=request),

@@ -54,6 +54,9 @@ class HostedSearchRecheck(models.Model):
     # Zero requests a fresh local inventory. Positive pages scan the provider.
     page = models.PositiveIntegerField(null=True, default=0)
     pending_delete_id = models.CharField(max_length=128, blank=True)
+    pending_delete_key = models.CharField(
+        max_length=128, blank=True, default="", db_default=""
+    )
     repair_item = models.UUIDField(null=True)
     rechecked_at = models.DateTimeField(null=True)
 
@@ -145,6 +148,9 @@ class HostedSearchItem(models.Model):
     event_start = models.DateTimeField()
     event_end = models.DateTimeField()
     remote_id = models.CharField(max_length=128, blank=True)
+    key_signature = models.CharField(
+        max_length=43, blank=True, default="", db_default=""
+    )
     status = models.CharField(max_length=10, default="queued")
     attempt_started_at = models.DateTimeField(null=True)
     checked_at = models.DateTimeField(null=True)
@@ -172,4 +178,7 @@ class HostedSearchItem(models.Model):
 
     @property
     def filename(self):
-        return self.id.hex + ".txt"
+        key = self.id.hex
+        if self.key_signature:
+            key += f"-{self.key_signature}"
+        return key + ".txt"
