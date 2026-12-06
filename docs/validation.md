@@ -52,9 +52,11 @@ or by their module labels.
 temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
-It checks that Flower shows distinct task types without domain arguments,
-explicit dispatch recovery after a broker outage, retained messages after a
-Redis restart, and queue execution through the hosted worker entrypoint.
+The AAC recording probe uses the isolated transcription parser and WAV encoder.
+The smoke test checks that Flower shows distinct task types without domain
+arguments. It also checks explicit dispatch recovery after a broker outage,
+retained messages after a Redis restart, and queue execution through the hosted
+worker entrypoint.
 See the [smoke script](../scripts/compose-smoke.sh). Use
 `sh scripts/compose-smoke.sh <local-image>` to test a prebuilt local image by ID.
 The database, broker, Flower, and optional proxy images can still be pulled.
