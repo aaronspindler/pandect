@@ -108,6 +108,9 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_label("Notes", exact=True)).to_have_count(0)
                 page.get_by_label("Email", exact=True).fill("alex@example.test")
                 page.get_by_role("button", name="Save changes", exact=True).click()
+                expect(
+                    page.get_by_text("Person details saved.", exact=True)
+                ).to_be_visible()
                 expect(page.get_by_text("Earlier synthetic context.")).to_be_hidden()
                 expect(
                     page.get_by_role("link", name="Delete person", exact=True)

@@ -1,0 +1,101 @@
+{% extends 'core/analysis/base.html' %}
+{% load static %}
+{% block title %}Compare a writing sample · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
+{% block content %}
+<div class="writing-match">
+  {% if focus_person %}<a class="back-link" href="{% url 'people:writing_style' case.pk focus_person.pk %}">Back to {{ focus_person }}’s writing style</a>
+  {% else %}<a class="back-link" href="{% url 'people:list' case.pk %}">Back to people</a>{% endif %}
+  <header class="page-header">
+    <div><h1>Compare a writing sample</h1>
+      <p>See whose attributed messages most closely resemble a passage you supply.{% if focus_person %} Review where {{ focus_person }} falls among the senders you compare.{% endif %}</p>
+    </div>
+  </header>
+
+  {% if result %}
+    <section class="match-outcome" aria-labelledby="match-outcome-heading">
+      <p class="match-scope">{{ result.sample_words }} usable word{{ result.sample_words|pluralize }} in your sample{% if result.rows or result.excluded %} · {{ result.rows|length }} eligible sender{{ result.rows|length|pluralize }}{% endif %}</p>
+      {% if result.leader %}
+        <h2 id="match-outcome-heading">Closest supported match · {{ result.leader.person }}</h2>
+      {% else %}
+        <h2 id="match-outcome-heading">{% if result.status == 'insufficient' %}Insufficient writing for a match{% else %}No clear match{% endif %}</h2>
+      {% endif %}
+      <p>{{ result.reason }}</p>
+      {% if result.nearest and not result.leader %}<p><strong>Closest on the measured habits</strong> · <a href="#match-{{ result.nearest.person.pk }}">{{ result.nearest.person }}</a></p>{% endif %}
+      {% if result.leader %}
+        <p><strong>Held-out sender agreement</strong> · {{ result.leader.correct }} of {{ result.leader.selected_trials }} held-out passages assigned to {{ result.leader.person }} carried that sender’s name ({% widthratio result.leader.correct result.leader.selected_trials 100 %}%). The percentage measures agreement on those passages. The probability of authorship for your sample is unknown.</p>
+      {% endif %}
+      {% if focus_row.rank and result.leader.person != focus_person %}<p><a href="#match-{{ focus_person.pk }}">{{ focus_person }}</a> · Average gap of {{ focus_row.distance|floatformat:"-2" }} percentage points.</p>{% elif focus_person and not focus_row.rank and result.rows %}<p>{{ focus_person }} has no eligible reference in this comparison.</p>{% endif %}
+      <a class="record-link" href="#writing-sample-form">Edit your sample</a>
+    </section>
+
+    {% if result.rows %}
+      <section class="analysis-section" aria-labelledby="match-candidates-heading">
+        <h2 id="match-candidates-heading">How the writing compares</h2>
+        <p class="muted">Gaps are measured in percentage points. Smaller gaps mean closer writing habits. Someone outside this group could have written the sample.</p>
+        <ul class="match-people">
+          {% for row in result.rows %}
+            <li id="match-{{ row.person.pk }}">
+              <div class="match-person-line">
+                <div><h3><a href="{% url 'people:writing_style' case.pk row.person.pk %}">{{ row.person }}</a></h3>
+                  <p class="muted">{{ row.messages }} reference message{{ row.messages|pluralize }} · {{ row.words }} usable word{{ row.words|pluralize }}</p>
+                </div>
+                <p class="match-distance">Mean gap <strong>{{ row.distance|floatformat:"-1" }}</strong></p>
+              </div>
+              <details class="disclosure"{% if result.leader.person == row.person or focus_person == row.person %} open{% endif %}>
+                <summary>Compare measurements<span class="visually-hidden"> for {{ row.person }}</span></summary>
+                {% if row.trials %}<p>The check picked this sender for {{ row.correct }} of their {{ row.trials }} held-out passages.{% if row.selected_trials %} Across all senders, {{ row.correct }} of {{ row.selected_trials }} passages assigned here carried this sender’s name.{% endif %}</p>{% endif %}
+                <table class="match-features"><caption>Share of usable words (%)</caption>
+                  <thead><tr><th scope="col">Writing habit</th><th scope="col">Your sample</th><th scope="col">{{ row.person }}</th></tr></thead>
+                  <tbody>{% for feature in row.features %}<tr><th scope="row">{{ feature.label }}</th><td>{{ feature.sample|floatformat:"-1" }}</td><td>{{ feature.reference|floatformat:"-1" }}</td></tr>{% endfor %}</tbody>
+                </table>
+              </details>
+              {% include 'text/writing_match_sources.html' with row=row case=case only %}
+            </li>
+          {% endfor %}
+        </ul>
+      </section>
+    {% endif %}
+    {% if result.excluded %}
+      <details class="disclosure">
+        <summary>People without comparable writing · {{ result.excluded|length }}</summary>
+        <ul>{% for row in result.excluded %}<li>{{ row.person }} · {{ row.reason }}{% if row.omitted_copies %} {{ row.omitted_copies }} overlapping or repeated message{{ row.omitted_copies|pluralize }} excluded.{% endif %}{% include 'text/writing_match_sources.html' with row=row case=case only %}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
+    <details class="disclosure">
+      <summary>Comparison scope and method</summary>
+      <p>{{ scope.selected_count }} of {{ scope.sender_count }} sender{{ scope.sender_count|pluralize }} with active original messages selected. {{ scope.sampled_messages }} reference message{{ scope.sampled_messages|pluralize }} examined.{% if scope.limited_people %} The message or character limit applied to {{ scope.limited_people }} sender{{ scope.limited_people|pluralize }}.{% endif %}{% if scope.long_messages %} {{ scope.long_messages }} overlong message{{ scope.long_messages|pluralize }} skipped.{% endif %}</p>
+      <p>Each sender contributes up to {{ message_limit }} recently added messages. The reference uses complete messages of up to {{ message_char_limit }} characters, up to {{ person_char_limit }} characters per sender. Quoted passages are excluded.</p>
+      <p>The score averages the gaps across six word-use measurements. To check a lead, Pandect holds back whole conversations, tests passages from them against writing from other conversations, and compares the result with each recorded sender. Topic, language, shared accounts and editing can affect these checks.</p>
+    </details>
+  {% endif %}
+
+  <section id="writing-sample-form" class="analysis-section match-form" aria-labelledby="writing-sample-heading">
+    <h2 id="writing-sample-heading">{% if result %}Your sample{% else %}Paste your sample{% endif %}</h2>
+    {% if scope.sender_count %}
+    <form method="post" class="analysis-form" autocomplete="off" novalidate>
+      {% csrf_token %}
+      {% include 'ui/components/form_errors.html' %}
+      {% if roster_filter_needed %}
+        <div class="field"><label for="match-name-filter">Find people to compare</label>
+          <input id="match-name-filter" type="search" name="names" maxlength="250" value="{{ names_query }}" aria-describedby="match-names-help">
+          <p class="help-text" id="match-names-help">Enter parts of names separated by commas. {% if choices_limited %}Showing up to {{ choice_limit }} senders, including your selections.{% endif %}</p>
+          <button type="submit" class="button button-secondary" name="action" value="filter" formnovalidate>Find people</button>
+        </div>
+      {% endif %}
+      {% if focus_person and not focus_has_references %}<p>{{ focus_person }} has no active original messages available for comparison.</p>{% endif %}
+      {% if selection_required %}<p>Choose 2–{{ person_limit }} senders from this case{% if focus_has_references %}, including {{ focus_person }}{% endif %}.</p>{% include 'ui/components/form_field.html' with field=form.people only %}
+      {% elif scope.sender_count > 1 %}
+        <details class="disclosure"{% if form.people.errors %} open{% endif %}><summary>Choose specific senders</summary>
+          {% include 'ui/components/form_field.html' with field=form.people only %}
+        </details>
+      {% endif %}
+      {% include 'ui/components/form_field.html' with field=form.sample only %}
+      {% if not selection_required %}<p class="help-text">Reference writing is available from {{ scope.sender_count }} of {{ scope.total_people }} {{ scope.total_people|pluralize:"person,people" }} in this case.</p>{% endif %}
+      <p class="help-text">The comparison uses the most recently added active messages per sender across all dates. Your sample is compared locally and is never added to the case.</p>
+      <button type="submit" class="button button-primary">Compare sample</button>
+    </form>
+    {% else %}<p>This case has no active original messages with a recorded sender. Add attributed messages to compare writing.</p>{% endif %}
+  </section>
+</div>
+{% endblock %}

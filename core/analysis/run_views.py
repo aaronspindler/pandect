@@ -54,6 +54,7 @@ from text.analysis.attributed_sources import (
     verify_saved_membership,
     writing_scope,
 )
+from text.analysis.profile_reader import attributed_example_sources, writing_profile
 from ui.live import render_live
 from ui.navigation import list_query
 
@@ -67,6 +68,7 @@ def detail(request, case_id, run_id):
     source_review_changed = False
     source_page = result = None
     writing_sources = []
+    profile_sources = None
     try:
         if writing := writing_scope(run.operation, run.parameters):
             source_page = Paginator(run.inputs, 50).get_page(
@@ -94,6 +96,10 @@ def detail(request, case_id, run_id):
                     )
                     for source in batch
                 ]
+                if run.operation == "style_profiles":
+                    profile_sources = attributed_example_sources(
+                        case, writing, run.inputs, data
+                    )
         else:
             sources = resolve_active_inputs(run, case, require_current_review=False)
             try:
@@ -244,6 +250,25 @@ def detail(request, case_id, run_id):
                     finding_history=finding_history,
                 )
             )
+            if (
+                run.operation == "style_profiles"
+                and run.status
+                in {AnalysisRun.Status.COMPLETE, AnalysisRun.Status.INSUFFICIENT}
+                and not context["focused_finding"]
+            ):
+                context["writing_profile"] = writing_profile(
+                    case,
+                    run,
+                    result.data,
+                    sources if profile_sources is None else profile_sources,
+                    finding_history,
+                )
+                if writing and context.get("writing_person") and context["can_edit"]:
+                    context["writing_compare_url"] = reverse(
+                        "people:writing_style",
+                        args=[case.pk, context["writing_person"].pk],
+                        query=writing_query | {"mode": "compare"},
+                    )
     if source_page is not None and (selected := context.get("data", {}).get("metrics")):
         context["writing_coverage"] = {
             "selected": selected["sources_selected"],

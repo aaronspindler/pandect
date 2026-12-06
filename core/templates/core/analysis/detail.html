@@ -1,8 +1,9 @@
 {% extends 'core/analysis/base.html' %}
-{% load history_actors %}
+{% load history_actors static %}
 {% block title %}{{ operation_label }} · {{ case.name }}{% endblock %}
 {% block extra_head %}
   {{ block.super }}
+  {% if run.operation == 'style_profiles' %}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endif %}
   {% if load_observation_map %}{% include 'geo/analysis/position_map_assets.html' %}{% endif %}
 {% endblock %}
 {% block content %}
@@ -14,7 +15,13 @@
 <div id="analysis-result"{% if focused_finding %} class="analysis-focused-result"{% endif %} data-live-region data-live-poll="{% if run.status == 'queued' or run.status == 'running' %}true{% else %}false{% endif %}">
 {% if not focused_finding %}
 <header class="page-header analysis-result-header">
-  <div><h1>{{ operation_label }}</h1>{% if writing_person %}<p>Attributed sender · {{ writing_person }} · <a href="{{ writing_url }}">Writing style</a></p>{% endif %}</div>
+  <div><h1>{% if writing_profile %}Writing style results{% else %}{{ operation_label }}{% endif %}</h1>{% if writing_person %}<p>Attributed sender · {{ writing_person }} · <a href="{{ writing_url }}">Writing style</a></p>{% endif %}</div>
+  {% if writing_profile and can_edit %}
+    <div class="actions">
+      <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Compare a writing sample</a>
+      {% if writing_compare_url %}<a class="button button-secondary" href="{{ writing_compare_url }}">Compare writing over time</a>{% endif %}
+    </div>
+  {% endif %}
   {% if source_unavailable %}<span class="badge" role="status">Result withheld</span>{% elif run.status != 'complete' and run.status != 'queued' and run.status != 'running' %}<span class="badge" role="status">{{ run.get_status_display }}</span>{% endif %}
 </header>
 {% endif %}
@@ -39,16 +46,18 @@
 {% if source_archived %}<p class="notice">A selected source is archived. Restore the evidence to view this result.</p>{% elif source_unavailable %}<p class="notice">A selected source is unavailable or changed. The result is withheld until its exact retained inputs can be verified.</p>{% endif %}
 {% if run.status == 'complete' and not result and not source_unavailable %}<p class="notice">No result was saved for this run.</p>{% endif %}
 
-{% if result and writing_scope %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
+{% if result and writing_scope and not writing_profile %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
 {% if focused_finding %}
   {% include 'core/analysis/finding.html' with item=items.0 %}
-  {% if finding_page.paginator.count > 1 %}<a class="record-link" href="{% querystring run_query page=finding_page.number %}#finding-link-{{ items.0.number }}">{% if has_run_details %}All entries in this result{% else %}All findings in this result{% endif %}</a>{% endif %}
+  {% if finding_page.paginator.count > 1 %}<a class="record-link" href="{% querystring run_query page=finding_page.number %}#finding-link-{{ items.0.number }}">{% if has_run_details %}All entries in this result{% else %}All findings in this result{% endif %}</a>{% elif run.operation == 'style_profiles' %}<a class="record-link" href="{% querystring run_query %}">Back to writing profile</a>{% endif %}
   {% partial related_links %}
   {% partial finding_filters %}
   {% partial import_controls %}
 {% else %}
   {% partial import_controls %}
-{% if result %}
+{% if writing_profile %}
+  {% include 'text/writing_profile.html' %}
+{% elif result %}
 <section class="analysis-result-overview" aria-labelledby="analysis-result-summary">
   <h2 id="analysis-result-summary">{% if run.operation == 'question_synthesis' %}AI suggestions{% else %}{{ data.summary }}{% endif %}</h2>
   {% if writing_coverage %}<p>{{ writing_coverage.selected }} messages examined · {{ writing_coverage.usable }} with usable writing{% if writing_coverage.omitted %} · {{ writing_coverage.omitted }} without usable writing after excluding quotations{% endif %}</p>{% endif %}
@@ -65,6 +74,7 @@
   {% elif layout.source %}{% include 'image/analysis/visible_structure.html' %}{% endif %}
   {% partial finding_filters %}
   {% if items %}
+  {% if writing_profile %}<details class="disclosure writing-entries"{% if request.GET.page %} open{% endif %}><summary>All result entries · {{ finding_page.paginator.count }}</summary>{% endif %}
   <section class="analysis-findings" aria-labelledby="analysis-findings-heading">
     <div class="analysis-findings-header">
       <h2 id="analysis-findings-heading" tabindex="-1">{% if has_run_details %}Results{% else %}Findings{% endif %}</h2>
@@ -79,6 +89,7 @@
       {% include 'core/analysis/finding_pages.html' with label=result_end_pages_label %}
     {% endif %}
   </section>
+  {% if writing_profile %}</details>{% endif %}
   {% endif %}
   {% partial related_links %}
 {% if data.warnings or run.operation == 'question_synthesis' and result %}

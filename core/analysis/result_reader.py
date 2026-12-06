@@ -103,7 +103,9 @@ def retained_result_context(
         if selected_position is not None
         else request.GET.get("page")
     )
-    focused = selected_position is not None or findings.count == 1
+    focused = selected_position is not None or (
+        findings.count == 1 and run.operation != "style_profiles"
+    )
     entries = finding_page.object_list
     if selected_position is not None:
         entries = [entries[selected_position % FINDINGS_PER_PAGE]]

@@ -1,6 +1,7 @@
 import re
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -10,6 +11,7 @@ from django.utils import timezone
 
 from cases.models import CaseMembership
 from core.analysis.retries import retry_analysis
+from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
@@ -18,6 +20,7 @@ from people.models import Person
 from phone.models import CommunicationContext, TextMessageEvidence
 from text.analysis.attributed_sources import verify_membership
 from text.analysis.attributed_writing import analyze_attributed_writing
+from text.models import TextEvidence
 
 
 class PersonWritingViewTests(EvidenceViewTestMixin, TestCase):
@@ -213,6 +216,105 @@ class PersonWritingViewTests(EvidenceViewTestMixin, TestCase):
         ).delete()
         self.assertEqual(self.client.get(self.writing_url()).status_code, 404)
         self.assertEqual(self.client.get(run_url).status_code, 404)
+
+    def test_profile_pairs_counts_with_exact_saved_examples_and_comparison_action(self):
+        self.login("editor")
+        message = self.message(
+            body=(
+                "Straße, gate OPENS. " * 5
+                + "Leave a note for the morning team by the loading bay. "
+                + "Pack each crate. " * 4
+            )
+        )
+        url = self.post().url
+        run = AnalysisRun.objects.get(operation="style_profiles")
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+
+        response = self.client.get(url)
+        profile = response.context["writing_profile"]
+        self.assertFalse(profile["insufficient"])
+        self.assertEqual(profile["usable"], 1)
+        phrases = {row["term"]: row for row in profile["phrases"]}
+        phrase = phrases["strasse gate opens"]
+        self.assertEqual(phrase["count"], 5)
+        example = phrase["examples"][0]
+        self.assertEqual(example["match"], "Straße, gate OPENS")
+        self.assertIn(str(message.pk), example["url"])
+        self.assertEqual(
+            parse_qs(urlsplit(example["search_url"]).query)["q"], ["Straße, gate OPENS"]
+        )
+        self.assertContains(response, "Straße, gate OPENS")
+        self.assertEqual(phrases["pack each crate"]["count"], 4)
+        self.assertFalse(phrases["pack each crate"]["examples"])
+        self.assertEqual(
+            response.context["writing_compare_url"], self.writing_url(compare=True)
+        )
+        self.assertContains(response, self.writing_url(compare=True))
+
+        self.login("viewer")
+        viewer = self.client.get(url)
+        self.assertContains(viewer, "Straße, gate OPENS")
+        self.assertNotContains(viewer, self.writing_url(compare=True))
+        TextMessageEvidence.objects.filter(pk=message.pk).update(
+            body="Changed original"
+        )
+        withheld = self.client.get(url)
+        self.assertContains(withheld, "Result withheld")
+        self.assertNotIn("writing_profile", withheld.context)
+        self.assertNotContains(withheld, "Straße, gate OPENS")
+
+    def test_generic_saved_profile_uses_text_original_and_respects_missing_citations(
+        self,
+    ):
+        self.login("owner")
+        original = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Field notebook",
+            body="Pack the crate. Rest the scale. Pack THE crate.",
+        )
+        run, _ = start_run(
+            self.users["owner"],
+            self.case.pk,
+            "style_profiles",
+            [{"kind": "text", "id": str(original.pk)}],
+        )
+        self.assertEqual(process_run(run.pk), str(run.result.pk))
+        url = reverse("core:analysis:detail", args=[self.case.pk, run.pk])
+        response = self.client.get(url)
+        profile = response.context["writing_profile"]
+        self.assertTrue(profile["insufficient"])
+        self.assertNotContains(response, self.writing_url(compare=True))
+        phrase = next(
+            row for row in profile["phrases"] if row["term"] == "pack the crate"
+        )
+        self.assertEqual(phrase["count"], 2)
+        self.assertIn(str(original.pk), phrase["examples"][0]["url"])
+        self.assertContains(response, "<mark>Pack the crate</mark>", html=True)
+
+        # Some retained rows link the selection but have no citation for an occurrence.
+        data = run.result.data
+        entry = next(
+            item
+            for item in data["items"]
+            if item["label"] == "Repeated three-word phrases"
+        )
+        self.assertTrue(entry["source_ids"])
+        entry["anchors"] = []
+        AnalysisResult.objects.filter(pk=run.result.pk).update(data=data)
+        profile = self.client.get(url).context["writing_profile"]
+        self.assertTrue(profile["phrase_data_available"])
+        self.assertFalse(profile["cited_phrases"])
+        self.assertEqual(
+            [(row["term"], row["count"]) for row in profile["phrases"]],
+            [("pack the crate", 2)],
+        )
+
+        data["items"].remove(entry)
+        AnalysisResult.objects.filter(pk=run.result.pk).update(data=data)
+        legacy = self.client.get(url).context["writing_profile"]
+        self.assertTrue(legacy["insufficient"])
+        self.assertFalse(legacy["phrase_data_available"])
 
     def test_compare_uses_inclusive_local_reported_dates_and_exact_groups(self):
         self.login("editor")
