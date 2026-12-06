@@ -48,6 +48,7 @@ ARTIFACT = "core.analysisartifact"
 SHERLOCK_SCAN = "socialmedia.sherlockscan"
 MESSAGE_ATTACHMENT = "phone.messageimageattachment"
 MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
+TEXT_MESSAGE = "phone.textmessageevidence"
 WRITTEN_ATTRIBUTION = "text.writtenattribution"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
 CALL_EVIDENCE = {"phone.phonecallevidence", "phone.facetimeevidence"}
@@ -423,6 +424,8 @@ def capture(case, *, records=None):
                 for name in MESSAGE_MEDIA_FIELDS:
                     if wire[name] is None:
                         wire.pop(name)
+            if label == TEXT_MESSAGE and row.voice_note_id is None:
+                wire.pop("voice_note_id")
             if label == SHERLOCK_SCAN and row.status in ACTIVE_SCAN_STATUSES:
                 # The retained selection includes active rows only after expiry.
                 wire.update(
@@ -755,6 +758,8 @@ def _instances(graph, actors, files):
         allowed_names = [names]
         if label == MESSAGE_ATTACHMENT:
             allowed_names.append(names - MESSAGE_MEDIA_FIELDS)
+        elif label == TEXT_MESSAGE:
+            allowed_names.append(names - {"voice_note_id"})
         relations = [
             (field.attname, field.related_model._meta.label_lower)
             for field in fields
@@ -897,7 +902,9 @@ def _validated(graph):
     relationship_keys = (
         records.validation_keys()
         if disk
-        and not (CALL_EVIDENCE | {"phone.communicationcontext"}).isdisjoint(records)
+        and not (
+            CALL_EVIDENCE | {"phone.communicationcontext", TEXT_MESSAGE}
+        ).isdisjoint(records)
         else nullcontext({})
     )
     with relationship_keys as relationships:
@@ -953,9 +960,22 @@ def _domain(instances, relationships):
                 raise GraphError("Invalid original SHA-256.")
             if isinstance(item, FileEvidence):
                 continue
-            if label == "phone.textmessageevidence":
+            if label == TEXT_MESSAGE:
                 if (item.recipient_id is None) == (item.group_source_id is None):
                     raise GraphError("A message has an invalid destination.")
+                has_recording = item.voice_note_id is not None
+                originals = (
+                    bool(item.body),
+                    item.image_source_anchor is not None,
+                    has_recording,
+                )
+                if sum(originals) != 1 or (has_recording and item.recipient_id is None):
+                    raise GraphError("A message has invalid original material.")
+                if has_recording:
+                    key = b"v" + item.voice_note_id.bytes
+                    if key in relationships:
+                        raise GraphError("Voice notes use the same original recording.")
+                    relationships[key] = b""
                 if (
                     item.group_source_id
                     and _group_source_key(item.pk, item.group_source_id)

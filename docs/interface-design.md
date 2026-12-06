@@ -120,6 +120,14 @@ Conversations header. Show a wrapping sender and time line above each
 selectable message preview. Preserve whitespace and link longer messages to
 their full originals. Use the display timezone for date separators and retain
 the reported calendar date when an original supplies a date alone.
+
+In a conversation between two people, give owners and editors **Add voice note**.
+Let them confirm the sender and recipient, supply the original audio file, and
+leave the sent time blank when unknown. Label each voice note with both reported
+participants. Open playback in **Message details** and link to the retained
+recording for access to its metadata and download. Keep archived or unavailable
+recording status visible.
+
 A real message link opens the named details panel and **View in conversation**
 returns to that message and page. Close or Escape returns focus to the message.
 When a citation opens a conversation, keep its return link to the original

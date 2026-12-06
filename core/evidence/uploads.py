@@ -20,6 +20,7 @@ CASE_FILE_FORMS = {
     "core:evidence:create",
     "geo:vehicle_import_upload",
     "phone:add_attachment",
+    "phone:add_voice_note",
     "phone:call_history_upload",
     "phone:imessage_upload",
     "phone:imessage_html_upload",

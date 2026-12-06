@@ -169,8 +169,10 @@ def contact_search(
 ):
     case = get_case(request.user, case_id, edit=True)
     roster = Person.objects.filter(case=case)
-    all_rows = scoped_evidence(case, "text-message").filter(is_archived=False)
-    eligible = confirmed_writing_originals(case)
+    all_rows = scoped_evidence(case, "text-message").filter(
+        is_archived=False, voice_note__isnull=True
+    )
+    eligible = confirmed_writing_originals(case).filter(voice_note__isnull=True)
     context = case_context(case, request.user)
     peer = None
     initial_message = None

@@ -163,7 +163,7 @@ def _manifest(case, request, ids):
     ):
         raise ValidationError("Choose people from this case.")
 
-    messages = confirmed_writing_originals(case)
+    messages = confirmed_writing_originals(case).filter(voice_note__isnull=True)
     selected = messages.none()
     if request["whole"]:
         selected = messages.filter(sender_id=contact)
@@ -352,7 +352,7 @@ def verify_full_membership(case, inputs, *, saved=False):
     """Reopen exact source identities and author assignments scoped to the case."""
     from text.analysis.full_writing_score import _originals
 
-    originals = confirmed_writing_originals(case)
+    originals = confirmed_writing_originals(case).filter(voice_note__isnull=True)
     for batch in batched(inputs, 500, strict=False):
         messages = {
             row["evidence_id"]: row for row in batch if row["kind"] == "text-message"

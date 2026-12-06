@@ -34,7 +34,9 @@ def call_party_labels(call, *, reported_only=False):
     )
 
 
-def message_excerpt(body):
+def message_excerpt(body, *, voice_note=False):
+    if voice_note:
+        return "Voice note"
     excerpt = " ".join(body[:80].split()) or "Text message"
     if len(body) > 80:
         excerpt += "…"
@@ -47,25 +49,29 @@ def message_destination(message):
     return str(message.recipient)
 
 
-def message_evidence_label(body, sender, occurred_at):
+def message_evidence_label(body, sender, occurred_at, *, voice_note=False):
     timestamp = (
         date_format(timezone.localtime(occurred_at), "d M Y, H:i:s T")
         if occurred_at
         else "Time not recorded"
     )
-    return f"{message_excerpt(body)} · {sender} · {timestamp}"
+    return f"{message_excerpt(body, voice_note=voice_note)} · {sender} · {timestamp}"
 
 
 def message_labels(case, message_ids):
     return {
         message.pk: message_evidence_label(
-            message.label_body, message.sender, message.occurred_at
+            message.label_body,
+            message.sender,
+            message.occurred_at,
+            voice_note=message.voice_note_id is not None,
         )
         for message in scoped_evidence(case, "text-message")
         .filter(pk__in=message_ids)
         .select_related("sender")
         .only(
             "occurred_at",
+            "voice_note_id",
             "sender__first_name",
             "sender__last_name",
             "sender__email",
@@ -126,7 +132,10 @@ def reader_context(
         attach_screenshot_provenance(case, [item])
         attach_message_attachments(case, [item])
         context["display_title"] = message_evidence_label(
-            item.body, item.sender, item.occurred_at
+            item.body,
+            item.sender,
+            item.occurred_at,
+            voice_note=item.voice_note_id is not None,
         )
         if item.recipient_id and not item.is_archived:
             context["conversation_url"] = conversation_url(

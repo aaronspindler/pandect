@@ -1,0 +1,11 @@
+{% load audio_reader %}
+{% if message.voice_recording %}
+  {% if message.voice_recording.is_archived %}
+  <p class="notice">The original recording is archived.</p>
+  {% else %}
+  {% audio_reader message.voice_recording %}
+  {% endif %}
+  <a class="record-link" data-workspace-link href="{% url 'core:evidence:detail' case.pk 'audio' message.voice_recording.pk %}">Open recording<span class="sr-only"> · {{ message.voice_recording.original_filename }}</span></a>
+{% else %}
+  <p class="notice">The original recording is unavailable.</p>
+{% endif %}

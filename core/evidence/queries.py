@@ -15,6 +15,9 @@ from phone.models import CallEvidence, CommunicationEvidence, TextMessageEvidenc
 _DIRECT_MESSAGE_DESTINATION = Q(
     group_source__isnull=True, recipient__case_id=F("case_id")
 )
+_MESSAGE_RECORDING_SCOPE = Q(voice_note__isnull=True) | Q(
+    voice_note__case_id=F("case_id")
+)
 
 
 def same_case_evidence(queryset):
@@ -42,7 +45,9 @@ def same_case_evidence(queryset):
             )
         )
     elif issubclass(model, TextMessageEvidence):
-        queryset = queryset.filter(sender__case_id=F("case_id")).filter(
+        queryset = queryset.filter(
+            _MESSAGE_RECORDING_SCOPE, sender__case_id=F("case_id")
+        ).filter(
             _DIRECT_MESSAGE_DESTINATION
             | Q(
                 recipient__isnull=True,
@@ -75,7 +80,10 @@ def scoped_evidence(case, kind):
 
 def scoped_direct_messages(case):
     return TextMessageEvidence.objects.filter(
-        _DIRECT_MESSAGE_DESTINATION, case=case, sender__case_id=F("case_id")
+        _DIRECT_MESSAGE_DESTINATION,
+        _MESSAGE_RECORDING_SCOPE,
+        case=case,
+        sender__case_id=F("case_id"),
     )
 
 

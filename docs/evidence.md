@@ -250,6 +250,17 @@ If the active messages change, reload the conversation before loading more.
 Open imported group messages from the import result or **Evidence**. **Info**
 shows the retained CSV, source row and sender details.
 
+In a conversation between two people, owners and editors can choose **Add voice
+note**. Select the reported sender and recipient, enter the sent time if known,
+and upload the original recording. The note appears in the transcript at the
+reported time, or with the undated messages if no time was supplied. Its details
+show both participants and play
+[supported WAV and M4A recordings](original-previews.md#recordings).
+Open the linked Audio evidence to download the original, including formats that
+do not play in the browser. A voice note counts as a message but has no message
+text to search or use in writing analysis. The recording follows the case's
+ordinary [audio processing](analysis.md#retained-processing) settings.
+
 To investigate an unknown contact, choose **Find similar writers**, select the
 contact's side of the conversation and use all or some of their outgoing
 messages. From an individual original text message, the same action under
@@ -414,6 +425,8 @@ keys, compact separators, unescaped Unicode, participant UUIDs, UTC ISO event ti
 or null, original message text or integer-microsecond duration or null. Schemas:
 `pandect.text-message.v1`, `pandect.phone-call.v1`, `pandect.facetime.v1`. Adding
 content never changes the original call checksum.
+For a voice note, `pandect.voice-note.v1` records the reported direction and time
+and binds them to the retained Audio evidence ID and SHA-256 instead of text.
 
 Each addition hashes `pandect.call-attachment.v1` JSON containing case/parent,
 transcript, and optional audio metadata/byte checksum. **Info** downloads this
@@ -475,11 +488,11 @@ The inventory covers every affected source, derivative, import/review, analysis,
 and file, with IDs/filenames/checksums, 50 entries per page, and complete private
 JSON. Signed confirmation binds user/case/target/inventory; changes require review again.
 
-Pandect checks up to 10,000 total rows across selected originals, dependency
-candidates, and inventory entries. The inventory can use up to 16 MiB. If either
-limit would be exceeded, Pandect blocks the entire request before confirmation.
-Choose fewer records for a bulk action, or ask an operator for help when one
-original exceeds the limit.
+For individual evidence deletion, Pandect checks up to 10,000 total rows across
+selected originals, dependency candidates, and inventory entries. The inventory
+can use up to 16 MiB. If either limit would be exceeded, Pandect blocks the
+request before confirmation. The [admin bulk workflows](#django-admin) have
+their own limits.
 
 Deletion removes original/call content, every selecting run (including attachment
 sources), results, linked historical decisions, search text, files, and dependent analysis. Multi-source
@@ -512,6 +525,12 @@ transcript time. A shared attachment retains its remaining source links. Deletin
 the last attachment of an attachment-only message also includes that message in
 the confirmation inventory. Archiving an attachment hides it from the active
 transcript. Restoring it makes it visible again.
+
+Permanently deleting a voice note's Audio original includes the note in the
+confirmation inventory. Deleting the note includes its Audio evidence and file
+unless they also support a surviving imported message.
+Archiving the message removes it from the active transcript. Archiving just the
+recording leaves the note in the transcript and labels its audio as archived.
 
 Screenshot deletion removes saved reviews that selected the screenshot and its
 message region links. The inventory includes a published screenshot message
@@ -561,6 +580,32 @@ shows counts by record type, stored-file totals, and affected cases instead of
 listing every item; the complete private JSON inventory is optional. Case-admin
 deletion requires ownership/contained-model permissions and post-commit cleanup.
 
+On the **Text message evidences** list under **Phone**, use **By sender** for
+outgoing messages, including group messages, or **By conversation pair** for
+direct messages between two people in either direction. Filter choices show
+the case name and include person IDs when labels would otherwise match.
+Combine either filter with **Is archived** to narrow the selection.
+
+To remove a whole conversation, open any of its messages in admin and choose
+**Delete conversation messages**. For a direct conversation, this includes
+both directions of the reported pair in that case, including archived messages
+and copies from other exports. For a group message, it includes all group
+messages from that message's export, including archived messages. The review
+includes source links, dependent findings and analysis, saved groupings and
+daily reports for the direct pair, and affected chat turns. Original exports,
+source screenshots, and files shared with surviving messages stay in the case.
+Importing a retained export can create its messages again.
+
+An active, verified staff superuser with case access can use this action in
+any deployment. Choose **Prepare deletion review**, then refresh its status
+until the worker shows the counts and full JSON inventory. Check the confirmation
+box and choose **Permanently delete conversation messages**. The worker checks
+access and rebuilds the inventory under the case lock. A changed inventory
+requires fresh confirmation. Deletion commits as one transaction, and file
+cleanup follows commit. Reviews expire after 24 hours. The worker allows up to
+250,000 inventory work rows and 64 MiB of inventory. It stops before deleting
+anything if either limit is exceeded.
+
 When Django `DEBUG=True` (`DJANGO_DEBUG=true`), evidence lists also offer
 **Delete selected evidence (DEBUG only)** to superusers. Select records of one
 evidence type, choose the action, review the summary, check the
@@ -570,10 +615,17 @@ accessible cases. The summary shows selected evidence, total records, and stored
 files per case, plus record-type totals across the selection. Confirmation and
 the optional complete private JSON download work without JavaScript. The server
 still rebuilds and verifies the complete inventory before deletion.
-The same case-access, dependent-record, analysis, and post-commit file cleanup
-safeguards apply. Changed selections or inventories require fresh confirmation;
-the whole batch is atomic. Bulk deletion is unavailable with `DEBUG=False`,
-including submissions from a previously opened confirmation page.
+Bulk reviews allow up to 250,000 work rows and 64 MiB of inventory across the
+selection. Jobs that exceed 10,000 work rows continue in the background after
+confirmation. The status page shows progress and the outcome. The worker rechecks
+current access and the full inventory for the reviewed records. Records that
+later match the original filters require a new selection. A queued request
+expires if it waits more than one hour to start.
+
+The whole batch is atomic. Changed selections or inventories require fresh
+confirmation. File cleanup follows commit. **Delete selected evidence** is
+unavailable with `DEBUG=False`, including submissions from a previously opened
+confirmation page.
 
 ## Creating and editing records
 

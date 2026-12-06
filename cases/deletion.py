@@ -9,7 +9,7 @@ from itertools import batched
 
 from django.contrib.auth import get_user_model
 from django.db import connection, router, transaction
-from django.db.models import FileField, QuerySet
+from django.db.models import FileField, Q, QuerySet
 from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
 
@@ -99,6 +99,17 @@ CASE_PATHS = {
         "person__case_id",
     ),
     "phone.dailyconversationreport": ("case_id", "pair__case_id"),
+    "phone.conversationgrouping": (
+        "case_id",
+        "batch__case_id",
+        "first_person__case_id",
+        "second_person__case_id",
+    ),
+    "phone.conversationgroupingrequest": (
+        "case_id",
+        "batch__case_id",
+        "grouping__case_id",
+    ),
     "phone.conversationsession": ("case_id", "grouping__case_id"),
     "phone.communicationcontext": (
         "case_id",
@@ -362,8 +373,10 @@ def outside_case(rows, case_id):
     if label == "phone.textmessageevidence":
         from core.evidence.queries import same_case_evidence
 
-        groups = rows.filter(group_source__isnull=False)
-        return groups.exclude(pk__in=same_case_evidence(groups).values("pk")).exists()
+        sourced = rows.filter(
+            Q(group_source__isnull=False) | Q(voice_note__isnull=False)
+        )
+        return sourced.exclude(pk__in=same_case_evidence(sourced).values("pk")).exists()
     return False
 
 

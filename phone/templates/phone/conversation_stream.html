@@ -1,7 +1,7 @@
 <ol class="conversation-messages" data-conversation-items data-page="{{ page_obj.number }}">
   {% for message in page_obj %}
   {% ifchanged message.transcript_day %}<li class="conversation-date" data-conversation-day="{{ message.transcript_day|date:'Y-m-d'|default:'unknown' }}"{% if day_message.pk == message.timeline_id %} id="conversation-day-result" tabindex="-1"{% endif %}>{% if message.transcript_day %}<h3>{{ message.transcript_day|date:'l, j F Y' }}</h3>{% else %}<h3>Time not recorded</h3>{% endif %}</li>{% endifchanged %}
-  <li class="conversation-message{% if message.sender_id == second_person.pk and first_person.pk != second_person.pk %} conversation-message-second{% endif %}" id="message-{{ message.pk }}" data-message-key="{{ message.timeline_id }}" tabindex="-1" data-analysis-page="{{ message.analysis.page_obj.number|default:'' }}"{% if message.analysis.load_on_open %} data-load-panel-on-open{% endif %}{% if selected_message.pk == message.pk %} data-selected-message{% endif %}{% if message.session_tint %} data-session-tint="{{ message.session_tint }}"{% endif %}>
+  <li class="conversation-message{% if message.sender_id == second_person.pk and first_person.pk != second_person.pk %} conversation-message-second{% endif %}" id="message-{{ message.pk }}" data-message-key="{{ message.timeline_id }}" tabindex="-1" data-analysis-page="{{ message.analysis.page_obj.number|default:'' }}"{% if message.voice_note_id or message.analysis.load_on_open %} data-load-panel-on-open{% endif %}{% if selected_message.pk == message.pk %} data-selected-message{% endif %}{% if message.session_tint %} data-session-tint="{{ message.session_tint }}"{% endif %}>
     {% if message.session_marker %}<span class="conversation-session-marker">{{ message.session_marker }}{% if message.copy_count > 1 %} · Shown record{% endif %}</span>{% endif %}
     {% include 'phone/conversation_bubble.html' %}
     {% if match_message.pk == message.timeline_id %}
@@ -26,7 +26,7 @@
       {% endif %}
     </div>
     {% endif %}
-    <template data-message-content>{% if selected_message.pk != message.pk and not message.analysis.load_on_open %}{% include 'phone/message_panel.html' %}{% endif %}</template>
+    <template data-message-content>{% if selected_message.pk != message.pk and not message.voice_note_id and not message.analysis.load_on_open %}{% include 'phone/message_panel.html' %}{% endif %}</template>
   </li>
   {% endfor %}
 </ol>
