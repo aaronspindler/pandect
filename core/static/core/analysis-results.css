@@ -20,7 +20,7 @@
 .search-index-counts dd { margin: .25rem 0 0; font-size: 1.5rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .search-index-failed dd { color: var(--danger); }
 .search-index-meta { display: flex; flex-wrap: wrap; gap: .25rem 1rem; font-size: .875rem; }
-.search-index-progress form { margin-top: .75rem; }
+.search-index-actions { margin-top: .75rem; }
 @media (max-width: 36rem) {
   .search-index-counts { grid-auto-flow: row; gap: .5rem; }
   .search-index-counts div { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; }

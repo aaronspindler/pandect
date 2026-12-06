@@ -25,6 +25,7 @@ from .relationships import NarrativeRelationship
 from .search import (
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchRefresh,
     HostedSearchRefreshResult,
     HostedSearchSource,
@@ -53,6 +54,7 @@ __all__ = [
     "AnalysisRun",
     "HostedSearchIndex",
     "HostedSearchItem",
+    "HostedSearchRecheck",
     "HostedSearchRefresh",
     "HostedSearchRefreshResult",
     "HostedSearchSource",

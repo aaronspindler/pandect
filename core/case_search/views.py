@@ -20,7 +20,12 @@ from core.evidence.citation_navigation import citation_link
 
 from .cloudflare import check_deadline
 from .hosted import NOTICES, HostedSearchError, hits
-from .indexing import nudge_case_search, resume_case_search, search_index_status
+from .indexing import (
+    nudge_case_search,
+    recheck_case_search,
+    resume_case_search,
+    search_index_status,
+)
 from .material import kind_label
 from .sources import TYPE_CHOICES
 
@@ -288,6 +293,32 @@ def nudge(request, case_id):
             else "No interrupted indexing work was found.",
         )
     return redirect("core:analysis:processing", case_id=case.pk)
+
+
+@product_login_required
+@require_POST
+def recheck(request, case_id):
+    case = get_case(request.user, case_id, edit=True)
+    try:
+        index_id = UUID(request.POST.get("index", ""))
+    except ValueError:
+        return HttpResponseBadRequest("Invalid search index.")
+    try:
+        queued = recheck_case_search(case, request.user, index_id)
+    except HostedSearchError as exc:
+        messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
+    else:
+        messages.info(
+            request,
+            "Full search index recheck queued."
+            if queued
+            else "No new recheck was queued. See the current indexing status.",
+        )
+    return redirect(
+        reverse(
+            "core:analysis:processing", args=[case.pk], fragment="case-search-index"
+        )
+    )
 
 
 @product_login_required

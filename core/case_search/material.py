@@ -333,6 +333,56 @@ def read(
     return found
 
 
+def current_upload(case, item):
+    """Build the upload only while this receipt still represents the case passage."""
+    found = read(case, item.source, item.start)
+    if (
+        not found
+        or found.locator["version"] != item.version
+        or corpus.digest(found.text) != item.digest
+        or event_dates(case, item.source, found.locator)
+        != (item.event_start, item.event_end)
+    ):
+        return None
+    return (
+        item.filename,
+        found.text,
+        {
+            "pub": str(item.available_at.timestamp()),
+            "from_at": str(item.event_start.timestamp()),
+            "to_at": str(item.event_end.timestamp()),
+            "kind": found.locator["kind"],
+            "surface": item.source.surface,
+        },
+    )
+
+
+def matches_passage(case, item, row):
+    """Compare a completed listing with the canonical upload and its search filters."""
+    from .cloudflare import HostedSearchError
+
+    metadata = row.get("metadata")
+    size = row.get("file_size")
+    if not isinstance(metadata, dict) or type(size) is not int or size < 0:
+        raise HostedSearchError("search_response_invalid")
+    upload = current_upload(case, item)
+    if upload is None:
+        return False
+    _, text, expected = upload
+    # AI Search normalizes our uploaded timestamp strings to numeric metadata.
+    for key in ("pub", "from_at", "to_at"):
+        value = metadata.get(key)
+        if value != expected[key] and (
+            type(value) not in (int, float) or value != float(expected[key])
+        ):
+            return False
+    return (
+        size == len(text.encode())
+        and metadata.get("surface") == expected["surface"]
+        and metadata.get("kind") == expected["kind"]
+    )
+
+
 def kind_label(locator):
     return {
         "report": "Saved analysis",
