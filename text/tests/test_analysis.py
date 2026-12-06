@@ -1,7 +1,8 @@
 import json
 from datetime import UTC, datetime, timedelta
+from string import ascii_lowercase
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 from uuid import uuid4
 
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -88,18 +89,156 @@ class AttributedWritingTests(SimpleTestCase):
     def test_profile_phrase_anchors_use_the_actual_punctuated_words(self):
         unrelated = source("Entirely separate message.", kind="text-message")
         repeated = source("One, two three. One, two three.", kind="text-message")
-        result = self.analyze([unrelated, repeated])
-        item = next(
-            item
-            for item in result["items"]
-            if item["label"] == "Repeated three-word phrases"
+        messages = [unrelated, repeated]
+        for selection, result in (
+            ("attributed", self.analyze(messages)),
+            ("selected", style_profile(messages, {})),
+        ):
+            with self.subTest(selection=selection):
+                item = next(
+                    item
+                    for item in result["items"]
+                    if item["label"] == "Repeated three-word phrases"
+                )
+                self.assertEqual(item["values"]["one two three"], 2)
+                self.assertEqual(
+                    item["source_ids"],
+                    [repeated.id]
+                    if selection == "attributed"
+                    else [unrelated.id, repeated.id],
+                )
+                self.assertEqual(
+                    item["anchors"],
+                    [
+                        repeated.anchor(start=0, end=14),
+                        repeated.anchor(start=16, end=30),
+                    ],
+                )
+
+    def test_profile_word_examples_use_the_same_tokens_as_counts(self):
+        contractions = source('It\'s it’s "IT" it', kind="text-message")
+        unicode_words = source("Straße STRASSE", kind="text-message")
+        variants = source('Color’s "COLOR" color BTW’s "BTW" btw', kind="text-message")
+        messages = [contractions, unicode_words, variants]
+        originals = {original.id: original.text for original in messages}
+        for selection, result in (
+            ("attributed", self.analyze(messages)),
+            ("selected", style_profile(messages, {})),
+        ):
+            features = {item["label"]: item for item in result["items"]}
+            for label, value, count, excerpts in (
+                ("Function words", "it", 1, ["it"]),
+                ("Vocabulary", "strasse", 2, ["Straße", "STRASSE"]),
+                ("Spelling variants", "color", 1, ["color"]),
+                ("Abbreviations", "btw", 1, ["btw"]),
+            ):
+                with self.subTest(selection=selection, feature=label):
+                    item = features[label]
+                    self.assertEqual(item["values"][value], count)
+                    self.assertEqual(
+                        [
+                            originals[anchor["source_id"]][
+                                anchor["start"] : anchor["end"]
+                            ]
+                            for anchor in item["anchors"]
+                            if label != "Vocabulary"
+                            or anchor["source_id"] == unicode_words.id
+                        ],
+                        excerpts,
+                    )
+
+    def test_comparison_cites_highest_ranked_phrases_with_bounded_group_examples(self):
+        def group(repetition):
+            return [
+                source(
+                    ('Most, repeated phrase. "quoted words" ' * repetition).strip(),
+                    kind="text-message",
+                    occurred_at=None,
+                ),
+                *[
+                    source(
+                        f"Package route {letter}", kind="text-message", occurred_at=None
+                    )
+                    for letter in reversed(ascii_lowercase[:21])
+                ],
+            ]
+
+        earlier, later = group(6), group(5)
+        messages = earlier + later
+        originals = {original.id: original.text for original in messages}
+        for selection, result in (
+            ("attributed", self.analyze(messages, period_split=len(earlier))),
+            (
+                "selected",
+                style_changes(
+                    messages,
+                    {
+                        "group_a": [original.id for original in earlier],
+                        "group_b": [original.id for original in later],
+                    },
+                ),
+            ),
+        ):
+            with self.subTest(selection=selection):
+                phrases = [
+                    item
+                    for item in result["items"]
+                    if item["label"] == "Recurring wording comparison"
+                ]
+                self.assertEqual(
+                    [item["text"] for item in phrases],
+                    ["most repeated phrase"]
+                    + [f"package route {letter}" for letter in ascii_lowercase[:19]],
+                )
+                top = phrases[0]
+                self.assertEqual(top["values"]["group_a_occurrences"], 6)
+                self.assertEqual(top["values"]["group_b_occurrences"], 5)
+                self.assertEqual(
+                    [anchor["source_id"] for anchor in top["anchors"]],
+                    [earlier[0].id] * 4 + [later[0].id] * 4,
+                )
+                self.assertEqual(
+                    [
+                        originals[anchor["source_id"]][anchor["start"] : anchor["end"]]
+                        for anchor in top["anchors"]
+                    ],
+                    ["Most, repeated phrase"] * 8,
+                )
+
+    def test_profile_character_examples_match_counted_unicode_categories(self):
+        first = source("word Ⅳ Ⓐ _", kind="text-message")
+        frequent_symbols = "ⓐⓐ" + "".join(
+            chr(0x1F600 + index) * 2 for index in range(19)
         )
-        self.assertEqual(item["values"]["one two three"], 2)
-        self.assertEqual(item["source_ids"], [repeated.id])
-        self.assertEqual(
-            [repeated.text[span["start"] : span["end"]] for span in item["anchors"]],
-            ["One, two three", "One, two three"],
-        )
+        second = source(f"A {frequent_symbols}", kind="text-message")
+        messages = [first, second]
+        originals = {original.id: original.text for original in messages}
+
+        def excerpts(item):
+            return [
+                originals[anchor["source_id"]][anchor["start"] : anchor["end"]]
+                for anchor in item["anchors"]
+            ]
+
+        for selection, result in (
+            ("attributed", self.analyze(messages)),
+            ("selected", style_profile(messages, {})),
+        ):
+            with self.subTest(selection=selection):
+                features = {item["label"]: item for item in result["items"]}
+                self.assertEqual(features["Punctuation"]["values"], {"_": 1})
+                self.assertEqual(excerpts(features["Punctuation"]), ["_"])
+                self.assertEqual(
+                    features["Capitalization"]["values"]["uppercase_letters"], 1
+                )
+                self.assertEqual(excerpts(features["Capitalization"]), ["A"])
+                symbols = features["Emoji and other Unicode symbols"]["values"]
+                self.assertEqual(symbols["ⓐ"], 2)
+                self.assertNotIn("Ⓐ", symbols)
+                self.assertEqual(
+                    excerpts(features["Emoji and other Unicode symbols"]),
+                    list(frequent_symbols[:3]),
+                )
 
     def test_comparison_retains_original_for_wholly_excluded_examples(self):
         earlier = source((SAMPLE + " ") * 20, kind="text-message", occurred_at=None)
@@ -408,7 +547,7 @@ class TextAnalysisTests(SimpleTestCase):
     def test_style_change_examples_never_include_excluded_openings(self):
         prefix = "EXCLUDED OPENING THAT IS NOT WRITER EVIDENCE. "
         a = source(prefix + SAMPLE.lower())
-        b = source(prefix + SAMPLE.upper())
+        b = source(prefix + "Ⅳ " + SAMPLE.upper())
         selected = {a.id: a, b.id: b}
         result = style_changes(
             [a, b],
@@ -425,6 +564,9 @@ class TextAnalysisTests(SimpleTestCase):
         )
         examples = capitalization["values"]["supporting_examples"]
         self.assertEqual({item["group"] for item in examples}, {"A", "B"})
+        self.assertEqual(
+            next(item["excerpt"] for item in examples if item["group"] == "B"), "H"
+        )
         for item in result["items"]:
             for anchor in item["anchors"]:
                 self.assertGreaterEqual(anchor["start"], len(prefix))
@@ -487,6 +629,25 @@ class TextAnalysisTests(SimpleTestCase):
             if item["label"] == "Repeated three-word phrases"
         )
         self.assertNotIn("alpha beta gamma", observed["values"])
+
+    def test_style_comparison_skips_anchors_for_unreported_phrases(self):
+        earlier = source("moss fern cedar birch maple")
+        later = source("steel copper tin zinc silver")
+        discarded = "fern cedar birch"
+        start = earlier.text.index(discarded)
+        with patch.object(
+            Source, "anchor", autospec=True, side_effect=Source.anchor
+        ) as anchor:
+            result = style_changes(
+                [earlier, later], {"group_a": [earlier.id], "group_b": [later.id]}
+            )
+        self.assertNotIn(
+            "Recurring wording comparison", [item["label"] for item in result["items"]]
+        )
+        self.assertNotIn(
+            call(earlier, start=start, end=start + len(discarded)),
+            anchor.call_args_list,
+        )
 
     def test_style_time_coverage_and_guarded_possible_interval(self):
         first = datetime(2026, 10, 1, 12, tzinfo=UTC)

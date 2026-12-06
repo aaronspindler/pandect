@@ -94,9 +94,10 @@ version. Its filename is opaque. Typed metadata supplies record kind, surface,
 availability time and event date interval. Filters use the observed or occurred
 time, then collection or creation time as available. Date-only message text
 preserves the source calendar date. Its search date uses the collection or
-creation time. A trip uses its saved interval. Pandect keeps locators, hashes and
-delivery state to verify the match and reopen the exact original passage,
-attachment, record or finding.
+creation time. Evidence Chat date filters that require an occurrence time
+exclude these messages. A trip uses its saved interval. Pandect keeps locators,
+hashes and delivery state to verify the match and reopen the exact original
+passage, attachment, record or finding.
 
 Each case can upload four receipts at once, with privacy and approval checked
 per upload. The worker can check 50 recent item statuses, up to ten exact
@@ -165,11 +166,14 @@ any current delivery to settle first. Pandect checks or recreates the instance,
 reconciles outdated receipts, and restores missing items.
 
 Use `--confirm-interrupted` after confirming the worker stopped. A superseded
-delivery cannot publish against a later case approval. Upload retries use the
-same immutable receipt key. Unavailable responses retry after 15, 60 and 240
-seconds and then require recovery. HTTP 429 uses the same retry limit and waits at least until the shared
-cooldown ends. Workers resume local budget deferrals at the next eligible time
-without using a retry attempt.
+delivery cannot publish against a later case approval. Upload retries keep the
+receipt key and availability time. The one-day polling limit starts when an upload
+is attempted. A recovered receipt without a recorded attempt gets its polling
+deadline when the worker first confirms its remote status. Unavailable responses
+retry after 15, 60 and 240 seconds and then require recovery. HTTP 429 uses the
+same retry limit and waits at least until the shared cooldown ends. Workers
+resume local budget deferrals at the next eligible time without using a retry
+attempt.
 Items that Cloudflare rejects remain visible as an indexing failure while other
 eligible passages stay searchable.
 

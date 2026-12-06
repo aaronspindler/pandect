@@ -159,6 +159,8 @@ import io
 
 from PIL import Image
 from pypdf import PdfWriter
+
+from audio.analysis.ai import _wav_chunk
 from core.parsers import run_parser
 
 writer = PdfWriter()
@@ -175,8 +177,12 @@ audio = run_parser("audio", recording)
 assert audio["status"] == "complete" and audio["format"] == "M4A"
 assert audio["channels"] == 2 and audio["sample_rate"] == 44100
 assert run_parser("audio_preview", recording)["content_type"] == "audio/mp4"
-chunk = run_parser("audio_chunk", recording, options={"start_frame": 0, "frame_count": 44100})
-assert base64.b64decode(chunk["audio"])[:4] == b"RIFF"
+metadata, pcm = run_parser("audio_transcription", recording)
+assert metadata["status"] == "complete" and metadata["sample_width_bytes"] == 2
+assert metadata["channels"] == 2 and metadata["sample_rate"] == 44100
+assert len(pcm) == 44100 * 2 * 2 and any(pcm)
+chunk = _wav_chunk(pcm, metadata["sample_rate"], metadata["channels"])
+assert base64.b64decode(chunk)[:4] == b"RIFF"
 print("Bounded AAC M4A decoding and WAV chunks in the production container: OK")
 PY
 compose stop worker

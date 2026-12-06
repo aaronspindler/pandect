@@ -1,5 +1,4 @@
 from collections import defaultdict
-from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
@@ -20,6 +19,7 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
 from people.models import Person
 from socialmedia.models import SherlockReview
+from socialmedia.navigation import scan_params, scan_url
 from socialmedia.sherlock_forms import SherlockEvidenceForm, SherlockScanForm
 from socialmedia.sherlock_jobs import (
     queue_scan,
@@ -32,7 +32,6 @@ from socialmedia.sherlock_jobs import (
 )
 from socialmedia.views import person_accounts_url
 from ui.live import render_live
-from ui.navigation import list_query
 
 SCAN_LABELS = {
     "queued": "Queued",
@@ -50,26 +49,6 @@ SITE_LABELS = {
 RESULTS_PER_PAGE = 25
 
 
-def _scan_url(request, person, scan=None, *, review_filters=False):
-    query = list_query(request)
-    if review_filters:
-        values = {}
-        if request.GET.get("results") == "all":
-            values["results"] = "all"
-        page = request.GET.get("result_page", "")
-        if page.isdecimal() and len(page) < 8:
-            values["result_page"] = page
-        query = "&".join(filter(None, (query, urlencode(values))))
-    name = "sherlock_scans" if scan is None else "sherlock_scan"
-    args = (
-        [person.case_id, person.pk]
-        if scan is None
-        else [person.case_id, person.pk, scan.pk]
-    )
-    url = reverse(f"socialmedia:{name}", args=args)
-    return f"{url}?{query}" if query else url
-
-
 def _scope(request, case_id, person_id, scan_id=None, *, edit=False):
     case = get_case(request.user, case_id, edit=edit)
     person = get_object_or_404(Person, pk=person_id, case=case)
@@ -81,8 +60,8 @@ def _context(request, case, person):
     return case_context(case, request.user) | {
         "person": person,
         "person_url": person_accounts_url(request, person),
-        "scans_url": _scan_url(request, person),
-        "list_query": list_query(request),
+        "scans_url": scan_url(request, person),
+        "scan_list_params": scan_params(request),
     }
 
 
@@ -106,7 +85,7 @@ def scan_list(request, case_id, person_id):
             except ValidationError as error:
                 _add_errors(form, error)
             else:
-                return redirect(_scan_url(request, person, scan))
+                return redirect(scan_url(request, person, scan))
     scans = Paginator(
         person.sherlock_scans.order_by("-created_at", "-pk"), 25
     ).get_page(request.GET.get("scan_page"))
@@ -231,8 +210,8 @@ def scan_retry(request, case_id, person_id, scan_id):
         attempt = retry_scan(request.user, scan)
     except ValidationError as error:
         messages.error(request, error.messages[0])
-        return redirect(_scan_url(request, person, scan, review_filters=True))
-    return redirect(_scan_url(request, person, attempt))
+        return redirect(scan_url(request, person, scan, review_filters=True))
+    return redirect(scan_url(request, person, attempt))
 
 
 def _candidate(person, scan, candidate_id):
@@ -270,7 +249,7 @@ def candidate_decide(request, case_id, person_id, scan_id, candidate_id):
             messages.error(request, error.messages[0])
         else:
             messages.success(request, confirmation[decision])
-    return redirect(_scan_url(request, person, scan, review_filters=True) + "#profiles")
+    return redirect(scan_url(request, person, scan, review_filters=True) + "#profiles")
 
 
 def _evidence_picker(case, request):
@@ -303,11 +282,7 @@ def _evidence_picker(case, request):
         "evidence_query": query,
         "evidence_kind": kind,
         "evidence_types": KIND_LABELS.items(),
-        "picker_query": [
-            (key, request.GET[key])
-            for key in ("q", "page", "results", "result_page")
-            if key in request.GET
-        ],
+        "picker_query": scan_params(request, review_filters=True).items(),
     }
 
 
@@ -317,13 +292,13 @@ def _changed_attachment(request, person, scan, candidate):
         status="found", candidate__person=person, site__lt=candidate.site
     ).count()
     page = earlier // RESULTS_PER_PAGE + 1
-    query = "&".join(
-        filter(None, (list_query(request), f"results=all&result_page={page}"))
-    )
     url = reverse(
-        "socialmedia:sherlock_scan", args=[person.case_id, person.pk, scan.pk]
+        "socialmedia:sherlock_scan",
+        args=[person.case_id, person.pk, scan.pk],
+        query=scan_params(request) | {"results": "all", "result_page": page},
+        fragment=f"profile-{candidate.pk}",
     )
-    return redirect(f"{url}?{query}#profile-{candidate.pk}")
+    return redirect(url)
 
 
 @product_login_required
@@ -331,7 +306,7 @@ def _changed_attachment(request, person, scan, candidate):
 def candidate_attach(request, case_id, person_id, scan_id, candidate_id):
     case, person, scan = _scope(request, case_id, person_id, scan_id, edit=True)
     candidate = _candidate(person, scan, candidate_id)
-    scan_url = _scan_url(request, person, scan, review_filters=True) + "#profiles"
+    return_url = scan_url(request, person, scan, review_filters=True) + "#profiles"
     if candidate.status == "dismissed" or candidate.social_account_id:
         return _changed_attachment(request, person, scan, candidate)
     submit = request.method == "POST"
@@ -361,7 +336,7 @@ def candidate_attach(request, case_id, person_id, scan_id, candidate_id):
             _add_errors(form, error)
         else:
             messages.success(request, "Social account attached.")
-            return redirect(scan_url)
+            return redirect(return_url)
     return render(
         request,
         "socialmedia/sherlock_attach.html",
@@ -369,7 +344,7 @@ def candidate_attach(request, case_id, person_id, scan_id, candidate_id):
         | _evidence_picker(case, request)
         | {
             "candidate": candidate,
-            "scan_url": scan_url,
+            "scan_url": return_url,
             "form": form,
             "latest_review_id": latest_review_id,
         },
@@ -397,7 +372,7 @@ def candidate_history(request, case_id, person_id, scan_id, candidate_id):
             "candidate": candidate,
             "profile_url": safe_profile_url(candidate.profile_url),
             "reviews": reviews,
-            "scan_url": _scan_url(request, person, scan, review_filters=True)
+            "scan_url": scan_url(request, person, scan, review_filters=True)
             + "#profiles",
         },
     )

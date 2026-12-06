@@ -470,7 +470,8 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
         resolved = resolve_inputs(derived, self.case)[0]
         self.assertEqual(
             resolved.original_url,
-            self.url("detail", call, kind="phone-call") + f"#attachment-{addition.pk}",
+            self.url("detail", call, kind="phone-call")
+            + f"?audio_attachment={addition.pk}#attachment-{addition.pk}",
         )
         self.assertNotIn("Separately supplied", resolved.text)
         offset = resolved.text.index("second@example.test")

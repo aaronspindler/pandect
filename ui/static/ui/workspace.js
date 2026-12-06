@@ -35,6 +35,8 @@
   let renderedUrl = location.href;
   let renderedIndex = history.state?.workspaceIndex || 0;
   const needsDocument = doc => doc.querySelector("[data-workspace-document]:not(a), [data-bulk-upload]");
+  const canNavigate = url => !accessLost && !needsDocument(document) &&
+    url.origin === location.origin && url.pathname.startsWith(root);
   const mayLeave = reason => document.dispatchEvent(new CustomEvent("pandect:check-navigation", {cancelable: true, detail: {reason}}));
   function coordinates(focus = document.activeElement) {
     return {scroll: window.scrollY, list: document.querySelector(".evidence-records")?.scrollTop || 0, focus: focus?.id || ""};
@@ -91,12 +93,12 @@
   function acceptPage(page) {
     return page.body.dataset.workspaceCase === caseId && !needsDocument(page) && page.getElementById("main-content");
   }
-  function applyPage(page, url, restore, preserve) {
+  function applyPage(page, url, {restore, preserve, keepList}) {
     const oldMain = document.getElementById("main-content");
     const oldRail = document.querySelector(".app-navigation");
     const freshRail = page.querySelector(".app-navigation");
     if (!freshRail) return false;
-    const point = preserve ? coordinates() : restore || {};
+    const point = preserve || keepList ? coordinates() : restore || {};
     document.dispatchEvent(new Event("pandect:before-navigate"));
     const wanted = stylesheetLinks(page);
     const existing = stylesheetLinks(document);
@@ -135,14 +137,16 @@
     const main = document.getElementById("main-content");
     const list = main.querySelector(".evidence-records");
     if (list && point.list !== undefined) list.scrollTop = point.list;
-    const anchor = url.hash && !restore && !preserve && document.getElementById(url.hash.slice(1));
+    const anchor = url.hash && !restore && !preserve ? document.getElementById(url.hash.slice(1)) : null;
     const focus = restore?.focus && document.getElementById(restore.focus);
     if (focus) focus.focus({preventScroll: true});
     else if (anchor && anchor.hasAttribute("data-workspace-anchor-focus")) anchor.focus({preventScroll: true});
     else if (!preserve) headingFocus(main);
     if (anchor) anchor.scrollIntoView();
     else window.scrollTo(0, point.scroll || 0);
-    driver.textContent = document.title;
+    const callPager = anchor?.closest("[data-call-attachments]")?.querySelector(".pagination span");
+    driver.textContent = callPager?.textContent || document.title;
+    if (keepList) remember();
     return true;
   }
   function sectionFor(link) {
@@ -153,7 +157,7 @@
     return link.closest("[data-workspace-region], [data-live-region][id]") ||
       link.closest("section[id], details[id], section[aria-labelledby]");
   }
-  async function visit(url, {region, restore, preserve = false} = {}) {
+  async function visit(url, {region, restore, preserve = false, keepList = false} = {}) {
     cancelVisit();
     const sequence = revision;
     let applied = false;
@@ -193,7 +197,7 @@
             driver.textContent = next.querySelector(".pagination span")?.textContent || "Page updated.";
             applied = true;
           } else if (acceptPage(page)) {
-            applied = applyPage(page, url, restore, preserve);
+            applied = applyPage(page, url, {restore, preserve, keepList});
           }
         },
       });
@@ -206,7 +210,7 @@
     if (!link || event.defaultPrevented || !window.PandectPage.isPlainClick(event) ||
         link.target || link.hasAttribute("download") || link.hasAttribute("data-quick-form") || !link.matches(navLinks)) return;
     const url = new URL(link.href);
-    if (url.origin !== location.origin || !url.pathname.startsWith(root) || needsDocument(document) || accessLost) return;
+    if (!canNavigate(url)) return;
     if (link.hasAttribute("data-workspace-document") || (url.pathname === processingPath && url.pathname !== location.pathname)) {
       cancelVisit();
       return;
@@ -216,98 +220,16 @@
     event.preventDefault();
     if (!mayLeave("visit")) return;
     remember(link);
-    const region = url.pathname === location.pathname ? sectionFor(link) : null;
-    visit(url, {region}).then(ok => { if (!ok) location.assign(url); });
+    // Call pagination also changes Info and reader return links outside the recordings section.
+    const callPagination = Boolean(link.closest("[data-call-attachments] .pagination"));
+    const region = !callPagination && url.pathname === location.pathname ? sectionFor(link) : null;
+    visit(url, {region, keepList: callPagination}).then(ok => { if (!ok) location.assign(url); });
   });
-  async function browseAnalysisSources(form, picker, submitter, url) {
-    const start = form.querySelector("#analysis-source-start");
-    const wasDisabled = start.disabled;
-    const isCurrent = beginLocal();
-    const values = new FormData(form, submitter);
-    let browsing = true;
-    let applied = false;
-    function finish() {
-      if (!browsing) return;
-      browsing = false;
-      picker.removeEventListener("input", cancelOnEdit);
-      picker.removeAttribute("aria-busy");
-      start.disabled = wasDisabled;
-      if (isCurrent()) loading.textContent = "";
-    }
-    function cancelOnEdit() {
-      finish();
-      if (!isCurrent()) return;
-      cancelVisit();
-      loading.textContent = "Source choices stayed on this page. Search or choose a page again.";
-    }
-    picker.addEventListener("input", cancelOnEdit);
-    picker.setAttribute("aria-busy", "true");
-    start.disabled = true;
-    loading.textContent = "Updating sources…";
-    try {
-      await htmx.ajax("POST", url.pathname + url.search, {
-        source: driver, target: picker, values,
-        headers: {"X-Pandect-Analysis-Browse": "1"},
-        handler: (_, {xhr}) => {
-          if (!isCurrent() || !picker.isConnected) return;
-          const session = window.PandectPrivateSession;
-          if ([401, 403, 404].includes(xhr.status)) {
-            session.clearPrivatePage();
-            return;
-          }
-          if (xhr.status !== 200 || !session.matches(xhr.getResponseHeader("X-Pandect-Session")) ||
-              new URL(xhr.responseURL).pathname !== url.pathname) return;
-          const page = new DOMParser().parseFromString(xhr.responseText, "text/html");
-          const update = page.querySelector("[data-analysis-source-update]");
-          if (!update || !session.checkRole(update.dataset.caseRole)) return;
-          const fresh = update.querySelector("#analysis-source-browser");
-          const actions = form.querySelector("#analysis-source-submit");
-          const freshActions = update.querySelector("#analysis-source-submit");
-          if (!fresh || !actions || !freshActions) return;
-          const focus = actions.contains(document.activeElement) ? document.activeElement.id : "";
-          const focusPicker = picker.contains(document.activeElement);
-          const search = ["search", "clear"].includes(submitter.value);
-          swap(actions, freshActions);
-          swap(picker, fresh);
-          if (focus) document.getElementById(focus)?.focus({preventScroll: true});
-          else if (focusPicker) {
-            document.getElementById(search ? "analysis-query" : "analysis-source-heading")?.focus();
-          }
-          driver.textContent = fresh.querySelector("#analysis-source-guidance")?.textContent.trim() ||
-            fresh.querySelector(".empty-state p")?.textContent.trim() || "Source choices updated.";
-          applied = true;
-        },
-      });
-    } catch { /* Leave the draft in place after timeouts and network errors. */ }
-    finally { finish(); }
-    if (!applied && isCurrent() && form.isConnected) {
-      loading.textContent = "Could not update sources. Your selection is still here. Try again.";
-    }
-  }
   document.addEventListener("submit", event => {
     const form = event.target;
-    if (event.defaultPrevented || form.id !== "analysis-selection") return;
-    const picker = form.querySelector("#analysis-source-browser");
-    if (!picker) return;
-    if (picker.hasAttribute("aria-busy")) {
-      event.preventDefault();
-      return;
-    }
-    const submitter = event.submitter;
-    if (submitter?.matches('button[name="browse_sources"], button[name="remove_source"]') &&
-        !needsDocument(document) && !accessLost) {
-      const url = new URL(form.action || location.href);
-      if (url.origin === location.origin && url.pathname.startsWith(root)) {
-        event.preventDefault();
-        void browseAnalysisSources(form, picker, submitter, url);
-      }
-    }
-  }, {capture: true});
-  document.addEventListener("submit", event => {
-    const form = event.target;
-    if (event.defaultPrevented || !form.matches("#case-search, form[data-collection-form], form[data-workspace-form]") || form.method !== "get" || needsDocument(document) || accessLost) return;
+    if (event.defaultPrevented || !form.matches("#case-search, form[data-collection-form], form[data-workspace-form]") || form.method !== "get") return;
     const url = new URL(form.action || location.href);
-    if (url.origin !== location.origin || !url.pathname.startsWith(root)) return;
+    if (!canNavigate(url)) return;
     event.preventDefault();
     if (!mayLeave("visit")) return;
     url.search = new URLSearchParams(new FormData(form)).toString();
@@ -338,35 +260,11 @@
     accessLost = true;
     cancelVisit();
   });
-  document.addEventListener("htmx:beforeRequest", ({detail: {target}}) => {
-    if (target?.id === "writing-message-count") target.textContent = "Updating message count…";
-  });
-  document.addEventListener("htmx:beforeSwap", event => {
-    const {target, xhr} = event.detail;
-    if (target?.id !== "writing-message-count") return;
-    const session = window.PandectPrivateSession;
-    if ([401, 403, 404].includes(xhr.status)) {
-      session.clearPrivatePage();
-      event.preventDefault();
-    } else if (xhr.status === 200 && !session.matches(xhr.getResponseHeader("X-Pandect-Session"))) {
-      event.preventDefault();
-    }
-  });
-  function writingCountUnavailable({detail: {target}}) {
-    if (target?.id === "writing-message-count" && target.isConnected) {
-      target.textContent = "Message count unavailable. You can still start analysis.";
-    }
-  }
-  document.addEventListener("htmx:afterRequest", event => {
-    const {xhr, failed} = event.detail;
-    if (failed && xhr.status !== 0) writingCountUnavailable(event);
-  });
-  document.addEventListener("htmx:sendError", writingCountUnavailable);
-  document.addEventListener("htmx:timeout", writingCountUnavailable);
   window.addEventListener("pagehide", cancelVisit);
   if (!needsDocument(document)) remember();
   window.PandectWorkspace = {
     beginLocal,
+    canNavigate,
     pushLocal,
     replaceLocal,
     refresh: () => accessLost || needsDocument(document) ? Promise.resolve(false) : visit(currentUrl(), {preserve: true}),

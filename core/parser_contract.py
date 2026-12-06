@@ -3,6 +3,7 @@
 MAX_BYTES = 16 * 1024 * 1024
 MAX_TEXT = 2 * 1024 * 1024
 MAX_OUTPUT = 8 * 1024 * 1024
+MAX_AUDIO_SECONDS = 1800
 
 
 class ParserFailure(Exception):

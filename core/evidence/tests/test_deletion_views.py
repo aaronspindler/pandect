@@ -21,9 +21,12 @@ from core.models import (
     AnalysisArtifact,
     AnalysisResult,
     AnalysisRun,
+    ChatTurn,
+    EvidenceChat,
     GatewayRequest,
     ImportantItem,
     ImportantNote,
+    SavedSelection,
 )
 from core.tests.testing import ALL_MODELS, EvidenceTestMixin
 from document.models import DocumentEvidence
@@ -375,6 +378,96 @@ class EvidenceDeletionViewTests(EvidenceTestMixin, TestCase):
             raw_sender="Synthetic account",
         )
         return original, batch, observations, staged, message, context
+
+    def test_oversized_import_inventory_cannot_be_reviewed_or_confirmed(self):
+        item, batch, observations, _, _, _ = self.import_tree(count=12)
+        confirmation = self.confirmation(item)
+        with patch.object(deletion, "DELETION_ROW_LIMIT", 10):
+            response = self.client.get(self.url(item), {"download": "manifest"})
+            self.assertContains(response, deletion.DELETION_TOO_LARGE)
+            self.assertNotContains(response, "Imported observation")
+            self.assertFalse(response.context["deletion_plan"].entries)
+            response = self.client.post(self.url(item), confirmation)
+            self.assertContains(response, deletion.DELETION_TOO_LARGE, status_code=409)
+            self.assertNotContains(
+                response, 'type="submit">Permanently delete evidence', status_code=409
+            )
+        self.assertTrue(DocumentEvidence.objects.filter(pk=item.pk).exists())
+        self.assertTrue(item.file.storage.exists(item.file.name))
+        self.assertEqual(batch.observations.count(), len(observations))
+
+    def test_oversized_related_rows_are_bounded_before_loading_the_cascade(self):
+        item = self.create_evidence()
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.operator,
+            operation="entities",
+            method_version="test",
+            inputs=[{"kind": "text", "evidence_id": str(item.pk)}],
+        )
+        GatewayRequest.objects.bulk_create(
+            GatewayRequest(case=self.case, run=run, model="synthetic", request_bytes=64)
+            for _ in range(12)
+        )
+        with (
+            patch.object(deletion, "DELETION_ROW_LIMIT", 10),
+            patch.object(
+                GatewayRequest, "from_db", wraps=GatewayRequest.from_db
+            ) as fetched,
+        ):
+            response = self.client.get(self.url(item))
+        self.assertContains(response, deletion.DELETION_TOO_LARGE)
+        fetched.assert_not_called()
+        self.assertEqual(GatewayRequest.objects.filter(run=run).count(), 12)
+
+    def test_unrelated_legacy_chat_candidates_are_included_in_the_review_budget(self):
+        message = self.create_evidence(KINDS["text-message"])
+        chat = EvidenceChat.objects.create(
+            case=self.case, title="Retained case chat", created_by=self.editor
+        )
+        ChatTurn.objects.bulk_create(
+            ChatTurn(
+                case=self.case,
+                chat=chat,
+                asked_by=self.editor,
+                question="What is recorded?",
+                status="complete",
+                ordinal=index + 1,
+                submission_id=uuid4(),
+                plan={
+                    "recorded_selection": {"retention": {"included": [str(uuid4())]}}
+                },
+            )
+            for index in range(12)
+        )
+        with patch.object(deletion, "DELETION_ROW_LIMIT", 10):
+            response = self.client.get(self.url(message))
+        self.assertContains(response, deletion.DELETION_TOO_LARGE)
+        self.assertEqual(chat.turns.count(), 12)
+        response = self.client.get(self.url(message))
+        self.assertFalse(response.context["deletion_plan"].blocker)
+        self.assertEqual(response.context["deletion_plan"].counts["records"], 1)
+
+    def test_unrelated_legacy_selection_candidates_are_included_in_the_review_budget(
+        self,
+    ):
+        item = self.create_evidence()
+        SavedSelection.objects.bulk_create(
+            SavedSelection(
+                case=self.case,
+                name=f"Retained unrelated selection {index}",
+                members=[{"source": {"kind": "text", "evidence_id": str(uuid4())}}],
+                created_by=self.editor,
+                updated_by=self.editor,
+            )
+            for index in range(12)
+        )
+        with patch.object(deletion, "DELETION_ROW_LIMIT", 10):
+            response = self.client.get(self.url(item))
+        self.assertContains(response, deletion.DELETION_TOO_LARGE)
+        response = self.client.get(self.url(item))
+        self.assertFalse(response.context["deletion_plan"].blocker)
+        self.assertEqual(response.context["deletion_plan"].counts["records"], 1)
 
     def derived_analysis(self, item, kind, *, extra=None, prior=None, previous=None):
         selected = [

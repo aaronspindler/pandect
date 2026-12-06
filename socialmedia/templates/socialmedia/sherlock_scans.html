@@ -30,7 +30,7 @@
     <ul class="record-list">
       {% for scan in scans %}
       <li class="record-row">
-        <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk scan.pk %}{% if list_query %}?{{ list_query }}{% endif %}">{{ scan.username }} <span class="visually-hidden"> · {{ scan.created_at|date:'j M Y, H:i T' }}</span></a>
+        <a class="record-link" href="{% url 'socialmedia:sherlock_scan' case.pk person.pk scan.pk %}{% if scan_list_params %}{% querystring scan_list_params %}{% endif %}">{{ scan.username }} <span class="visually-hidden"> · {{ scan.created_at|date:'j M Y, H:i T' }}</span></a>
         <div class="actions"><span class="badge">{{ scan.display_status }}</span><time class="muted" datetime="{{ scan.created_at|date:'c' }}">{{ scan.created_at|date:'j M Y, H:i T' }}</time></div>
       </li>
       {% endfor %}

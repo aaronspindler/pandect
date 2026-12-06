@@ -15,14 +15,20 @@ from django.core.paginator import Paginator
 from django.db import connection, transaction
 from django.db.models import Exists, F, Func, JSONField, OuterRef, Q, Subquery, Value
 from django.db.models.deletion import Collector, ProtectedError
-from django.db.models.functions import JSONObject
-from django.http import StreamingHttpResponse
+from django.db.models.functions import JSONObject, Substr
+from django.http import Http404, StreamingHttpResponse
 from django.utils import timezone
 
-from cases.deletion import collected_querysets, outside_case
+from cases.deletion import (
+    BoundedCaseDelete,
+    CaseDeletionTooLarge,
+    collected_querysets,
+    deletion_records,
+    outside_case,
+)
 from cases.permissions import get_case
 from core.analysis.operations import OPERATIONS
-from core.evidence.queries import get_evidence, same_case_evidence
+from core.evidence.queries import same_case_evidence, scoped_evidence
 from core.evidence.types import CALL_KINDS, FILE_KINDS, KIND_LABELS, KINDS
 from core.models import (
     AnalysisRun,
@@ -66,6 +72,12 @@ CASE_CONFLICT = (
 )
 CHANGED = (
     "What will be removed has changed. Review the updated inventory and confirm again."
+)
+DELETION_ROW_LIMIT = 10_000
+DELETION_BYTE_LIMIT = 16 * 1024**2
+DELETION_TOO_LARGE = (
+    "This selection exceeds the safe deletion inventory limit. "
+    "Select fewer records, or ask an operator for help with a single record."
 )
 SALT = "core.evidence.deletion-inventory"
 REVIEW_PAGE_SIZE = 50
@@ -114,6 +126,7 @@ class DeletionPlan:
     message_source_updates: list = field(default_factory=list)
     refresh_message_ids: set = field(default_factory=set)
     clear_source_descriptions: set = field(default_factory=set)
+    inventory_bytes: int = 0
 
     @property
     def item(self):
@@ -138,7 +151,13 @@ class DeletionPlan:
             return False
 
 
-def _direct_run_ids(case_id, runs, selections, generation_ids, session_ids):
+def _bounded_rows(rows, collector):
+    results = list(rows[: collector.rows_left + 1])
+    collector.reserve(len(results))
+    return results
+
+
+def _direct_run_ids(case_id, runs, selections, generation_ids, session_ids, collector):
     if len(selections) + len(generation_ids) + len(session_ids) <= 64:
         match = Q(pk__in=[])
         for kind, key in selections:
@@ -152,9 +171,11 @@ def _direct_run_ids(case_id, runs, selections, generation_ids, session_ids):
             )
         for key in session_ids:
             match |= Q(parameters__contains={"_saved_session_range": {"session": key}})
-        return set(runs.filter(match).values_list("pk", flat=True))
+        return set(
+            _bounded_rows(runs.filter(match).values_list("pk", flat=True), collector)
+        )
 
-    # Large imports can contain 100,000 source IDs. Compare their typed keys in
+    # Imported roots can have many source IDs. Compare their typed keys in
     # PostgreSQL without one containment predicate per key or loading run JSON.
     kinds, keys = zip(*selections, strict=True) if selections else ([], [])
     with connection.cursor() as cursor:
@@ -183,15 +204,26 @@ def _direct_run_ids(case_id, runs, selections, generation_ids, session_ids):
                 )
                 OR r.parameters->'_saved_session_range'->>'session' = ANY(%s::text[])
             )
+            LIMIT %s
             """,
-            (list(kinds), list(keys), case_id, list(generation_ids), list(session_ids)),
+            (
+                list(kinds),
+                list(keys),
+                case_id,
+                list(generation_ids),
+                list(session_ids),
+                collector.rows_left + 1,
+            ),
         )
+        collector.reserve(cursor.rowcount)
         return {run_id for (run_id,) in cursor}
 
 
-def _analysis_runs(case_id, selections, generation_ids, session_ids):
+def _analysis_runs(case_id, selections, generation_ids, session_ids, collector):
     runs = AnalysisRun.objects.filter(case_id=case_id).order_by()
-    ids = _direct_run_ids(case_id, runs, selections, generation_ids, session_ids)
+    ids = _direct_run_ids(
+        case_id, runs, selections, generation_ids, session_ids, collector
+    )
     pending = ids.copy()
     while pending:
         found = set()
@@ -206,7 +238,14 @@ def _analysis_runs(case_id, selections, generation_ids, session_ids):
                     dependent |= Q(inputs__contains=[ref]) | Q(
                         parameters__contains={"finding_refs": [ref]}
                     )
-                found.update(runs.filter(dependent).values_list("pk", flat=True))
+                found.update(
+                    _bounded_rows(
+                        runs.filter(dependent)
+                        .exclude(pk__in=ids | found)
+                        .values_list("pk", flat=True),
+                        collector,
+                    )
+                )
         pending = found - ids
         ids.update(pending)
     return runs.filter(pk__in=ids).only("id", "case_id", "operation", "status")
@@ -257,7 +296,7 @@ def _hosted_deletion_entries(plan, collector):
     )
     if transaction.get_connection().in_atomic_block:
         indexes = indexes.select_for_update()
-    active_ids = list(indexes.values_list("id", flat=True))
+    active_ids = _bounded_rows(indexes.values_list("id", flat=True), collector)
     if not active_ids:
         return
     refresh_receipts = HostedSearchItem.objects.filter(
@@ -291,9 +330,11 @@ def _hosted_deletion_entries(plan, collector):
         if kind:
             receipts = receipts.filter(source__kind=kind)
         for group in collected_querysets(model, objects, collector.using):
-            for pk in receipts.filter(
-                source__source_key__in=group.values("pk")
-            ).values_list("pk", flat=True):
+            for pk in (
+                receipts.filter(source__source_key__in=group.values("pk"))
+                .values_list("pk", flat=True)
+                .iterator()
+            ):
                 yield {
                     "action": "Queue hosted removal",
                     "type": "Cloudflare search passage",
@@ -347,7 +388,7 @@ def plan_deletion(item, kind):
     return plan_deletions([item], kind)
 
 
-def _screenshot_message_ids(roots, case_id):
+def _screenshot_message_ids(roots, case_id, collector):
     """Remove a derived message when its last image or sent-time source is deleted."""
     typed_sources = Q(pk__in=[])
     for kind, originals in roots.items():
@@ -359,7 +400,9 @@ def _screenshot_message_ids(roots, case_id):
     contexts = ScreenshotMessageContext.objects.filter(typed_sources)
     if contexts.exclude(case_id=case_id, message__case_id=case_id).exists():
         return None
-    deleting = set(contexts.values_list("message_id", flat=True))
+    deleting = set(
+        _bounded_rows(contexts.values_list("message_id", flat=True), collector)
+    )
     if images := roots.get("image"):
         links = ScreenshotMessageSource.objects.filter(image__in=images)
         if links.exclude(case_id=case_id, message__case_id=case_id).exists():
@@ -371,7 +414,13 @@ def _screenshot_message_ids(roots, case_id):
             source_sha256=F("image__sha256"),
         ).exclude(image__in=images)
         deleting.update(
-            links.filter(~Exists(survivors)).values_list("message_id", flat=True)
+            _bounded_rows(
+                links.filter(~Exists(survivors))
+                .order_by()
+                .values_list("message_id", flat=True)
+                .distinct(),
+                collector,
+            )
         )
     pending = deleting.copy()
     while pending:
@@ -380,12 +429,19 @@ def _screenshot_message_ids(roots, case_id):
         )
         if dependents.exclude(case_id=case_id, message__case_id=case_id).exists():
             return None
-        pending = set(dependents.values_list("message_id", flat=True)) - deleting
+        pending = set(
+            _bounded_rows(
+                dependents.exclude(message_id__in=deleting).values_list(
+                    "message_id", flat=True
+                ),
+                collector,
+            )
+        )
         deleting.update(pending)
     return deleting
 
 
-def _include_message_attachment_dependents(roots, kind, items):
+def _include_message_attachment_dependents(roots, kind, items, collector):
     attachments = MessageImageAttachment.objects.all()
     if kind in FILE_KINDS:
         selected = Q(**{f"{kind}__in": items})
@@ -402,7 +458,9 @@ def _include_message_attachment_dependents(roots, kind, items):
         )
         existing = {message.pk for message in roots.get("text-message", ())}
         roots.setdefault("text-message", []).extend(
-            empty_messages.exclude(pk__in=existing).only("id", "case_id")
+            _bounded_rows(
+                empty_messages.exclude(pk__in=existing).only("id", "case_id"), collector
+            )
         )
     if kind in {"document", "text-message"}:
         source = (
@@ -423,30 +481,63 @@ def _include_message_attachment_dependents(roots, kind, items):
                 )
             if file_kind == kind:
                 unused = unused.exclude(pk__in=[item.pk for item in items])
-            roots.setdefault(file_kind, []).extend(unused.only("id", "case_id", "file"))
+            roots.setdefault(file_kind, []).extend(
+                _bounded_rows(unused.only("id", "case_id", "file"), collector)
+            )
 
 
-def plan_deletions(items, kind):
+def plan_deletions(items, kind, *, row_limit=None, byte_limit=None):
     """Plan one evidence type within one case, collecting shared dependents once."""
     item = items[0]
+    collector = BoundedCaseDelete(
+        using=item._state.db,
+        origin=item,
+        force_collection=True,
+        row_limit=DELETION_ROW_LIMIT if row_limit is None else row_limit,
+    )
+    plan = DeletionPlan(items, kind, collector)
+    try:
+        collector.reserve(len(items))
+        return _inventory(
+            plan, DELETION_BYTE_LIMIT if byte_limit is None else byte_limit
+        )
+    except CaseDeletionTooLarge:
+        return DeletionPlan(items, kind, None, blocker=DELETION_TOO_LARGE)
+
+
+def _inventory(plan, byte_limit):
+    item, items, kind, collector = plan.item, plan.items, plan.kind, plan.collector
     if any(source.case_id != item.case_id for source in items):
         raise ValueError("A deletion plan must belong to one case.")
-    collector = Collector(using=item._state.db, origin=item, force_collection=True)
-    plan = DeletionPlan(items, kind, collector)
-    roots = {kind: items}
+
+    def collect_query(rows):
+        collector.collect(
+            _bounded_rows(deletion_records(rows), collector), fail_on_restricted=False
+        )
+
+    def add_entry(entry):
+        collector.reserve(1)
+        plan.inventory_bytes += len(json.dumps(entry, default=str).encode()) + 1
+        if plan.inventory_bytes > byte_limit:
+            raise CaseDeletionTooLarge
+        plan.entries.append(entry)
+
+    roots = {kind: list(items)}
     batches = []
     call_batches = []
     removed_contexts = CommunicationContext.objects.none()
     if kind == "document":
-        batches = list(
+        batches = _bounded_rows(
             VehicleLocationImport.objects.filter(document__in=items).only(
                 "id", "case_id"
-            )
+            ),
+            collector,
         )
-        roots["vehicle-location"] = list(
+        roots["vehicle-location"] = _bounded_rows(
             VehicleLocationEvidence.objects.filter(import_batch__in=batches).only(
                 "id", "case_id"
-            )
+            ),
+            collector,
         )
         removed_contexts = CommunicationContext.objects.filter(
             source_document__in=items
@@ -462,31 +553,35 @@ def plan_deletions(items, kind):
             .order_by("source_document__is_archived", "created_at", "pk")
         )
         orphan_messages = removed_contexts.filter(~Exists(surviving_contexts))
-        roots["text-message"] = list(
+        roots["text-message"] = _bounded_rows(
             KINDS["text-message"]
             .objects.filter(
                 Q(pk__in=orphan_messages.values("message_id"))
                 | Q(group_source__in=items)
             )
-            .only("id", "case_id")
+            .only("id", "case_id"),
+            collector,
         )
-        call_batches = list(
-            CallHistoryImport.objects.filter(document__in=items).only("id", "case_id")
+        call_batches = _bounded_rows(
+            CallHistoryImport.objects.filter(document__in=items).only("id", "case_id"),
+            collector,
         )
         for call_kind in CALL_KINDS:
-            roots[call_kind] = list(
+            roots[call_kind] = _bounded_rows(
                 KINDS[call_kind]
                 .objects.filter(import_row__batch__in=call_batches)
-                .only("id", "case_id")
+                .only("id", "case_id"),
+                collector,
             )
-    _include_message_attachment_dependents(roots, kind, items)
-    screenshot_messages = _screenshot_message_ids(roots, item.case_id)
+    _include_message_attachment_dependents(roots, kind, items, collector)
+    screenshot_messages = _screenshot_message_ids(roots, item.case_id, collector)
     if screenshot_messages is None:
         plan.blocker = CASE_CONFLICT
         return plan
     if screenshot_messages:
-        screenshot_messages.update(obj.pk for obj in roots.get("text-message", ()))
-        roots["text-message"] = list(
+        messages = roots.setdefault("text-message", [])
+        screenshot_messages.difference_update(obj.pk for obj in messages)
+        messages.extend(
             KINDS["text-message"]
             .objects.filter(pk__in=screenshot_messages)
             .only("id", "case_id")
@@ -503,10 +598,11 @@ def plan_deletions(items, kind):
         if same_case_evidence(model.objects.filter(pk__in=ids)).count() != len(ids):
             plan.blocker = CASE_CONFLICT
             return plan
-    vehicle_roots = roots.get("vehicle-location", [])
-    vehicle_ids = [source.pk for source in vehicle_roots]
+    vehicle_observation_ids = [
+        source.pk for source in roots.get("vehicle-location", [])
+    ]
     generations = VehicleTripGeneration.objects.filter(
-        inputs__observation_id__in=vehicle_ids
+        inputs__observation_id__in=vehicle_observation_ids
     ).distinct()
     if generations.exclude(case_id=item.case_id).exists():
         plan.blocker = CASE_CONFLICT
@@ -521,6 +617,8 @@ def plan_deletions(items, kind):
             plan.blocker = CASE_CONFLICT
             return plan
     if kind == "document":
+        # Generated row descriptions fit well inside this prefix, including the
+        # 64-character parser version. User descriptions can be much larger.
         replacements = (
             removed_contexts.filter(primary_message__isnull=False)
             .exclude(message_id__in=message_ids)
@@ -532,7 +630,7 @@ def plan_deletions(items, kind):
                 "source_document_id",
                 "source_row",
                 "parser_version",
-                "message__source_description",
+                Substr("message__source_description", 1, 256),
             )
         )
         for (
@@ -542,26 +640,36 @@ def plan_deletions(items, kind):
             row,
             parser,
             description,
-        ) in replacements.iterator():
+        ) in _bounded_rows(replacements, collector):
             plan.message_source_updates.append((pk, replacement))
             plan.refresh_message_ids.add(pk)
             if description == source_row_description(document, row, parser):
                 plan.clear_source_descriptions.add(pk)
     if kind in FILE_KINDS:
         plan.refresh_message_ids.update(
-            MessageImageAttachment.objects.filter(
-                context__case_id=item.case_id, **{f"{kind}__in": items}
+            _bounded_rows(
+                MessageImageAttachment.objects.filter(
+                    context__case_id=item.case_id, **{f"{kind}__in": items}
+                )
+                .exclude(context__message_id__in=message_ids)
+                .order_by()
+                .values_list("context__message_id", flat=True)
+                .distinct(),
+                collector,
             )
-            .exclude(context__message_id__in=message_ids)
-            .values_list("context__message_id", flat=True)
         )
     if kind == "image":
         plan.refresh_message_ids.update(
-            ScreenshotMessageSource.objects.filter(
-                image__in=items, case_id=item.case_id
+            _bounded_rows(
+                ScreenshotMessageSource.objects.filter(
+                    image__in=items, case_id=item.case_id
+                )
+                .exclude(message_id__in=message_ids)
+                .order_by()
+                .values_list("message_id", flat=True)
+                .distinct(),
+                collector,
             )
-            .exclude(message_id__in=message_ids)
-            .values_list("message_id", flat=True)
         )
     sessions = ConversationSession.objects.filter(
         Q(members__message_id__in=message_ids)
@@ -580,22 +688,35 @@ def plan_deletions(items, kind):
             for root_kind, objects in roots.items()
             for obj in objects
         },
-        {str(pk) for pk in generations.values_list("pk", flat=True)},
-        {str(pk) for pk in sessions.values_list("pk", flat=True)},
+        {
+            str(pk)
+            for pk in _bounded_rows(generations.values_list("pk", flat=True), collector)
+        },
+        {
+            str(pk)
+            for pk in _bounded_rows(sessions.values_list("pk", flat=True), collector)
+        },
+        collector,
     )
-    plan.analysis_count = len(runs)
-    plan.affected_vehicle_ids = set(
-        VehicleLocationEvidence.objects.filter(pk__in=vehicle_ids).values_list(
-            "vehicle_id", flat=True
+    plan.analysis_count = runs.count()
+    if vehicle_observation_ids:
+        # Active inputs can change queued work before it has recorded any inputs.
+        # Archived inputs only affect current preparation if its generation is removed.
+        plan.affected_vehicle_ids.update(
+            VehicleLocationEvidence.objects.filter(
+                pk__in=vehicle_observation_ids, is_archived=False
+            ).values_list("vehicle_id", flat=True),
+            generations.filter(state__current_generation_id=F("pk"))
+            .order_by()
+            .values_list("vehicle_id", flat=True),
         )
-    )
     marked_evidence = Q()
     for root_kind, objects in roots.items():
         if objects:
             marked_evidence |= Q(
                 evidence_kind=root_kind, evidence_id__in=[obj.pk for obj in objects]
             )
-    if vehicle_ids:
+    if vehicle_observation_ids:
         # Removing a contributing original retires its whole trip generation.
         marked_evidence |= Q(
             evidence_kind="possible-trip",
@@ -648,7 +769,12 @@ def plan_deletions(items, kind):
     if message_ids:
         from core.evidence_chat.recorded import deletion_dependencies
 
-        affected |= Q(pk__in=deletion_dependencies(item.case, message_ids))
+        recorded_turns = list(
+            deletion_dependencies(
+                item.case, message_ids, check_candidates=collector.check_rows
+            )
+        )
+        affected |= Q(pk__in=recorded_turns)
     affected_turns = ChatTurn.objects.filter(affected)
     # A follow-up may quote or paraphrase its earlier conversation.
     downstream = ChatTurn.objects.filter(
@@ -663,52 +789,40 @@ def plan_deletions(items, kind):
             if objects:
                 collector.collect(objects, fail_on_restricted=False)
         if kind == "document":
-            collector.collect(
-                removed_contexts.only("pk", "case_id"), fail_on_restricted=False
-            )
+            collect_query(removed_contexts)
         if kind == "image":
-            collector.collect(
-                ScreenshotMessageSource.objects.filter(image__in=items).only(
-                    "pk", "case_id"
-                ),
-                fail_on_restricted=False,
-            )
+            collect_query(ScreenshotMessageSource.objects.filter(image__in=items))
         if batches:
             collector.collect(batches, fail_on_restricted=False)
         if call_batches:
             collector.collect(call_batches, fail_on_restricted=False)
         elif kind in CALL_KINDS:
-            collector.collect(
+            collect_query(
                 CallPersonLink.objects.filter(
                     row_id__in=KINDS[kind]
                     .objects.filter(pk__in=[call.pk for call in items])
                     .values("import_row_id")
                 ),
-                fail_on_restricted=False,
             )
-        collector.collect(runs, fail_on_restricted=False)
-        collector.collect(downstream, fail_on_restricted=False)
-        collector.collect(
+        collect_query(runs)
+        collect_query(downstream)
+        collect_query(
             EvidenceChat.objects.filter(
                 pk__in=affected_turns.filter(ordinal=1).values("chat_id")
             ),
-            fail_on_restricted=False,
         )
-        collector.collect(generations, fail_on_restricted=False)
-        collector.collect(daily_reports, fail_on_restricted=False)
+        collect_query(generations)
+        collect_query(daily_reports)
         if message_ids or plan.message_source_updates:
             # Include every member of each affected session in the reviewed
             # inventory. An individual source deletion cannot shorten a session.
-            members = ConversationSessionMember.objects.filter(
-                session__in=sessions
-            ).only("pk", "case_id")
-            collector.collect(list(members), fail_on_restricted=False)
-            collector.collect(sessions, fail_on_restricted=False)
+            collect_query(
+                ConversationSessionMember.objects.filter(session__in=sessions)
+            )
+            collect_query(sessions)
         # Evidence kinds have separate tables, so these targets use typed UUIDs.
         # Collect before the scope checks to detect inconsistent case links.
-        collector.collect(
-            ImportantItem.objects.filter(marked_evidence), fail_on_restricted=False
-        )
+        collect_query(ImportantItem.objects.filter(marked_evidence))
     except ProtectedError:
         plan.blocker = (
             "Related material has a protected relationship. "
@@ -738,9 +852,9 @@ def plan_deletions(items, kind):
         ):
             plan.blocker = CASE_CONFLICT
             return plan
-    updates = []
+    plan.counts["updates"] = 0
     for pk in plan.clear_source_descriptions:
-        updates.append(
+        add_entry(
             {
                 "action": "Update",
                 "type": "Imported message source description",
@@ -748,8 +862,9 @@ def plan_deletions(items, kind):
                 "id": str(pk),
             }
         )
+        plan.counts["updates"] += 1
     for message_id, context_id in plan.message_source_updates:
-        updates.append(
+        add_entry(
             {
                 "action": "Update",
                 "type": "Imported message source context",
@@ -757,27 +872,28 @@ def plan_deletions(items, kind):
                 "id": str(context_id),
             }
         )
+        plan.counts["updates"] += 1
     for (db_field, value), groups in collector.field_updates.items():
+        removed = {obj.pk for obj in collector.data.get(db_field.model, [])}
         for group in groups:
-            if any(
-                outside_case(rows, item.case_id)
-                for rows in collected_querysets(db_field.model, group, collector.using)
-            ):
-                plan.blocker = CASE_CONFLICT
-                return plan
-            removed = {obj.pk for obj in collector.data.get(db_field.model, [])}
-            updates.extend(
-                {
-                    "action": "Update",
-                    "type": str(db_field.model._meta.verbose_name),
-                    "name": f"Clear {db_field.verbose_name} reference",
-                    "id": str(obj.pk),
-                    "field": db_field.name,
-                    "value": value,
-                }
-                for obj in group
-                if obj.pk not in removed
-            )
+            for rows in collected_querysets(db_field.model, group, collector.using):
+                if outside_case(rows, item.case_id):
+                    plan.blocker = CASE_CONFLICT
+                    return plan
+                for pk in (
+                    rows.exclude(pk__in=removed).values_list("pk", flat=True).iterator()
+                ):
+                    add_entry(
+                        {
+                            "action": "Update",
+                            "type": str(db_field.model._meta.verbose_name),
+                            "name": f"Clear {db_field.verbose_name} reference",
+                            "id": str(pk),
+                            "field": db_field.name,
+                            "value": value,
+                        }
+                    )
+                    plan.counts["updates"] += 1
     private_files = []
     for model, objects in collector.data.items():
         for row in _record_rows(model, objects, collector.using):
@@ -795,7 +911,7 @@ def plan_deletions(items, kind):
                 "name": name,
                 "id": str(row["id"]),
             }
-            plan.entries.append(entry)
+            add_entry(entry)
             plan.counts["records"] += 1
             if row.get("file"):
                 if not case_storage_key(
@@ -808,7 +924,7 @@ def plan_deletions(items, kind):
                 file_name = row.get("original_filename") or (
                     "Generated " + row.get("kind", "file").replace("_", " ")
                 )
-                plan.entries.append(
+                add_entry(
                     {
                         "action": "Delete file",
                         "type": label,
@@ -818,9 +934,8 @@ def plan_deletions(items, kind):
                     }
                 )
                 plan.counts["files"] += 1
-    plan.entries.extend(_hosted_deletion_entries(plan, collector))
-    plan.entries.extend(updates)
-    plan.counts["updates"] = len(updates)
+    for entry in _hosted_deletion_entries(plan, collector):
+        add_entry(entry)
     evidence_keys = {
         (root_kind, obj.pk) for root_kind, objects in roots.items() for obj in objects
     }
@@ -832,8 +947,10 @@ def plan_deletions(items, kind):
             plan.blocker = CASE_CONFLICT
             plan.entries.clear()
             return plan
-        for citation in citations.iterator():
-            plan.entries.append(
+        for citation in citations.only(
+            "pk", "evidence_title", "evidence_id", "evidence_sha256"
+        ).iterator():
+            add_entry(
                 {
                     "action": "Retain unavailable reference",
                     "type": "Sherlock review citation",
@@ -847,9 +964,10 @@ def plan_deletions(items, kind):
         item.case_id,
         evidence_keys,
         runs.values_list("result__pk", flat=True),
+        collector=collector,
     )
     for impact in impacts:
-        plan.entries.append(
+        add_entry(
             {
                 "action": "Retain unavailable references",
                 "type": "Shared selection",
@@ -872,7 +990,7 @@ def plan_deletions(items, kind):
 
 @transaction.atomic
 def execute_deletion(plan, actor):
-    """Remove the reviewed inventory and invalidate remaining vehicle history."""
+    """Remove the reviewed inventory and invalidate affected trip preparation."""
     if plan.blocker or plan.collector is None or not actor.is_superuser:
         raise PermissionDenied
     case = get_case(actor, plan.item.case_id, lock=True)
@@ -1073,16 +1191,23 @@ def get_deletion_target(actor, case_id, kind, evidence_id, *, lock=False):
     case = get_case(actor, case_id, lock=lock)
     if not actor.is_superuser:
         raise PermissionDenied("Only superusers can permanently delete evidence.")
-    return case, get_evidence(case, kind, evidence_id, lock=lock)
+    rows = deletion_records(scoped_evidence(case, kind), "title")
+    if lock:
+        rows = rows.select_for_update(of=("self",))
+    try:
+        return case, rows.get(pk=evidence_id)
+    except KINDS[kind].DoesNotExist, ValueError:
+        raise Http404("Evidence not found.") from None
 
 
-def selection_deletion_impacts(case_id, evidence_keys, result_ids):
+def selection_deletion_impacts(case_id, evidence_keys, result_ids, *, collector):
     """Inventory references that will remain as unavailable selection members."""
     evidence_keys = {(kind, str(key)) for kind, key in evidence_keys}
     result_ids = {str(value) for value in result_ids}
-    impacts = []
-    for selection in SavedSelection.objects.filter(case_id=case_id).iterator(
-        chunk_size=100
+    candidates = SavedSelection.objects.filter(case_id=case_id)
+    collector.check_rows(candidates)
+    for selection in candidates.only("pk", "name", "revision", "members").iterator(
+        chunk_size=4
     ):
         affected = []
         for index, member in enumerate(selection.members):
@@ -1094,12 +1219,9 @@ def selection_deletion_impacts(case_id, evidence_keys, result_ids):
             ):
                 affected.append({"index": index, "reference": member})
         if affected:
-            impacts.append(
-                {
-                    "id": str(selection.pk),
-                    "name": selection.name,
-                    "revision": selection.revision,
-                    "members": affected,
-                }
-            )
-    return impacts
+            yield {
+                "id": str(selection.pk),
+                "name": selection.name,
+                "revision": selection.revision,
+                "members": affected,
+            }

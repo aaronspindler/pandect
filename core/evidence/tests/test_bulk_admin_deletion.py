@@ -16,6 +16,7 @@ from django.utils import timezone
 
 from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
+from core.evidence import deletion
 from core.evidence.deletion import CHANGED, execute_deletion
 from core.models import AnalysisRun, SavedSelection
 from core.tests.testing import ALL_MODELS, EvidenceTestMixin
@@ -105,6 +106,21 @@ class DebugBulkEvidenceDeletionTests(EvidenceTestMixin, TestCase):
                     response, "Delete selected evidence (DEBUG only)"
                 )
         self.assertEqual(type(items[0]).objects.count(), 2)
+
+    def test_inventory_limit_applies_to_all_selected_cases_together(self):
+        CaseMembership.objects.create(case=self.other_case, user=self.operator)
+        first = self.create_evidence()
+        second = self.create_evidence(case=self.other_case, uploaded_by=self.outsider)
+        confirmation = self.confirmation([first, second])
+        with patch.object(deletion, "DELETION_ROW_LIMIT", 3):
+            response = self.submit([first, second], **confirmation)
+        self.assertContains(response, deletion.DELETION_TOO_LARGE, status_code=409)
+        self.assertNotContains(
+            response, "Permanently delete selected evidence", status_code=409
+        )
+        self.assertEqual(
+            type(first).objects.filter(pk__in=[first.pk, second.pk]).count(), 2
+        )
 
     def test_staff_permissions_do_not_grant_bulk_delete(self):
         items = [self.create_evidence()]

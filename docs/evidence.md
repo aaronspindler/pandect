@@ -460,6 +460,12 @@ The inventory covers every affected source, derivative, import/review, analysis,
 and file, with IDs/filenames/checksums, 50 entries per page, and complete private
 JSON. Signed confirmation binds user/case/target/inventory; changes require review again.
 
+Pandect checks up to 10,000 total rows across selected originals, dependency
+candidates, and inventory entries. The inventory can use up to 16 MiB. If either
+limit would be exceeded, Pandect blocks the entire request before confirmation.
+Choose fewer records for a bulk action, or ask an operator for help when one
+original exceeds the limit.
+
 Deletion removes original/call content, every selecting run (including attachment
 sources), results, linked historical decisions, search text, files, and dependent analysis. Multi-source
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
@@ -477,6 +483,10 @@ A message with no surviving export is deleted. Retained-run
 references to removed prior runs are cleared and inventoried as updates.
 Deleting a miTrail Detailed History CSV removes its GPS links. Each linked
 address observation keeps its own source CSV as its original evidence.
+Deleting vehicle observations removes trip generations that used them, including
+historical generations. Trips need preparation again when deletion removes an
+active observation or a current generation. An archived observation used only
+by older generations can be deleted while the current trips stay available.
 
 Deleting a conversation HTML inventories its message links and imported attachments.
 A message supported by another export survives. When the surviving export

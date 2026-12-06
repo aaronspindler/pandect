@@ -139,9 +139,8 @@ class ImportantBrowserTests(BrowserTestCase):
                     evidence_id=source.pk,
                 )
             )
-            mark = page.get_by_role("navigation", name="Evidence actions").get_by_role(
-                "button", name="Mark important", exact=True
-            )
+            actions = page.get_by_role("navigation", name="Evidence actions")
+            mark = actions.get_by_role("button", name="Mark important", exact=True)
             for width, height in (
                 (1440, 900),
                 (1440, 1024),
@@ -156,12 +155,16 @@ class ImportantBrowserTests(BrowserTestCase):
                     self.capture(page, engine, f"mark-evidence-{width}x{height}")
             page.set_viewport_size({"width": 1440, "height": 900})
             mark.press("Enter")
-            expect(
-                page.get_by_role("heading", name=source.title, exact=True)
-            ).to_be_visible()
+            notes = actions.get_by_role("link", name="Notes", exact=True)
+            expect(notes).to_be_visible()
             page.goto(self.live_server_url + finding_url(case.pk, run.pk, 1))
-            page.get_by_role("button", name="Mark important", exact=True).press("Enter")
-            expect(page.locator("#finding-2")).to_be_visible()
+            finding = page.locator("#finding-2")
+            finding.get_by_role("button", name="Mark important", exact=True).press(
+                "Enter"
+            )
+            expect(
+                finding.get_by_role("button", name="Remove from Important", exact=True)
+            ).to_be_visible()
             self.db(self._fill_first_page, case)
 
             page.goto(self.url("core:analysis:index", case_id=case.pk))

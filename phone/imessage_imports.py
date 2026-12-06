@@ -25,9 +25,9 @@ from phone.analysis.deterministic.imessage import (
     DATE_BOUND_FIELDS,
     MAX_READY_ROWS,
     MAX_SOURCE_ROWS,
-    import_file_limit,
     message_import_roles,
 )
+from phone.message_csv import import_file_limit
 from phone.message_import_files import (
     attachment_manifest_sha256,
     require_fresh_image_review,

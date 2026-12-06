@@ -33,13 +33,14 @@ def audio_reader(context, item, attachment=None):
         route = "phone:attachment_play"
         kwargs |= {"kind": kind, "attachment_id": attachment.pk}
     play_url = reverse(route, kwargs=kwargs)
-    if citation := context.get("citation_reader_url"):
+    query = context["request"].GET
+    selected_attachment = query.get("audio_attachment")
+    if not selected_attachment and (citation := context.get("citation_reader_url")):
         original = urlsplit(citation)
         query = QueryDict(original.query)
-        selected_attachment = original.fragment.removeprefix("attachment-")
-    else:
-        query = context["request"].GET
-        selected_attachment = query.get("audio_attachment")
+        selected_attachment = query.get(
+            "audio_attachment"
+        ) or original.fragment.removeprefix("attachment-")
     interval = query.get("audio_interval", "")
     if (
         attachment is None or selected_attachment == str(attachment.pk)

@@ -4,7 +4,17 @@ from uuid import UUID, uuid5
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db.models import Case, F, Q, TextField, When
+from django.db.models import (
+    Case,
+    F,
+    OuterRef,
+    Q,
+    Subquery,
+    TextField,
+    UUIDField,
+    Value,
+    When,
+)
 from django.db.models.fields.json import KT
 from django.db.models.functions import Cast, Length
 from django.http import Http404
@@ -16,6 +26,7 @@ from core.analysis.manual import start_available_run
 from core.analysis.operations import get_operation
 from core.analysis.presentation import participant_text
 from core.models import AnalysisRun
+from people.models import Person
 from phone.analysis.ai import SUMMARY_CHUNK_CHARACTERS
 from phone.saved_sessions import valid_sessions
 
@@ -108,26 +119,35 @@ def range_instance_url(case, run, sources):
     )
 
 
-def session_reports(case, session):
+def _matching_session(session):
     group = session.grouping
-    aliases = (
+    return Q(
+        grouping__first_person_id=group.first_person_id,
+        grouping__second_person_id=group.second_person_id,
+        membership_digest=session.membership_digest,
+        message_count=session.message_count,
+    )
+
+
+def _session_aliases(case):
+    return (
         valid_sessions(case)
-        .filter(
-            grouping__first_person_id=group.first_person_id,
-            grouping__second_person_id=group.second_person_id,
-            membership_digest=session.membership_digest,
-            message_count=session.message_count,
-        )
         .annotate(key=Cast("pk", output_field=TextField()))
         .order_by()
-        .values("key")
     )
+
+
+def _range_reports(case):
     return AnalysisRun.objects.alias(
         session_key=KT("parameters___saved_session_range__session")
-    ).filter(
-        case=case,
-        operation=OPERATION,
-        session_key__in=aliases,
+    ).filter(case=case, operation=OPERATION)
+
+
+def session_reports(case, session):
+    return _range_reports(case).filter(
+        session_key__in=_session_aliases(case)
+        .filter(_matching_session(session))
+        .values("key")
     )
 
 
@@ -252,23 +272,41 @@ def coverage_url(case, session):
     )
 
 
-def attach_range_summary(case, instance, executions, include_statements):
+def attach_range_summaries(case, instances, executions, include_statements):
     """Count the union of completed ranges and attach one attributable preview."""
-    session = instance["saved_session"]
+    sessions = {row["id"]: row["saved_session"] for row in instances}
+    choices = []
+    visible = Q(pk__in=[])
+    for session in sessions.values():
+        match = _matching_session(session)
+        visible |= match
+        choices.append(When(match, then=Value(session.pk)))
+    aliases = _session_aliases(case).filter(visible)
+    visible_session = (
+        aliases.filter(key=OuterRef("session_key"))
+        .annotate(selected=Case(*choices, output_field=UUIDField()))
+        .values("selected")[:1]
+    )
     # Ordered intervals allow coverage to be counted even across retries or a
     # new range size, without pulling original IDs or entire reports into RAM.
-    spans = {key: [0, 0] for key in (None, *executions)}
+    spans = {pk: {key: [0, 0] for key in (None, *executions)} for pk in sessions}
     reports = (
-        session_reports(case, session)
-        .filter(result__case=case, status__in=("complete", "partial"))
+        _range_reports(case)
+        .filter(
+            session_key__in=aliases.values("key"),
+            result__case=case,
+            status__in=("complete", "partial"),
+        )
         .annotate(
+            visible_session=Subquery(visible_session),
             first_ordinal=F("parameters___saved_session_range__first"),
             last_ordinal=F("parameters___saved_session_range__last"),
             covered=F("result__data__metrics__range_covered"),
         )
-        .order_by("first_ordinal", "-created_at", "pk")
+        .order_by("visible_session", "first_ordinal", "-created_at", "pk")
     )
     cols = [
+        "visible_session",
         "first_ordinal",
         "last_ordinal",
         "covered",
@@ -277,43 +315,67 @@ def attach_range_summary(case, instance, executions, include_statements):
     ]
     if include_statements:
         cols.append("result__data__items__0__text")
-    preview = ""
-    available = False
-    for first, last, covered, status, execution, *body in reports.values_list(
-        *cols
-    ).iterator(chunk_size=50):
+    previews = {}
+    for (
+        session_id,
+        first,
+        last,
+        covered,
+        status,
+        execution,
+        *body,
+    ) in reports.values_list(*cols).iterator(chunk_size=50):
         if (
-            type(first) is not int
+            session_id not in sessions
+            or type(first) is not int
             or type(last) is not int
-            or not 1 <= first <= last <= session.message_count
+            or not 1 <= first <= last <= sessions[session_id].message_count
         ):
             continue
-        available = True
-        if not preview and body and isinstance(body[0], str):
-            people = (session.grouping.first_person, session.grouping.second_person)
-            names = {
-                (role, str(person.pk)): str(person)
-                for person in people
-                for role in ("sender", "recipient")
-            }
-            preview = participant_text(body[0], names, operation=OPERATION)
+        previews.setdefault(session_id, "")
+        if not previews[session_id] and body and isinstance(body[0], str):
+            previews[session_id] = body[0]
         if covered is not True or status != "complete":
             continue
-        for route, span in spans.items():
+        for route, span in spans[session_id].items():
             if route is None or executions[route] == execution:
                 end, count = span
                 span[:] = [
                     max(end, last),
                     count + max(0, last - max(first - 1, end)),
                 ]
-    count = spans[None][1]
-    instance["summary_routes"].update(
-        route for route in executions if spans[route][1] == session.message_count
-    )
-    if available and (not instance["summary"] or count == session.message_count):
-        instance["summary"] = {
-            "partial": count != session.message_count,
-            "preview": preview,
-            "report_url": instance["coverage_url"],
-            "coverage_label": (f"{count} of {session.message_count} messages covered"),
-        }
+    people_ids = {
+        person_id
+        for session_id, preview in previews.items()
+        if preview
+        for group in (sessions[session_id].grouping,)
+        for person_id in (group.first_person_id, group.second_person_id)
+    }
+    people = Person.objects.filter(case=case).in_bulk(people_ids)
+    for instance in instances:
+        session = instance["saved_session"]
+        covered = spans[session.pk]
+        count = covered[None][1]
+        instance["summary_routes"].update(
+            route for route in executions if covered[route][1] == session.message_count
+        )
+        if session.pk in previews and (
+            not instance["summary"] or count == session.message_count
+        ):
+            group = session.grouping
+            names = {
+                (role, str(pk)): str(people[pk])
+                for pk in (group.first_person_id, group.second_person_id)
+                if pk in people
+                for role in ("sender", "recipient")
+            }
+            instance["summary"] = {
+                "partial": count != session.message_count,
+                "preview": participant_text(
+                    previews[session.pk], names, operation=OPERATION
+                ),
+                "report_url": instance["coverage_url"],
+                "coverage_label": (
+                    f"{count} of {session.message_count} messages covered"
+                ),
+            }

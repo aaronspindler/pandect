@@ -12,6 +12,7 @@ from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection, models, transaction
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cases.models import Case, CaseMembership
@@ -55,6 +56,7 @@ from phone.models import (
     CallHistoryRow,
     CallImportSource,
     CallPersonLink,
+    CommunicationContext,
     PhoneCallEvidence,
     ScreenshotMessageContext,
     TextMessageEvidence,
@@ -325,10 +327,17 @@ class TransferGraphTests(TestCase):
             data={"summary": "Saved external result"},
             provenance=original_provenance,
         )
-        graph, _ = capture(self.case)
+        with CaptureQueriesContext(connection) as queries:
+            graph, _ = capture(self.case)
         self.assertEqual(
             graph["records"]["core.analysisresult"][0]["provenance"], provenance
         )
+        projection = next(
+            query["sql"].split(" FROM ", 1)[0]
+            for query in queries
+            if 'SELECT "core_analysisresult"."id"' in query["sql"]
+        )
+        self.assertNotIn('"core_analysisrun"."inputs"', projection)
         result.refresh_from_db()
         self.assertEqual(result.provenance, original_provenance)
         for field, value in (("external_approval", approval), ("execution", execution)):
@@ -703,6 +712,58 @@ class TransferGraphTests(TestCase):
             records.replace(label, link)
             with self.assertNumQueries(0):
                 validate(disk_graph)
+
+    def test_large_transfer_requires_group_message_provenance_from_its_original(self):
+        with TemporaryDirectory() as storage, self.settings(MEDIA_ROOT=storage):
+            group_export, other_export = [
+                DocumentEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    title=label,
+                    file=ContentFile(label.encode(), name="synthetic.csv"),
+                )
+                for label in ("Group export", "Separate export")
+            ]
+            person = Person.objects.create(case=self.case, first_name="Sender")
+            message = TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title="Group message",
+                body="Synthetic group message",
+                sender=person,
+                group_source=group_export,
+            )
+            CommunicationContext.objects.create(
+                case=self.case,
+                message=message,
+                source_document=group_export,
+                source_sha256=group_export.sha256,
+                source_row=1,
+                source_start=0,
+                source_end=1,
+                parser_version="test.v1",
+                timezone="UTC",
+                raw_sender="Synthetic sender",
+            )
+            with DiskRecords.open(1024**2) as records:
+                graph, _ = capture(self.case, records=records)
+                label = "phone.communicationcontext"
+                context = next(iter(records[label]))
+                records.replace(
+                    label,
+                    context
+                    | {
+                        "source_document_id": str(other_export.pk),
+                        "source_sha256": other_export.sha256,
+                    },
+                )
+                with self.assertRaisesMessage(
+                    GraphError, "group message's original source is missing"
+                ):
+                    validate(graph)
+                records.replace(label, context)
+                with self.assertNumQueries(0):
+                    validate(graph)
 
     def test_transfer_verifies_screenshot_clock_with_available_original(self):
         person = Person.objects.create(case=self.case, first_name="Sender")

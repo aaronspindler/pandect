@@ -1,5 +1,6 @@
 """Finding pages and source links share one zero-based index convention."""
 
+from enum import StrEnum
 from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
 
@@ -23,6 +24,34 @@ FINDINGS_LIST_FIELDS = (
     "weak",
     "page",
 )
+
+
+class ProcessingPage(StrEnum):
+    """Public pager parameters used by Processing and its return links."""
+
+    ACTIVE_CHECKS = "active_page"
+    RUNNING_CHECKS = "running_page"
+    ACTIVE_DAILY = "active_daily_page"
+    RUNNING_DAILY = "running_daily_page"
+    ACTIVE_IMPORTS = "active_imports_page"
+    RUNNING_IMPORTS = "running_imports_page"
+    PENDING_CALLS = "pending_call_imports_page"
+    RUNNING_CALLS = "running_call_imports_page"
+    ACTIVE_TRIPS = "active_trips_page"
+    RUNNING_TRIPS = "running_trips_page"
+    QUEUED_SCANS = "queued_sherlock_page"
+    RUNNING_SCANS = "running_sherlock_page"
+    SCANS = "sherlock_page"
+    ADDRESS_REVIEWS = "address_reviews_page"
+    ADDRESS_FAILURES = "address_failures_page"
+    PREPARING = "preparing_page"
+    BATCHES = "batches_page"
+    IMPORTS = "imports_page"
+    CALL_IMPORTS = "call_imports_page"
+    CALL_REVIEWS = "call_reviews_page"
+    DAILY = "daily_page"
+    TRIPS = "trips_page"
+    CHECKS = "page"
 
 
 def history_filters(query):

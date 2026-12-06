@@ -148,6 +148,14 @@ Writing runs saved under method version 2 used a 10% minimum vocabulary ratio.
 To apply the current rule to the same selection, open the saved run and choose
 **Start another run with these inputs** under **Run again**.
 
+Word counts and their cited examples use the same case-folded tokens. A
+contraction such as “it’s” counts as one token and a spelling such as “Straße”
+can appear under “strasse” while its citation preserves the original wording.
+Capitalization examples cite uppercase letters. Punctuation and symbol examples
+cite the exact characters counted by those features.
+Repeated three-word phrases cite exact passages across punctuation within
+usable text. Examples never cross an excluded span.
+
 `style_change` compares disjoint `group_a`/`group_b` source lists, reusing prepared
 text/counts/exclusions and exposing coverage. Feature examples show supporting,
 contrary or mixed/shared evidence against group aggregates. An absence of contrary
@@ -242,7 +250,9 @@ An archived message, a message containing only whitespace, or a single message
 over 16,000 characters leaves a gap.
 Other eligible ranges can finish. **Request summary** can fill missing ranges
 using the [case’s selected AI backend](cases.md#external-ai-and-hosted-search). A summary of an
-earlier fragment remains attached to its original membership.
+earlier fragment remains attached to its original membership. The reader loads
+summary coverage for the visible sessions together, including reports saved
+against earlier revisions with the same ordered originals.
 
 **Read inferred message sessions**, **Inspect message timing** and **Summarize
 message sessions** accept direct text messages.
@@ -374,8 +384,11 @@ queueing. Summary and progress pages remain available.
 Confirmation queues a separate publication run. New confirmations reserve
 ready rows against daily UTC limits of 100,000 per account, 150,000 per case,
 and 500,000 per installation. Retrying the same confirmation reuses its
-reservation. Publication verifies current edit access,
-source integrity and the reviewed interpretation before atomically saving people,
+reservation. Review and publication use the same row interpreter. When local
+storage supplies a source identity, the worker stages verified rows before
+taking the publication lock and checks the identity again under that lock.
+Publication verifies current edit access, source integrity and the reviewed
+interpretation before atomically saving people,
 messages, source links and results. Reruns reuse rows already published from the
 same CSV. A new direct-message export links an active case message when an active
 export and the new file each verify the native ID occurs once across all rows.

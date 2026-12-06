@@ -9,11 +9,12 @@ from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, connections, transaction
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from cases.models import Case
 from core.analysis.worker import process_run
-from core.models import AnalysisRun
+from core.models import AnalysisReview, AnalysisRun
 from core.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 from geo.daily_chronology import attach_daily_location_details, daily_location_rows
@@ -634,8 +635,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(generation.geocode_status, "queued")
         with (
             patch("geo.map_geocoding.local_geocoder_ready", return_value=True),
-            patch("geo.map_geocoding.address_estimates"),
-            patch("geo.map_geocoding.queue_addresses") as queue,
+            patch("core.analysis.services.start_run") as queue,
         ):
             for _ in range(5):
                 generation.refresh_from_db()
@@ -645,28 +645,32 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         generation.refresh_from_db()
         self.assertEqual(generation.geocode_status, "complete")
         self.assertEqual(
-            [len(call.args[2]) for call in queue.call_args_list], [25, 25, 11]
+            [len(call.args[3]) for call in queue.call_args_list], [25, 25, 11]
         )
+        for call in queue.call_args_list:
+            self.assertEqual(
+                call.args[:3],
+                (self.users["owner"], self.case.pk, "geocode_locations"),
+            )
+            self.assertEqual(call.kwargs["parameters"], {"reverse": False, "map": True})
         self.assertEqual(generation.geocode_cursor, 61)
 
+    @override_settings(**LOCAL_GEOCODER)
     def test_address_preparation_uses_the_verified_current_original(self):
         originals = self.observations(2)
-        with patch("geo.map_geocoding.local_geocoder_ready", return_value=True):
-            generation = self.drain(self.prepare())
+        generation = self.drain(self.prepare())
         source = generation.inputs.first()
         generation.inputs.filter(pk=source.pk).update(
             snapshot=source.snapshot | {"address": "Unverified snapshot address"}
         )
-        with (
-            patch("geo.map_geocoding.local_geocoder_ready", return_value=True),
-            patch("geo.map_geocoding.address_estimates"),
-            patch("geo.map_geocoding.queue_addresses") as queue,
-        ):
-            self.assertEqual(
-                prepare_addresses(generation.pk, generation.token), "complete"
-            )
+        self.assertEqual(prepare_addresses(generation.pk, generation.token), "complete")
+        run = AnalysisRun.objects.get(case=self.case, operation="geocode_locations")
+        with patch(
+            "geo.analysis.external.geocoding.Geocoder.lookup", return_value=[]
+        ) as lookup:
+            process_run(str(run.pk))
         self.assertEqual(
-            [row["address"] for row in queue.call_args.args[2]],
+            [call.kwargs["address"] for call in lookup.call_args_list],
             [original.address for original in originals],
         )
 
@@ -696,7 +700,14 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
             replacement.refresh_from_db()
             if replacement.geocode_status != "queued":
                 break
-            prepare_addresses(str(replacement.pk), str(replacement.token))
+            with CaptureQueriesContext(connection) as queries:
+                prepare_addresses(str(replacement.pk), str(replacement.token))
+            self.assertFalse(
+                any(
+                    AnalysisReview._meta.db_table in query["sql"]
+                    for query in queries.captured_queries
+                )
+            )
         self.assertEqual(runs.count(), 2)
         replacement.refresh_from_db()
         self.assertEqual(replacement.geocode_status, "complete")
@@ -710,7 +721,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(queued.pk, generation.pk)
             self.assertEqual(queued.geocode_attempts, 1)
             with patch(
-                "geo.map_geocoding.address_estimates",
+                "geo.address_assessments.queue_saved_assessments",
                 side_effect=RuntimeError("synthetic"),
             ):
                 self.assertEqual(
@@ -725,7 +736,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
             )[0]
             self.assertEqual(resumed.geocode_attempts, 2)
             self.assertEqual(resumed.geocode_requested_by_id, self.users["editor"].pk)
-            with patch("geo.map_geocoding.queue_addresses"):
+            with patch("core.analysis.services.start_run"):
                 self.assertEqual(
                     prepare_addresses(str(resumed.pk), str(resumed.token)), "complete"
                 )
@@ -789,7 +800,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
                 self.users["owner"], self.case.pk, retry=True, worker_stopped=True
             )[0]
             self.assertEqual(recovered.geocode_attempts, 3)
-            with patch("geo.map_geocoding.queue_addresses"):
+            with patch("core.analysis.services.start_run"):
                 self.assertEqual(
                     prepare_addresses(str(recovered.pk), str(recovered.token)),
                     "complete",

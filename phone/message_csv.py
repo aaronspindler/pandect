@@ -4,6 +4,7 @@ from datetime import UTC
 from uuid import UUID
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from django.conf import settings
 from django.utils.dateparse import parse_datetime
 
 from core.csv_import import utc_candidates
@@ -11,11 +12,17 @@ from core.csv_import import utc_candidates
 IMESSAGE_PARSER_VERSION = "imessage-csv-v1"
 HTML_PARSER_VERSION = "imessage-html-v1"
 WHATSAPP_PARSER_VERSION = "whatsapp-csv-v1"
+IMESSAGE_FORMATS = (IMESSAGE_PARSER_VERSION, HTML_PARSER_VERSION)
+MAX_FILE_BYTES = 100 * 1024 * 1024
 IMPORT_FORMAT_LABELS = {
     IMESSAGE_PARSER_VERSION: "iMessage",
     HTML_PARSER_VERSION: "iMessage HTML",
     WHATSAPP_PARSER_VERSION: "WhatsApp",
 }
+
+
+def import_file_limit():
+    return min(settings.PANDECT_MAX_FILE_BYTES, MAX_FILE_BYTES)
 
 
 def canonical_message_uuid(value):
@@ -26,6 +33,12 @@ def canonical_message_uuid(value):
             return None
         if canonical == value.lower():
             return canonical
+    return None
+
+
+def message_uuid_key(native_id, parser_version):
+    if parser_version in IMESSAGE_FORMATS:
+        return canonical_message_uuid(native_id)
     return None
 
 

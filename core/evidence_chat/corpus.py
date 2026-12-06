@@ -38,6 +38,7 @@ from phone.conversations import message_url
 from phone.models import CallEvidenceAttachment
 from phone.presentation import call_party_labels, message_destination
 from text.analysis.synthesis import finding_text
+from ui.navigation import call_attachment_url
 
 MAX_WINDOW = 8192
 RELATIONS = {
@@ -537,7 +538,7 @@ def _original_material(
             )
     url = reverse("core:evidence:detail", args=(case.pk, kind, original.pk))
     if surface == "attachment":
-        url += f"#attachment-{item.pk}"
+        url = call_attachment_url(case.pk, kind, original.pk, item.pk)
     elif kind == "text-message":
         url = message_url(case, original)
     elif kind.endswith("location"):

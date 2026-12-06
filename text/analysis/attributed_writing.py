@@ -5,7 +5,6 @@ import sqlite3
 import unicodedata
 from collections import Counter, defaultdict
 from contextlib import closing
-from itertools import islice
 
 from core.analysis.sources import output
 from core.evidence.source_clocks import date_only_message_dates
@@ -15,12 +14,14 @@ from text.analysis.deterministic import (
     SPELLING_VARIANTS,
     WRITING_SAMPLE_REQUIREMENT,
     WRITING_VERSION,
+    _collect_comparison_phrase_examples,
     _exclusion_spans,
+    _profile_examples,
     _style_examples,
     _usable_ranges,
     has_sufficient_writing,
 )
-from text.analysis.shared import FUNCTION_WORDS, WORD
+from text.analysis.shared import FUNCTION_WORDS, WORD, phrase_spans
 
 MEASUREMENTS = (
     "uppercase_letter_ratio",
@@ -50,20 +51,6 @@ def _sample(source):
         cursor = end
     text = "".join(parts) + " " * (len(source.text) - cursor)
     return text, exclusions, ranges
-
-
-def _phrases(text, ranges):
-    for start, end in ranges:
-        previous = []
-        for word in WORD.finditer(text, start, end):
-            previous.append(word)
-            if len(previous) == 3:
-                yield (
-                    " ".join(match.group().casefold() for match in previous),
-                    previous[0].start(),
-                    previous[-1].end(),
-                )
-                del previous[0]
 
 
 def _add_terms(database, period, kind, counts):
@@ -114,7 +101,7 @@ class Sample:
             database,
             period,
             "phrase",
-            Counter(term for term, _, _ in _phrases(text, ranges)),
+            Counter(term for term, _, _ in phrase_spans(text, ranges)),
         )
         for sentence in SENTENCE_BREAK.split(text):
             count = sum(1 for _ in WORD.finditer(sentence))
@@ -226,49 +213,6 @@ def _item(sample, label, anchors=(), *, text="", values=None):
     }
 
 
-def _examples(source, text, ranges, label, values, remaining):
-    if label == "Repeated three-word phrases":
-        if not values:
-            return []
-        matches = (
-            source.anchor(start=start, end=end)
-            for term, start, end in _phrases(text, ranges)
-            if term in values
-        )
-        return list(islice(matches, min(remaining, 3)))
-    if label == "Capitalization":
-        matches = (
-            match for match in re.finditer(r"\S", text) if match.group().isupper()
-        )
-    elif label == "Supplied language context":
-        matches = WORD.finditer(text)
-    elif label == "Punctuation":
-        matches = (
-            match for match in re.finditer(r"[^\w\s]", text) if match.group() in values
-        )
-    else:
-        matches = (
-            match
-            for term in values
-            for match in re.finditer(
-                re.escape(term)
-                if label == "Emoji and other Unicode symbols"
-                else r"(?<!\w)" + re.escape(term) + r"(?!\w)",
-                text,
-                re.I,
-            )
-        )
-    anchors = []
-    for match in matches:
-        if any(start <= match.start() < match.end() <= end for start, end in ranges):
-            anchors.append(source.anchor(start=match.start(), end=match.end()))
-            if len(anchors) == min(
-                remaining, 3 if label != "Supplied language context" else 1
-            ):
-                break
-    return anchors
-
-
 def _profile(sample, metrics, adequate, originals, database):
     warnings = [
         "These observations describe writing and cannot establish authorship or "
@@ -316,7 +260,9 @@ def _profile(sample, metrics, adequate, originals, database):
                 remaining = EXAMPLES - len(anchors[label])
                 if remaining:
                     anchors[label].extend(
-                        _examples(source, text, ranges, label, values, remaining)
+                        _profile_examples(
+                            source, text, ranges, label, values, remaining
+                        )
                     )
     items = [
         _item(
@@ -374,7 +320,15 @@ def _comparison(samples, metrics, adequacy, originals, database):
             """
         )
     }
-    phrase_anchors = defaultdict(list)
+    phrase_anchors = [defaultdict(list) for _ in samples]
+    phrase_remaining = [
+        {
+            term: min(counts[group], 4)
+            for term, counts in phrase_counts.items()
+            if counts[group]
+        }
+        for group in range(len(samples))
+    ]
     for group, source, text, exclusions, ranges, _ in originals():
         if not WORD.search(text):
             continue
@@ -406,9 +360,9 @@ def _comparison(samples, metrics, adequacy, originals, database):
                     ([(source, text)], exclusions), "mean_message_words", "AB"[group]
                 )
             )
-        for term, start, end in _phrases(text, ranges):
-            if term in phrase_counts and len(phrase_anchors[group, term]) < 4:
-                phrase_anchors[group, term].append(source.anchor(start=start, end=end))
+        _collect_comparison_phrase_examples(
+            source, text, ranges, phrase_remaining[group], phrase_anchors[group]
+        )
 
     items, differences = [], []
     for feature in MEASUREMENTS:
@@ -460,7 +414,7 @@ def _comparison(samples, metrics, adequacy, originals, database):
             _item(
                 samples[0],
                 "Recurring wording comparison",
-                phrase_anchors[0, term] + phrase_anchors[1, term],
+                phrase_anchors[0][term] + phrase_anchors[1][term],
                 text=term,
                 values={
                     "group_a_occurrences": counts[0],

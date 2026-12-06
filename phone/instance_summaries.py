@@ -25,8 +25,9 @@ from phone.analysis.ai import summary_chunks
 from phone.analysis.deterministic.conversations import DEFAULT_SESSION_GAP_MINUTES
 from phone.conversation_instances import get_session_instance
 from phone.conversations import pair_messages
+from phone.models import ConversationSessionMember
 from phone.saved_summary_ranges import (
-    attach_range_summary,
+    attach_range_summaries,
     coverage_url,
     prepare_summary_range,
 )
@@ -401,19 +402,30 @@ def attach_saved_summaries(
     reports = AnalysisRun.objects.filter(
         case=case, operation=OPERATION, result__case=case
     )
-    has_legacy = reports.exclude(parameters__has_key="_saved_session_range").exists()
-    has_ranges = reports.filter(parameters__has_key="_saved_session_range").exists()
+    limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
+    small = {
+        instance["id"]: instance for instance in instances if instance["count"] <= limit
+    }
+    if small and reports.exclude(parameters__has_key="_saved_session_range").exists():
+        memberships = {}
+        rows = (
+            ConversationSessionMember.objects.filter(
+                case=case, session_id__in=small, ordinal__lte=limit
+            )
+            .order_by("session_id", "ordinal")
+            .values_list("session_id", "message_id")
+        )
+        for session_id, message_id in rows:
+            memberships.setdefault(session_id, []).append(message_id)
+        legacy = [
+            {"id": session_id, "member_ids": tuple(ids), "summary": None}
+            for session_id, ids in memberships.items()
+            if len(ids) == small[session_id]["count"]
+        ]
     for instance in instances:
         instance["summary"] = None
         instance["summary_routes"] = set()
-        if has_legacy and instance["count"] <= settings.PANDECT_ANALYSIS_MAX_SOURCES:
-            ids = tuple(
-                instance["saved_session"]
-                .members.filter(case=case)
-                .order_by("ordinal")
-                .values_list("message_id", flat=True)
-            )
-            legacy.append({"id": instance["id"], "member_ids": ids, "summary": None})
+        instance["coverage_url"] = coverage_url(case, instance["saved_session"])
     if legacy:
         attach_instance_summaries(
             case,
@@ -428,10 +440,8 @@ def attach_saved_summaries(
         if previous := historical.get(instance["id"]):
             instance["summary"] = previous["summary"]
             instance["summary_routes"].update(previous["summary_routes"])
-        session = instance["saved_session"]
-        instance["coverage_url"] = coverage_url(case, session)
-        if has_ranges:
-            attach_range_summary(case, instance, executions, include_statements)
+    attach_range_summaries(case, instances, executions, include_statements)
+    for instance in instances:
         instance["summary_missing"] = (
             not instance["summary"]
             or not instance["summary_routes"] >= executions.keys()

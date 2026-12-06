@@ -25,7 +25,12 @@ from django.views.decorators.http import require_safe
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import error_message
-from core.analysis.navigation import evidence_return_url, history_filters, query_suffix
+from core.analysis.navigation import (
+    ProcessingPage,
+    evidence_return_url,
+    history_filters,
+    query_suffix,
+)
 from core.analysis.operations import OPERATION_GROUPS, OPERATIONS
 from core.analysis.reprocessing import MODE_LABELS
 from core.analysis.retries import failed_checks, latest_failed_retry
@@ -193,29 +198,34 @@ def _work_pages(request, *, runs, reports, imports, calls, trips, scans, pending
     pages = {
         "checks": (
             runs.filter(status=status),
-            "active_page" if pending else "running_page",
+            ProcessingPage.ACTIVE_CHECKS if pending else ProcessingPage.RUNNING_CHECKS,
         ),
         "daily": (
             reports.filter(
                 status__in=("pending", "queued") if pending else ("running",)
             ),
-            "active_daily_page" if pending else "running_daily_page",
+            ProcessingPage.ACTIVE_DAILY if pending else ProcessingPage.RUNNING_DAILY,
         ),
         "imports": (
             imports.filter(status=status),
-            "active_imports_page" if pending else "running_imports_page",
+            ProcessingPage.ACTIVE_IMPORTS
+            if pending
+            else ProcessingPage.RUNNING_IMPORTS,
         ),
         "calls": (
             calls.filter(is_running=not pending),
-            "pending_call_imports_page" if pending else "running_call_imports_page",
+            ProcessingPage.PENDING_CALLS if pending else ProcessingPage.RUNNING_CALLS,
         ),
         "trips": (
             trips.filter(
                 Q(status=status) | Q(status="complete", geocode_status=status)
             ),
-            "active_trips_page" if pending else "running_trips_page",
+            ProcessingPage.ACTIVE_TRIPS if pending else ProcessingPage.RUNNING_TRIPS,
         ),
-        "sherlock": (scans.filter(effective_status=status), f"{status}_sherlock_page"),
+        "sherlock": (
+            scans.filter(effective_status=status),
+            ProcessingPage.QUEUED_SCANS if pending else ProcessingPage.RUNNING_SCANS,
+        ),
     }
     return {
         key: {
@@ -305,7 +315,7 @@ def index(request, case_id):
         runs = runs.filter(status="failed")
     elif not batch and not filters:
         runs = runs.exclude(pk__in=ready_messages.values("pk"))
-    page = Paginator(runs, 25).get_page(request.GET.get("page"))
+    page = Paginator(runs, 25).get_page(request.GET.get(ProcessingPage.CHECKS))
     message_reviews = list(ready_messages[:6]) if not showing_message_reviews else []
     message_review_count = ready_messages.count()
     completed_runs = list(
@@ -345,13 +355,13 @@ def index(request, case_id):
     elif failed_only:
         history_reports = history_reports.filter(status="failed")
     daily_history = Paginator(history_reports, 10).get_page(
-        request.GET.get("daily_page")
+        request.GET.get(ProcessingPage.DAILY)
     )
     all_batches = CaseAnalysisBatch.objects.filter(case=case).defer(
         "preparation_errors"
     )
     active_batches = Paginator(all_batches.filter(status="queued"), 5).get_page(
-        request.GET.get("preparing_page")
+        request.GET.get(ProcessingPage.PREPARING)
     )
     history_batches = all_batches.exclude(status="queued")
     completed_batches = all_batches.filter(status="complete")
@@ -359,7 +369,9 @@ def index(request, case_id):
         history_batches = completed_batches
     elif failed_only:
         history_batches = history_batches.filter(status="failed")
-    batches = Paginator(history_batches, 10).get_page(request.GET.get("batches_page"))
+    batches = Paginator(history_batches, 10).get_page(
+        request.GET.get(ProcessingPage.BATCHES)
+    )
     newer_batches = all_batches.filter(
         Q(created_at__gt=OuterRef("created_at"))
         | Q(created_at=OuterRef("created_at"), pk__lt=OuterRef("pk"))
@@ -432,7 +444,7 @@ def index(request, case_id):
     elif failed_only:
         history_imports = history_imports.filter(status="failed")
     import_history = Paginator(history_imports, 25).get_page(
-        request.GET.get("imports_page")
+        request.GET.get(ProcessingPage.IMPORTS)
     )
     call_imports = (
         case_call_imports(case)
@@ -475,7 +487,7 @@ def index(request, case_id):
     elif failed_only:
         history_calls = history_calls.filter(status__in=FAILED_CALL_IMPORTS)
     call_import_history = Paginator(history_calls, 25).get_page(
-        request.GET.get("call_imports_page")
+        request.GET.get(ProcessingPage.CALL_IMPORTS)
     )
     current_trip = Q(pk__in=latest_generations(case).values("pk"))
     trip_generations = (
@@ -491,7 +503,9 @@ def index(request, case_id):
         history_trips = completed_trips
     elif failed_only:
         history_trips = history_trips.filter(trip_failed)
-    trip_history = Paginator(history_trips, 10).get_page(request.GET.get("trips_page"))
+    trip_history = Paginator(history_trips, 10).get_page(
+        request.GET.get(ProcessingPage.TRIPS)
+    )
     failed_trips = list(
         trip_generations.filter(trip_failed, current_trip)[: NEEDS_ATTENTION_LIMIT + 1]
     )
@@ -611,8 +625,12 @@ def index(request, case_id):
     # Reuse the grouped totals for both page bounds and the overview.
     review_pages.count = address_counts["review"]
     failure_pages.count = address_counts["failed"]
-    address_reviews = review_pages.get_page(request.GET.get("address_reviews_page"))
-    address_failures = failure_pages.get_page(request.GET.get("address_failures_page"))
+    address_reviews = review_pages.get_page(
+        request.GET.get(ProcessingPage.ADDRESS_REVIEWS)
+    )
+    address_failures = failure_pages.get_page(
+        request.GET.get(ProcessingPage.ADDRESS_FAILURES)
+    )
     address_pending_count = address_counts["queued"]
     summary = _processing_summary(
         run_counts + Counter(chat_counts) + daily_counts + Counter(scan_counts),
@@ -665,7 +683,7 @@ def index(request, case_id):
             if scan_deadline
             else None,
             "scan_history": Paginator(scan_history, 10).get_page(
-                request.GET.get("sherlock_page")
+                request.GET.get(ProcessingPage.SCANS)
             ),
             "completed_chat": chat_turns.filter(status="complete")[
                 :COMPLETED_PREVIEW_LIMIT
@@ -714,7 +732,7 @@ def index(request, case_id):
             "active_batches": active_batches,
             "import_history": import_history,
             "call_reviews": Paginator(call_imports_to_review, 10).get_page(
-                request.GET.get("call_reviews_page")
+                request.GET.get(ProcessingPage.CALL_REVIEWS)
             ),
             "failed_call_imports": failed_call_imports[:NEEDS_ATTENTION_LIMIT],
             "more_failed_call_imports": len(failed_call_imports)
@@ -746,7 +764,7 @@ def index(request, case_id):
                 batch
                 or showing_message_reviews
                 or filters
-                or request.GET.get("page")
+                or request.GET.get(ProcessingPage.CHECKS)
                 or request.GET.get("history") == "1"
                 or completed_only
                 or failed_only

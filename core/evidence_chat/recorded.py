@@ -48,13 +48,13 @@ def _party_labels(case, selection):
     }
 
 
-def deletion_dependencies(case, message_ids):
+def deletion_dependencies(case, message_ids, *, check_candidates):
     """Resolve only the message IDs in a reviewed permanent-deletion inventory."""
     keys = {str(pk) for pk in message_ids}
     turns = ChatTurn.objects.filter(
         case=case, chat__case=case, plan__has_key="recorded_selection"
     ).exclude(plan__recorded_selection__has_key="snapshot")
-    affected = []
+    check_candidates(turns)
     for pk, selection in turns.values_list("pk", "plan__recorded_selection").iterator(
         chunk_size=200
     ):
@@ -70,5 +70,4 @@ def deletion_dependencies(case, message_ids):
                 .exists()
             )
         if matched:
-            affected.append(pk)
-    return affected
+            yield pk

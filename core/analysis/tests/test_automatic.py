@@ -11,6 +11,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import OperationalError
 from django.http import Http404
 from django.test import TestCase, override_settings
+from django.utils import timezone
 
 from audio.models import AudioEvidence
 from cases.models import CaseMembership
@@ -19,7 +20,9 @@ from core.analysis.automatic import (
     start_evidence_analysis,
 )
 from core.analysis.bulk import prepare_case_analysis_batch, resume_case_analysis
+from core.analysis.errors import error_message
 from core.analysis.operations import OPERATIONS
+from core.analysis.reprocessing import prepare_added_evidence
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs, image_bytes, wav_bytes
@@ -76,6 +79,24 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
             scope__type="added", status="queued"
         ):
             self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+
+    def test_added_evidence_distinguishes_archived_and_missing_in_one_lookup(self):
+        archived = self.text(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        for pk, code in (
+            (archived.pk, "source_archived"),
+            (uuid4(), "source_unavailable"),
+        ):
+            with self.subTest(code=code):
+                batch = CaseAnalysisBatch(scope={"kind": "text", "id": str(pk)})
+                with self.assertNumQueries(1):
+                    self.assertFalse(prepare_added_evidence(batch, self.case))
+                self.assertEqual(
+                    batch.preparation_errors[0]["message"], error_message(code)
+                )
 
     def test_product_upload_queues_once_and_retry_returns_the_same_evidence(self):
         self.login("editor")
@@ -280,7 +301,8 @@ class AutomaticAnalysisTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertRedirects(
             upload_attachment(),
-            self.url("detail", call, "phone-call") + f"#attachment-{attachment.pk}",
+            self.url("detail", call, "phone-call")
+            + f"?audio_attachment={attachment.pk}#attachment-{attachment.pk}",
         )
         self.assertEqual(DocumentEvidence.objects.count(), 1)
         self.assertEqual(call.attachments.count(), 1)

@@ -57,7 +57,7 @@ def check_operation_source_limits(case, operation, parameters, selections):
 
 
 def check_material_size(case, selections, *, text_limit=None, text_source_ids=None):
-    """Budget bodies, transcripts and retained result JSON that resolution loads."""
+    """Return bounded bytes for material loaded during source resolution."""
     if not 1 <= len(selections) <= settings.PANDECT_ANALYSIS_MAX_SOURCES:
         raise ValidationError("Choose between 1 and 500 retained sources.")
     by_kind = defaultdict(set)
@@ -130,6 +130,7 @@ def check_material_size(case, selections, *, text_limit=None, text_source_ids=No
             fields.append("raw_row")
         total += payload_bytes(scoped_evidence(case, kind).filter(pk__in=ids), *fields)
         check(total)
+    return total
 
 
 def check_original_text_size(case, selections, limit, text_source_ids):
