@@ -26,18 +26,6 @@
 {% else %}<p class="muted">No contact details recorded.</p>{% endif %}
 </div>{% endpartialdef %}
 
-<section class="content-section" aria-labelledby="related-evidence">
-  <div class="section-header"><h2 id="related-evidence">Related evidence</h2><a class="button button-secondary" href="{{ related_evidence_url }}">Browse related evidence</a></div>
-  <p class="help-text">Explicit person links. These associations do not establish identity or presence.</p>
-  {% for row in related_evidence.rows %}{% include 'core/evidence/row.html' %}{% empty %}<p class="muted">No evidence explicitly linked to this person.</p>{% endfor %}
-  {% include 'ui/components/pagination.html' with page=related_evidence.page_obj label='Related evidence pages' query=request.GET parameter='evidence_page' anchor='related-evidence' item_label='evidence' only %}
-</section>
-<section class="content-section" aria-labelledby="related-findings">
-  <div class="section-header"><h2 id="related-findings" tabindex="-1">Related findings</h2><a class="button button-secondary" href="{{ related_findings_url }}">Browse related findings</a></div>
-  {% if related_findings.timing_only_count %}<p class="muted">{% if related_findings.show_timing_only %}Including {{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }}. <a href="{% querystring weak=None findings_page=None %}#related-findings">Hide timing-only findings</a>{% else %}{{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }} hidden. <a href="{% querystring weak=1 findings_page=None %}#related-findings">Show all findings</a>{% endif %}</p>{% endif %}
-  {% include 'core/analysis/_catalogue_rows.html' with rows=related_findings.rows timing_only_count=related_findings.timing_only_count show_timing_only=related_findings.show_timing_only %}
-  {% include 'ui/components/pagination.html' with page=related_findings.page_obj label='Related findings pages' query=request.GET parameter='findings_page' anchor='related-findings' item_label='findings' only %}
-</section>
 <section class="content-section" aria-labelledby="social-accounts">
   <div class="section-header">
     <h2 id="social-accounts">Social accounts</h2>
@@ -75,6 +63,18 @@
 <dl class="metadata-grid"><div><dt>Created</dt><dd><time datetime="{{ person.created_at|date:'c' }}">{{ person.created_at|date:"j M Y, H:i T" }}</time></dd></div><div><dt>Updated</dt><dd><time datetime="{{ person.updated_at|date:'c' }}">{{ person.updated_at|date:"j M Y, H:i T" }}</time></dd></div></dl>
 </div>{% endpartialdef %}
 </details>
+<section class="content-section" aria-labelledby="related-evidence">
+  <div class="section-header"><h2 id="related-evidence">Related evidence</h2><a class="button button-secondary" href="{{ related_evidence_url }}">Browse related evidence</a></div>
+  <p class="help-text">Explicit person links. These associations do not establish identity or presence.</p>
+  {% for row in related_evidence.rows %}{% include 'core/evidence/row.html' %}{% empty %}<p class="muted">No evidence explicitly linked to this person.</p>{% endfor %}
+  {% include 'ui/components/pagination.html' with page=related_evidence.page_obj label='Related evidence pages' query=request.GET parameter='evidence_page' anchor='related-evidence' item_label='evidence' only %}
+</section>
+<section class="content-section" aria-labelledby="related-findings">
+  <div class="section-header"><h2 id="related-findings" tabindex="-1">Related findings</h2><a class="button button-secondary" href="{{ related_findings_url }}">Browse related findings</a></div>
+  {% if related_findings.timing_only_count %}<p class="muted">{% if related_findings.show_timing_only %}Including {{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }}. <a href="{% querystring weak=None findings_page=None %}#related-findings">Hide timing-only findings</a>{% else %}{{ related_findings.timing_only_count }} timing-only finding{{ related_findings.timing_only_count|pluralize }} hidden. <a href="{% querystring weak=1 findings_page=None %}#related-findings">Show all findings</a>{% endif %}</p>{% endif %}
+  {% include 'core/analysis/_catalogue_rows.html' with rows=related_findings.rows timing_only_count=related_findings.timing_only_count show_timing_only=related_findings.show_timing_only %}
+  {% include 'ui/components/pagination.html' with page=related_findings.page_obj label='Related findings pages' query=request.GET parameter='findings_page' anchor='related-findings' item_label='findings' only %}
+</section>
 {% if is_owner %}<div class="danger-section"><a class="button button-danger" href="{% url 'people:delete' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Delete person</a></div>{% endif %}
 </div>
 {% endblock %}

@@ -7,7 +7,6 @@ from django import forms
 
 from core.evidence.forms import validate_file
 from people.models import Person
-from phone.call_history import phone_match_key
 from phone.models import CallImportSource
 
 
@@ -82,37 +81,31 @@ class CallHistorySourceForm(forms.Form):
 class CallHistorySelectionForm(forms.Form):
     reviewed_attempt = forms.UUIDField(widget=forms.HiddenInput)
 
-    def __init__(self, *args, case, batch, view, groups, rows, **kwargs):
+    def __init__(self, *args, batch, view, groups, rows, people, **kwargs):
         super().__init__(*args, **kwargs)
-        self.view = view
         self.groups = groups
         self.rows = rows
         self.initial["reviewed_attempt"] = batch.attempt_id
         selection = batch.selection
-        people = list(Person.objects.filter(case=case))
         person_labels = {str(person.pk): str(person) for person in people}
         person_choices = list(person_labels.items())
         group_people = selection.get("group_people", {})
         row_people = selection.get("row_people", {})
         if view == "people":
-            matches = {}
-            for person in people:
-                if key := phone_match_key(person.phone_number):
-                    matches[key] = None if key in matches else str(person.pk)
             self.fields["source_person"] = forms.ChoiceField(
                 label=f"Person for {batch.source_label}",
                 choices=[("", "Leave source unlinked"), *person_choices],
                 required=False,
                 initial=selection.get("source_person") or "",
             )
-            for index, group in enumerate(groups):
+            for group in groups:
                 identifier = group["identifier"]
                 suggestion = (
-                    matches.get(phone_match_key(identifier))
+                    group["automatic_person"]
                     if identifier not in group_people
                     else None
                 )
-                self.fields[f"group_{index}"] = forms.ChoiceField(
+                self.fields[group["field_name"]] = forms.ChoiceField(
                     label=f"Person for {identifier}",
                     choices=[("", "Leave participant unlinked"), *person_choices],
                     required=False,
@@ -168,8 +161,8 @@ class CallHistorySelectionForm(forms.Form):
         parameters = {
             "group_people": {
                 group["identifier"]: data[name] or None
-                for index, group in enumerate(self.groups)
-                if (name := f"group_{index}") in self.data
+                for group in self.groups
+                if (name := group["field_name"]) in self.data
             },
             "row_people": {
                 str(row.number): data[name] or None

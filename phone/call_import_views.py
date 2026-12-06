@@ -19,7 +19,8 @@ from core.evidence.navigation import import_intake_url, intake_params, query_suf
 from core.evidence.queries import get_evidence
 from core.evidence.responses import detail_url
 from core.evidence.types import CALL_KINDS
-from phone.call_history import MAX_ROWS, import_file_limit
+from people.models import Person
+from phone.call_history import MAX_ROWS, import_file_limit, phone_match_key
 from phone.call_history_jobs import (
     ERROR_MESSAGES,
     MAX_ATTEMPTS,
@@ -195,16 +196,39 @@ def _row_number(value):
     return None
 
 
+def _review_people(request, rows, people):
+    matches = {}
+    for person in people:
+        if key := phone_match_key(person.phone_number):
+            matches[key] = None if key in matches else str(person.pk)
+    groups = list(
+        rows.filter(issue="")
+        .exclude(identifier="")
+        .values("identifier")
+        .annotate(call_count=Count("pk"), group_row=Min("number"))
+        .order_by("-call_count", "identifier")
+    )
+    for group in groups:
+        group["automatic_person"] = matches.get(phone_match_key(group["identifier"]))
+        group["field_name"] = f"group_{group['group_row']}"
+    groups.sort(key=lambda group: group["automatic_person"] is None)
+    page = Paginator(groups, ROWS_PER_PAGE).get_page(request.GET.get("page"))
+    submitted_names = {name for name in request.POST if name.startswith("group_")}
+    if not submitted_names:
+        return page, list(page)
+    if len(submitted_names) > ROWS_PER_PAGE:
+        return page, None
+    # Person edits can reorder the page while its original form is open.
+    submitted_groups = [
+        group for group in groups if group["field_name"] in submitted_names
+    ]
+    if len(submitted_groups) != len(submitted_names):
+        return page, None
+    return page, submitted_groups
+
+
 def _review_rows(request, rows, view):
-    if view == "people":
-        source = (
-            rows.filter(issue="")
-            .exclude(identifier="")
-            .values("identifier")
-            .annotate(call_count=Count("pk"), group_row=Min("number"))
-            .order_by("identifier")
-        )
-    elif view == "held":
+    if view == "held":
         source = rows.exclude(issue="")
     elif view == "overlaps":
         source = rows.exclude(overlap_candidates=[])
@@ -327,23 +351,33 @@ def call_history_review(request, case_id, import_id):
         if completed
         else rows
     )
-    page_obj = (
-        _review_rows(request, page_rows_query, view)
-        if review_ready or completed
-        else None
+    can_choose = review_ready and context["can_edit"]
+    people = (
+        list(Person.objects.filter(case=case))
+        if can_choose or (review_ready and view == "people")
+        else ()
     )
+    page_obj = None
+    groups = []
+    groups_changed = False
+    if review_ready and view == "people":
+        page_obj, groups = _review_people(request, rows, people)
+        if groups is None:
+            groups_changed = True
+            groups = list(page_obj)
+    elif review_ready or completed:
+        page_obj = _review_rows(request, page_rows_query, view)
     page_number = page_obj.number if page_obj else 1
-    groups = list(page_obj) if page_obj and view == "people" else []
     page_rows = list(page_obj) if page_obj and view != "people" else []
     form = None
-    if review_ready and context["can_edit"]:
+    if can_choose:
         form = CallHistorySelectionForm(
-            request.POST if is_post else None,
-            case=case,
+            request.POST if is_post and not groups_changed else None,
             batch=batch,
             view=view,
             groups=groups,
             rows=page_rows,
+            people=people,
         )
     error_message = ""
     if is_post:
@@ -367,6 +401,10 @@ def call_history_review(request, case_id, import_id):
             if not form or action not in {"save", "publish"}:
                 raise ValidationError(
                     "Refresh this import to see the available actions."
+                )
+            if groups_changed:
+                raise ValidationError(
+                    "Person matches changed. Review the refreshed choices to continue."
                 )
             if form.is_valid():
                 reviewed_attempt = form.cleaned_data["reviewed_attempt"]
@@ -399,6 +437,11 @@ def call_history_review(request, case_id, import_id):
                 return redirect(_review_url(request, batch, view, page_number))
         except ValidationError as error:
             error_message = " ".join(error.messages)
+    automatic_groups = []
+    unmatched_groups = []
+    for group in groups:
+        section = automatic_groups if group["automatic_person"] else unmatched_groups
+        section.append((group, form[group["field_name"]] if form else None))
     return render_live(
         request,
         "phone/call_history_review.html",
@@ -409,10 +452,8 @@ def call_history_review(request, case_id, import_id):
             "tabs": REVIEW_TABS,
             "form": form,
             "page_obj": page_obj,
-            "groups": [
-                (group, form[f"group_{index}"] if form else None)
-                for index, group in enumerate(groups)
-            ],
+            "automatic_groups": automatic_groups,
+            "unmatched_groups": unmatched_groups,
             "rows": _row_details(request, page_rows, batch, case, form)
             if page_rows
             else (),

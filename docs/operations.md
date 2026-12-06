@@ -280,11 +280,13 @@ keys. See [evidence lifecycle and cleanup recovery](evidence.md#private-storage-
 
 ## Upgrades and hosted deployment
 
-Before upgrading, [capture a matching backup](#capture-a-matching-backup) and
-leave all writers stopped until migration and verification finish. If the old
-Compose project has separate `proxy` and `events` services, stop them with
-the old Compose file so web can bind the loopback port. On hosted upgrades,
-route `/events/` to the web Application. Inspect
+For self-hosted upgrades or hosted maintenance, [capture a matching
+backup](#capture-a-matching-backup) and leave writers stopped until migration
+and verification finish. Routine hosted releases use [automatic
+migrations](#hosted-migrations) when the replacement worker starts. If the old
+Compose project has separate `proxy` and `events` services, stop them with the
+old Compose file so web can bind the loopback port. On hosted upgrades, route
+`/events/` to the web Application. When planning maintenance, inspect
 `migrate --plan` and the migration files for schema locks, retained-data
 backfills, and rollback constraints. Catalogue backfills use saved results
 and can take longer with more findings. For an interrupted concurrent index
@@ -438,11 +440,11 @@ For Compose, apply the [upgrade procedure](#upgrades-and-hosted-deployment) with
 the previous services stopped. For the existing hosted deployment, set
 `PANDECT_PRODUCTION_DATABASE_BASELINE=domain-apps-v1-celery` in GitHub's
 `production` environment after completing the maintenance preparation.
-Run the [hosted migration procedure](#hosted-migrations) while the previous web
-release is offline. Once Redis is up and the current application is available, run
-`python manage.py resend_task_deliveries --unpublished` in the new application
-environment to submit the migrated deliveries. Verify both queues and the
-retained evidence before reopening traffic.
+Keep the previous web and worker offline while the replacement worker applies
+the [hosted migrations](#hosted-migrations). Once Redis and the application
+are available, run `python manage.py resend_task_deliveries --unpublished` in
+the new application environment to submit the migrated deliveries. Verify both
+queues and the retained evidence before reopening traffic.
 Keep the archive for recovery. To roll back to the older release, restore the
 matching pre-cutover database and evidence backup with the previous images.
 
@@ -503,7 +505,8 @@ private **PostgreSQL** and **Redis** resources.
    support other deployment requirements. Set the same `PANDECT_CELERY_BROKER_URL`
    in web and worker to the private Redis endpoint and logical database.
    Store broker credentials as runtime secrets. Use authenticated Redis and
-   configure certificate verification when connecting with TLS.
+   configure certificate verification when connecting with TLS. Give the worker's
+   PostgreSQL role permission to apply migrations to the production database.
 4. Mount the same private persistent named volume at `/app/data` in web and
    worker. Keep them on the same server and storage-owning Swarm node;
    local named volumes are not shared between nodes. The application UID must
@@ -515,15 +518,13 @@ private **PostgreSQL** and **Redis** resources.
    public edge. Use Dokploy's settings for Traefik. Serve `/events/` through the
    same web route and stream `text/event-stream` without caching or buffering.
    Keep the worker, database, and broker private.
-6. Prepare the database using the [hosted migration procedure](#hosted-migrations).
-   Deploy the singleton worker first. Its startup verifies the broker and
-   schema, emits `PANDECT_WORKER_PREPARED <APP_COMMIT_SHA>`, and starts one
-   Celery worker serving both `default` and `analysis`.
-   Confirm the new worker's running task, image digest, and release marker.
-   Deploy web, verify the running task uses the expected image digest through
-   Dokploy, and check both `/health/` and `/events/health/` through the public
-   route. The latter becomes ready once the web process subscribes to PostgreSQL
-   notifications.
+6. Set up the [GitHub production environment](#continuous-deployment). CD
+   starts the singleton worker from the staged image. The worker applies
+   [migrations](#hosted-migrations) before accepting jobs, and CD waits for
+   worker readiness before rolling out web. Confirm the running tasks use the
+   expected digest and check both `/health/` and `/events/health/` through the
+   public route. The latter becomes ready once the web process subscribes to
+   PostgreSQL notifications.
 
 Each ASGI web worker maintains one PostgreSQL LISTEN connection and admits up to
 64 simultaneous case streams, up to four per account and sixteen per case.
@@ -532,10 +533,9 @@ If investigators see delayed updates, check
 `/events/health/`, then confirm the proxy flushes event responses and forwards
 the session cookie on the same origin. Event delivery uses normal case access.
 
-Disable native push autodeployment; GitHub CD owns activation after CI. Application
-releases preserve the independently provisioned database and broker. The
-stop-first worker verifies the schema. Run the first
-[Celery cutover](#celery-queue-cutover) or the
+Disable native push autodeployment so GitHub CD owns activation after CI.
+Application releases preserve the independently provisioned database and broker.
+Run the first [Celery cutover](#celery-queue-cutover) or the
 [direct dispatch cutover](#switch-to-direct-task-dispatch) in maintenance,
 depending on the previous release.
 
@@ -564,7 +564,6 @@ After activation, run in the deployed web Application terminal:
 ```sh
 cd /app
 python manage.py check --deploy
-python manage.py migrate --check
 python manage.py check_task_worker --timeout 30
 python manage.py check_task_worker --queue-name analysis --timeout 30
 ```
@@ -583,33 +582,25 @@ and restore commands. Restore with the matching application revision.
 
 ### Hosted migrations
 
-For a first deployment or a release with database migrations, use the exact
-staged image digest from the CD build. On the production database network, use
-a disposable container with the candidate image and a private environment
-file containing the Django bootstrap and target PostgreSQL settings. Confirm
-the database identity and inspect the candidate's `migrate --plan`. When there
-are no pending migrations, run `migrate --check` while the current services
-continue running. When migrations are pending, stop old web writers, drain and
-stop workers, and take the coordinated backup before applying them. Keep those
-processes stopped until migration verification succeeds.
+Dokploy stops the previous singleton worker before starting its replacement.
+The replacement checks Redis, runs `python manage.py migrate --noinput` against
+PostgreSQL, queues message lead scans, and starts Celery. CD waits for the
+replacement worker's readiness before deploying web. Routine releases apply
+migrations during this startup sequence. Self-hosted upgrades use the
+[explicit migration procedure](#upgrades-and-hosted-deployment).
 
-```sh
-docker run --rm --network "$database_network" --env-file "$release_env" \
-  "$candidate_image" python manage.py migrate --plan
-docker run --rm --network "$database_network" --env-file "$release_env" \
-  "$candidate_image" python manage.py migrate --noinput
-docker run --rm --network "$database_network" --env-file "$release_env" \
-  "$candidate_image" python manage.py migrate --check --noinput
-```
+The previous web release can continue serving while the worker applies
+migrations. Keep migrations compatible with that version. Add schema before
+switching code to it, and remove old schema in a later release after all
+writers have stopped using it. For an incompatible change or a migration that
+needs extended locks, prepare the [coordinated backup](#capture-a-matching-backup)
+and quiesce writers before merging the change to `main`.
 
-Use one migration container at a time. For the first rollout, a changed schema
-or migration runtime, or an unverified production baseline, CD requires an
-operator checkpoint before draining the worker. After the private check passes,
-set the `production` environment variable `PANDECT_PRODUCTION_MIGRATED_IMAGE`
-to the exact staged `ghcr.io/…@sha256:…` reference and re-run the failed deploy
-job. A different digest needs its own verification. The worker checks again
-at startup and exits before taking jobs
-when the candidate schema is pending.
+If a migration fails, worker startup exits before Celery starts and CD stops
+before deploying web. Inspect the matching Dokploy worker deployment and logs
+before retrying. Earlier migrations in the plan may have committed. If CD times
+out, check whether the worker is still applying migrations before rerunning the
+failed deploy job.
 
 ### Continuous deployment
 
@@ -652,8 +643,11 @@ configuration. The helper preserves operator-owned environments, mounts, domains
 database, and secret-store settings; it never redeploys PostgreSQL.
 Before changing either service, CD checks that the IDs resolve to the native
 Docker Applications named `worker` and `web`, with distinct services in the same
-environment and placement. Both Applications must be idle. The helper checks
-each Application again immediately before updating it.
+environment and placement. Both Applications must be idle. The worker replica
+count and any custom worker Swarm mode must allow only one worker. Finish
+scaling down a multi-replica worker before starting CD so all other slots have
+stopped before the replacement applies migrations.
+The helper checks each Application again immediately before updating it.
 
 CD queues releases without cancelling active ones. Commit ancestry guards
 prevent an older source from replacing a newer attempted rollout. Confirm the
@@ -670,14 +664,15 @@ tested commit, image digest, CI and CD attempts, and candidate version. The newe
 informs future CI classification. It stays uncertain until both services pass
 verification and the helper records success.
 
-The singleton worker updates stop-first and checks schema readiness. The Celery
-ready signal reports the revision once the worker consumes `default` and
-`analysis`. Its Swarm task must stay on the expected image for 60 seconds before
-web updates start-first. CD checks web task stability, the expected image digest,
-and both public readiness endpoints. Run a worker probe per queue to verify queue
-execution. On a retry after web failure, CD can reuse the independently verified
-worker when the previous attempt matches the staged release and the same task
-still runs that exact digest. Check the workflow summary for both stage timings.
+The singleton worker updates stop-first and applies pending migrations before
+starting Celery. The Celery ready signal reports the revision once the worker
+consumes `default` and `analysis`. Its Swarm task must stay on the expected image
+for 60 seconds before web updates start-first. CD checks web task stability,
+the expected image digest, and both public readiness endpoints. Run a worker
+probe per queue to verify queue execution. On a retry after web failure, CD can
+reuse the independently verified worker when the previous attempt matches the
+staged release and the same task still runs that exact digest. The workflow
+summary reports worker and web timings.
 
 Successful GitHub releases use consecutive `v1.N` versions beginning at `v1.0`.
 After deployment, CD promotes the verified digest to the candidate version tag

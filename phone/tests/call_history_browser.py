@@ -27,6 +27,15 @@ class CallHistoryBrowserTests(BrowserTestCase):
         caller = Person.objects.create(
             case=case, first_name="Synthetic caller", phone_number="(705) 555-0100"
         )
+        less_frequent_identifier = "caller@example.test"
+        more_frequent_number = "+17055550102"
+        review_viewports = (
+            (1440, 900),
+            (1440, 1024),
+            (768, 1024),
+            (390, 844),
+            (320, 844),
+        )
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
@@ -51,6 +60,15 @@ class CallHistoryBrowserTests(BrowserTestCase):
                         "buffer": call_history_csv(
                             {},
                             {"Number": ""},
+                            {
+                                "Number": less_frequent_identifier,
+                                "Service": "FaceTime Audio",
+                            },
+                            {"Number": more_frequent_number},
+                            {
+                                "Number": more_frequent_number,
+                                "Date": "2025-02-10 15:31:00",
+                            },
                             {"Date": "2025-11-02 01:30:00"},
                         ),
                     }
@@ -80,13 +98,38 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Review call history")
                 ).to_be_visible()
-                match = page.get_by_label(f"Person for {NUMBER}", exact=True)
+                automatic = page.get_by_role(
+                    "region", name="Automatic person matches", exact=True
+                )
+                unmatched = page.get_by_role(
+                    "region",
+                    name="Identifiers without an automatic match",
+                    exact=True,
+                )
+                expect(automatic.or_(unmatched).get_by_role("heading")).to_have_text(
+                    [
+                        "Automatic person matches",
+                        "Identifiers without an automatic match",
+                    ]
+                )
+                expect(unmatched.get_by_role("link")).to_have_text(
+                    [
+                        f"View 2 rows for {more_frequent_number}",
+                        f"View 1 row for {less_frequent_identifier}",
+                    ]
+                )
+                match = automatic.get_by_label(f"Person for {NUMBER}", exact=True)
                 expect(match).to_have_value(str(caller.pk))
                 expect(match).to_have_accessible_description(
                     "Suggested from a case person's phone number."
                 )
-                match.scroll_into_view_if_needed()
-                self.capture(page, engine, "person-match-390-844")
+                for width, height in review_viewports:
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    match.scroll_into_view_if_needed()
+                    self.capture(page, engine, f"person-match-{width}-{height}")
                 save = page.get_by_role("button", name="Save choices", exact=True)
                 save.press("Enter")
                 expect(page.get_by_text("Review choices saved.")).to_be_visible()
@@ -96,13 +139,7 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_text("This date occurs twice in the export timezone.")
                 ).to_be_visible()
-                for width, height in (
-                    (1440, 900),
-                    (1440, 1024),
-                    (768, 1024),
-                    (390, 844),
-                    (320, 844),
-                ):
+                for width, height in review_viewports:
                     page.set_viewport_size({"width": width, "height": height})
                     self.assertLessEqual(
                         page.evaluate("document.documentElement.scrollWidth"), width + 1
@@ -118,5 +155,5 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 self.assertEqual(self.db(_run_import, batch_id), "completed")
                 page.get_by_role("link", name="Refresh status", exact=True).click()
                 expect(
-                    page.get_by_text("2 published · 0 skipped · 1 held for review")
+                    page.get_by_text("5 published · 0 skipped · 1 held for review")
                 ).to_be_visible()

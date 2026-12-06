@@ -139,6 +139,11 @@ def sitemap(request):
 
 
 @require_safe
+def sitemap_redirect(request):
+    return redirect("marketing:sitemap", permanent=True)
+
+
+@require_safe
 def robots(request):
     return HttpResponse(
         f"User-agent: *\nDisallow:\n\nSitemap: {public_url('sitemap')}\n",

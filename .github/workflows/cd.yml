@@ -133,7 +133,7 @@ jobs:
     env:
       PANDECT_VERSION: ${{ needs.verify.outputs.version }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 35
+    timeout-minutes: 55
     permissions:
       contents: read
       packages: read
@@ -179,7 +179,6 @@ jobs:
           CI_RUN_ID: ${{ github.event.workflow_run.id }}
           CI_RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
           PANDECT_PRODUCTION_DATABASE_BASELINE: ${{ vars.PANDECT_PRODUCTION_DATABASE_BASELINE }}
-          PANDECT_PRODUCTION_MIGRATED_IMAGE: ${{ vars.PANDECT_PRODUCTION_MIGRATED_IMAGE }}
           DOKPLOY_URL: ${{ secrets.DOKPLOY_URL }}
           DOKPLOY_API_KEY: ${{ secrets.DOKPLOY_API_KEY }}
           DOKPLOY_WEB_APPLICATION_ID: ${{ secrets.DOKPLOY_WEB_APPLICATION_ID }}

@@ -214,16 +214,21 @@ configured upload limit. Zero duration is retained as zero. The export supplies
 no separate call outcome, and contact labels and numbers are reported information.
 
 Pandect retains the exact original at upload. Background preparation builds a
-paginated review. Under **Person matches**, Pandect suggests a person when
-exactly one case person has an equivalent phone number. It ignores spaces,
-parentheses, hyphens, and periods, and treats a ten-digit North American number
-as equivalent with or without `1` or `+1`. Review the suggestions and save choices
-before moving to another page. You can leave a participant unlinked or make an
-exception in **Source rows**. The review flags possible repeats in distinct
-exports from the same source. Inspect both sides, then keep or skip the flagged
-rows with individual exceptions. Both originals and the skipped rows remain
-available for review. Rows with ambiguous or nonexistent times stay in review
-with the original clock and reason while ready calls publish.
+paginated review. Under **Person matches**, the first section lists numbers with
+a unique match to a case person's phone number. The remaining reported
+identifiers follow, ordered from most to fewest source rows. Matching ignores
+spaces, parentheses, hyphens, and periods, and treats a ten-digit North American
+number as equivalent with or without `1` or `+1`. Section placement follows the
+available phone match even after you save a choice. If a person edit moves a
+group while your review is open, your choice still applies to its original
+identifier. Review the suggestions and save choices before moving to another
+page. You can leave a participant unlinked or make an exception in **Source rows**.
+
+The review flags possible repeats in distinct exports from the same source.
+Inspect both sides, then keep or skip the flagged rows with individual
+exceptions. Both originals and the skipped rows remain available for review. Rows
+with ambiguous or nonexistent times stay in review with the original clock and
+reason while ready calls publish.
 
 Each published call appears in **Evidence** and **Chronology** and links to its
 source row. Calls can appear with either or both people unlinked. Evidence
