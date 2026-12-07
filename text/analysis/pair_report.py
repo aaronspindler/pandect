@@ -1,6 +1,6 @@
 """Present retained measurements and original passages for the CLI and case reader."""
 
-from django.urls import reverse
+from urllib.parse import urlsplit
 
 from core.evidence.citation_navigation import citation_link
 
@@ -210,28 +210,34 @@ def human_report(result):
     return "\n".join(lines)
 
 
-def case_report(result, sources, origin):
-    """Build links only to verified case inputs and offsets in the retained body."""
-    by_id = {source.id: source for source in sources}
-    original_links = {}
+def case_report(result, sources, origin, *, targets=None, case_id=None):
+    """Resolve excerpt offsets against the precise case text used for scoring."""
+    if targets is None:
+        targets = {
+            s.id: {
+                "title": s.item.title,
+                "text": s.text,
+                "url": s.original_url,
+                "offset": 0,
+                "highlight": True,
+            }
+            for s in sources
+        }
+        case_id = sources[0].item.case_id if sources else None
+    originals = {}
+    anchors = {}
 
     def document(key):
-        if key not in original_links:
-            source = by_id.get(key)
-            original_links[key] = {
-                "title": source.item.title if source else "Source unavailable",
-                "url": citation_link(
-                    source.original_url,
-                    origin,
-                    source.item.case_id,
-                    "Back to writing comparison",
-                )
-                if source
-                else "",
+        if key not in originals:
+            target = targets.get(key)
+            url = target["url"] if target else ""
+            originals[key] = {
+                "title": target["title"] if target else "Source unavailable",
+                "url": citation_link(url, origin, case_id, "Back to writing comparison")
+                if url
+                else ("#ranked-paste" if target and key == "paste" else ""),
             }
-        return original_links[key]
-
-    anchors = {}
+        return originals[key]
 
     def example(ex):
         if not ex:
@@ -239,22 +245,30 @@ def case_report(result, sources, origin):
         key, start, end = ex["document_id"], ex["start"], ex["end"]
         anchor = (key, start, end)
         if anchor not in anchors:
-            source = by_id.get(key)
+            target = targets.get(key)
             url = ""
             if (
-                source
-                and 0 <= start < end <= len(source.text)
-                and source.text[start:end] == ex["text"]
+                target
+                and 0 <= start < end <= len(target["text"])
+                and target["text"][start:end] == ex["text"]
             ):
-                url = reverse(
-                    "core:evidence:detail",
-                    args=[source.item.case_id, source.kind, source.item.pk],
-                    query={"passage": f"{start}-{end}"},
-                    fragment="cited-passage",
-                )
-                url = citation_link(
-                    url, origin, source.item.case_id, "Back to writing comparison"
-                )
+                url = target["url"]
+                if key == "paste" and not url:
+                    url = f"?sample_passage={start}-{end}#cited-passage"
+                elif url:
+                    if target["highlight"]:
+                        offset = target["offset"]
+                        url = (
+                            urlsplit(url)
+                            ._replace(
+                                query=f"passage={start + offset}-{end + offset}",
+                                fragment="cited-passage",
+                            )
+                            .geturl()
+                        )
+                    url = citation_link(
+                        url, origin, case_id, "Back to writing comparison"
+                    )
             anchors[anchor] = {"title": document(key)["title"], "url": url}
         return ex | anchors[anchor]
 

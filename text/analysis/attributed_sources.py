@@ -70,6 +70,14 @@ def check_message_count(count):
 
 def writing_scope(operation, parameters):
     scope = parameters.get("writing_scope", {})
+    if (
+        operation == "pair_authorship"
+        and isinstance(scope, dict)
+        and scope.get("version") == 2
+        and scope.get("ranking_run_id")
+        and scope.get("candidate_id")
+    ):
+        return scope
     if operation == "full_writing_search" and isinstance(scope, dict):
         return scope if scope.get("version") == 2 else None
     if (

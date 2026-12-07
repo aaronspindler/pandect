@@ -1,9 +1,20 @@
+{% load search_matches %}
 <section class="analysis-result-overview" aria-labelledby="pair-summary">
   <h2 id="pair-summary">Pairwise authorship comparison</h2>
+  {% if ranked_scope %}
+    <p>Sample A contains questioned writing. Sample B contains reference writing attributed to {{ ranked_writer|default:"the selected case person" }}.</p>
+  {% endif %}
   {% if report.probability == None %}<p><strong>Same-author probability unavailable.</strong> {{ report.reason }}</p>
   {% else %}<p>Calibrated same-author probability · {{ report.probability|floatformat:3 }}. Calibration population · {{ report.calibration_population }}. Assumed base rate · {{ report.applied_base_rate|floatformat:3 }}.</p>{% endif %}
   <p>Sample A has {{ report.left.words }} usable word{{ report.left.words|pluralize }} across {{ report.left.documents|length }} document{{ report.left.documents|length|pluralize }}.
     Sample B has {{ report.right.words }} across {{ report.right.documents|length }} document{{ report.right.documents|length|pluralize }}.</p>
+  {% if ranked_scope %}<details class="disclosure"{% if ranked_scope.coverage.left.selected < ranked_scope.coverage.left.contributing or ranked_scope.coverage.right.selected < ranked_scope.coverage.right.contributing %} open{% endif %}>
+    <summary>How passages were selected</summary>
+    <p>A uses {{ ranked_scope.coverage.left.selected }} of {{ ranked_scope.coverage.left.eligible }} eligible originals. B uses {{ ranked_scope.coverage.right.selected }} of {{ ranked_scope.coverage.right.eligible }}.
+      The full ranking used {{ ranked_scope.coverage.left.contributing }} contributing source group{{ ranked_scope.coverage.left.contributing|pluralize }} for A and {{ ranked_scope.coverage.right.contributing }} for B. Each side includes up to eight originals of at most 6,000 characters each, spread across the available writing contexts.</p>
+  </details>
+    {% if ranked_scope.pasted_text %}<details class="disclosure" id="ranked-paste"{% if sample_passage %} open{% endif %}><summary>Saved pasted sample</summary><pre class="contact-pasted-sample"><code>{{ ranked_scope.pasted_text|highlight_passage:sample_passage }}</code></pre></details>{% endif %}
+  {% endif %}
   {% for caution in report.cautions %}
     <p>{{ caution.detail }}{% for example in caution.examples %} <q>{{ example.text }}</q>{% endfor %}</p>
   {% endfor %}

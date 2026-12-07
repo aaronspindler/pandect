@@ -2,7 +2,7 @@ from django.urls import path
 
 from people import views
 from text.contact_search_views import contact_search
-from text.full_writing_views import case_writing_search
+from text.full_writing_views import case_writing_search, inspect_ranked_writer
 from text.writer_sequence_views import writer_sequence
 from text.writing_match_views import writing_match
 from text.writing_views import writing_style
@@ -19,6 +19,11 @@ urlpatterns = [
     path("compare-writing/", writing_match, name="writing_match"),
     path("compare-writers/", writer_sequence, name="writer_sequence"),
     path("find-similar-writers/", case_writing_search, name="case_writing_search"),
+    path(
+        "find-similar-writers/<uuid:run_id>/<uuid:person_id>/inspect/",
+        inspect_ranked_writer,
+        name="inspect_ranked_writer",
+    ),
     path(
         "attribute-writing/", written_attribution_list, name="written_attribution_list"
     ),

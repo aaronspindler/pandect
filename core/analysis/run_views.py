@@ -59,7 +59,7 @@ from text.analysis.attributed_sources import (
     writing_scope,
 )
 from text.analysis.contact_reader import contact_search_report
-from text.analysis.full_writing_reader import full_writing_report
+from text.analysis.full_writing_reader import WRITERS_PER_PAGE, full_writing_report
 from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
 from text.analysis.profile_reader import attributed_example_sources, writing_profile
 from ui.live import render_live
@@ -76,7 +76,7 @@ def detail(request, case_id, run_id):
     source_page = result = None
     writing_sources = []
     profile_sources = None
-    full_report = None
+    full_report = ranked_targets = None
     try:
         if writing := writing_scope(run.operation, run.parameters):
             source_page = Paginator(run.inputs, 50).get_page(
@@ -112,6 +112,10 @@ def detail(request, case_id, run_id):
                     full_report = full_writing_report(
                         case, run, writing, data["full_writing_search"], request.GET
                     )
+                if run.operation == "pair_authorship":
+                    from text.analysis.ranked_pair import ranked_pair_sources
+
+                    ranked_targets = ranked_pair_sources(case, writing, run.inputs)
         else:
             sources = resolve_active_inputs(run, case, require_current_review=False)
             try:
@@ -211,6 +215,20 @@ def detail(request, case_id, run_id):
         "writing_source_page": source_page,
         "writing_sources": writing_sources,
     }
+    if writing and run.operation == "pair_authorship" and source_error is None:
+        context["ranked_scope"] = writing
+        context["ranked_writer"] = Person.objects.filter(
+            case=case, pk=writing["candidate_id"]
+        ).first()
+        context["back_label"] = "Back to writer ranking"
+        context["back_to_analysis"] = reverse(
+            "core:analysis:detail",
+            args=[case.pk, writing["ranking_run_id"]],
+            query={
+                "writer_page": (writing["ranking_position"] - 1) // WRITERS_PER_PAGE + 1
+            },
+            fragment=f"writer-{writing['candidate_id']}",
+        )
     if run.operation in {"style_profiles", "style_change"} and (
         scope := run.parameters.get("writing_scope")
     ):
@@ -292,7 +310,11 @@ def detail(request, case_id, run_id):
                 from text.analysis.pair_report import case_report
 
                 context["pair_report"] = case_report(
-                    result.data["pair_comparison"], sources, request.get_full_path()
+                    result.data["pair_comparison"],
+                    sources,
+                    request.get_full_path(),
+                    targets=ranked_targets,
+                    case_id=case.pk,
                 )
             if run.operation == "transcription":
                 add_word_playback(
@@ -330,11 +352,22 @@ def detail(request, case_id, run_id):
                 used = set(report["reference_source_ids"]) | set(
                     report["sample_source_ids"]
                 )
+                visible = {row["id"] for row in source_page}
+                copy_reasons = {
+                    key: group["reason"]
+                    for group in report.get("copy_groups", [])
+                    for key in (group["reference_ids"] or group["sample_ids"])
+                    if key in visible
+                }
                 context["full_writing_inventory"] = [
                     {
                         "source": source,
                         "role": row["writing_role"],
                         "used": source.id in used,
+                        "copy_reason": copy_reasons.get(source.id),
+                        "exclusions": report.get("text_exclusions", {}).get(
+                            source.id, []
+                        ),
                     }
                     for source, row in zip(
                         writing_sources, source_page.object_list, strict=True

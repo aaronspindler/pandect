@@ -52,8 +52,10 @@ source linking.
 Evaluate the [two-writer sequence comparison](analysis-communications.md#compare-two-writers)
 on representative confirmed writing, including changes in topic, channel and
 audience, before claiming field accuracy. For the [case-wide writing search](analysis-communications.md#find-similar-writers),
-include trials where the actual writer is absent and measure how often the
-search still reports a lead. Evaluate biometric false matches separately.
+the [held-out SMS benchmark](conversation-writer-ranking-benchmark.md) measures
+how often the search still reports a lead when the sending account is absent.
+Repeat on independent, confirmed writers and additional genres before
+estimating identification probabilities. Evaluate biometric false matches separately.
 Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond

@@ -17,6 +17,8 @@
     <p>{{ report.reason }}</p>
     {% if not report.comparison and can_edit and can_retry %}
       {% include 'core/analysis/detail.html#retry_form' with retry_button='Compare all three methods' %}
+    {% elif report.comparison and run.method_version == '2' and can_edit and can_retry %}
+      {% include 'core/analysis/detail.html#retry_form' with retry_button='Reanalyze with copy checks' %}
     {% endif %}
     <p class="contact-overview-links"><a href="#contact-sample">{% if report.pasted_text %}Saved pasted text{% else %}{{ report.sample_used }} contributing sample source{{ report.sample_used|pluralize }}{% endif %}</a> · <a href="#contact-ranking">{{ report.ranked.paginator.count }} ranked writer{{ report.ranked.paginator.count|pluralize }}</a>{% if report.ruled_out %} · <a href="#contact-ruled-out">{% if report.ruled_out|length == 1 and report.ruled_out.0 %}{{ report.ruled_out.0 }}{% else %}{{ report.ruled_out|length }} people{% endif %} ruled out</a>{% endif %}</p>
   </section>
@@ -58,7 +60,7 @@
               </tr></thead>
               <tbody>
                 {% for row in report.ranked %}
-                  <tr>
+                  <tr id="writer-{{ row.person_id }}">
                     <th scope="row">
                       {% partial person_link %}
                       {% partial reference_details %}
@@ -99,6 +101,7 @@
               <li>
                 <h4>{% if row.person %}<a href="{% url 'people:detail' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}</h4>
                 <p>{{ row.reason }} {{ row.messages }} of {{ row.available }} reference source{{ row.available|pluralize }} contributed.</p>
+                {% partial copy_counts %}
               </li>
             {% endfor %}
           </ul>
@@ -113,6 +116,7 @@
     <summary>How the comparison was made</summary>
     <p>{% if report.comparison %}Writing habits compare six measured traits. Character patterns compare groups of four characters. The topic-masked method replaces topic words with markers before comparing the patterns. Pandect checks whether the same writer leads when it leaves out one method at a time and when it gives the two character methods half the weight together.{% else %}Style match is 100 minus the average gap across six writing habits.{% endif %}</p>
     <p>The comparison uses all eligible reference writing, balances well represented contexts, and leaves open the possibility that someone outside the case wrote the sample.</p>
+    {% if report.probability_reason %}<p>Overlapping copies count once per source group. References that share wording with the sample or across attributed writers are excluded. Each remaining original contributes at most the weight of 30 words within its context. {{ report.probability_reason }}</p>{% endif %}
   </details>
 </div>
 
@@ -120,10 +124,26 @@
   {% if row.person %}<a href="{% url 'people:writing_style' case.pk row.person.pk %}">{{ row.person }}</a>{% else %}Person unavailable{% endif %}
 {% endpartialdef %}
 
+{% partialdef copy_counts %}
+  {% if row.copy_count or row.ambiguous_count or row.sample_overlap_count %}
+    <p class="match-scope">Excluded reference originals · {{ row.copy_count }} additional copies · {{ row.sample_overlap_count }} sharing wording with the sample · {{ row.ambiguous_count }} sharing wording across writers.</p>
+  {% endif %}
+{% endpartialdef %}
+
 {% partialdef reference_details %}
   <details class="disclosure">
     <summary>Inspect comparison{% if row.person %}<span class="visually-hidden"> for {{ row.person }}</span>{% endif %}</summary>
     <p class="match-scope">{{ row.messages }} of {{ row.available }} reference source{{ row.available|pluralize }} contributed · {{ row.words }} usable words · {{ row.conversations }} writing context{{ row.conversations|pluralize }}</p>
+    {% partial copy_counts %}
+    {% if row.inspection_run_id %}
+      <p><a class="record-link" href="{% url 'core:analysis:detail' case.pk row.inspection_run_id %}">Open passage comparison<span class="visually-hidden"> for {{ row.person }}</span></a></p>
+    {% elif can_edit and row.inspection_ids and report.inspection_sample_ids %}
+      <form method="post" action="{% url 'people:inspect_ranked_writer' case.pk run.pk row.person_id %}">
+        {% csrf_token %}<button type="submit" class="button">Compare original passages<span class="visually-hidden"> for {{ row.person }}</span></button>
+      </form>
+    {% elif can_edit and report.probability_reason %}
+      <p>A passage comparison needs a contributing original of at most 6,000 characters on each side.</p>
+    {% endif %}
     <ul>
       {% for group in row.coverage %}<li>{{ group.source_type }} · {{ group.count }} with {% if group.attribution == 'confirmed' %}confirmed authorship{% else %}recorded attribution{% endif %}</li>{% endfor %}
     </ul>
@@ -139,8 +159,10 @@
   <section class="contact-pane" id="contact-sample" aria-labelledby="contact-sample-heading">
     <h2 id="contact-sample-heading">Sample {% if report.pasted_text %}text{% else %}messages and passages{% endif %}</h2>
     <p class="contact-caption">{% if not report.pasted_text %}{{ report.sample_used }} of {{ report.originals_count }} selected sources contributed · {% endif %}{{ report.sample_words }} usable word{{ report.sample_words|pluralize }}</p>
+    {% if report.sample_copy_count %}<p>{{ report.sample_copy_count }} additional copy-linked sample source{{ report.sample_copy_count|pluralize }} excluded from scoring.</p>{% endif %}
     {% if report.pasted_text %}
       <pre class="contact-pasted-sample"><code>{{ report.pasted_text }}</code></pre>
+      {% include 'text/writing_exclusions.html' with spans=report.paste_exclusions only %}
     {% else %}
       <ol class="contact-messages" start="{{ report.sample_page.start_index }}">
         {% for sample in report.sample_page %}
@@ -148,6 +170,7 @@
             <h3><a href="{{ sample.original.original_url }}">{{ sample.original.item.title }}</a></h3>
             {% if not sample.contributed %}<p class="contact-caption">Excluded from scoring after quotation and copy checks.</p>{% endif %}
             <blockquote>{{ sample.body|linebreaksbr }}</blockquote>
+            {% include 'text/writing_exclusions.html' with spans=sample.exclusions only %}
             <a class="record-link" href="{{ sample.original.original_url }}">Open original<span class="visually-hidden"> for {{ sample.original.item.title }}</span></a>
           </li>
         {% endfor %}

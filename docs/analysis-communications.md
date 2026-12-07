@@ -361,7 +361,17 @@ The report compares six writing habits, four-character patterns, and the
 same character patterns after masking topic words. Each uses the same
 contributing originals. The character methods mask recorded name components
 from the saved case roster as well as numbers, email addresses, and links.
-Reference groups balance writing across contexts.
+The search groups exact copies, equivalent word sequences and passages linked
+by an uninterrupted sequence of eight words. A chain of matching passages
+counts as one group. It retains the first usable original in inventory order.
+A shared template or a common phrase can link independently written messages.
+Reference groups that overlap the sample or span multiple attributed writers
+are excluded entirely. The saved inventory includes their originals and the
+download records the group memberships. **Excluded text** lists each marked
+range and its reason in the saved sample or source inventory. Each contributing
+passage carries up to 30 words of weight within its context. Each context also
+carries up to 30 words of weight. The displayed word counts still describe the
+actual text.
 
 Inspect each similarity score and rank beside the combined ranking. The
 combined rank gives each method equal weight and averages their ranks. A
@@ -379,6 +389,29 @@ writing remain visible. Earlier reports retain their original scores. On a
 saved full-history report with writing-habit scores, owners and editors can
 choose **Compare all three methods** to queue a linked report with the same
 sample, exclusions, and reference inventory.
+On a three-method report made before the group checks, **Reanalyze with copy
+checks** runs the current method on the same inventory.
+
+Under **Inspect comparison** for any ranked writer, **Compare original
+passages** queues a local pairwise comparison. It uses up to eight
+contributing originals per side, each at most 6,000 characters. It spreads
+the selection across available contexts and the frozen source order. It chooses
+at most one attributed passage per retained original, independently of the
+scores. Longer passages still contribute to the full
+ranking. The comparison shows how many originals qualified, the measured
+habits and contradictory observations, citations, frozen character-vocabulary
+coverage, directional PPM scores, and the effect of omitting each source
+group. Use **Back to writer ranking** to return to that candidate. Viewers
+can reopen saved comparisons. Cited offsets refer to the analyzed passage.
+Links open highlighted original text, the retained extraction, or the exact
+pasted sample. See [pairwise authorship verification](pair-authorship.md).
+
+The candidate list can omit the actual writer. The pair measurements explain
+only the selected comparison and do not update the ranking. Recorded senders
+alone cannot establish how distinctive a habit is in an independently
+verified writer population. The case search returns a null same-author
+probability. The [held-out SMS benchmark](conversation-writer-ranking-benchmark.md)
+reports both donor-present and donor-absent trials.
 
 Owners and editors queue one local job for the whole sample. The report
 accounts for all eligible reference originals without sampling a fixed number

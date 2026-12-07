@@ -1,0 +1,6 @@
+{% if spans %}
+<details class="disclosure">
+  <summary>Excluded text ({{ spans|length }} marked range{{ spans|length|pluralize }})</summary>
+  <ul>{% for span in spans %}<li>{{ span.reason }} · characters {{ span.start }}–{{ span.end }} in the selected text</li>{% endfor %}</ul>
+</details>
+{% endif %}

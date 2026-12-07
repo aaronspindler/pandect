@@ -1,6 +1,6 @@
 """Set up a case-wide writing search from pasted or retained originals."""
 
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from django import forms
 from django.contrib import messages
@@ -22,13 +22,13 @@ from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_http_methods, require_POST
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.navigation import finding_url
-from core.analysis.services import case_run
+from core.analysis.services import case_run, start_run
 from people.models import Person
 from text.analysis.attributed_sources import (
     MAX_WRITING_MESSAGES,
@@ -51,6 +51,30 @@ PAGE_SIZE = 25
 SOURCE_KINDS = ("message", "passage")
 SAMPLE_KINDS = (*SOURCE_KINDS, "recorded")
 ORIGIN_KINDS = (*SAMPLE_KINDS, "source-text", "source-passage")
+
+
+@product_login_required
+@require_POST
+def inspect_ranked_writer(request, case_id, run_id, person_id):
+    case = get_case(request.user, case_id, edit=True)
+    try:
+        run, _ = start_run(
+            request.user,
+            case.pk,
+            "pair_authorship",
+            [],
+            parameters={"ranking_run_id": str(run_id), "candidate_id": str(person_id)},
+            submission_id=uuid5(run_id, str(person_id)),
+        )
+    except (AnalysisError, ValidationError) as error:
+        message = (
+            error_message(error.code)
+            if isinstance(error, AnalysisError)
+            else error.messages[0]
+        )
+        messages.error(request, message)
+        return redirect("core:analysis:detail", case.pk, run_id)
+    return redirect("core:analysis:detail", case.pk, run.pk)
 
 
 class CaseWritingForm(forms.Form):

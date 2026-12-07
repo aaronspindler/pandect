@@ -33,6 +33,23 @@ class Passage:
     conversation: object
 
 
+def _count_words(text, start, end, counts):
+    segment = []
+    for match in WORD.finditer(text, start, end):
+        token = match.group()
+        folded = token.casefold().replace("’", "'")
+        following = text[match.end()] if match.end() < end else ""
+        apostrophe = "'" in folded
+        counts[0] += token[0].isupper()
+        counts[1] += len(token) - apostrophe <= 3
+        counts[2] += apostrophe
+        counts[3] += following in ENDING
+        counts[4] += following in COMMA
+        counts[5] += folded in FUNCTION_WORDS
+        segment.append(folded)
+    return segment
+
+
 def _passage(text, conversation=None, *, pasted=False):
     text = unicodedata.normalize("NFC", text)
     # Apply the same quoted-line, paired-quote and quotation-limit rules as a profile.
@@ -42,19 +59,7 @@ def _passage(text, conversation=None, *, pasted=False):
     keys = set()
     cursor = 0
     for end, next_start, _ in [*exclusions, (len(text), len(text), "")]:
-        segment = []
-        for match in WORD.finditer(text, cursor, end):
-            token = match.group()
-            folded = token.casefold().replace("’", "'")
-            following = text[match.end()] if match.end() < end else ""
-            apostrophe = "'" in folded
-            counts[0] += token[0].isupper()
-            counts[1] += len(token) - apostrophe <= 3
-            counts[2] += apostrophe
-            counts[3] += following in ENDING
-            counts[4] += following in COMMA
-            counts[5] += folded in FUNCTION_WORDS
-            segment.append(folded)
+        segment = _count_words(text, cursor, end, counts)
         if segment:
             width = min(8, len(segment))
             # A paste can concatenate several short reference messages.

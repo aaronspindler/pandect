@@ -96,19 +96,12 @@ def _marked_ranges(text, exclusions):
     return spans
 
 
-def prepare_document(id, text, *, exclusions=()):
-    if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
-        raise ValueError("Supply document text within the analysis character limit.")
-    if not isinstance(id, str) or not id.strip() or len(id) > 256:
-        raise ValueError("Supply a document identifier of 1–256 characters.")
-    try:
-        text.encode()
-    except UnicodeEncodeError as error:
-        raise ValueError("Supply valid Unicode document text.") from error
+def included_ranges(text, *, exclusions=()):
+    """Locate usable original character ranges without normalizing the evidence."""
     spans = _marked_ranges(text, exclusions)
     # Only this search copy adapts line endings. Character offsets are unchanged.
     lines = text.replace("\r\n", " \n").replace("\r", "\n")
-    spans.extend(_exclusion_spans(SimpleNamespace(id=id, text=lines), {}))
+    spans.extend(_exclusion_spans(SimpleNamespace(id="sample", text=lines), {}))
     for history in _EMAIL_HISTORY.finditer(lines):
         start, end = history.span()
         if history.group().lstrip().lower().startswith("on ") and (
@@ -135,13 +128,26 @@ def prepare_document(id, text, *, exclusions=()):
         exclusions.append({"start": start, "end": end, "reason": reason})
     if cursor < len(text):
         ranges.append((cursor, len(text)))
+    return tuple(ranges), tuple(exclusions)
+
+
+def prepare_document(id, text, *, exclusions=()):
+    if not isinstance(text, str) or len(text) > MAX_TEXT_CHARS:
+        raise ValueError("Supply document text within the analysis character limit.")
+    if not isinstance(id, str) or not id.strip() or len(id) > 256:
+        raise ValueError("Supply a document identifier of 1–256 characters.")
+    try:
+        text.encode()
+    except UnicodeEncodeError as error:
+        raise ValueError("Supply valid Unicode document text.") from error
+    ranges, exclusions = included_ranges(text, exclusions=exclusions)
     style, words = measure(text, ranges)
     return PreparedDocument(
         id,
         text,
         tuple(text[a:b] for a, b in ranges),
-        tuple(ranges),
-        tuple(exclusions),
+        ranges,
+        exclusions,
         words,
         style,
     )

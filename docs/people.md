@@ -60,6 +60,8 @@ Choose **Find similar writers** from People to compare pasted text or selected
 originals with the whole case. You can also start from a contact’s **Writing
 style** page, a direct conversation, or an individual original message.
 **Attribute writing** links passages from other written sources to case people.
+Expand a ranked writer's **Inspect comparison** to compare the original passages
+and see the similarities and differences supporting that lead.
 Find saved reports in **Processing** or on the contact’s **Writing style** page. See
 [case-wide writing search](analysis-communications.md#find-similar-writers).
 

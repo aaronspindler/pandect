@@ -90,10 +90,15 @@ def start_run(
     cache = source_cache.for_prepared_run() if source_cache is not None else None
     specification = get_operation(operation)
     parameters = {} if parameters is None else parameters
+    ranked_pair = (
+        operation == "pair_authorship"
+        and isinstance(parameters, dict)
+        and ("ranking_run_id" in parameters or "writing_scope" in parameters)
+    )
     try:
         parameter_limit = (
             1_048_576
-            if operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}
+            if ranked_pair or operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}
             else (65_536 if operation == "question_synthesis" else 32_768)
         )
         valid_parameters = (
@@ -139,6 +144,13 @@ def start_run(
         parameters = {"writing_scope": attributed}
     elif operation == FULL_WRITING_SEARCH:
         attributed, snapshots = freeze_full_writing_request(
+            case, parameters, selections, previous_run, existing
+        )
+        parameters = {"writing_scope": attributed}
+    elif ranked_pair:
+        from text.analysis.ranked_pair import freeze_ranked_pair
+
+        attributed, snapshots = freeze_ranked_pair(
             case, parameters, selections, previous_run, existing
         )
         parameters = {"writing_scope": attributed}

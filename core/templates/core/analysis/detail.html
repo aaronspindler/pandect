@@ -63,7 +63,7 @@
 {% else %}
   {% partial import_controls %}
 {% if pair_report %}
-  {% include 'text/pair_authorship.html' with report=pair_report only %}
+  {% include 'text/pair_authorship.html' with report=pair_report ranked_scope=ranked_scope ranked_writer=ranked_writer sample_passage=request.GET.sample_passage only %}
 {% elif writing_profile %}
   {% include 'text/writing_profile.html' %}
 {% elif full_writing %}
@@ -137,13 +137,15 @@
 <details class="analysis-run-sources disclosure" id="writing-selected-sources"{% if request.GET.source_page %} open{% endif %}>
   <summary>Writing inventory · {{ writing_source_page.paginator.count }} originals and passages</summary>
   <ul class="source-list">
-    {% for row in full_writing_inventory %}<li><a href="{{ row.source.original_url }}">{{ row.source.item.title }}</a> · {% if row.role == 'origin' %}Disputed context{% elif row.role == 'sample' %}Sample{% else %}Reference{% endif %}{% if row.used %} · Contributed{% elif row.role != 'origin' %} · Excluded from scoring{% endif %}</li>{% endfor %}
+    {% for row in full_writing_inventory %}<li><a href="{{ row.source.original_url }}">{{ row.source.item.title }}</a> · {% if row.role == 'origin' %}Disputed context{% elif row.role == 'sample' %}Sample{% else %}Reference{% endif %}{% if row.used %} · Contributed{% elif row.role != 'origin' %} · Excluded from scoring{% endif %}{% if row.copy_reason == 'sample_overlap' %} · Wording shared with the sample{% elif row.copy_reason == 'multiple_writers' %} · Wording shared across attributed writers{% elif row.copy_reason == 'copy_linked' %} · Grouped with another original{% endif %}
+      {% include 'text/writing_exclusions.html' with spans=row.exclusions only %}
+    </li>{% endfor %}
   </ul>
   {% include 'ui/components/pagination.html' with page=writing_source_page label='Writing inventory pages' query=request.GET parameter='source_page' anchor='writing-selected-sources' item_label='sources' only %}
 </details>
 {% elif writing_sources %}
 <details class="analysis-run-sources disclosure" id="writing-selected-sources"{% if request.GET.source_page %} open{% endif %}>
-  <summary>Selected messages · {{ writing_source_page.paginator.count }}</summary>
+  <summary>{% if ranked_scope %}Selected originals and passages{% else %}Selected messages{% endif %} · {{ writing_source_page.paginator.count }}</summary>
   <ul class="source-list">
     {% for source in writing_sources %}<li><a href="{{ source.url }}">{{ source.item.title }}</a>{% if writing_contact %} · {% if source.item.sender_id == writing_contact.pk %}Contact sample{% else %}Case reference{% endif %}{% endif %}</li>{% endfor %}
   </ul>

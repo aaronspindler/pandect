@@ -275,6 +275,39 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ).to_have_attribute(
                     "href", re.compile(rf"from_run={run_id}.*rule_out={writer.pk}")
                 )
+                card.get_by_role(
+                    "button", name="Compare original passages for River"
+                ).press("Enter")
+                pair_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                self.db(process_run, pair_id)
+                page.get_by_role("link", name="Refresh status", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Pairwise authorship comparison")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("Same-author probability unavailable.", exact=True)
+                ).to_be_visible()
+                self.check_layout(page, engine, "ranked-passage-comparison")
+                citation = page.locator("figure figcaption a").first
+                excerpt = (
+                    citation.locator("xpath=ancestor::figure")
+                    .locator("mark")
+                    .inner_text()
+                )
+                citation.press("Enter")
+                expect(page.locator("#cited-passage")).to_have_text(excerpt)
+                page.get_by_role("link", name="Back to writing comparison").first.press(
+                    "Enter"
+                )
+                page.get_by_role("link", name="Back to writer ranking").first.press(
+                    "Enter"
+                )
+                card.get_by_text("Inspect comparison", exact=False).press("Enter")
+                expect(
+                    card.get_by_role("link", name="Open passage comparison for River")
+                ).to_be_visible()
                 card.get_by_role("link", name="Retained gate message").press("Enter")
                 evidence_url = page.url
                 expect(

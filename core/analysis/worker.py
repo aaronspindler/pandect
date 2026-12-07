@@ -184,6 +184,10 @@ def process_run(run_id):
             if not writing:
                 raise AnalysisError("source_changed")
             data = operation.function(case, writing, run.inputs, report_progress)
+        elif writing and run.operation == "pair_authorship":
+            from text.analysis.ranked_pair import analyze_ranked_pair
+
+            data = analyze_ranked_pair(case, writing, run.inputs, report_progress)
         elif writing:
             from text.analysis.attributed_writing import analyze_attributed_writing
 

@@ -77,7 +77,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(created)
         self.assertEqual(run.operation, OPERATION)
-        self.assertEqual(run.method_version, "2")
+        self.assertEqual(run.method_version, "3")
         snap_ids = {entry["evidence_id"] for entry in run.inputs}
         self.assertIn(str(disputed.pk), snap_ids)
         self.assertNotIn(str(reply.pk), snap_ids)
@@ -150,6 +150,86 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.login("outsider")
         self.assertEqual(self.client.get(detail).status_code, 404)
         self.assertEqual(self.client.get(download).status_code, 404)
+
+    def test_passage_comparison_from_ranking_reopens_for_viewers(self):
+        original = self.original(self.person, self.peer, 90)
+        paste = "I can't leave yet! " + message(75) + "\n> Quoted reply"
+        ranking, _ = start_full_writing_search(
+            self.users["owner"], self.case.pk, pasted_text=paste
+        )
+        process_run(ranking.pk)
+        inspect = reverse(
+            "people:inspect_ranked_writer",
+            args=[self.case.pk, ranking.pk, self.person.pk],
+        )
+        detail = reverse("core:analysis:detail", args=[self.case.pk, ranking.pk])
+        self.login("viewer")
+        self.assertEqual(self.client.post(inspect).status_code, 403)
+        self.assertNotContains(self.client.get(detail), "Compare original passages")
+        self.login("editor")
+        ranking_page = self.client.get(detail)
+        self.assertContains(ranking_page, "Compare original passages")
+        self.assertContains(ranking_page, "Excluded text (1 marked range)")
+        self.assertEqual(self.client.get(inspect).status_code, 405)
+        response = self.client.post(inspect)
+        pair = AnalysisRun.objects.get(operation="pair_authorship", case=self.case)
+        pair_url = reverse("core:analysis:detail", args=[self.case.pk, pair.pk])
+        self.assertRedirects(response, pair_url, fetch_redirect_response=False)
+        self.assertRedirects(
+            self.client.post(inspect), pair_url, fetch_redirect_response=False
+        )
+        process_run(pair.pk)
+        self.login("viewer")
+        self.assertContains(self.client.get(detail), "Open passage comparison")
+        reader = self.client.get(pair_url)
+        self.assertContains(reader, "Back to writer ranking")
+        self.assertContains(reader, "Same-author probability unavailable")
+        self.assertContains(reader, "A uses 1 of 1 eligible")
+        sections = reader.context["pair_report"]["sections"]
+        cited = next(
+            ex
+            for section in sections
+            for group in section["groups"]
+            for ex in group["first"]["left"]["examples"]
+        )
+        self.assertEqual(cited["document_id"], "paste")
+        self.assertContains(
+            self.client.get(pair_url + cited["url"]),
+            f'<mark id="cited-passage" tabindex="-1">{cited["text"]}</mark>',
+            html=True,
+        )
+        download = reverse("core:analysis:download", args=[self.case.pk, pair.pk])
+        result = loads(self.client.get(download).content)
+        self.assertIsNone(result["result"]["pair_comparison"]["probability"])
+        self.assertEqual(result["inputs"][0]["evidence_id"], str(original.pk))
+        self.login("outsider")
+        self.assertEqual(self.client.get(pair_url).status_code, 404)
+        self.assertEqual(self.client.get(download).status_code, 404)
+
+    def test_return_to_candidate_uses_current_page_size(self):
+        self.original(self.person, self.peer, 101)
+        other = Person.objects.create(case=self.case, first_name="Other writer")
+        self.original(other, self.peer, 102)
+        ranking, _ = start_full_writing_search(
+            self.users["owner"], self.case.pk, pasted_text=message(100)
+        )
+        process_run(ranking.pk)
+        ranked = AnalysisResult.objects.get(run=ranking).data["full_writing_search"][
+            "ranked"
+        ]
+        candidate = ranked[1]["person_id"]
+        self.login("editor")
+        inspect = reverse(
+            "people:inspect_ranked_writer", args=[self.case.pk, ranking.pk, candidate]
+        )
+        pair_url = self.client.post(inspect).url
+        with patch("core.analysis.run_views.WRITERS_PER_PAGE", 1):
+            self.assertContains(
+                self.client.get(pair_url), f"writer_page=2#writer-{candidate}"
+            )
+        self.assertContains(
+            self.client.get(pair_url), f"writer_page=1#writer-{candidate}"
+        )
 
     def test_one_method_report_can_run_all_methods_with_the_same_inputs(self):
         owner = self.users["owner"]
@@ -240,7 +320,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             upgraded.parameters["writing_scope"], scope | {"masked_names": names}
         )
-        self.assertEqual(upgraded.method_version, "2")
+        self.assertEqual(upgraded.method_version, "3")
         process_run(upgraded.pk)
         upgraded.refresh_from_db()
         self.assertEqual(

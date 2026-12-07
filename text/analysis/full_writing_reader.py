@@ -4,11 +4,14 @@ from uuid import UUID
 
 from django.core.paginator import Paginator
 
+from core.models import AnalysisRun
 from people.models import Person
 from text.analysis.attributed_sources import source_batches
 from text.analysis.authorship_features import METHODS
 from text.analysis.full_writing_score import _originals
 from text.analysis.full_writing_search import SCOPE_VERSION
+
+WRITERS_PER_PAGE = 25
 
 
 def _comparison_leaders(comparison, candidates):
@@ -34,7 +37,9 @@ def _method_columns(row):
 
 
 def full_writing_report(case, run, scope, report, query):
-    ranked = Paginator(report["ranked"], 25).get_page(query.get("writer_page"))
+    ranked = Paginator(report["ranked"], WRITERS_PER_PAGE).get_page(
+        query.get("writer_page")
+    )
     excluded = Paginator(report["excluded"], 25).get_page(query.get("excluded_page"))
     people_ids = {row["person_id"] for row in (*ranked, *excluded)}
     people_ids.update(scope["ruled_out_ids"])
@@ -70,10 +75,23 @@ def full_writing_report(case, run, scope, report, query):
         )
         for source in group
     }
+    inspections = {}
+    if report.get("inspection_sample_ids") and ranked:
+        saved = AnalysisRun.objects.filter(
+            case=case,
+            operation="pair_authorship",
+            parameters__writing_scope__ranking_run_id=str(run.pk),
+            parameters__writing_scope__candidate_id__in=[
+                row["person_id"] for row in ranked
+            ],
+        ).values_list("parameters__writing_scope__candidate_id", "pk")
+        for person_id, run_id in saved:
+            inspections.setdefault(person_id, run_id)
     ranked.object_list = [
         row
         | {
             "person": people.get(row["person_id"]),
+            "inspection_run_id": inspections.get(row["person_id"]),
             "method_columns": _method_columns(row),
             "originals": [
                 examples[identifier]
@@ -98,7 +116,12 @@ def full_writing_report(case, run, scope, report, query):
     ]
     used_ids = set(report["sample_source_ids"])
     sample_page.object_list = [
-        {"original": source, "body": body, "contributed": row["id"] in used_ids}
+        {
+            "original": source,
+            "body": body,
+            "contributed": row["id"] in used_ids,
+            "exclusions": report.get("text_exclusions", {}).get(row["id"], []),
+        }
         for source, (row, body) in zip(
             sample_originals,
             _originals(case, sample_page.object_list, saved=True),
@@ -114,6 +137,7 @@ def full_writing_report(case, run, scope, report, query):
         "originals_count": scope["sample_count"],
         "sample_page": sample_page,
         "pasted_text": scope["pasted_text"],
+        "paste_exclusions": report.get("text_exclusions", {}).get("paste", []),
         "references_used": len(report["reference_source_ids"]),
         "ruled_out": [people.get(key) for key in scope["ruled_out_ids"]],
         "disputed_pair": [people.get(key) for key in direct],

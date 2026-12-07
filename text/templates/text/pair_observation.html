@@ -2,6 +2,6 @@
   {% if side.documents_examined > 1 %}Group-balanced rate {{ side.balanced_rate|floatformat:3 }} across {{ side.source_groups_with_opportunity }} source group{{ side.source_groups_with_opportunity|pluralize }} with opportunities.{% endif %}</p>
 {% for ex in side.examples %}
 <figure><blockquote>{{ ex.before }}<mark>{{ ex.text }}</mark>{{ ex.after }}</blockquote>
-  <figcaption>{% if ex.url %}<a class="record-link" href="{{ ex.url }}">{{ ex.title }}</a>{% else %}{{ ex.title }}{% endif %} · characters {{ ex.start }}–{{ ex.end }}{% if not ex.is_occurrence %} · alternative form{% endif %}</figcaption>
+  <figcaption>{% if ex.url %}<a class="record-link" href="{{ ex.url }}">{{ ex.title }}</a>{% else %}{{ ex.title }}{% endif %} · characters {{ ex.start }}–{{ ex.end }} in the analyzed text{% if not ex.is_occurrence %} · alternative form{% endif %}</figcaption>
 </figure>
 {% endfor %}

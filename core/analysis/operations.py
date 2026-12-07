@@ -131,7 +131,7 @@ OPERATIONS = {
         "Find similar writers",
         analyze_full_writing_search,
         ("text-message", "text", "document", "image"),
-        version="2",
+        version="3",
         context_required=True,
     ),
     CONTACT_SEARCH: Operation(

@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 from text.analysis.deterministic import _exclusion_spans, has_sufficient_writing
 from text.analysis.shared import FUNCTION_WORDS, WORD
-from text.analysis.writing_match import FEATURES, _distance, _passage
+from text.analysis.writing_match import FEATURES, _count_words, _distance, _passage
 
 METHODS = ("writing_habits", "character_4gram", "topic_masked_4gram")
 CHARACTER_METHODS = METHODS[1:]
@@ -89,11 +89,26 @@ class WritingMeasurer:
             passage.tokens, passage.counts, passage.copy_keys, counts
         )
 
-    def _character_counts(self, body):
+    def measure_document(self, segments):
+        """Measure already-screened original spans without bridging exclusions."""
+        result = WritingAggregate()
+        for segment in segments:
+            text = unicodedata.normalize("NFC", segment)
+            counts = [0] * len(FEATURES)
+            words = _count_words(text, 0, len(text), counts)
+            if words:
+                result.add_counts(
+                    len(words), words, counts, self._character_counts(text, spans=())
+                )
+        result.passages = int(bool(result.words))
+        return result
+
+    def _character_counts(self, body, *, spans=None):
         counts = {
             method: Counter() for method in CHARACTER_METHODS if method in self.methods
         }
-        spans = _exclusion_spans(SimpleNamespace(id="sample", text=body), {})
+        if spans is None:
+            spans = _exclusion_spans(SimpleNamespace(id="sample", text=body), {})
         cursor = 0
         for start, end, _ in [*spans, (len(body), len(body), "")]:
             text = " ".join(self._mask.sub("\0", body[cursor:start]).split())
@@ -188,10 +203,9 @@ class WriterProfile:
         self._weight += weight
         for index, rate in enumerate(group.vector("writing_habits")):
             self._rates[index] += weight * rate
-        for method in group.character_counts:
-            total = self._vectors.setdefault(method, Counter())
-            vector = group.vector(method)
-            if vector:
+        for method in CHARACTER_METHODS:
+            if vector := group.vector(method):
+                total = self._vectors.setdefault(method, Counter())
                 for bucket, value in vector.items():
                     total[bucket] += weight * value
 
