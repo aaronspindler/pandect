@@ -1,0 +1,35 @@
+<aside class="audio-moment-column" aria-label="Recording highlights">
+  <section aria-labelledby="audio-moments">
+    <h3 id="audio-moments">Key moments</h3>
+    {% if review.moments_message %}<p class="muted">{{ review.moments_message }}</p>{% endif %}
+    {% if review.moments_analysis_url %}<a class="record-link" href="{{ review.moments_analysis_url }}">Suggest claims and commitments</a>{% endif %}
+    {% if review.moments %}
+    <ul class="audio-moment-list">
+      {% for moment in review.moments %}
+      <li>
+        <div class="audio-moment-times" data-audio-moment>
+          {% for interval in moment.intervals %}{% include 'audio/timestamp.html' with interval=interval only %}{% endfor %}
+        </div>
+        <p><strong>{{ moment.label }}</strong></p>
+        {% if moment.text %}<p>{{ moment.text }}</p>{% endif %}
+        <p class="muted audio-marker-basis">AI suggestion</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </section>
+  <section aria-labelledby="audio-markers">
+    <h3 id="audio-markers">Audio markers</h3>
+    {% if review.timeline_markers %}
+    <ul class="audio-moment-list">
+      {% for marker in review.timeline_markers %}
+      <li>
+        {% include 'audio/timestamp.html' with interval=marker only %}
+        <p>{{ marker.label }}</p>
+        <p class="muted audio-marker-basis">Measured signal</p>
+      </li>
+      {% endfor %}
+    </ul>
+    {% elif review.timeline %}<p class="muted">No audio markers detected.</p>{% else %}<p class="muted">Audio markers are unavailable.</p>{% endif %}
+  </section>
+</aside>

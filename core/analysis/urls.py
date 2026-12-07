@@ -14,6 +14,7 @@ from . import (
     run_views,
     sighting_views,
     submission_views,
+    transcription_compare_views,
     views,
 )
 
@@ -66,6 +67,16 @@ urlpatterns = [
     ),
     path("reports/<str:name>/", report_views.current_report, name="report"),
     path("<uuid:run_id>/", run_views.detail, name="detail"),
+    path(
+        "<uuid:run_id>/compare-transcription/",
+        transcription_compare_views.compare,
+        name="transcription_compare",
+    ),
+    path(
+        "<uuid:run_id>/compare-transcription/<uuid:source_id>/clip/",
+        transcription_compare_views.clip,
+        name="transcription_clip",
+    ),
     path("<uuid:run_id>/cancel/", run_views.cancel, name="cancel"),
     path("<uuid:run_id>/acknowledge/", run_views.acknowledge, name="acknowledge"),
     path("<uuid:run_id>/retry/", run_views.retry, name="retry"),

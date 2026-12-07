@@ -3,7 +3,8 @@
 {% block title %}{{ operation_label }} · {{ case.name }}{% endblock %}
 {% block extra_head %}
   {{ block.super }}
-  {% if run.operation == 'style_profiles' or run.operation == 'contact_writing_search' or run.operation == 'full_writing_search' %}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endif %}
+  {% if run.operation == 'style_profiles' or run.operation == 'contact_writing_search' or run.operation == 'full_writing_search' or run.operation == 'pair_authorship' %}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endif %}
+  {% if run.operation == 'transcription' or run.operation == 'transcription_comparison' %}<link rel="stylesheet" href="{% static 'audio/transcription-comparison.css' %}">{% endif %}
   {% if load_observation_map %}{% include 'geo/analysis/position_map_assets.html' %}{% endif %}
 {% endblock %}
 {% block content %}
@@ -22,6 +23,9 @@
       <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Compare a writing sample</a>
       {% if writing_compare_url %}<a class="button button-secondary" href="{{ writing_compare_url }}">Compare writing over time</a>{% endif %}
     </div>
+  {% endif %}
+  {% if transcription_comparison_url %}
+    <a class="button button-secondary" href="{{ transcription_comparison_url }}">{% if run.operation == 'transcription_comparison' %}Start a new comparison{% else %}Compare transcription{% endif %}</a>
   {% endif %}
   {% if source_unavailable %}<span class="badge" role="status">Result withheld</span>{% elif run.status != 'complete' and run.status != 'queued' and run.status != 'running' %}<span class="badge" role="status">{{ run.get_status_display }}</span>{% endif %}
 </header>
@@ -50,6 +54,7 @@
 
 {% if result and writing_scope and not writing_profile and run.operation != 'contact_writing_search' and run.operation != 'full_writing_search' %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
 {% if focused_finding %}
+  {% if transcription_comparison_url %}<p><a class="record-link" href="{{ transcription_comparison_url }}">Compare transcription</a></p>{% endif %}
   {% include 'core/analysis/finding.html' with item=items.0 %}
   {% if finding_page.paginator.count > 1 %}<a class="record-link" href="{% querystring run_query page=finding_page.number %}#finding-link-{{ items.0.number }}">{% if has_run_details %}All entries in this result{% else %}All findings in this result{% endif %}</a>{% elif run.operation == 'style_profiles' %}<a class="record-link" href="{% querystring run_query %}">Back to writing profile</a>{% endif %}
   {% partial related_links %}
@@ -57,12 +62,16 @@
   {% partial import_controls %}
 {% else %}
   {% partial import_controls %}
-{% if writing_profile %}
+{% if pair_report %}
+  {% include 'text/pair_authorship.html' with report=pair_report only %}
+{% elif writing_profile %}
   {% include 'text/writing_profile.html' %}
 {% elif full_writing %}
   {% include 'text/full_writing_result.html' with report=full_writing %}
 {% elif contact_search %}
   {% include 'text/contact_search_result.html' with report=contact_search %}
+{% elif transcription_comparison %}
+  {% include 'audio/analysis/comparison_result.html' with comparison=transcription_comparison only %}
 {% elif result %}
 <section class="analysis-result-overview" aria-labelledby="analysis-result-summary">
   <h2 id="analysis-result-summary">{% if run.operation == 'question_synthesis' %}AI suggestions{% else %}{{ data.summary }}{% endif %}</h2>

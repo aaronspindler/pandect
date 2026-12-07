@@ -114,6 +114,16 @@ unresolved. Owners and editors queue work. Current viewers can inspect available
 results. Archived or unavailable inputs stop processing and withhold saved
 results. Processing provides retry and download controls.
 
+## Pairwise authorship comparison
+
+In **Case Tools → Analysis methods → Compare two writing samples**, assign
+original texts or messages to two separate samples. The saved report gives
+both directions of predictive compression, character and linguistic measures,
+and highlighted examples of similar and different usage. Inspect each document
+pair, its vocabulary coverage and the effect of omitting a copy-linked group. See the
+[pairwise comparison guide](pair-authorship.md) for exclusions, probability
+requirements, local training, the example run and held-out benchmark.
+
 ## Descriptive writing profiles
 
 `style_profiles` uses original Text/messages, excluding derived OCR/transcription/

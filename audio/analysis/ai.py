@@ -2,10 +2,12 @@
 
 import base64
 import io
+import json
 import math
 import wave
 
 from core.analysis.errors import AnalysisError
+from core.analysis.result_validation import MAX_RESULT_BYTES
 from core.analysis.sources import output
 from core.analysis.sources import source_item as _item
 from core.analysis.sources import unsupported_source as _unsupported
@@ -27,26 +29,63 @@ def _number(value):
     )
 
 
-def _phrases(words):
+def _phrases(words, duration):
     """Make readable passages from validated words, anchored to their timestamps."""
     phrases = []
-    tokens = []
-    start = end = 0
+    phrase = None
     for word in words:
-        if tokens and (
-            word["start"] - end >= 1
-            or word["end"] - start > 12
-            or tokens[-1].rstrip().endswith((".", "?", "!"))
+        if phrase is None or (
+            word["start"] - phrase["end"] >= 1
+            or word["end"] - phrase["start"] > 12
+            or phrase["words"][-1]["text"].rstrip().endswith((".", "?", "!"))
         ):
-            phrases.append({"start": start, "end": end, "text": " ".join(tokens)})
-            tokens = []
-        if not tokens:
-            start, end = word["start"], word["end"]
-        tokens.append(word["text"])
-        end = max(end, word["end"])
-    if tokens:
-        phrases.append({"start": start, "end": end, "text": " ".join(tokens)})
+            phrase = {"start": word["start"], "end": word["end"], "words": []}
+            phrases.append(phrase)
+        phrase["end"] = max(phrase["end"], word["end"])
+        phrase["words"].append(
+            {
+                "text": word["text"],
+                "start": word["start"],
+                "end": min(word["end"], duration),
+            }
+        )
+    for phrase in phrases:
+        phrase["text"] = " ".join(word["text"] for word in phrase["words"])
+        timings = _validated_words(
+            phrase.pop("words"), phrase["start"], min(phrase["end"], duration)
+        )
+        if timings:
+            phrase["words"] = timings
     return phrases
+
+
+def _validated_words(words, start, end):
+    """Validate optional timing without weakening the parent segment boundary."""
+    if not isinstance(words, list) or len(words) > 2000:
+        return []
+    previous = start
+    validated = []
+    for word in words:
+        if not isinstance(word, dict):
+            continue
+        word_start, word_end = word.get("start"), word.get("end")
+        text = word.get("word", word.get("text"))
+        if (
+            type(word_start) not in (int, float)
+            or type(word_end) not in (int, float)
+            or not previous <= word_start < word_end <= end
+            or not isinstance(text, str)
+            or not text.strip()
+            or len(text) > 256
+        ):
+            continue
+        try:
+            text.encode()
+        except UnicodeEncodeError:
+            continue
+        validated.append({"text": text, "start": word_start, "end": word_end})
+        previous = word_start
+    return validated
 
 
 def _segments(response, duration, *, tail_rounding=0):
@@ -57,19 +96,20 @@ def _segments(response, duration, *, tail_rounding=0):
     if not isinstance(segments, list) or len(segments) > 2000:
         raise AnalysisError("gateway_invalid_response")
     previous = -1
+    normalized = []
     for segment in segments:
         if not isinstance(segment, dict):
             raise AnalysisError("gateway_invalid_response")
         start, end = segment.get("start"), segment.get("end")
-        words = segment.get("text")
+        segment_text = segment.get("text")
         if (
             not _number(start)
             or not _number(end)
             or not 0 <= start < min(end, duration)
             or end > duration + tail_rounding
             or start < previous
-            or not isinstance(words, str)
-            or len(words.encode()) > MAX_TEXT
+            or not isinstance(segment_text, str)
+            or len(segment_text.encode()) > MAX_TEXT
         ):
             raise AnalysisError("gateway_invalid_response")
         for key in ("avg_logprob", "no_speech_prob", "compression_ratio"):
@@ -78,7 +118,45 @@ def _segments(response, duration, *, tail_rounding=0):
         if "no_speech_prob" in segment and not 0 <= segment["no_speech_prob"] <= 1:
             raise AnalysisError("gateway_invalid_response")
         previous = start
-    return text, _phrases(segments) if response.get("word_timing") is True else segments
+        if "words" in segment:
+            segment = dict(segment)
+            timings = _validated_words(segment.pop("words"), start, min(end, duration))
+            if timings:
+                segment["words"] = timings
+        normalized.append(segment)
+    return text, (
+        _phrases(normalized, duration)
+        if response.get("word_timing") is True
+        else normalized
+    )
+
+
+def _uncovered_intervals(segments, duration):
+    cursor = 0
+    for segment in segments:
+        if not segment["text"].strip():
+            continue
+        if segment["start"] > cursor:
+            yield cursor, segment["start"]
+        cursor = max(cursor, min(segment["end"], duration))
+    if cursor < duration:
+        yield cursor, duration
+
+
+def _fit_word_timings(data, word_items, omitted):
+    if not word_items and not omitted:
+        return data
+    notice = "Some word timings exceeded the retained result size limit."
+    notice_size = len(json.dumps([notice]).encode())
+    size = len(json.dumps(data).encode())
+    while word_items and size + (notice_size if omitted else 0) > MAX_RESULT_BYTES:
+        item, word_size = word_items.pop()
+        del item["words"]
+        size -= word_size
+        omitted = True
+    if omitted and size + notice_size <= MAX_RESULT_BYTES:
+        data["warnings"].append(notice)
+    return data
 
 
 def _wav_chunk(pcm, rate, channels):
@@ -93,9 +171,13 @@ def _wav_chunk(pcm, rate, channels):
 
 def transcription(sources, parameters, *, client):
     items, warnings = [], []
-    unsupported = partial = supported = 0
+    unsupported = affected_chunks = supported = uncovered_intervals = 0
+    uncovered_seconds = digital_zero_seconds = 0
     total_text = 0
     normalized = False
+    word_items = []
+    word_bytes = 0
+    omitted_words = False
     language = parameters.get("language", "en")
     if language != "en":
         return output(
@@ -173,10 +255,14 @@ def transcription(sources, parameters, *, client):
             if not any(chunk):
                 coverage = "No inference requested for zero-valued PCM samples"
                 if preparation:
-                    partial += 1
+                    affected_chunks += 1
+                    uncovered_intervals += 1
+                    uncovered_seconds += duration
                     coverage = (
                         "Unresolved. Prepared audio has only zero-valued samples."
                     )
+                else:
+                    digital_zero_seconds += duration
                 items.append(
                     _item(
                         source,
@@ -218,7 +304,9 @@ def transcription(sources, parameters, *, client):
                 **preparation,
             }
             if not segments:
-                partial += 1
+                affected_chunks += 1
+                uncovered_intervals += 1
+                uncovered_seconds += duration
                 total_text += len(text.encode())
                 if total_text > MAX_TEXT:
                     raise AnalysisError("extracted_text_limit")
@@ -238,38 +326,18 @@ def transcription(sources, parameters, *, client):
                     )
                 )
                 continue
-            cursor = 0
-            for segment in segments:
-                if segment["start"] > cursor:
-                    partial += 1
-                    items.append(
-                        _item(
-                            source,
-                            "Interval without transcribed text",
-                            anchors=[
-                                source.anchor(
-                                    start_seconds=offset + cursor,
-                                    end_seconds=offset + segment["start"],
-                                )
-                            ],
-                            values={
-                                **common,
-                                "Coverage": "Unresolved; no transcription "
-                                "does not establish silence or absence of speech",
-                            },
-                        )
-                    )
-                cursor = max(cursor, min(segment["end"], duration))
-            if cursor < duration:
-                partial += 1
+            missing = list(_uncovered_intervals(segments, duration))
+            uncovered_intervals += len(missing)
+            uncovered_seconds += sum(end - start for start, end in missing)
+            for start, end in missing:
                 items.append(
                     _item(
                         source,
                         "Interval without transcribed text",
                         anchors=[
                             source.anchor(
-                                start_seconds=offset + cursor,
-                                end_seconds=offset + duration,
+                                start_seconds=offset + start,
+                                end_seconds=offset + end,
                             )
                         ],
                         values={
@@ -280,51 +348,71 @@ def transcription(sources, parameters, *, client):
                     )
                 )
             joined = " ".join(segment["text"] for segment in segments)
-            if " ".join(joined.split()) != " ".join(text.split()):
-                partial += 1
+            disagreement = " ".join(joined.split()) != " ".join(text.split())
+            if disagreement:
                 warnings.append(
                     "A chunk's full text differs from its timed segments; only "
                     "source-timed segment text is retained for search."
                 )
+            if (
+                missing
+                or disagreement
+                or any(not segment["text"].strip() for segment in segments)
+            ):
+                affected_chunks += 1
             for segment in segments:
                 total_text += len(segment["text"].encode())
-                if not segment["text"].strip():
-                    partial += 1
                 uncertain = (
                     segment.get("avg_logprob", 0) < -1
                     or segment.get("no_speech_prob", 0) > 0.6
                     or segment.get("compression_ratio", 0) > 2.4
                 )
-                items.append(
-                    _item(
-                        source,
-                        "Transcript segment candidate",
-                        text=segment["text"],
-                        anchors=[
-                            source.anchor(
-                                start_seconds=offset + segment["start"],
-                                end_seconds=offset + min(segment["end"], duration),
-                            )
-                        ],
-                        values={
-                            **common,
-                            **(
-                                {"Model end (seconds)": offset + segment["end"]}
-                                if segment["end"] > duration
-                                else {}
-                            ),
-                            "Model uncertainty": "Review uncertain speech"
-                            if uncertain
-                            else "No low-confidence flag supplied; still unverified",
-                            "Average log probability": segment.get(
-                                "avg_logprob", "Not supplied"
-                            ),
-                            "No-speech probability": segment.get(
-                                "no_speech_prob", "Not supplied"
-                            ),
-                        },
-                    )
+                item = _item(
+                    source,
+                    "Transcript segment candidate",
+                    text=segment["text"],
+                    anchors=[
+                        source.anchor(
+                            start_seconds=offset + segment["start"],
+                            end_seconds=offset + min(segment["end"], duration),
+                        )
+                    ],
+                    values={
+                        **common,
+                        **(
+                            {"Model end (seconds)": offset + segment["end"]}
+                            if segment["end"] > duration
+                            else {}
+                        ),
+                        "Model uncertainty": "Review uncertain speech"
+                        if uncertain
+                        else "No low-confidence flag supplied; still unverified",
+                        "Average log probability": segment.get(
+                            "avg_logprob", "Not supplied"
+                        ),
+                        "No-speech probability": segment.get(
+                            "no_speech_prob", "Not supplied"
+                        ),
+                    },
                 )
+                if words := segment.get("words"):
+                    timings = [
+                        {
+                            "text": word["text"],
+                            "start_seconds": offset + word["start"],
+                            "end_seconds": offset + word["end"],
+                        }
+                        for word in words
+                    ]
+                    # The braces count as much as the comma and space in the item.
+                    size = len(json.dumps({"words": timings}).encode())
+                    if word_bytes + size <= MAX_RESULT_BYTES:
+                        item["words"] = timings
+                        word_items.append((item, size))
+                        word_bytes += size
+                    else:
+                        omitted_words = True
+                items.append(item)
             if total_text > MAX_TEXT:
                 raise AnalysisError("extracted_text_limit")
             if len(items) > 5000:
@@ -343,14 +431,14 @@ def transcription(sources, parameters, *, client):
     )
     outcome = (
         "partial"
-        if partial or (supported and unsupported)
+        if affected_chunks or (supported and unsupported)
         else "unsupported"
         if unsupported
         else "complete"
         if total_text
         else "empty"
     )
-    return output(
+    data = output(
         f"Transcribed {supported} supported recordings with "
         "original-timeline interval anchors.",
         items=items,
@@ -358,9 +446,13 @@ def transcription(sources, parameters, *, client):
             "Selected sources": len(sources),
             "Supported recordings": supported,
             "Unsupported inputs": unsupported,
-            "Unresolved/coarse/discrepant chunks": partial,
+            "Affected chunks": affected_chunks,
+            "Uncovered intervals": uncovered_intervals,
+            "Uncovered seconds": round(uncovered_seconds, 3),
+            "Digital-zero seconds at native profile": round(digital_zero_seconds, 3),
             "UTF-8 text bytes": total_text,
         },
         warnings=warnings,
         outcome=outcome,
     )
+    return _fit_word_timings(data, word_items, omitted_words)

@@ -1,6 +1,6 @@
 {% load audio_reader %}
 <div class="file-original"><h3>{{ item.original_filename }}</h3><p class="muted">{{ item.byte_size|filesizeformat }}</p></div>
-{% audio_reader item %}
+{% audio_reader item review=True %}
 {% if voice_note_source %}
 <section aria-labelledby="voice-note-source-heading">
   <h3 id="voice-note-source-heading">Conversation voice note</h3>

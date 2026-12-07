@@ -62,6 +62,7 @@ class ResultViewsTests(SimpleTestCase):
                 "sighting_group",
                 "contact_writing_search",
                 "full_writing_search",
+                "transcription_comparison",
             },
             setup_operations,
         )

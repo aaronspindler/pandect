@@ -34,6 +34,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "claim_comparison",
                 "contact_writing_search",
                 "full_writing_search",
+                "pair_authorship",
                 "question_synthesis",
                 "sighting_group",
                 "style_change",
@@ -42,6 +43,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "journey_claims",
                 "imessage_import",
                 "screenshot_messages",
+                "transcription_comparison",
             },
         )
 

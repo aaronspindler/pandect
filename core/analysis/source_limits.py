@@ -33,6 +33,27 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "pair_authorship":
+        from text.analysis.pair_comparison import selected_groups
+        from text.analysis.pair_methods import MAX_DOCUMENT_CHARS
+
+        selected_groups(
+            parameters,
+            [s["id"] if "evidence_id" in s else source_id(s) for s in selections],
+        )
+        for kind in ("text", "text-message"):
+            ids = [
+                s.get("evidence_id") or s["id"] for s in selections if s["kind"] == kind
+            ]
+            originals = scoped_evidence(case, kind).filter(pk__in=ids)
+            if (
+                originals.annotate(n=Length("body"))
+                .filter(n__gt=MAX_DOCUMENT_CHARS)
+                .exists()
+            ):
+                raise ValidationError(
+                    f"Each original can have up to {MAX_DOCUMENT_CHARS:,} characters."
+                )
     if operation == OPERATION:
         validate_selection(parameters, selections)
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":

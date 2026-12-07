@@ -278,7 +278,8 @@ ANALYSES = {
         "label": "Transcribe a recording",
         "description": (
             "Review suggested English speech at the relevant point in a recording "
-            "and see which intervals were covered."
+            "and see which intervals were covered. Compare selected passages against "
+            "the words you hear in the original."
         ),
         "example": (
             "In a voicemail about a burst pipe, the AI suggests “water is coming "
@@ -388,6 +389,23 @@ ANALYSES = {
         ),
         "setup": "Included for earlier saved contact writing reports.",
         "limit": "The result reflects the original report’s writing selection.",
+    },
+    "pair_authorship": {
+        "label": "Compare two writing samples",
+        "description": (
+            "Compare original texts or message collections using character patterns, "
+            "predictive compression and observable writing habits. Read the examples "
+            "behind similarities and differences."
+        ),
+        "example": (
+            "Two sets of delivery instructions use similar wording. Compare their "
+            "contractions across separate messages and look for a shared template."
+        ),
+        "setup": "Included. Choose two groups of original writing in the case.",
+        "limit": (
+            "Sparse or copied writing limits interpretation. Case comparisons have "
+            "no population-calibrated authorship probability."
+        ),
     },
     "style_change": {
         "label": "Compare writing across periods",

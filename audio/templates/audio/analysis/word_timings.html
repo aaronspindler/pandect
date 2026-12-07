@@ -1,0 +1,14 @@
+<details class="disclosure">
+  <summary>Word timings</summary>
+  <ol class="source-list transcription-word-timings">
+    {% for word in words %}
+      <li>
+        {% if word.playback_url %}
+          <a class="record-link" href="{{ word.playback_url }}" aria-label="Play {{ word.text }} at {% firstof word.start_label word.start_seconds '0' %}">{{ word.text }} · {% firstof word.start_label word.start_seconds '0' %}–{% firstof word.end_label word.end_seconds %}</a>
+        {% else %}
+          {{ word.text }} · {% firstof word.start_label word.start_seconds '0' %}–{% firstof word.end_label word.end_seconds %}
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ol>
+</details>

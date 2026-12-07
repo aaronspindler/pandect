@@ -1,5 +1,6 @@
 """Actual media decoding plus mocked, schema-checked inference responses."""
 
+import json
 from dataclasses import replace
 from datetime import timedelta
 from types import SimpleNamespace
@@ -9,6 +10,7 @@ from uuid import uuid4
 from django.test import SimpleTestCase
 
 from audio import parsers
+from audio.analysis import ai
 from audio.analysis.ai import transcription
 from audio.analysis.metadata import audio_metadata
 from core.analysis.errors import AnalysisError
@@ -171,6 +173,9 @@ class AudioAnalysisTests(SimpleTestCase):
         self.assertEqual(len(gaps), 2)
         self.assertEqual(gaps[0]["anchors"][0]["start_seconds"], 0)
         self.assertEqual(gaps[1]["anchors"][0]["end_seconds"], 30)
+        self.assertEqual(result["metrics"]["Affected chunks"], 2)
+        self.assertEqual(result["metrics"]["Uncovered intervals"], 3)
+        self.assertEqual(result["metrics"]["Uncovered seconds"], 16)
         client.request.side_effect = [
             {
                 "text": "Candidate",
@@ -190,6 +195,8 @@ class AudioAnalysisTests(SimpleTestCase):
             client=client,
         )
         self.assertEqual(silent["outcome"], "empty")
+        self.assertEqual(silent["metrics"]["Digital-zero seconds at native profile"], 1)
+        self.assertEqual(silent["metrics"]["Uncovered seconds"], 0)
         client.request.assert_not_called()
         source = file_source(wav_bytes(), "audio")
         client.request.return_value = {"text": "An uncertain name", "segments": []}
@@ -220,3 +227,72 @@ class AudioAnalysisTests(SimpleTestCase):
         }
         with self.assertRaises(AnalysisError):
             transcription([source], {"backend": "gateway"}, client=client)
+
+    def test_optional_word_timings_stay_with_their_parent_on_the_original_timeline(
+        self,
+    ):
+        source = file_source(wav_bytes(seconds=31), "audio")
+        client = Mock()
+        client.request.side_effect = [
+            {
+                "text": "First chunk",
+                "segments": [
+                    {
+                        "start": 0,
+                        "end": 30,
+                        "text": "First chunk",
+                        "words": [{"word": "invalid", "start": 0, "end": 31}],
+                    }
+                ],
+            },
+            {
+                "text": "Second chunk",
+                "segments": [
+                    {
+                        "start": 0,
+                        "end": 1,
+                        "text": "Second chunk",
+                        "words": [
+                            {"word": "Second", "start": 0.125, "end": 0.375},
+                            {"word": "too late", "start": 0.375, "end": 2},
+                            {"word": " chunk", "start": 0.5, "end": 1},
+                        ],
+                    }
+                ],
+            },
+        ]
+        result = transcription([source], {}, client=client)
+        first, second = result["items"]
+        self.assertEqual(result["outcome"], "complete")
+        self.assertEqual(first["text"], "First chunk")
+        self.assertNotIn("words", first)
+        self.assertEqual(
+            second["anchors"], [source.anchor(start_seconds=30, end_seconds=31)]
+        )
+        self.assertEqual(
+            second["words"],
+            [
+                {"text": "Second", "start_seconds": 30.125, "end_seconds": 30.375},
+                {"text": " chunk", "start_seconds": 30.5, "end_seconds": 31},
+            ],
+        )
+
+    def test_optional_word_timing_budget_does_not_drop_usable_segment_text(self):
+        source = file_source(wav_bytes(), "audio")
+        client = Mock()
+        segment = {"start": 0, "end": 1, "text": "Synthetic candidate"}
+        client.request.return_value = {"text": segment["text"], "segments": [segment]}
+        baseline = transcription([source], {}, client=client)
+        segment["words"] = [
+            {"word": "candidate", "start": i / 20, "end": (i + 1) / 20}
+            for i in range(20)
+        ]
+        limit = len(json.dumps(baseline).encode()) + 100
+        with patch.object(ai, "MAX_RESULT_BYTES", limit):
+            result = transcription([source], {}, client=client)
+        self.assertLessEqual(len(json.dumps(result).encode()), limit)
+        self.assertEqual(result["items"], baseline["items"])
+        self.assertIn(
+            "Some word timings exceeded the retained result size limit.",
+            result["warnings"],
+        )

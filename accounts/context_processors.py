@@ -102,7 +102,11 @@ CONVERSATION_SELECTION = {
     "compare": f"{UUID},{UUID}",
     "weak": "1",
 }
-AUDIO_SELECTION = {"audio_interval": AUDIO_INTERVAL_PATTERN}
+AUDIO_SELECTION = {
+    "audio_interval": AUDIO_INTERVAL_PATTERN,
+    "audio_transcript": UUID,
+    "audio_cue": PAGE_PATTERN,
+}
 CALL_SELECTION = AUDIO_SELECTION | {
     "audio_attachment": UUID,
     "attachment_page": PAGE_PATTERN,

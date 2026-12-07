@@ -1,0 +1,62 @@
+<section class="analysis-result-overview" aria-labelledby="pair-summary">
+  <h2 id="pair-summary">Pairwise authorship comparison</h2>
+  {% if report.probability == None %}<p><strong>Same-author probability unavailable.</strong> {{ report.reason }}</p>
+  {% else %}<p>Calibrated same-author probability · {{ report.probability|floatformat:3 }}. Calibration population · {{ report.calibration_population }}. Assumed base rate · {{ report.applied_base_rate|floatformat:3 }}.</p>{% endif %}
+  <p>Sample A has {{ report.left.words }} usable word{{ report.left.words|pluralize }} across {{ report.left.documents|length }} document{{ report.left.documents|length|pluralize }}.
+    Sample B has {{ report.right.words }} across {{ report.right.documents|length }} document{{ report.right.documents|length|pluralize }}.</p>
+  {% for caution in report.cautions %}
+    <p>{{ caution.detail }}{% for example in caution.examples %} <q>{{ example.text }}</q>{% endfor %}</p>
+  {% endfor %}
+  {% if report.copies %}<details><summary>Shared wording or original in {{ report.copies|length }} document pair{{ report.copies|length|pluralize }}</summary>
+    <p>Quotation, copying or a common template could raise the scores.</p>
+    <ul>{% for copy in report.copies %}<li>{% for doc in copy.sources %}{% if not forloop.first %} and {% endif %}<a href="{{ doc.url }}">{{ doc.title }}</a>{% endfor %} contain {{ copy.description }}.
+      {% for ex in copy.examples %}<q>{{ ex.text }}</q> {% endfor %}</li>{% endfor %}</ul>
+  </details>{% endif %}
+</section>
+<div class="pair-comparison-columns">
+{% for section in report.sections %}
+  <section class="analysis-section">
+    <h2>{{ section.title }}</h2>
+    {% for group in section.groups %}
+      {% if forloop.counter == 2 %}<details class="disclosure"><summary>More observations of {{ section.title|lower }}</summary>{% endif %}
+      <h3>{{ group.first.label }}</h3>
+      <p>{{ group.first.denominator_label|capfirst }}. {{ group.first.distinctiveness }}{% if group.first.sparse %} Few observations support this comparison.{% endif %}</p>
+      {% include 'text/pair_observation.html' with side=group.first.left label="A" only %}
+      {% include 'text/pair_observation.html' with side=group.first.right label="B" only %}
+      {% if group.related %}<details><summary>{{ group.related|length }} other observation{{ group.related|pluralize }} with an overlapping citation ({{ group.overlap }})</summary>
+        {% for row in group.related %}<h4>{{ row.label }}</h4><p>{{ row.denominator_label|capfirst }}. {{ row.distinctiveness }}{% if row.sparse %} Sparse observation.{% endif %}</p>
+        {% include 'text/pair_observation.html' with side=row.left label="A" only %}
+        {% include 'text/pair_observation.html' with side=row.right label="B" only %}
+        {% endfor %}</details>{% endif %}
+      {% if forloop.last and forloop.counter > 1 %}</details>{% endif %}
+    {% empty %}<p>No comparable observations in this category.</p>{% endfor %}
+  </section>
+{% endfor %}
+</div>
+<p>Each observation explains part of the style measurement. Other writers can share these habits.</p>
+<details class="analysis-section disclosure">
+  <summary>Measurements</summary>
+  <ul>{% for line in report.score_lines %}<li>{{ line }}</li>{% endfor %}</ul>
+  <p>Higher cosine indicates more similar character use. Lower cross-entropy means one sample better predicts the other. Smaller style distances indicate more similar measured habits.</p>
+  {% if report.coverage %}<h3>Character 4-gram coverage</h3>
+    <ul>{% for doc in report.coverage %}<li>Sample {{ doc.sample }} · {{ doc.title }} · {{ doc.matched }}/{{ doc.total }} occurrences in the frozen vocabulary.</li>{% endfor %}</ul>{% endif %}
+  <p>{{ report.measurements.aggregation }} {{ report.linguistics.interpretation }}</p>
+  <p>Character training corpus · {{ report.measurements.character_model.corpus }} ({{ report.measurements.character_model.training_documents }} documents). Method · {{ report.version }}.</p>
+</details>
+{% if report.omissions %}<details class="analysis-section disclosure"><summary>Effect of omitting one source group</summary>
+  <ul>{% for row in report.omissions %}<li>{{ row.label }} · full {{ row.full|floatformat:4 }} · {% if row.measured %}range {{ row.min|floatformat:4 }}–{{ row.max|floatformat:4 }}{% else %}insufficient evidence{% endif %}.
+    {% if row.largest_change %}Largest measured change when omitting {{ row.largest_change }}.{% endif %}
+    {% for group in row.unmeasurable_groups %}Unavailable after omitting {{ group }}.{% endfor %}</li>{% endfor %}</ul>
+</details>{% endif %}
+<details class="analysis-section disclosure"><summary>Individual document comparisons ({{ report.pairs|length }})</summary>
+  {% for pair in report.pairs %}<details><summary>{{ pair.left.title }} × {{ pair.right.title }}</summary>
+    <p><a href="{{ pair.left.url }}">Sample A original</a> · <a href="{{ pair.right.url }}">Sample B original</a>.
+      {% if not pair.included_in_summary %}This pair repeats identical included text.{% endif %}</p>
+    <ul>{% for line in pair.lines %}<li>{{ line }}</li>{% endfor %}</ul>
+  </details>{% endfor %}
+</details>
+<details class="analysis-section disclosure">
+  <summary>Documents and excluded passages</summary>
+  {% include 'text/pair_documents.html' with side=report.left label="A" only %}
+  {% include 'text/pair_documents.html' with side=report.right label="B" only %}
+</details>

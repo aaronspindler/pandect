@@ -1,0 +1,7 @@
+<h3>Sample {{ label }}</h3>
+<ul>{% for doc in side.documents %}
+  <li>{% if doc.url %}<a class="record-link" href="{{ doc.url }}">{{ doc.title }}</a>{% else %}{{ doc.title }}{% endif %} · {{ doc.words }} usable word{{ doc.words|pluralize }}.
+    {% for span in doc.exclusions %}<span>{{ span.reason }} · characters {{ span.start }}–{{ span.end }}.</span>
+    {% empty %}No exclusions recorded.{% endfor %}
+  </li>
+{% endfor %}</ul>

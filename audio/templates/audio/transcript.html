@@ -1,0 +1,38 @@
+{% load l10n %}
+<section class="audio-transcript" aria-labelledby="audio-transcript">
+  <div class="audio-section-heading">
+    <h3 id="audio-transcript">Transcript</h3>
+    <button type="button" class="button button-secondary" data-audio-resume hidden>Resume follow</button>
+  </div>
+  {% if review.transcript_versions %}
+  <div class="audio-transcript-version">
+    {% for version in review.transcript_versions %}{% if version.selected %}<p class="muted">Saved {{ version.label }}</p>{% endif %}{% endfor %}
+    {% if review.transcript_versions|length > 1 %}
+    <details>
+      <summary>Saved versions</summary>
+      <ul>
+        {% for version in review.transcript_versions %}
+        <li>{% if version.selected %}<span aria-current="true">{{ version.label }}</span>{% else %}<a href="{{ version.url }}" data-workspace-link>{{ version.label }}</a>{% endif %}</li>
+        {% endfor %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if review.transcript_message %}<p class="muted">{{ review.transcript_message }}</p>{% endif %}
+  {% if review.transcript_cues %}
+  <div class="audio-transcript-scroll" role="region" aria-labelledby="audio-transcript" tabindex="0" data-audio-transcript>
+    <ol class="audio-cues">
+      {% for cue in review.transcript_cues %}
+      <li{% if cue.anchor %} id="{{ cue.anchor }}"{% endif %} class="audio-cue{% if cue.cited %} audio-cue-cited{% endif %}"{% if cue.url and cue.text %} data-audio-cue data-start="{{ cue.start|unlocalize }}" data-end="{{ cue.end|unlocalize }}"{% endif %}>
+        {% if cue.time_label %}<div class="audio-cue-time">{% include 'audio/timestamp.html' with interval=cue only %}</div>{% endif %}
+        <div>
+          {% if cue.cited or cue.coarse or cue.uncertain or not cue.text %}<div class="audio-cue-label muted">{% if cue.cited %}<strong>Cited passage</strong> {% endif %}{% if cue.coarse %}Coarse timing{% elif cue.uncertain %}Uncertain speech{% elif not cue.text %}{{ cue.label }}{% endif %}</div>{% endif %}
+          {% if cue.text %}<p>{{ cue.text }}</p>{% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ol>
+  </div>
+  {% endif %}
+</section>

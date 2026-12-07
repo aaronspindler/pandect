@@ -113,7 +113,7 @@
 
   {% if form.task_fields %}
   <fieldset class="form-layout analysis-task-fields">
-    <legend>{% if operation == 'style_change' %}Choose the two samples{% elif operation == 'proximity' %}Choose an area{% else %}Describe the comparison{% endif %}</legend>
+    <legend>{% if operation == 'style_change' or operation == 'pair_authorship' %}Choose the two samples{% elif operation == 'proximity' %}Choose an area{% else %}Describe the comparison{% endif %}</legend>
     {% if operation == 'proximity' %}<p class="help-text">Enter the centre coordinates and radius, or supply an area boundary.</p>{% endif %}
     {% for field in form.task_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
   </fieldset>

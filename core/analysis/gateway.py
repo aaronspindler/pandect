@@ -25,6 +25,7 @@ from core.analysis.model_catalog import (
     reasoning_setting,
     set_reasoning_effort,
 )
+from core.analysis.operations import TRANSCRIPTION_COMPARISON
 from core.models import GatewayRequest
 
 logger = logging.getLogger("pandect.providers")
@@ -182,6 +183,7 @@ class GatewayClient:
         self.authorize = authorize
         self.chat_turn = chat_turn
         self.daily_report = daily_report
+        self.last_receipt_id = None
 
     def _execution(self):
         context = self.chat_turn or self.daily_report
@@ -193,6 +195,7 @@ class GatewayClient:
         return execution
 
     def request(self, purpose, payload):
+        self.last_receipt_id = None
         execution = self._execution()
         external = (
             execution.get("location") == "external"
@@ -263,7 +266,8 @@ class GatewayClient:
                     recording_transcription=(
                         purpose == "transcription"
                         and self.run is not None
-                        and self.run.operation == "transcription"
+                        and self.run.operation
+                        in {"transcription", TRANSCRIPTION_COMPARISON}
                     ),
                 )
                 usage = GatewayRequest.objects.create(
@@ -273,6 +277,7 @@ class GatewayClient:
                     request_bytes=len(body),
                     **usage_context,
                 )
+            self.last_receipt_id = str(usage.pk)
             target = _inference_target(usage)
             started = time.monotonic()
             logger.info(

@@ -203,8 +203,9 @@ class CapabilityCatalogueTests(SimpleTestCase):
             name: row for name, row in IMPORTS.items() if name in OPERATIONS
         }
         self.assertFalse(set(ANALYSES) & set(registered_imports))
-        # Historical synthesis runs retain their processor, but have no creation UI.
-        available = set(OPERATIONS) - {"question_synthesis"}
+        # Historical synthesis has no creation UI. Recording comparisons are
+        # covered under the transcription capability.
+        available = set(OPERATIONS) - {"question_synthesis", "transcription_comparison"}
         self.assertEqual(set(ANALYSES) | set(registered_imports), available)
         self.assertTrue(
             set(OPERATIONS["imessage_import"].kinds)

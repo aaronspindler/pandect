@@ -1,0 +1,4 @@
+{% load l10n %}
+{% if interval.url %}
+<a class="audio-timestamp" href="{{ interval.url }}" data-audio-start="{{ interval.start|unlocalize }}"{% if interval.end != None %} data-audio-end="{{ interval.end|unlocalize }}"{% endif %}>{{ interval.time_label }}{% if interval.coarse %} <span class="sr-only">(coarse timing)</span>{% endif %}</a>
+{% else %}<span class="audio-timestamp">{{ interval.time_label }}{% if interval.coarse %} <span class="sr-only">(coarse timing)</span>{% endif %}</span>{% endif %}

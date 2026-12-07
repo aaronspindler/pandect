@@ -8,6 +8,7 @@ import wave
 
 import av
 
+from audio.timeline import pcm_peaks, recording_timeline
 from core.parser_contract import (
     MAX_AUDIO_SECONDS,
     MAX_BYTES,
@@ -29,9 +30,9 @@ def _pcm_metadata(rate, channels, frames):
     }
 
 
-def _transcription_metadata(pcm, rate, channels, frames, *, normalized):
-    prepared_rate = min(rate, TRANSCRIPTION_SAMPLE_RATE) if normalized else rate
-    prepared_channels = 1 if normalized else channels
+def _transcription_metadata(pcm, rate, channels, frames, *, profile):
+    prepared_rate, prepared_channels = profile
+    normalized = profile != (rate, channels)
     prepared_frames = frames * prepared_rate // rate
     expected = prepared_frames * prepared_channels * 2
     # Resampling can round up by one sample. Keep only complete samples on the
@@ -47,8 +48,17 @@ def _transcription_metadata(pcm, rate, channels, frames, *, normalized):
             source_sample_rate=rate,
             source_channels=channels,
             source_duration_seconds=frames / rate,
+            source_frames=frames,
         )
     return metadata
+
+
+def _transcription_profile(rate, channels, expected_bytes, comparison_rate):
+    if comparison_rate is not None:
+        return comparison_rate, 1
+    if expected_bytes > MAX_TRANSCRIPTION_PCM_BYTES:
+        return min(rate, TRANSCRIPTION_SAMPLE_RATE), 1
+    return rate, channels
 
 
 def _append_pcm(pcm, resampler, frame, channels, maximum):
@@ -72,7 +82,7 @@ def _reject_external_audio(url, flags, options):
     raise ParserFailure("external_audio_reference")
 
 
-def _m4a(content, *, inspect_only, transcription):
+def _m4a(content, *, inspect_only, transcription, comparison_rate):
     """Decode only self-contained, single-track AAC into bounded 16-bit PCM."""
     try:
         with av.open(
@@ -105,18 +115,23 @@ def _m4a(content, *, inspect_only, transcription):
                     raise ParserFailure("audio_duration_limit")
                 if not transcription and declared_frames * channels * 2 > max_bytes:
                     raise ParserFailure("input_limit")
-            normalized = (
-                transcription
-                and declared_frames is not None
-                and declared_frames * channels * 2 > max_bytes
+            profile = (
+                _transcription_profile(
+                    rate,
+                    channels,
+                    (declared_frames or 0) * channels * 2,
+                    comparison_rate,
+                )
+                if transcription
+                else (rate, channels)
             )
-            prepared_channels = 1 if normalized else channels
+            prepared_rate, prepared_channels = profile
             codec.thread_count = 1
             codec.options = {"err_detect": "explode"}
             resampler = av.AudioResampler(
                 format="s16",
                 layout="mono" if prepared_channels == 1 else "stereo",
-                rate=min(rate, TRANSCRIPTION_SAMPLE_RATE) if normalized else rate,
+                rate=prepared_rate,
             )
             pcm = bytearray()
             samples = 0
@@ -135,7 +150,10 @@ def _m4a(content, *, inspect_only, transcription):
                     samples += frame.samples
                     if samples > rate * max_seconds:
                         raise ParserFailure("audio_duration_limit")
-                    if not normalized and samples * channels * 2 > max_bytes:
+                    if (
+                        profile == (rate, channels)
+                        and samples * channels * 2 > max_bytes
+                    ):
                         raise ParserFailure("input_limit")
                     _append_pcm(pcm, resampler, frame, prepared_channels, max_bytes)
             _append_pcm(pcm, resampler, None, prepared_channels, max_bytes)
@@ -145,7 +163,7 @@ def _m4a(content, *, inspect_only, transcription):
                 raise ParserFailure("truncated_audio")
             if transcription:
                 result = _transcription_metadata(
-                    pcm, rate, channels, samples, normalized=normalized
+                    pcm, rate, channels, samples, profile=profile
                 )
                 result.update(
                     rms_sample_amplitude=None, digital_zero=None, quality_intervals=[]
@@ -171,7 +189,7 @@ def _m4a(content, *, inspect_only, transcription):
         raise ParserFailure("malformed_audio") from None
 
 
-def _audio(content, *, inspect_only=False, pcm=None):
+def _audio(content, *, inspect_only=False, pcm=None, comparison_rate=None):
     try:
         with wave.open(io.BytesIO(content), "rb") as recording:
             channels = recording.getnchannels()
@@ -195,17 +213,22 @@ def _audio(content, *, inspect_only=False, pcm=None):
             expected = frames * width * channels
             if not transcription and expected > MAX_BYTES:
                 raise ParserFailure("input_limit")
-            normalized = transcription and expected > MAX_TRANSCRIPTION_PCM_BYTES
+            profile = (
+                _transcription_profile(rate, channels, expected, comparison_rate)
+                if transcription
+                else (rate, channels)
+            )
             resampler = (
                 av.AudioResampler(
                     format="s16",
                     layout="mono",
-                    rate=min(rate, TRANSCRIPTION_SAMPLE_RATE),
+                    rate=profile[0],
                 )
-                if normalized
+                if profile != (rate, channels)
                 else None
             )
             intervals = []
+            peaks = []
             offset = 0
             square_sum = 0
             sample_count = 0
@@ -230,6 +253,7 @@ def _audio(content, *, inspect_only=False, pcm=None):
                     offset += count
                     continue
                 samples = [value[0] for value in struct.iter_unpack("<h", data)]
+                peaks.extend(pcm_peaks(samples, rate, channels))
                 clipping = sum(abs(value) >= 32760 for value in samples) / len(samples)
                 zeros = sum(value == 0 for value in samples)
                 square_sum += sum(value * value for value in samples)
@@ -250,12 +274,14 @@ def _audio(content, *, inspect_only=False, pcm=None):
                 _append_pcm(pcm, resampler, None, 1, MAX_TRANSCRIPTION_PCM_BYTES)
                 version = f"{version}; {_pyav_version()}"
             metadata = (
-                _transcription_metadata(
-                    pcm, rate, channels, frames, normalized=normalized
-                )
+                _transcription_metadata(pcm, rate, channels, frames, profile=profile)
                 if transcription
                 else _pcm_metadata(rate, channels, frames)
             )
+            if not inspect_only and not transcription:
+                metadata["timeline"] = recording_timeline(
+                    peaks, rate, frames, intervals
+                )
             return metadata | {
                 "format": "WAV",
                 "content_type": "audio/wav",
@@ -276,14 +302,30 @@ def _audio(content, *, inspect_only=False, pcm=None):
 def parse(operation, content, options):
     transcription = operation == "audio_transcription"
     preview = operation == "audio_preview"
+    comparison_rate = options.get("comparison_rate") if transcription else None
+    if comparison_rate is not None and (
+        type(comparison_rate) is not int
+        or comparison_rate not in {8000, TRANSCRIPTION_SAMPLE_RATE}
+    ):
+        raise ParserFailure("malformed_input")
     if content[4:8] == b"ftyp":
         try:
-            return _m4a(content, inspect_only=preview, transcription=transcription)
+            return _m4a(
+                content,
+                inspect_only=preview,
+                transcription=transcription,
+                comparison_rate=comparison_rate,
+            )
         except ParserFailure as error:
             if not str(error).startswith("unsupported_audio_"):
                 raise
             result = {"status": "unsupported", "reason": str(error)}
             return (result, bytearray()) if transcription else result
     pcm = bytearray() if transcription else None
-    result = _audio(content, inspect_only=preview or transcription, pcm=pcm)
+    result = _audio(
+        content,
+        inspect_only=preview or transcription,
+        pcm=pcm,
+        comparison_rate=comparison_rate,
+    )
     return (result, pcm) if transcription else result

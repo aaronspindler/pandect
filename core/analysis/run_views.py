@@ -36,12 +36,16 @@ from core.analysis.navigation import (
     retained_finding_url,
     run_url,
 )
-from core.analysis.operations import OPERATIONS
+from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import measurement_formatter
 from core.analysis.result_reader import retained_result_context
 from core.analysis.retries import acknowledge_failure, retry_analysis, retry_route
 from core.analysis.services import cancel_run, case_run
 from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.transcription_compare_views import (
+    add_word_playback,
+    comparison_result_context,
+)
 from core.important.navigation import return_params
 from core.models import AnalysisResult, AnalysisRun
 from geo.analysis import presentation as geo_presentation
@@ -262,6 +266,7 @@ def detail(request, case_id, run_id):
         and not context.get("source_unavailable")
         and run.operation != "journey_claims"
         and not (source_page is not None and key == "writing_scope")
+        and not (run.operation == TRANSCRIPTION_COMPARISON and key == "targets")
     }
     context["assumptions"] = measurement_formatter(
         assumptions, case=case, sources=sources, query=request.GET
@@ -283,6 +288,32 @@ def detail(request, case_id, run_id):
                     finding_history=finding_history,
                 )
             )
+            if run.operation == "pair_authorship" and "pair_comparison" in result.data:
+                from text.analysis.pair_report import case_report
+
+                context["pair_report"] = case_report(
+                    result.data["pair_comparison"], sources, request.get_full_path()
+                )
+            if run.operation == "transcription":
+                add_word_playback(
+                    case,
+                    run,
+                    sources,
+                    context.get("items", []),
+                    result.data.get("items", []),
+                )
+                if (
+                    sources
+                    and context["can_edit"]
+                    and run.status in {"complete", "partial", "empty"}
+                ):
+                    context["transcription_comparison_url"] = reverse(
+                        "core:analysis:transcription_compare", args=[case.pk, run.pk]
+                    )
+            elif run.operation == TRANSCRIPTION_COMPARISON:
+                context["transcription_comparison"] = comparison_result_context(
+                    case, run, sources, result.data
+                )
             if run.operation == "contact_writing_search" and result.data.get(
                 "contact_search"
             ):
@@ -347,7 +378,7 @@ def detail(request, case_id, run_id):
     ):
         context["load_observation_map"] = True
         context.update(map_tile_context(request, case))
-    context["can_retry"] = run.operation in OPERATIONS and run.status in {
+    finished = run.status in {
         "failed",
         "cancelled",
         "partial",
@@ -356,6 +387,21 @@ def detail(request, case_id, run_id):
         "empty",
         "complete",
     }
+    context["can_retry"] = (
+        run.operation in OPERATIONS
+        and run.operation != TRANSCRIPTION_COMPARISON
+        and finished
+    )
+    if (
+        run.operation == TRANSCRIPTION_COMPARISON
+        and run.previous_run_id
+        and finished
+        and source_error is None
+        and context["can_edit"]
+    ):
+        context["transcription_comparison_url"] = reverse(
+            "core:analysis:transcription_compare", args=[case.pk, run.previous_run_id]
+        )
     if (
         context["can_edit"]
         and context["can_retry"]
@@ -423,7 +469,11 @@ def retry(request, case_id, run_id):
                 "Cancel the earlier run before starting another attempt. Confirm a "
                 "stopped worker before recovering abandoned work."
             )
-        elif issue in {"original_route_unavailable", "source_archived"}:
+        elif issue in {
+            "original_route_unavailable",
+            "source_archived",
+            "transcription_review_required",
+        }:
             reason = error_message(issue)
         messages.error(request, reason)
     elif created:

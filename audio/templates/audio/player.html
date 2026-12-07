@@ -1,8 +1,32 @@
+{% load l10n %}
+{% if review %}
+<section id="audio-review" class="audio-review" aria-label="Recording review" data-audio-review{% if review.citation_interval %} data-cited-start="{{ review.citation_interval.start|unlocalize }}"{% if review.citation_interval.end != None %} data-cited-end="{{ review.citation_interval.end|unlocalize }}"{% endif %}{% endif %}>
+{% endif %}
 {% if error %}<p class="notice">{{ error }} Download the original to listen.</p>
 {% else %}
-<audio controls preload="none"{% if standalone %} data-record-label="Play "{% endif %} aria-label="Play {{ label }}">
+<audio controls preload="none"{% if standalone %} data-record-label="Play "{% endif %}{% if review %} data-duration="{{ recording.duration_seconds|unlocalize }}"{% endif %} aria-label="Play {{ label }}">
   <source src="{{ play_url }}" type="{{ recording.content_type }}">
   Your browser does not support inline audio. Download the original to listen.
 </audio>
+{% if review %}{% include 'audio/transport.html' %}{% endif %}
 <p class="muted">Original {{ recording.format }} recording · {{ recording.duration_seconds|floatformat:1 }} seconds.</p>
+{% endif %}
+{% if review %}
+  {% if review.timeline_message %}<p class="muted">{{ review.timeline_message }}</p>{% endif %}
+  {% if review.prepare_url %}
+  <form action="{{ review.prepare_url }}" method="post" class="audio-prepare">
+    {% csrf_token %}
+    <button type="submit" class="button button-secondary">Prepare recording timeline</button>
+  </form>
+  {% endif %}
+  <nav class="audio-jumps" aria-label="Recording review sections">
+    <a href="#audio-transcript">Transcript</a>
+    <a href="#audio-moments">Key moments</a>
+    <a href="#audio-markers">Audio markers</a>
+  </nav>
+  <div class="audio-review-columns">
+    {% include 'audio/transcript.html' %}
+    {% include 'audio/moments.html' %}
+  </div>
+</section>
 {% endif %}

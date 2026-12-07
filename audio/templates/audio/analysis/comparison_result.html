@@ -1,0 +1,88 @@
+<section class="analysis-result-overview" aria-labelledby="transcription-comparison-summary">
+  <h2 id="transcription-comparison-summary">Comparison scores</h2>
+  <p>Scores use the listening reference saved before the comparison. Candidates remain separate for review.</p>
+  <p class="muted">Playback uses 16 kHz mono excerpts from the original.</p>
+  {% if comparison.totals %}
+  <div class="transcription-variants">
+    {% for total in comparison.totals %}
+      <div>
+        <h3>{{ total.label }}</h3>
+        <p>{{ total.scored_targets }} scored interval{{ total.scored_targets|pluralize }}</p>
+        {% if total.scored_targets %}
+          <p>{{ total.insertions }} added · {{ total.deletions }} missing · {{ total.substitutions }} changed</p>
+        {% endif %}
+        {% if total.baseline_comparisons %}
+          <p>Compared with 8 kHz on {{ total.baseline_comparisons }} interval{{ total.baseline_comparisons|pluralize }}<br><span>{{ total.recovered_words }} recovered · {{ total.lost_words }} lost</span></p>
+        {% endif %}
+        {% if total.scored_no_speech_targets %}
+          <p>{{ total.reviewed_no_speech_insertions }} added word{{ total.reviewed_no_speech_insertions|pluralize }} across {{ total.scored_no_speech_targets }} no-speech interval{{ total.scored_no_speech_targets|pluralize }}</p>
+        {% endif %}
+      </div>
+    {% endfor %}
+  </div>
+  {% endif %}
+</section>
+{% for target in comparison.targets %}
+<section class="analysis-section" aria-labelledby="comparison-interval-{{ forloop.counter }}">
+  <h2 id="comparison-interval-{{ forloop.counter }}">{% firstof target.start_label target.start_seconds '0' %}–{% firstof target.end_label target.end_seconds %}</h2>
+  <p class="muted">Listening reference · {% firstof target.kind_label target.kind %}</p>
+  {% if target.reference %}<blockquote class="analysis-source-excerpt">{{ target.reference }}</blockquote>{% endif %}
+  {% if target.play_url %}
+    <audio class="transcription-clip" controls preload="none" src="{{ target.play_url }}" aria-label="Play listening copy for {{ target.start_label }} to {{ target.end_label }}"><a href="{{ target.play_url }}">Play listening copy</a></audio>
+  {% endif %}
+  {% if target.context_url %}
+    {% include 'audio/analysis/comparison_context.html' with context_url=target.context_url start_label=target.start_label end_label=target.end_label only %}
+  {% endif %}
+  <div class="transcription-variants">
+    {% for variant in target.variants %}
+      <section aria-labelledby="comparison-variant-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">
+        <h3 id="comparison-variant-{{ forloop.parentloop.counter }}-{{ forloop.counter }}">{{ variant.label }}</h3>
+        {% if variant.score %}
+          {% if target.kind == 'no_speech' %}
+            <p class="muted">{{ variant.score.insertions }} added word{{ variant.score.insertions|pluralize }} in this no-speech interval</p>
+          {% else %}
+            <p class="muted">{{ variant.score.insertions }} added · {{ variant.score.deletions }} missing · {{ variant.score.substitutions }} changed</p>
+            {% if variant.score.recovered_words != None %}
+              <p class="muted">Compared with 8 kHz · {{ variant.score.recovered_words }} recovered · {{ variant.score.lost_words }} lost</p>
+            {% endif %}
+          {% endif %}
+        {% elif variant.status == 'unclear_timing' %}
+          <p class="muted">Timing was too coarse to score this interval.</p>
+        {% elif variant.status == 'unavailable' %}
+          <p class="muted">Scoring requires a result for each excerpt. See Submitted audio for the error.</p>
+        {% elif variant.status == 'no_reference' %}
+          <p class="muted">A clear-speech or no-speech reference is needed to score this interval.</p>
+        {% endif %}
+        {% if variant.candidates %}
+        <ol class="transcription-candidates">
+          {% for candidate in variant.candidates %}
+          <li>
+            <p>{{ candidate.text }}</p>
+            {% if candidate.timing == 'chunk' %}<p class="muted">Excerpt-level timing</p>{% elif candidate.timing == 'boundary' %}<p class="muted">Crosses the interval boundary</p>{% endif %}
+            {% if candidate.agreement_labels %}<p class="muted">Matches {{ candidate.agreement_labels|join:", " }} at this time.</p>{% endif %}
+            {% if candidate.start_seconds != None and candidate.end_seconds != None %}
+              {% if candidate.play_url %}<a class="record-link" href="{{ candidate.play_url }}">Play {% firstof candidate.start_label candidate.start_seconds '0' %}–{% firstof candidate.end_label candidate.end_seconds %}</a>
+              {% else %}<p class="muted">{% firstof candidate.start_label candidate.start_seconds '0' %}–{% firstof candidate.end_label candidate.end_seconds %}</p>{% endif %}
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+        {% elif variant.status != 'unavailable' %}
+          <p class="muted">The model returned no candidate text for this interval.</p>
+        {% endif %}
+        {% if variant.windows %}
+        <details class="disclosure">
+          <summary>Submitted audio</summary>
+          <p>{{ variant.rate }} Hz mono</p>
+          <ul class="transcription-windows">
+            {% for window in variant.windows %}
+              <li>{% firstof window.start_label window.start_seconds '0' %}–{% firstof window.end_label window.end_seconds %}{% if window.sha256 %}<br>SHA-256 <code>{{ window.sha256 }}</code>{% endif %}{% if window.gateway_request_id %}<br>Gateway receipt <code>{{ window.gateway_request_id }}</code>{% endif %}{% if window.error_message %}<p class="notice">{{ window.error_message }}</p>{% endif %}</li>
+            {% endfor %}
+          </ul>
+        </details>
+        {% endif %}
+      </section>
+    {% endfor %}
+  </div>
+</section>
+{% endfor %}

@@ -1,12 +1,10 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
-from urllib.parse import urlsplit, urlunsplit
-
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.urls import reverse
-from django.utils.http import urlencode
 
+from audio.navigation import audio_passage_url
 from core.analysis.address_estimates import address_estimate
 from core.analysis.catalogue import is_result_detail, is_run_detail
 from core.analysis.findings import finding_row
@@ -217,6 +215,7 @@ def retained_result_context(
             previews,
             references,
             prior_runs,
+            result_id=result.pk,
             focused=focused,
             history=history,
         )
@@ -327,6 +326,7 @@ def _finding_detail(
     references,
     prior_runs,
     *,
+    result_id,
     focused,
     history,
 ):
@@ -363,6 +363,7 @@ def _finding_detail(
             ]
             url = source.url
             display_anchors = list(anchors)
+            cited_passages = []
             for anchor in anchors:
                 if source.derived_run_id and anchor.get("extraction_ranges"):
                     first = anchor["extraction_ranges"][0]
@@ -373,7 +374,13 @@ def _finding_detail(
                         for part in anchor["extraction_ranges"]
                         for x in part.get("original_anchors", [])
                     )
+                    cited_passages.extend(
+                        (part["finding_index"], original)
+                        for part in anchor["extraction_ranges"]
+                        for original in part.get("original_anchors", [])
+                    )
             original_url = source.original_url if source.derived_result_id else url
+            audio_passages = []
             interval = next(
                 (anchor for anchor in display_anchors if "start_seconds" in anchor),
                 None,
@@ -405,15 +412,18 @@ def _finding_detail(
                     or (source.attachment and source.attachment.file)
                 )
             ):
-                original = urlsplit(original_url)
-                start, end = interval["start_seconds"], interval["end_seconds"]
-                audio_params = {"audio_interval": f"{start},{end}"}
-                if source.attachment:
-                    audio_params["audio_attachment"] = str(source.attachment.pk)
-                audio_query = urlencode(audio_params)
-                original_url = urlunsplit(original._replace(query=audio_query))
-                if source.derived_result_id is None:
-                    url = original_url
+                transcript_id = source.derived_result_id
+                if run.operation == "transcription" and not source.derived_result_id:
+                    transcript_id = result_id
+                audio_passages = _recording_passages(
+                    original_url,
+                    cited_passages or [(item["index"], anchor) for anchor in anchors],
+                    transcript_id,
+                )
+                if audio_passages:
+                    original_url = audio_passages[0]["url"]
+                    if source.derived_result_id is None:
+                        url = original_url
             links.append(
                 {
                     "id": source_id,
@@ -433,6 +443,7 @@ def _finding_detail(
                     if source.derived_coordinates is not None
                     else "Exact selected extraction version",
                     "original_url": original_url if source.derived_result_id else None,
+                    "audio_passages": audio_passages,
                     "coordinates": source.coordinates,
                     "coordinate_label": (
                         "Address estimate"
@@ -495,6 +506,27 @@ def _finding_detail(
     if reference is not None:
         item["reference_snapshot"] = reference
     return item
+
+
+def _recording_passages(url, cited_passages, transcript_id):
+    passages = {}
+    for cue, anchor in cited_passages:
+        start, end = anchor.get("start_seconds"), anchor.get("end_seconds")
+        if type(start) not in (int, float) or type(end) not in (int, float):
+            continue
+        if not 0 <= start < end < 10_000_000_000:
+            continue
+        passages.setdefault(
+            (start, end),
+            {
+                "start": start,
+                "end": end,
+                "url": audio_passage_url(
+                    url, start, end, result_id=transcript_id, cue=cue
+                ),
+            },
+        )
+    return [passages[key] for key in sorted(passages)]
 
 
 def _source_excerpt(source, anchors):

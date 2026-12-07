@@ -66,13 +66,52 @@ The call reader shows ten additions per page and previews long transcripts.
 recordings and transcripts page.
 Open a recording's audio preview to validate and play that recording. Attachment
 citations open the cited addition directly, including audio intervals.
-Supported inputs for playback, metadata and transcription are intact,
+
+### Review a recording
+
+The Audio evidence reader and the selected Call or FaceTime recording offer a
+seekable waveform when local timeline preparation is available. Use the player
+to change speed, move back or forward, or jump from a timestamp in the
+transcript, **Key moments**, or **Audio markers**. A conversation voice note
+links to its Audio evidence reader for these tools.
+
+**Follow transcript** highlights the current saved passage and keeps it in view.
+Scroll to read elsewhere while the highlight continues updating, then use
+**Resume follow** to return to the current passage. Select a saved version to
+review its timing and suggestions together. The reader labels coarse timing and
+unresolved passages. Supplied transcripts remain readable alongside the recording.
+
+**Key moments** shows AI suggestions such as a claim, commitment, or correction,
+with links to the supporting recorded passages. Suggestions come from the
+claims and commitments check for the selected transcript version. Normal intake
+can queue that check when the case owner has approved both the transcription and
+text destinations. Saved suggestions stay readable when external AI is off.
+
+**Audio markers** shows local signal measurements, including near-silent ranges
+and changes in peak level. With **Skip quiet sections** enabled, the player steps
+over sustained near-silence on the original time scale. The control starts off.
+Use **Play skipped section** to hear the interval. Explicit seeks and citations
+take priority over automatic skipping. A faint sound may fall below the
+measurement threshold, so leave skipping off when listening for low-level detail.
+
+Timeline preparation runs through the existing local audio metadata check. An
+owner or editor can prepare a missing timeline from the reader. Matching queued
+work is reused, and older saved measurements stay available. Native playback and
+the transcript remain available as their source and format allow. A valid
+transcription can exceed inline playback limits. In that state, use the saved
+transcript and the original download. The reader follows existing disclosure
+rules for changed or missing files.
+
+### Playback and format limits
+
+Supported inputs for playback and metadata are intact,
 uncompressed signed 16-bit little-endian PCM WAV or AAC in M4A with one audio
 stream and no video. Both support mono or stereo at 8–48 kHz. Duration must be
 positive and at most 30 minutes. Original bytes and decoded signed 16-bit PCM
 are each bounded to 16 MiB. Playback serves the validated original without
 transcoding. The player explains unsupported formats and flags missing or
-checksum-changed recordings.
+checksum-changed recordings. [Transcription](analysis-extraction.md#other-extraction-anchors)
+uses the same recording profiles with its own size and duration limits.
 
 Seeking supports one HTTP byte range, including open-ended/suffix ranges.
 Invalid/multiple ranges return `416`. The bounded parser validates the entire

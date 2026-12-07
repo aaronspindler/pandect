@@ -35,6 +35,7 @@ BROWSER_GROUP_2 = \
 	image.tests.browser \
 	document.tests.browser \
 	audio.tests.browser \
+	audio.tests.review_browser \
 	phone.tests.imessage_browser \
 	phone.tests.screenshot_browser \
 	phone.tests.screenshot_transcript_browser \

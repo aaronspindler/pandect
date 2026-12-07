@@ -17,7 +17,11 @@ from core.analysis.model_catalog import (
     reasoning_efforts,
     set_reasoning_effort,
 )
-from core.analysis.operations import OPERATIONS, SCREENSHOT_MESSAGES
+from core.analysis.operations import (
+    OPERATIONS,
+    SCREENSHOT_MESSAGES,
+    TRANSCRIPTION_COMPARISON,
+)
 
 GEOGRAPHIC = {
     name: spec.geographic for name, spec in OPERATIONS.items() if spec.geographic
@@ -50,7 +54,11 @@ OPENAI_VISION_MODELS = (
 )
 
 INFERENCE_OPERATIONS = (
-    *(name for name, spec in OPERATIONS.items() if spec.inference),
+    *(
+        name
+        for name, spec in OPERATIONS.items()
+        if spec.inference and name != TRANSCRIPTION_COMPARISON
+    ),
     "evidence_chat",
 )
 
@@ -62,6 +70,8 @@ def inference_purpose(operation):
 
 def gateway_execution(purpose, operation, *, case=None):
     """Retain the selected provider and method, never its credentials."""
+    if operation == TRANSCRIPTION_COMPARISON:
+        operation = "transcription"
     execution = _selected_gateway_execution(purpose, operation, case)
     if case is not None and purpose == "text":
         set_reasoning_effort(execution, case.external_analysis_efforts.get(operation))
@@ -467,6 +477,8 @@ def transfer_scope(operation, execution):
 
 def case_execution_grants(case, operation, execution):
     """Return every valid receipt for this execution, preferred receipt first."""
+    if operation == TRANSCRIPTION_COMPARISON:
+        operation = "transcription"
     approval = case.external_analysis_approval
     if (
         not execution

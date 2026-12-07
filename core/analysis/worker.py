@@ -25,7 +25,12 @@ from core.analysis.execution import (
     validate_case_execution_grant,
     validate_execution,
 )
-from core.analysis.operations import OPERATIONS, SCREENSHOT_MESSAGES, get_operation
+from core.analysis.operations import (
+    OPERATIONS,
+    SCREENSHOT_MESSAGES,
+    TRANSCRIPTION_COMPARISON,
+    get_operation,
+)
 from core.analysis.published import PASSAGE_OPERATIONS
 from core.analysis.result_validation import validate_output
 from core.analysis.services import FINISHED
@@ -195,6 +200,8 @@ def process_run(run_id):
 
             data, import_rows, import_source_marker = stage_import(sources, parameters)
         else:
+            if run.operation == TRANSCRIPTION_COMPARISON:
+                kwargs["report_progress"] = report_progress
             if run.operation == SCREENSHOT_MESSAGES:
                 from phone.screenshot_imports import published_screenshot_images
 

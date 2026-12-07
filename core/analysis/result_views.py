@@ -1,6 +1,7 @@
 """Choose a reading view for each operation at the application boundary."""
 
 from audio.analysis import presentation as audio
+from core.analysis.operations import TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import prioritize_measurements
 from core.analysis.review_signals import REVIEW_SIGNALS
 from document.analysis import presentation as document
@@ -19,7 +20,7 @@ RESULT_VIEWS = {
     ),
     "native_text": (document.present, GROUPED_RESULTS),
     **dict.fromkeys(
-        ("audio_metadata", "transcription"),
+        ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),
     ),
     **dict.fromkeys(
@@ -27,6 +28,7 @@ RESULT_VIEWS = {
             "entities",
             "style_profiles",
             "style_change",
+            "pair_authorship",
             "contact_writing_search",
             "full_writing_search",
             "copied_text",

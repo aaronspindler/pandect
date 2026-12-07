@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from django.core.exceptions import ValidationError
 
 from audio.analysis import ai as audio_ai
+from audio.analysis import comparison as audio_comparison
 from audio.analysis import metadata as audio_metadata
 from core.analysis.sightings import build_sighting_group
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
@@ -33,6 +34,8 @@ from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
 from text.analysis.contact_search import analyze_contact_search
 from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
 from text.analysis.full_writing_search import analyze_full_writing_search
+from text.analysis.pair_comparison import analyze_pair
+from text.analysis.pair_methods import MAX_BUNDLE_DOCS, MAX_DOCUMENT_CHARS
 from text.analysis.relationships import extract_relationships
 from text.analysis.shared import MAX_TEXT_CHARS
 from text.analysis.synthesis import MAX_CHARACTERS as SYNTHESIS_CHARACTERS
@@ -55,6 +58,7 @@ class Operation:
 
 
 TEXT = ("text", "text-message", "document", "image", "audio", "phone-call", "facetime")
+TRANSCRIPTION_COMPARISON = "transcription_comparison"
 PAIR_MESSAGE_OPERATIONS = frozenset(
     {"sessions", "comm_patterns", "session_summaries", "conversation_link"}
 )
@@ -109,6 +113,11 @@ INPUT_GUIDANCE = {
         "Retained text messages, summarized in inferred session groups. For "
         "call transcripts, choose Inspect keywords and topics with a "
         "source-cited topic summary."
+    ),
+    "pair_authorship": (
+        "Choose one to eight originals for each sample, up to 6,000 characters each. "
+        "Assign every selected text or message to one side. The local comparison "
+        "reports measurements, similarities and differences in the writing."
     ),
     "claim_comparison": (
         "Choose a message or call transcript containing the claim and one to "
@@ -192,8 +201,15 @@ OPERATIONS = {
         audio_ai.transcription,
         ("audio", "phone-call", "facetime"),
         additional_on_evidence=True,
-        version="3",
+        version="4",
         inference="transcription",
+    ),
+    TRANSCRIPTION_COMPARISON: Operation(
+        "Compare transcription",
+        audio_comparison.compare_transcription,
+        ("audio", "phone-call", "facetime"),
+        inference="transcription",
+        context_required=True,
     ),
     "entities": Operation(
         "Extract identifiers and dates",
@@ -201,6 +217,14 @@ OPERATIONS = {
         TEXT,
         version="3",
         max_text_characters=MAX_TEXT_CHARS,
+    ),
+    "pair_authorship": Operation(
+        "Compare two writing samples",
+        analyze_pair,
+        ("text", "text-message"),
+        version="2",
+        context_required=True,
+        max_text_characters=2 * MAX_BUNDLE_DOCS * MAX_DOCUMENT_CHARS,
     ),
     "style_profiles": Operation(
         "Describe writing style",
@@ -379,6 +403,7 @@ CASE_OPERATIONS = {
         "imessage_import",
         "sighting_group",
         SCREENSHOT_MESSAGES,
+        TRANSCRIPTION_COMPARISON,
     }
 }
 
@@ -417,6 +442,7 @@ OPERATION_GROUPS = {
         "entities": "Find identifiers and dates with the exact wording they came from.",
         "style_profiles": "Inspect descriptive writing measurements and examples.",
         "style_change": "Compare two writing samples and their coverage.",
+        "pair_authorship": "Examine whether two samples support common authorship.",
         "copied_text": "Compare matching passages and their source positions.",
         "text_topics": (
             "Review frequent words and available source-cited topic suggestions."

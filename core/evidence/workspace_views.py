@@ -1,8 +1,5 @@
 """Read the case evidence collection, originals, and their saved findings."""
 
-import re
-from uuid import UUID
-
 from django.http import Http404, HttpResponse
 from django.urls import reverse
 from django.views.decorators.http import (
@@ -10,6 +7,7 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
+from audio.navigation import audio_reader_params
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
@@ -37,7 +35,6 @@ from image.previews import image_preview
 from image.reader import image_metadata_panel
 from ui.dialogs import render_record, wants_record
 from ui.live import render_live
-from ui.navigation import AUDIO_INTERVAL_PATTERN
 
 EVIDENCE_SUMMARY_ICONS = {
     "image": "photo",
@@ -211,32 +208,32 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         if len(page) <= 9 and page.isascii() and page.isdecimal():
             reader_params[key] = page
     passage = request.GET.get("passage", "")
-    if len(passage) <= 32 and kind == "text" and passage:
+    if len(passage) <= 32 and kind in {"text", "text-message"} and passage:
         reader_params["passage"] = passage
     reader_fragment = (
         "cited-passage" if "passage" in reader_params else "evidence-reader"
     )
-    if kind in CALL_KINDS and (attachment := request.GET.get("audio_attachment")):
-        try:
-            attachment_id = str(UUID(attachment))
-        except ValueError:
-            pass
-        else:
-            reader_params["audio_attachment"] = attachment_id
+    if kind == "audio" or kind in CALL_KINDS:
+        audio_params = audio_reader_params(request.GET)
+        if kind == "audio":
+            audio_params.pop("audio_attachment", None)
+            reader_params.update(audio_params)
+        elif attachment_id := audio_params.get("audio_attachment"):
+            reader_params.update(audio_params)
             reader_fragment = f"attachment-{attachment_id}"
-            interval = request.GET.get("audio_interval", "")
-            if re.fullmatch(AUDIO_INTERVAL_PATTERN, interval):
-                reader_params["audio_interval"] = interval
-    elif kind in CALL_KINDS and "attachment_page" in reader_params:
-        reader_fragment = "call-content-heading"
+        elif "attachment_page" in reader_params:
+            reader_fragment = "call-content-heading"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
     source_url = context.get("citation_reader_url")
-    if kind in CALL_KINDS and reader_params.keys() & {
-        "audio_attachment",
-        "attachment_page",
-    }:
+    if (
+        kind in CALL_KINDS
+        and reader_params.keys() & {"audio_attachment", "attachment_page"}
+    ) or (
+        kind == "audio"
+        and reader_params.keys() & {"audio_transcript", "audio_interval"}
+    ):
         if source_url:
             # Keep the link to the referring screen while returning to the
             # attachment or page the investigator actually opened.

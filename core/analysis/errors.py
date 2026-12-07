@@ -33,6 +33,13 @@ MODEL_VALIDATION_MESSAGES = {
 
 
 ERROR_MESSAGES = {
+    "invalid_audio_comparison": (
+        "Choose valid reviewed intervals within a supported recording."
+    ),
+    "transcription_review_required": (
+        "Start a new comparison from the original transcript "
+        "and review the audio transfer."
+    ),
     "analysis_capacity": (
         "Analysis has reached its submission limit. Wait for queued work to finish "
         "or try again tomorrow."

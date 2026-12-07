@@ -123,7 +123,7 @@ def open_private_file(record, case_id):
         raise
 
 
-def verify_file_contents(record, case_id):
+def verify_file_contents(record, case_id, *, checksum=None):
     """Verify an original in bounded chunks without decoding or retaining it."""
     from core.analysis.errors import AnalysisError
 
@@ -138,7 +138,9 @@ def verify_file_contents(record, case_id):
                 digest.update(chunk)
     except OSError as error:
         raise AnalysisError("source_unavailable") from error
-    if remaining or digest.hexdigest() != record.sha256:
+    if remaining or digest.hexdigest() != (
+        record.sha256 if checksum is None else checksum
+    ):
         raise AnalysisError("source_changed")
 
 

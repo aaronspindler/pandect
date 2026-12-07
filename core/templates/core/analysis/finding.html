@@ -18,6 +18,9 @@
     <div class="{% if focused_finding %}analysis-finding-lead{% else %}original-text{% endif %} analysis-finding-text{% if item.value_first and item.summary_text == item.text %} analysis-finding-short-value{% endif %}">{% firstof item.text item.weak_ocr_text %}</div>
     {% endif %}
   {% endif %}
+  {% if item.words and run.operation == 'transcription' %}
+    {% include 'audio/analysis/word_timings.html' with words=item.words only %}
+  {% endif %}
   {% if item.review_reason %}<p class="muted">{{ item.review_reason }}{% if focused_finding and review_followup %} <a href="{{ review_followup.1 }}">{{ review_followup.0 }}</a>{% endif %}</p>{% endif %}
   {% if focused_finding %}
     {% if item.citation_checked %}<p class="muted">The cited wording matches the retained source. Review the interpretation against the passage.</p>{% endif %}

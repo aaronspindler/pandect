@@ -107,6 +107,48 @@ because conversion can suppress a signal. Zero/near-full-scale observations
 diagnose no silence, editing, dropout, noise, speech or event. Reported call
 duration never substitutes for recording duration.
 
+The audio metadata check stores a versioned, bounded waveform and playback
+markers for the exact original recording. It measures decoded source channels
+before transcription preparation. A near-silent range requires at least two
+seconds with all channel peaks at or below eight signed 16-bit sample units
+(about −72 dBFS). Playback retains 0.2 seconds at each edge. Quiet ranges support
+optional playback skipping, and measured peaks can guide further listening.
+The recording reader keeps spoken suggestions tied to the exact saved
+transcript and offers each cited interval on the same original time scale.
+See [reviewing a recording](original-previews.md#review-a-recording).
+
+### Compare transcription on selected intervals
+
+From a saved transcription, choose **Compare transcription**. Select up to six
+gaps or control intervals on one original, enter custom times, or use the
+suggested sample. Choose some previously transcribed and quiet intervals to
+check both missed words and unsupported insertions. Listen to each target and
+its nearby context before viewing candidates. Record the words you can hear,
+no speech, unclear speech, or an indeterminate result. The listening copy uses
+16 kHz mono. The original remains available for review.
+
+After confirmation, Pandect sends only prepared audio windows to the current
+case-approved transcription destination. It compares 8 kHz and 16 kHz on the
+same 30-second grid, and 16 kHz with each target centered where possible. The
+listening reference stays in the case. Processing retains the model, original
+audio checksum, original-time bounds, audio preparation details, prepared WAV
+checksums and successful request receipts.
+
+Review the three candidates side by side and play a disputed interval. Scores
+count word additions, omissions and substitutions against the independently
+heard reference. An excerpt with ambiguous timing or unclear speech stays
+unscored. Recovered and lost words are measured against the comparison's 8 kHz
+variant on jointly scored targets. Overlap matches use wording and original-time
+position to help locate candidates for review. Failed windows leave their
+scores unavailable. To run again, start a new listening review and confirm the
+transfer. The comparison stays separate from earlier transcripts and the case's
+indexed passages.
+
+New transcription results retain validated word timings when the model provides
+them. Result measurements distinguish affected chunks, uncovered intervals and
+uncovered seconds. A gap between timed text can include a pause or an uncertain
+timestamp as well as missed speech.
+
 ## Resource and privacy bounds
 
 Private-storage reads allow 16 MiB or the configured lower limit for other checks

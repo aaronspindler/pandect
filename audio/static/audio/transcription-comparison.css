@@ -1,0 +1,56 @@
+.analysis-form .transcription-review-interval {
+  border-top: 1px solid var(--divider);
+  padding-top: .75rem;
+}
+
+audio.transcription-clip {
+  display: block;
+  max-width: 100%;
+}
+
+.transcription-clip-context {
+  margin-block: .5rem 1rem;
+}
+
+.transcription-variants {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.transcription-variants > * {
+  display: flow-root;
+  min-width: 0;
+  padding: 1rem;
+  border: 1px solid var(--divider);
+  overflow-wrap: anywhere;
+}
+
+.transcription-variants h3 {
+  margin: 0 0 .5rem;
+}
+
+.transcription-variants p {
+  margin-block: .5rem;
+}
+
+.transcription-candidates,
+.transcription-windows {
+  list-style: none;
+  padding: 0;
+}
+
+.transcription-candidates li + li,
+.transcription-windows li + li {
+  border-top: 1px solid var(--divider);
+  padding-top: .5rem;
+}
+
+.transcription-variants > * > :last-child {
+  margin-bottom: 0;
+}
+
+.transcription-word-timings li {
+  font-variant-numeric: tabular-nums;
+}

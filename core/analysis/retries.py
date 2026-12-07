@@ -20,7 +20,7 @@ from core.analysis.execution import (
     requires_inference,
 )
 from core.analysis.manual import start_available_run
-from core.analysis.operations import OPERATIONS
+from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.services import case_run
 from core.models import AnalysisRun, CaseAnalysisBatch
 
@@ -28,6 +28,8 @@ RETRIES_PER_STEP = 10
 
 
 def retry_route(case, run):
+    if run.operation == TRANSCRIPTION_COMPARISON:
+        raise AnalysisError("transcription_review_required")
     parameters = run.parameters
     if requires_inference(run.operation, parameters):
         if "backend" not in parameters and run.external_processing:
@@ -143,6 +145,7 @@ def failed_checks(case):
             operation__in=OPERATIONS,
             failure_acknowledged_at__isnull=True,
         )
+        .exclude(operation=TRANSCRIPTION_COMPARISON)
         .filter(Q(previous_run__isnull=True) | Q(previous_run__case=case))
         .filter(Q(batch__isnull=True) | Q(batch__case=case))
         .filter(~Exists(runs.filter(previous_run=OuterRef("pk"))))

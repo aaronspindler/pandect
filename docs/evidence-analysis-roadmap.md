@@ -43,7 +43,8 @@ before making quality claims.
 
 ## Conditional research backlog
 
-Broader authorship verification, reference-voice and handwriting/signature comparison, visual landmark
+Population-specific calibration of [pairwise authorship comparisons](pair-authorship.md),
+reference-voice and handwriting/signature comparison, visual landmark
 inference, manipulation triage and video need a concrete use, suitable evaluation
 material, compatible processing and useful abstention. They should not delay
 source linking.

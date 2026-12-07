@@ -1,6 +1,7 @@
 from django.urls import path
 
 from audio.views import play as audio_play
+from audio.views import prepare_timeline
 from core.evidence import intake_views, record_views, workspace_views
 from core.evidence.chronology import chronology
 from core.evidence.packet import packet_picker, packet_review
@@ -21,6 +22,11 @@ urlpatterns = [
         name="document_page",
     ),
     path("audio/<uuid:evidence_id>/play/", audio_play, name="audio_play"),
+    path(
+        "<str:kind>/<uuid:evidence_id>/audio-timeline/",
+        prepare_timeline,
+        name="audio_timeline",
+    ),
     path("<str:kind>/<uuid:evidence_id>/", workspace_views.detail, name="detail"),
     path("<str:kind>/<uuid:evidence_id>/edit/", record_views.edit, name="edit"),
     path("<str:kind>/<uuid:evidence_id>/delete/", record_views.delete, name="delete"),

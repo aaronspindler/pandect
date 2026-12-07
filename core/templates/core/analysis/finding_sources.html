@@ -7,6 +7,7 @@
       <a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{% if focused_finding and source.import_row %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
       {% if source.attachment_label %}<span class="muted">{{ source.attachment_label }}</span>{% endif %}
       {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{% citation_link source.original_url finding_citation_origin case.pk 'Back to finding' %}">Open original</a>{% endif %}
+      {% for passage in source.audio_passages %}{% if not forloop.first %}<a href="{% citation_link passage.url finding_citation_origin case.pk 'Back to finding' %}">Open recording at {{ passage.start }}–{{ passage.end }} seconds</a>{% endif %}{% endfor %}
       {% include 'core/analysis/citation_context_link.html' with link=source.context_link only %}
     </div>
     {% if source.reported_sender %}<p class="muted">{{ source.reported_sender }}{% if source.reported_destination %} to {{ source.reported_destination }}{% endif %}{% if source.sent_at %} · {{ source.sent_at|date:'d M Y, H:i:s T' }}{% elif source.reported_day %} · Date only · <time datetime="{{ source.reported_day|date:'Y-m-d' }}">{{ source.reported_day|date:'d M Y' }}</time>{% endif %}</p>{% endif %}

@@ -66,7 +66,9 @@ def audio_metadata(sources, parameters):
                 if source.item.duration is not None
                 else "Unknown"
             )
-        items.append(_item(source, "Decoded recording metadata", values=values))
+        metadata = _item(source, "Decoded recording metadata", values=values)
+        metadata["timeline"] = parsed["timeline"]
+        items.append(metadata)
         for interval in parsed["quality_intervals"]:
             label = (
                 "Digital-zero interval"

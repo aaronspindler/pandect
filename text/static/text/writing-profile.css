@@ -284,3 +284,13 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.pair-comparison-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
+  gap: 1rem;
+  align-items: start;
+}
+.pair-comparison-columns section { min-width: 0; overflow-wrap: anywhere; }
+.pair-comparison-columns figure { margin-inline: 0; }
+.pair-comparison-columns blockquote { margin-inline: 0; white-space: pre-wrap; }

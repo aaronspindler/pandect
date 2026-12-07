@@ -1,14 +1,22 @@
-"""Native AAC M4A playback from the case-authorized original reader."""
+"""Browser journeys for authorized recording playback and transcription review."""
 
 from time import monotonic
+from unittest.mock import patch
+from urllib.parse import urljoin
 
 from django.core.files.base import ContentFile
+from django.test import override_settings
 from playwright.sync_api import expect
 
 from audio.models import AudioEvidence
 from audio.tests.testing import m4a_bytes
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase
+from core.analysis.services import start_run
+from core.analysis.tests.test_gateway import TRANSCRIPTION_CONFIG, response
+from core.analysis.tests.testing import external_grant_kwargs, wav_bytes
+from core.analysis.worker import process_run
+from core.models import AnalysisRun
 
 
 class M4ARecordingBrowserTests(BrowserTestCase):
@@ -106,3 +114,183 @@ class M4ARecordingBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "m4a-dark-390")
                 page.emulate_media(forced_colors="active", reduced_motion="reduce")
                 self.capture(page, engine, "m4a-forced-colors-390")
+
+
+@override_settings(
+    PANDECT_AI_GATEWAY=TRANSCRIPTION_CONFIG | {"max_request_bytes": 1024**2}
+)
+class TranscriptionComparisonBrowserTests(BrowserTestCase):
+    artifact_subdirectory = "transcription-comparison-browser"
+
+    def setUp(self):
+        super().setUp()
+        self.owner = self.make_user("transcription-comparison-owner")
+        self.case = Case.objects.create(owner=self.owner, name="Synthetic review")
+        recording = AudioEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic interview",
+            file=ContentFile(wav_bytes(seconds=4, rate=16000), name="interview.wav"),
+        )
+        self.parent, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "transcription",
+            [{"kind": "audio", "id": str(recording.pk)}],
+            parameters={"backend": "gateway"},
+            **external_grant_kwargs(self.case, "transcription"),
+        )
+        self.complete(
+            self.parent.pk,
+            {
+                "text": "Original model candidate",
+                "segments": [
+                    {
+                        "start": 0,
+                        "end": 1,
+                        "text": "Original model candidate",
+                        "words": [
+                            {"word": "Original", "start": 0, "end": 0.3},
+                            {"word": "model", "start": 0.3, "end": 0.6},
+                            {"word": "candidate", "start": 0.6, "end": 1},
+                        ],
+                    }
+                ],
+            },
+        )
+
+    def complete(self, run_id, payload):
+        with patch("core.analysis.gateway.build_opener") as build:
+            build.return_value.open.side_effect = lambda *args, **kwargs: response(
+                {"result": payload}
+            )
+            process_run(run_id)
+        run = AnalysisRun.objects.get(pk=run_id)
+        self.assertIn(run.status, ("complete", "partial"), run.error_code)
+        return run
+
+    def test_record_blind_reference_and_compare_candidates_without_javascript(self):
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page, user=self.owner)
+                page.goto(
+                    self.url(
+                        "core:analysis:detail",
+                        case_id=self.case.pk,
+                        run_id=self.parent.pk,
+                    )
+                )
+                page.get_by_text("Word timings", exact=True).press("Enter")
+                expect(
+                    page.get_by_role("link", name="Play Original at", exact=False)
+                ).to_be_visible()
+                page.get_by_role(
+                    "link", name="Compare transcription", exact=True
+                ).press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Choose comparison intervals")
+                ).to_be_visible()
+                page.locator('input[name="target"][value="0"]').press("Space")
+                page.locator('input[name="target"][value="1"]').press("Space")
+                page.get_by_role("button", name="Listen to selected intervals").press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Listen and record a reference")
+                ).to_be_visible()
+                expect(page.get_by_text("Original model candidate")).to_have_count(0)
+                player = page.get_by_label("Play interval ", exact=False).last
+                expect(player).to_be_visible()
+                clip = page.request.get(urljoin(page.url, player.get_attribute("src")))
+                self.assertEqual(clip.status, 200)
+                self.assertEqual(clip.headers["content-type"], "audio/wav")
+                self.assertIn("private", clip.headers["cache-control"])
+                page.locator('select[name="review-0-kind"]').select_option("no_speech")
+                page.locator('select[name="review-1-kind"]').select_option("speech")
+                page.locator('textarea[name="review-1-reference"]').fill(
+                    "Recovered synthetic phrase"
+                )
+                page.get_by_label("Send these excerpts to the destination above").press(
+                    "Space"
+                )
+                page.get_by_role("button", name="Start comparison").press("Enter")
+                comparison = self.db(
+                    lambda: (
+                        AnalysisRun.objects.filter(previous_run=self.parent)
+                        .order_by("-created_at")
+                        .first()
+                    )
+                )
+                self.assertIsNotNone(comparison)
+                self.db(
+                    self.complete,
+                    comparison.pk,
+                    {
+                        "text": "Inserted Recovered synthetic phrase",
+                        "segments": [
+                            {"start": 0.1, "end": 0.4, "text": "Inserted"},
+                            {
+                                "start": 1.2,
+                                "end": 2,
+                                "text": "Recovered synthetic phrase",
+                            },
+                        ],
+                    },
+                )
+                page.reload()
+                expect(
+                    page.get_by_role("heading", name="Comparison scores")
+                ).to_be_visible()
+                expect(
+                    page.get_by_text("0 added · 0 missing · 0 changed")
+                ).to_have_count(3)
+                expect(
+                    page.get_by_text(
+                        "1 added word in this no-speech interval", exact=True
+                    )
+                ).to_have_count(3)
+                expect(
+                    page.get_by_text(
+                        "1 added word across 1 no-speech interval", exact=True
+                    )
+                ).to_have_count(3)
+                expect(
+                    page.locator(".transcription-candidates").get_by_text(
+                        "Recovered synthetic phrase", exact=True
+                    )
+                ).to_have_count(3)
+                expect(
+                    page.locator("blockquote.analysis-source-excerpt").get_by_text(
+                        "Recovered synthetic phrase", exact=True
+                    )
+                ).to_have_count(1)
+                page.get_by_text("Submitted audio", exact=True).first.press("Enter")
+                expect(
+                    page.get_by_text("Gateway receipt", exact=False).first
+                ).to_be_visible()
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"comparison-{width}-{height}")
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "comparison-dark-390")
+                page.emulate_media(forced_colors="active", reduced_motion="reduce")
+                self.capture(page, engine, "comparison-forced-colors-390")
+                page.set_viewport_size({"width": 320, "height": 844})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, engine, "comparison-200-percent-text-320")

@@ -786,3 +786,83 @@ class PersonWritingBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Your session or access changed")
                 ).to_be_visible()
                 expect(count).to_have_count(0)
+
+    def test_pair_authorship_from_case_methods_to_cited_original(self):
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.sign_in(page)
+                page.goto(chooser)
+                page.locator('a[href="?operation=pair_authorship"]').press("Enter")
+                for label, record in zip(
+                    ("First writing sample", "Second writing sample"),
+                    self.samples,
+                    strict=True,
+                ):
+                    page.get_by_label(
+                        f"Text message · {record.title}", exact=True
+                    ).check()
+                    page.get_by_label(label, exact=True).select_option(
+                        f"text-message:{record.pk}"
+                    )
+                self.check_layout(page, engine, "pair-authorship-selection")
+                page.get_by_role("button", name="Start analysis", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
+                ).to_be_visible()
+                run_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                self.db(self.finish_comparison, run_id)
+                page.get_by_role("link", name="Refresh status", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role(
+                        "heading", name="Pairwise authorship comparison", exact=True
+                    ).first
+                ).to_be_visible()
+                for heading in ("Similar usage", "Different usage", "Measurements"):
+                    expect(page.get_by_text(heading, exact=True).first).to_be_visible()
+                self.check_layout(page, engine, "pair-authorship-result")
+                page.locator("summary#run-details").press("Enter")
+                download = page.get_by_role("link", name="Download results", exact=True)
+                expect(download).to_have_attribute(
+                    "href", re.compile(f"{run_id}/download/")
+                )
+                with page.expect_download() as saved:
+                    download.press("Enter")
+                self.assertEqual(
+                    saved.value.suggested_filename, f"analysis-{run_id}.json"
+                )
+                page.get_by_text(
+                    "Individual document comparisons (1)", exact=True
+                ).press("Enter")
+                comparison = page.locator("summary").filter(
+                    has_text="January field notes × March field notes"
+                )
+                comparison.press("Enter")
+                expect(
+                    comparison.locator("..").get_by_text(
+                        re.compile("Character 4-gram cosine")
+                    )
+                ).to_be_visible()
+                source = page.get_by_role(
+                    "link", name=self.samples[0].title, exact=True
+                ).first
+                excerpt = (
+                    source.locator("xpath=ancestor::figure")
+                    .locator("mark")
+                    .text_content()
+                )
+                source.press("Enter")
+                expect(page.locator("mark#cited-passage")).to_have_text(excerpt)
+                page.get_by_role("link", name="Back to writing comparison").first.press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Similar usage")
+                ).to_be_visible()

@@ -68,6 +68,7 @@ class TextAnalysisForm(BaseAnalysisForm):
     )
 
     operation_fields = {
+        "pair_authorship": ("group_a", "group_b", "exclude_phrases"),
         "style_change": (
             "group_a",
             "group_b",
@@ -87,7 +88,9 @@ class TextAnalysisForm(BaseAnalysisForm):
             "sample_topic",
         ),
     }
-    task_fields_by_operation = {"style_change": ("group_a", "group_b")}
+    task_fields_by_operation = dict.fromkeys(
+        ("style_change", "pair_authorship"), ("group_a", "group_b")
+    )
     field_order = [
         "sample_origin",
         "sample_language",
@@ -151,4 +154,11 @@ class TextAnalysisForm(BaseAnalysisForm):
             or set(data.get("group_a", [])) & set(data.get("group_b", []))
         ):
             self.add_error("group_b", "Choose two nonempty, separate writing samples.")
+        if data.get("operation") == "pair_authorship":
+            from text.analysis.pair_comparison import selected_groups
+
+            try:
+                selected_groups(data, chosen)
+            except forms.ValidationError as error:
+                self.add_error("group_b", error)
         return data

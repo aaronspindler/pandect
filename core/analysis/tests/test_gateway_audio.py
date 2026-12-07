@@ -89,6 +89,10 @@ class GatewayAudioTests(SimpleTestCase):
             [source.anchor(start_seconds=0.25, end_seconds=0.75)],
         )
         self.assertEqual(
+            candidates[0]["words"],
+            [{"text": "Sample.", "start_seconds": 0.25, "end_seconds": 0.75}],
+        )
+        self.assertEqual(
             candidates[1]["anchors"], [source.anchor(start_seconds=30, end_seconds=31)]
         )
 
@@ -130,12 +134,18 @@ class GatewayAudioTests(SimpleTestCase):
         result = {"text": "First phrase. Next pause", "words": words}
         _, phrases = _segments(decode_audio_response(execution, result), 4)
         self.assertEqual(
-            phrases,
+            [
+                {key: value for key, value in phrase.items() if key != "words"}
+                for phrase in phrases
+            ],
             [
                 {"text": "First phrase.", "start": 0, "end": 0.9},
                 {"text": "Next", "start": 1, "end": 1.4},
                 {"text": "pause", "start": 3, "end": 3.5},
             ],
+        )
+        self.assertEqual(
+            [word for phrase in phrases for word in phrase["words"]], words
         )
         supplied = [{"text": result["text"], "start": 0.0, "end": 3.5}]
         _, phrases = _segments(

@@ -26,6 +26,7 @@ TEXT_OPERATIONS = {
     "content_events",
     "style_profiles",
     "style_change",
+    "pair_authorship",
     "session_summaries",
 }
 COORDINATE_OPERATIONS = {

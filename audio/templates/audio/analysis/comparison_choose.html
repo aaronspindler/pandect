@@ -1,0 +1,70 @@
+{% extends 'core/analysis/base.html' %}
+{% block title %}Choose comparison intervals · {{ case.name }}{% endblock %}
+{% block content %}
+<a class="back-link" href="{% url 'core:analysis:detail' case.pk run.pk %}">Back to transcription</a>
+<header class="page-header">
+  <div>
+    <h1>Choose comparison intervals</h1>
+    {% if source_options|length == 1 %}<p>{{ source_options.0.label }}</p>{% endif %}
+    <p>Select up to six intervals in one recording. Include gaps or passages with clear speech to check how the three approaches compare.</p>
+  </div>
+</header>
+{% if issue %}
+  <div class="error-summary" data-error-summary role="alert" tabindex="-1">
+    <h2>Review your selection</h2>
+    <p>{{ issue }}</p>
+  </div>
+{% endif %}
+{% if source_options|length > 1 %}
+  <nav class="analysis-options" aria-label="Recordings in this transcription">
+    {% for option in source_options %}
+      <a href="{{ option.url }}"{% if option.selected %} aria-current="page"{% endif %}>
+        <span><strong>{{ option.label }}</strong>{% if option.selected %}<small>Selected recording</small>{% endif %}</span>
+        {% include 'ui/components/icon.html' with name='chevron-right' only %}
+      </a>
+    {% endfor %}
+  </nav>
+{% endif %}
+{% if source_id %}
+<form class="analysis-form form-layout" method="get" action="{{ compare_url }}">
+  <input type="hidden" name="source" value="{{ source_id }}">
+  <input type="hidden" name="step" value="listen">
+  {% for target in retained_targets %}<input type="hidden" name="target" value="{{ target }}">{% endfor %}
+  {% if suggest_url %}
+    <p><a class="record-link" href="{{ suggest_url }}">Suggest a mix of intervals</a></p>
+  {% endif %}
+  {% if choices %}
+    <fieldset class="analysis-sources">
+      <legend>Saved intervals</legend>
+      {% for choice in choices %}
+      <label for="comparison-target-{{ choice.index }}">
+        <input type="checkbox" id="comparison-target-{{ choice.index }}" name="target" value="{{ choice.index }}"{% if choice.selected %} checked{% endif %}>
+        <span><strong>{{ choice.start_label }}–{{ choice.end_label }}</strong><br><small>{{ choice.label }}</small></span>
+      </label>
+      {% endfor %}
+    </fieldset>
+    {% include 'ui/components/pagination.html' with page=choices label='Saved interval pages' query=pagination_query|default:request.GET item_label='intervals' only %}
+  {% else %}
+    <p class="muted">Choose exact times from the recording to set up a comparison.</p>
+  {% endif %}
+  <details class="disclosure"{% if not choices or issue %} open{% endif %}>
+    <summary>Add exact ranges</summary>
+    <p class="help-text" id="comparison-time-format">Use minutes and seconds (such as 8:29.5) or total seconds. Each interval can be up to 30 seconds.</p>
+    {% if custom_rows %}
+      {% for row in custom_rows %}
+        {% include 'audio/analysis/comparison_range.html' with slot=row.index start=row.start end=row.end only %}
+      {% endfor %}
+    {% else %}
+      {% for slot in custom_slots %}
+        {% include 'audio/analysis/comparison_range.html' with slot=slot only %}
+      {% endfor %}
+    {% endif %}
+  </details>
+  <div class="form-actions">
+    <button class="button button-primary" type="submit">Listen to selected intervals</button>
+  </div>
+</form>
+{% elif not source_options and not issue %}
+  <p>No recordings from this transcription are available for comparison.</p>
+{% endif %}
+{% endblock %}

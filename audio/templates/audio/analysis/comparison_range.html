@@ -1,0 +1,13 @@
+<fieldset>
+  <legend>Custom interval {{ slot }}</legend>
+  <div class="field-grid">
+    <div class="field">
+      <label for="comparison-start-{{ slot }}">Start time</label>
+      <input id="comparison-start-{{ slot }}" name="start" type="text" inputmode="text" maxlength="24" value="{{ start|default_if_none:'' }}" aria-describedby="comparison-time-format">
+    </div>
+    <div class="field">
+      <label for="comparison-end-{{ slot }}">End time</label>
+      <input id="comparison-end-{{ slot }}" name="end" type="text" inputmode="text" maxlength="24" value="{{ end|default_if_none:'' }}" aria-describedby="comparison-time-format">
+    </div>
+  </div>
+</fieldset>

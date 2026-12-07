@@ -142,7 +142,8 @@ def resolve_inputs(
         try:
             parameters = (
                 run.parameters
-                if run.operation in {"question_synthesis", SCREENSHOT_MESSAGES}
+                if run.operation
+                in {"question_synthesis", "pair_authorship", SCREENSHOT_MESSAGES}
                 else {}
             )
             check_operation_source_limits(case, run.operation, parameters, run.inputs)
