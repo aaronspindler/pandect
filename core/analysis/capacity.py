@@ -45,14 +45,17 @@ def check_batch_submissions(actor, case):
         raise ValidationError(error_message("analysis_capacity"))
 
 
-def reserve_inference(actor_id, case_id, request_bytes):
+def reserve_inference(
+    actor_id, case_id, request_bytes, *, recording_transcription=False
+):
     window = timedelta(days=1)
     mib = 1024 * 1024
-    for dimension, subject, attempts, byte_limit in (
-        ("installation", "all", 5000, 1024 * mib),
-        ("account", actor_id, 256, 64 * mib),
-        ("case", case_id, 512, 128 * mib),
-    ):
+    budgets = [("installation", "all", 5000, 1024 * mib)]
+    if not recording_transcription:
+        budgets.extend(
+            [("account", actor_id, 256, 64 * mib), ("case", case_id, 512, 128 * mib)]
+        )
+    for dimension, subject, attempts, byte_limit in budgets:
         if not reserve(
             f"inference-{dimension}-attempts", subject, limit=attempts, window=window
         ) or not reserve(

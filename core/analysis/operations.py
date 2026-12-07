@@ -93,8 +93,8 @@ INPUT_GUIDANCE = {
     ),
     "transcription": (
         "English PCM WAV or AAC M4A, mono/stereo at 8–48 kHz, up to 45 minutes "
-        "and 64 MiB per original. Larger decoded recordings use an 8 kHz mono "
-        "copy for transcription. Supplied transcripts remain separate. Review "
+        "and 64 MiB per original. Larger decoded recordings use a mono "
+        "copy at up to 16 kHz. Supplied transcripts remain separate. Review "
         "automatic text and coverage against the original."
     ),
     "sessions": (
@@ -192,7 +192,7 @@ OPERATIONS = {
         audio_ai.transcription,
         ("audio", "phone-call", "facetime"),
         additional_on_evidence=True,
-        version="2",
+        version="3",
         inference="transcription",
     ),
     "entities": Operation(

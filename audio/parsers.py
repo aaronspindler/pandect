@@ -13,10 +13,9 @@ from core.parser_contract import (
     MAX_BYTES,
     MAX_TRANSCRIPTION_PCM_BYTES,
     MAX_TRANSCRIPTION_SECONDS,
+    TRANSCRIPTION_SAMPLE_RATE,
     ParserFailure,
 )
-
-NORMALIZED_SAMPLE_RATE = 8000
 
 
 def _pcm_metadata(rate, channels, frames):
@@ -31,7 +30,7 @@ def _pcm_metadata(rate, channels, frames):
 
 
 def _transcription_metadata(pcm, rate, channels, frames, *, normalized):
-    prepared_rate = NORMALIZED_SAMPLE_RATE if normalized else rate
+    prepared_rate = min(rate, TRANSCRIPTION_SAMPLE_RATE) if normalized else rate
     prepared_channels = 1 if normalized else channels
     prepared_frames = frames * prepared_rate // rate
     expected = prepared_frames * prepared_channels * 2
@@ -117,7 +116,7 @@ def _m4a(content, *, inspect_only, transcription):
             resampler = av.AudioResampler(
                 format="s16",
                 layout="mono" if prepared_channels == 1 else "stereo",
-                rate=NORMALIZED_SAMPLE_RATE if normalized else rate,
+                rate=min(rate, TRANSCRIPTION_SAMPLE_RATE) if normalized else rate,
             )
             pcm = bytearray()
             samples = 0
@@ -199,7 +198,9 @@ def _audio(content, *, inspect_only=False, pcm=None):
             normalized = transcription and expected > MAX_TRANSCRIPTION_PCM_BYTES
             resampler = (
                 av.AudioResampler(
-                    format="s16", layout="mono", rate=NORMALIZED_SAMPLE_RATE
+                    format="s16",
+                    layout="mono",
+                    rate=min(rate, TRANSCRIPTION_SAMPLE_RATE),
                 )
                 if normalized
                 else None

@@ -91,8 +91,8 @@ class M4AAudioTests(SimpleTestCase):
         self.assertEqual(client.request.call_count, 2)
         payload = client.request.call_args.args[1]
         with wave.open(io.BytesIO(base64.b64decode(payload["audio"])), "rb") as wav:
-            self.assertEqual((wav.getframerate(), wav.getnchannels()), (8000, 1))
-            self.assertEqual(wav.getnframes(), 8000)
+            self.assertEqual((wav.getframerate(), wav.getnchannels()), (16000, 1))
+            self.assertEqual(wav.getnframes(), 16000)
         self.assertEqual(
             result["items"][-1]["anchors"],
             [source.anchor(start_seconds=30, end_seconds=31)],
@@ -100,7 +100,7 @@ class M4AAudioTests(SimpleTestCase):
         values = result["items"][-1]["values"]
         self.assertEqual(values["Audio-byte SHA-256"], source.item.sha256)
         self.assertIn("Source audio", values)
-        self.assertIn("Inference audio", values)
+        self.assertEqual(values["Inference audio"], "16,000 Hz, mono")
 
     def test_corrupt_m4a_is_rejected_before_inference(self):
         content = m4a_bytes()

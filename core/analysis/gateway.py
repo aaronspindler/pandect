@@ -256,7 +256,16 @@ class GatewayClient:
                     }
                 else:
                     actor_id = self.run.requested_by_id
-                reserve_inference(actor_id, case.pk, len(body))
+                reserve_inference(
+                    actor_id,
+                    case.pk,
+                    len(body),
+                    recording_transcription=(
+                        purpose == "transcription"
+                        and self.run is not None
+                        and self.run.operation == "transcription"
+                    ),
+                )
                 usage = GatewayRequest.objects.create(
                     case=case,
                     run=self.run,

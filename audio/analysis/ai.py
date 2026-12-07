@@ -9,7 +9,11 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.analysis.sources import source_item as _item
 from core.analysis.sources import unsupported_source as _unsupported
-from core.parser_contract import MAX_TEXT, MAX_TRANSCRIPTION_SECONDS
+from core.parser_contract import (
+    MAX_TEXT,
+    MAX_TRANSCRIPTION_SECONDS,
+    TRANSCRIPTION_SAMPLE_RATE,
+)
 from core.parsers import read_source, run_parser
 
 from .sources import _audio_input
@@ -137,9 +141,9 @@ def transcription(sources, parameters, *, client):
             source_channels = metadata.get("source_channels")
             source_duration = metadata.get("source_duration_seconds")
             if (
-                (rate, channels) != (8000, 1)
-                or type(source_rate) is not int
+                type(source_rate) is not int
                 or not 8000 <= source_rate <= 48000
+                or (rate, channels) != (min(source_rate, TRANSCRIPTION_SAMPLE_RATE), 1)
                 or type(source_channels) is not int
                 or source_channels not in {1, 2}
                 or not _number(source_duration)
@@ -150,7 +154,7 @@ def transcription(sources, parameters, *, client):
             source_layout = "mono" if source_channels == 1 else "stereo"
             preparation = {
                 "Source audio": f"{source_rate:,} Hz, {source_layout}",
-                "Inference audio": "8,000 Hz, mono",
+                "Inference audio": f"{rate:,} Hz, mono",
             }
             normalized = True
         frame_width = channels * 2
@@ -327,7 +331,8 @@ def transcription(sources, parameters, *, client):
                 raise AnalysisError("result_limit")
     if normalized:
         warnings.append(
-            "Pandect prepared longer or higher-bandwidth audio as 8 kHz mono. "
+            "Pandect prepared audio as mono at up to "
+            f"{TRANSCRIPTION_SAMPLE_RATE // 1000} kHz. "
             "This can reduce speech detail. Timestamps refer to the original."
         )
     warnings.append(

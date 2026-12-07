@@ -89,8 +89,8 @@ class AudioAnalysisTests(SimpleTestCase):
         )
         self.assertEqual(addition.transcript, "Supplied transcript stays unchanged")
 
-    def test_wav_above_16_mib_and_30_minutes_reaches_inference(self):
-        content = wav_bytes(seconds=1801, value=0)
+    def test_wav_above_42_mib_and_30_minutes_keeps_16_khz(self):
+        content = wav_bytes(seconds=1801, rate=16000, value=0)
         source = file_source(content[:-2] + b"\x01\x00", "audio")
         client = Mock()
         client.request.return_value = {
@@ -110,6 +110,7 @@ class AudioAnalysisTests(SimpleTestCase):
         self.assertEqual(
             result["items"][-1]["values"]["Audio-byte SHA-256"], source.item.sha256
         )
+        self.assertNotIn("Inference audio", result["items"][-1]["values"])
 
     def test_transcription_rejects_recordings_over_source_limit_before_open(self):
         source = file_source(wav_bytes(), "audio")
@@ -125,7 +126,7 @@ class AudioAnalysisTests(SimpleTestCase):
         client.request.assert_not_called()
 
     def test_zero_after_downmix_is_an_unresolved_interval(self):
-        frames = 16000
+        frames = 12000
         content = wav_bytes(rate=frames, channels=2)
         opposite_channels = b"\xc8\x00\x38\xff" * frames
         source = file_source(
@@ -134,7 +135,7 @@ class AudioAnalysisTests(SimpleTestCase):
         client = Mock()
 
         with (
-            patch.object(parsers, "MAX_TRANSCRIPTION_PCM_BYTES", 32000),
+            patch.object(parsers, "MAX_TRANSCRIPTION_PCM_BYTES", frames * 2),
             patch(
                 "audio.analysis.ai.run_parser",
                 side_effect=lambda operation, content: parsers.parse(
@@ -148,6 +149,9 @@ class AudioAnalysisTests(SimpleTestCase):
         self.assertEqual(result["outcome"], "partial")
         self.assertEqual(
             result["items"][0]["label"], "Digital-zero prepared audio interval"
+        )
+        self.assertEqual(
+            result["items"][0]["values"]["Inference audio"], "12,000 Hz, mono"
         )
 
     def test_untranscribed_intervals_remain_partial_and_provider_failure_aborts(self):

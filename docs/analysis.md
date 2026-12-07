@@ -471,10 +471,12 @@ requests use 300 seconds. Model inference routes allow 8 MiB requests
 and 2 MiB responses. Each HTTP attempt records its case, model, bytes, and run or
 Evidence chat turn. Missing token usage stays unknown. Provider limits apply.
 AI Gateway requests and Cloudflare investigation Agent deliveries share daily
-admission limits across web and workers. Each attempt counts at dispatch, including
-retries. UTC-day limits are 256 attempts and 64 MiB per account, 512 attempts and
-128 MiB per case, and 5,000 attempts and 1 GiB per installation. The limits count
-encoded request bytes. Provider token and billing limits also apply.
+admission limits across web and workers. The installation allows 5,000 attempts
+and 1 GiB of encoded request bytes per UTC day, including retries. Recording
+transcription uses the installation allowance and records each attempt against
+its case and run. Other inference also has daily limits of 256 attempts and
+64 MiB per account, and 512 attempts and 128 MiB per case. Provider token and
+billing limits also apply.
 
 Match web/worker configuration. Pandect retains the provider, API format, any
 stored-key alias, and inference settings without secrets. A changed execution

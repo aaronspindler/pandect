@@ -1,6 +1,7 @@
 """Mocked Gateway transport, authorization, usage and provider failure boundaries."""
 
 import json
+from base64 import b64encode
 from copy import deepcopy
 from datetime import timedelta
 from http.client import IncompleteRead
@@ -9,17 +10,19 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.error import HTTPError, URLError
 
 from django.core.exceptions import PermissionDenied
+from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from audio.models import AudioEvidence
 from core.analysis.approval import revoke_case_execution
 from core.analysis.errors import AnalysisError
 from core.analysis.gateway import GatewayClient, gateway_configured
 from core.analysis.http import NoRedirect
 from core.analysis.services import start_run
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, wav_bytes
 from core.analysis.worker import authorize_run
-from core.models import GatewayRequest
+from core.models import GatewayRequest, UsageBudget
 from core.tests.testing import EvidenceViewTestMixin
 from core.usage_budget import reserve
 from text.models import TextEvidence
@@ -514,3 +517,86 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
                 None, None, 302, "Redirect", {}, "https://other.test"
             )
         )
+
+
+@override_settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_CONFIG)
+class TranscriptionBudgetTests(EvidenceViewTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        owner = self.users["owner"]
+        audio = wav_bytes(seconds=0.25)
+        recording = AudioEvidence.objects.create(
+            case=self.case,
+            uploaded_by=owner,
+            title="Synthetic recording",
+            file=ContentFile(audio, name="recording.wav"),
+        )
+        self.run, _ = start_run(
+            owner,
+            self.case.pk,
+            "transcription",
+            [{"kind": "audio", "id": str(recording.pk)}],
+            parameters={"backend": "gateway"},
+            **external_grant_kwargs(self.case, "transcription"),
+        )
+        self.gateway = GatewayClient(
+            self.run, lambda **kwargs: authorize_run(self.run, **kwargs)
+        )
+        self.payload = {"audio": b64encode(audio).decode("ascii"), "language": "en"}
+
+    def test_transcription_reaches_provider_when_account_and_case_caps_are_exhausted(
+        self,
+    ):
+        account = self.run.requested_by_id
+        for scope, subject, cap in (
+            ("inference-account-attempts", account, 256),
+            ("inference-account-bytes", account, 64 * 1024**2),
+            ("inference-case-attempts", self.case.pk, 512),
+            ("inference-case-bytes", self.case.pk, 128 * 1024**2),
+        ):
+            self.assertTrue(
+                reserve(scope, subject, amount=cap, limit=cap, window=timedelta(days=1))
+            )
+
+        with patch("core.analysis.gateway.build_opener") as build:
+            build.return_value.open.return_value = response(
+                {"result": {"text": "Synthetic transcript"}}
+            )
+            result = self.gateway.request("transcription", self.payload)
+
+        self.assertEqual(result["text"], "Synthetic transcript")
+        build.return_value.open.assert_called_once()
+        request = build.return_value.open.call_args.args[0]
+        usage = GatewayRequest.objects.get(case=self.case, run=self.run)
+        self.assertEqual(usage.status, "complete")
+        self.assertEqual(usage.request_bytes, len(request.data))
+        self.assertEqual(
+            dict(
+                UsageBudget.objects.filter(subject="all").values_list("scope", "used")
+            ),
+            {
+                "inference-installation-attempts": 1,
+                "inference-installation-bytes": len(request.data),
+            },
+        )
+
+    def test_exhausted_installation_budget_still_stops_transcription_at_dispatch(self):
+        cap = 1024**3
+        self.assertTrue(
+            reserve(
+                "inference-installation-bytes",
+                "all",
+                amount=cap,
+                limit=cap,
+                window=timedelta(days=1),
+            )
+        )
+
+        with (
+            patch("core.analysis.gateway.build_opener") as transport,
+            self.assertRaisesMessage(AnalysisError, "gateway_usage_limit"),
+        ):
+            self.gateway.request("transcription", self.payload)
+
+        transport.assert_not_called()
+        self.assertFalse(GatewayRequest.objects.filter(run=self.run).exists())

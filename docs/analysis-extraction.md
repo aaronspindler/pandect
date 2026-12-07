@@ -89,14 +89,17 @@ nor presence. Large/deep values show labelled prefixes/counts/omitted-depth mark
 bounded views never replace original bytes.
 
 Transcription prepares one validated PCM copy of each selection in the isolated
-parser. It supports originals up to 64 MiB and 45 minutes. When the recording
-declares enough frames to exceed 42 MiB of native PCM, preparation downmixes
-and resamples to 8 kHz mono. AAC with no declared duration is decoded at its
-native rate and must fit the PCM limit. Review the original for details reduced
-by conversion. The result records both audio profiles when conversion occurs.
-Pandect sends self-contained WAV chunks up to 30 seconds under the existing
-[external AI usage limits](analysis.md#limits-retention-and-recovery). It validates
-segment times against chunks and offsets them onto the original timeline.
+parser. It supports originals up to 64 MiB and 45 minutes. The parser keeps the
+native profile where it fits within the space needed for 45 minutes of 16 kHz
+mono audio. For larger decoded recordings it prepares mono audio at up to 16 kHz.
+AAC without a declared duration keeps its native audio profile. The parser
+checks both duration and decoded bytes as frames arrive.
+The result records both audio profiles when conversion occurs. Review the
+original for details reduced by conversion.
+Pandect sends self-contained WAV chunks up to 30 seconds under the
+[installation's external AI usage limits](analysis.md#limits-retention-and-recovery).
+It validates segment times against chunks and offsets them onto the original
+timeline.
 Chunk-only text has labelled coarse intervals and partial coverage. Timed-segment
 gaps and nonzero signals yielding empty text remain unresolved. All-zero PCM
 chunks are skipped. When conversion was used, these intervals remain unresolved
@@ -117,7 +120,8 @@ exceptions. Workers stop and reap parser process groups after 20
 seconds. CPU allows 15 seconds; core dumps are disabled and descriptors bounded.
 Output uses a private temporary file that closes on success or failure. Structured
 output is limited to 8 MiB. For transcription, the parser can also return up to
-42 MiB of validated PCM through that file. Linux enforces 1 GiB address space. macOS
+86,400,000 bytes of validated PCM through that file, the amount needed for the
+maximum 45 minutes at 16 kHz mono. Linux enforces 1 GiB address space. macOS
 samples group RSS and terminates above 1 GiB, without a hard instantaneous ceiling.
 
 Format limits: 100 PDF pages, 4 MiB/decompressed stream, 16 MiB accumulated streams,
