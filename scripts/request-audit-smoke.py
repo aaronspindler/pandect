@@ -294,6 +294,14 @@ def main():
         assert status == 302
         assert request(detail + "body/", headers={"Cookie": reviewer_cookie})[0] == 404
         assert not (bodies / f"{form.event_id}.body").exists()
+        assert not (bodies / f"{form.event_id}.deleting").exists()
+        with psycopg.connect(
+            os.environ["PANDECT_REQUEST_ACTIVITY_DELETION_DSN"]
+        ) as conn:
+            assert conn.execute(
+                "SELECT body_pending FROM request_activity.deletions WHERE event_id=%s",
+                (form.event_id,),
+            ).fetchone() == (False,)
         print(
             "Gunicorn, session attribution, stream disconnect, private body, "
             "admin and PostgreSQL ingestion: OK"

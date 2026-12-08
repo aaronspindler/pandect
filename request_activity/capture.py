@@ -3,12 +3,14 @@
 import os
 import sqlite3
 from collections import deque
+from contextlib import ExitStack
 from datetime import UTC, datetime
-from ipaddress import ip_network
+from ipaddress import IPv4Network, IPv6Network, ip_network
 from pathlib import Path
 from queue import Empty, Full, Queue
 from threading import Event, Lock, Thread
 from time import monotonic
+from uuid import uuid4
 
 from . import spool
 
@@ -17,6 +19,16 @@ BATCH_SIZE = 32
 HEARTBEAT_SECONDS = 5
 MAX_GAP_INTERVALS = 128
 QUEUE_BYTES = 16 * 1024 * 1024
+
+
+def trusted_proxy_network(value):
+    network = ip_network(value)
+    if isinstance(network, IPv6Network):
+        mapped = network.network_address.ipv4_mapped
+        if mapped is not None:
+            # Mapped socket peers are normalized to IPv4 before attribution.
+            network = IPv4Network((mapped, network.prefixlen - 96))
+    return network
 
 
 class RequestCapture:
@@ -49,6 +61,9 @@ class RequestCapture:
         self.last_gap_at = None
         self.last_progress = monotonic()
         self.spool_unavailable = False
+        self.monitor_unavailable = False
+        self.monitor_interruptions = 0
+        self.health_changed = Event()
         self.writer = Thread(
             target=self._write, name="request-activity-writer", daemon=True
         )
@@ -62,7 +77,7 @@ class RequestCapture:
         key = os.environ.get("PANDECT_REQUEST_ACTIVITY_KEY", "").encode()
         version = int(os.environ.get("PANDECT_REQUEST_ACTIVITY_KEY_VERSION", "1"))
         networks = tuple(
-            ip_network(network.strip())
+            trusted_proxy_network(network.strip())
             for network in os.environ.get(
                 "PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES", ""
             ).split(",")
@@ -99,11 +114,13 @@ class RequestCapture:
             self.writer.start()
         except RuntimeError:
             self.stop_requested.set()
+            self.health_changed.set()
             raise
 
     def stop(self):
         self.stop_requested.set()
         self.writer.join(timeout=3)
+        self.health_changed.set()
         if self.writer.is_alive():
             self.logger.warning(
                 "Request activity capture stopped before its queue drained."
@@ -114,16 +131,20 @@ class RequestCapture:
         with self.gap_lock:
             timestamp = self.now().isoformat()
             self.dropped += 1
-            self.last_gap_at = timestamp
-            if self.open_gap_start is None:
+            # A corrected wall clock starts a separate observation. Preserve
+            # the earlier interval and keep both UTC endpoints meaningful.
+            if self.open_gap_start is None or timestamp < self.last_gap_at:
                 self.open_gap_start = timestamp
+            self.last_gap_at = timestamp
             if self.gaps and self.gaps[-1][0] == self.open_gap_start:
                 self.gaps[-1] = (self.open_gap_start, timestamp)
             else:
                 self.gaps.append((self.open_gap_start, timestamp))
             if len(self.gaps) > MAX_GAP_INTERVALS:
                 first, second = self.gaps.popleft(), self.gaps.popleft()
-                self.gaps.appendleft((first[0], second[1]))
+                self.gaps.appendleft(
+                    (min(first[0], second[0]), max(first[1], second[1]))
+                )
 
     def enqueue(self, event):
         event_id, payload = spool.encode_event(event)
@@ -144,9 +165,9 @@ class RequestCapture:
             self.open_gap_start = None
         return True
 
-    def _next_batch(self):
+    def _next_batch(self, *, timeout=1):
         try:
-            batch = [self.queue.get(timeout=1)]
+            batch = [self.queue.get(timeout=timeout)]
         except Empty:
             return []
         for _ in range(BATCH_SIZE - 1):
@@ -159,6 +180,19 @@ class RequestCapture:
         return batch
 
     def _write(self):
+        with ExitStack() as locks:
+            self._drain_spool(locks)
+
+    def _monitor_status(self, *, unavailable):
+        if self.monitor_unavailable != unavailable:
+            self.monitor_unavailable = unavailable
+            if unavailable:
+                self.monitor_interruptions += 1
+            self.health_changed.set()
+
+    def _drain_spool(self, locks):
+        slot = None
+        producer = str(uuid4())
         batch = []
         gaps = []
         next_heartbeat = 0
@@ -179,7 +213,10 @@ class RequestCapture:
                         or self.gaps
                     ):
                         if not batch:
-                            batch = self._next_batch()
+                            # Register an idle producer immediately on startup.
+                            batch = self._next_batch(
+                                timeout=0 if next_heartbeat == 0 else 1
+                            )
                         if batch or self.gaps or gaps or monotonic() >= next_heartbeat:
                             if not gaps:
                                 with self.gap_lock:
@@ -194,9 +231,31 @@ class RequestCapture:
                             )
                             batch = []
                             gaps = []
-                            next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+                            if monotonic() >= next_heartbeat:
+                                next_heartbeat = monotonic() + HEARTBEAT_SECONDS
+                                try:
+                                    if slot is None:
+                                        slot = locks.enter_context(
+                                            spool.producer_slot(self.spool_path)
+                                        )
+                                    spool.producer_heartbeat(
+                                        db,
+                                        self.spool_path,
+                                        self.now(),
+                                        slot=slot,
+                                        producer=producer,
+                                    )
+                                except OSError, sqlite3.Error:
+                                    self._monitor_status(unavailable=True)
+                                else:
+                                    self._monitor_status(unavailable=False)
                             self.spool_unavailable = False
                         self.last_progress = monotonic()
+                    if slot is not None:
+                        try:
+                            spool.retire_producer(db, slot, producer)
+                        except OSError, sqlite3.Error:
+                            self._monitor_status(unavailable=True)
             except OSError, sqlite3.Error:
                 self.spool_unavailable = True
                 if self.stop_requested.wait(1):
@@ -209,7 +268,26 @@ class RequestCapture:
     def _watch(self):
         unhealthy = False
         reported_dropped = 0
-        while not self.stop_requested.wait(HEARTBEAT_SECONDS):
+        reported_interruptions = 0
+        monitor_was_unavailable = False
+        while True:
+            self.health_changed.wait(HEARTBEAT_SECONDS)
+            self.health_changed.clear()
+            interruptions = self.monitor_interruptions
+            unavailable = self.monitor_unavailable
+            if interruptions != reported_interruptions:
+                self.logger.warning(
+                    "Request activity producer monitoring interruptions since "
+                    "worker start: %d. Monitoring unavailable: %s.",
+                    interruptions,
+                    unavailable,
+                )
+            if (
+                monitor_was_unavailable or interruptions != reported_interruptions
+            ) and not unavailable:
+                self.logger.info("Request activity producer monitoring recovered.")
+            monitor_was_unavailable = unavailable
+            reported_interruptions = interruptions
             stalled = monotonic() - self.last_progress >= 3 * HEARTBEAT_SECONDS
             problem = self.spool_unavailable or stalled
             dropped = self.dropped
@@ -224,3 +302,5 @@ class RequestCapture:
                 self.logger.info("Request activity spool writes have recovered.")
             unhealthy = problem
             reported_dropped = dropped
+            if self.stop_requested.is_set() and not self.writer.is_alive():
+                return

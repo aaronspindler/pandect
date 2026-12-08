@@ -54,8 +54,10 @@ Records include a timestamp, severity, logger, and process ID. Search by
 Each origin HTTP request gets a generated `request_id`. Filter by that ID to
 connect the named route, response status, timing, and the application events
 emitted while handling it. ASGI reports bytes handed to the server and marks
-incomplete responses as interrupted. Case event streams also report when they
-open. The host Django server records when its application prepares a response.
+incomplete responses as interrupted. Case event streams queue an opening notice
+when console capacity is available. The private request audit finalizes before
+the dispatcher waits for console output. The host Django server records when
+its application prepares a response.
 Jobs handled later can be followed by their model or delivery UUID. See
 [worker diagnostics](background-tasks.md#failure-inspection-and-recovery).
 

@@ -1,6 +1,8 @@
 import os
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
@@ -257,6 +259,16 @@ class RequestActivityAdminTests(TestCase):
             self.assertIn("attachment", response["Content-Disposition"])
             self.assertIn("no-store", response["Cache-Control"])
             self.assertEqual(b"".join(response.streaming_content), b"example")
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory}),
+        ):
+            body = Path(directory) / f"{EVENT_ID}.body"
+            body.write_bytes(b"exam")
+            body.chmod(0o600)
+            self.assertContains(
+                self.client.get(self.body), "temporarily unavailable", status_code=503
+            )
         self.record.details = {}
         self.assertContains(
             self.client.get(self.detail), "predates detailed request capture"
@@ -264,6 +276,31 @@ class RequestActivityAdminTests(TestCase):
         self.assertEqual(self.client.get(self.body).status_code, 404)
         self.reader.get.return_value = None
         self.assertEqual(self.client.get(self.detail).status_code, 404)
+
+    def test_older_capture_gaps_on_one_day_remain_accessible(self):
+        self.client.force_login(self.superuser)
+        intervals = [
+            SimpleNamespace(
+                started_at=OBSERVED_AT - timedelta(seconds=index), last_at=OBSERVED_AT
+            )
+            for index in range(21)
+        ]
+        self.reader.gaps.return_value = intervals
+        filters = {"start": OBSERVED_AT.date().isoformat(), "ip": "192.0.2.7"}
+        response = self.client.post(self.url, filters)
+        self.assertContains(response, "Show older capture gaps")
+        self.assertEqual(len(response.context["gaps"]), 20)
+        cursor = response.context["next_gap_cursor"]
+        self.assertEqual(cursor, intervals[19].started_at.isoformat())
+        self.reader.gaps.return_value = intervals[20:]
+        response = self.client.post(self.url, {**filters, "gap_cursor": cursor})
+        self.reader.gaps.assert_called_with(
+            after=OBSERVED_AT.replace(hour=0, minute=0, second=0, microsecond=0),
+            before=intervals[19].started_at,
+            limit=21,
+        )
+        self.assertNotContains(response, "Show older capture gaps")
+        self.assertEqual(response.context["gaps"], intervals[20:])
 
     @patch("request_activity.views.delete_event", return_value=True)
     def test_explicit_superuser_deletion_requires_a_confirmed_csrf_protected_post(

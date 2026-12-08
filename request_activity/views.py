@@ -27,6 +27,7 @@ from .store import (
 )
 
 PAGE_SIZE = 50
+GAP_PAGE_SIZE = 20
 
 
 def can_view_request_activity(user):
@@ -58,6 +59,7 @@ class RequestSearchForm(forms.Form):
         widget=forms.DateInput(attrs={"type": "date"}),
     )
     cursor = forms.CharField(required=False, max_length=75, widget=forms.HiddenInput)
+    gap_cursor = forms.DateTimeField(required=False, widget=forms.HiddenInput)
 
     def clean_account(self):
         value = self.cleaned_data["account"]
@@ -145,16 +147,18 @@ def _midnight(day):
 
 @sensitive_variables("context", "filters", "page")
 def _query_activity(context, filters):
+    after = _midnight(filters.get("start"))
+    before = (
+        _midnight(filters["end"] + timedelta(days=1)) if filters.get("end") else None
+    )
     try:
         with Reader() as reader:
             page = reader.lookup(
                 account_id=filters.get("account"),
                 ip=filters.get("ip"),
                 fingerprint=filters.get("fingerprint"),
-                after=_midnight(filters.get("start")),
-                before=_midnight(filters["end"] + timedelta(days=1))
-                if filters.get("end")
-                else None,
+                after=after,
+                before=before,
                 cursor=filters.get("cursor"),
                 limit=PAGE_SIZE,
             )
@@ -162,17 +166,24 @@ def _query_activity(context, filters):
             if page.next_cursor is not None:
                 occurred_at, event_id = page.next_cursor
                 context["next_cursor"] = f"{occurred_at.isoformat()}|{event_id}"
-                context["filters"] = {
-                    key: str(value)
-                    for key, value in filters.items()
-                    if key != "cursor" and value is not None
-                }
-            context["gaps"] = reader.gaps(
-                after=_midnight(filters.get("start")),
-                before=_midnight(filters["end"] + timedelta(days=1))
-                if filters.get("end")
-                else None,
+            context["filters"] = {
+                key: str(value)
+                for key, value in filters.items()
+                if key not in {"cursor", "gap_cursor"} and value is not None
+            }
+            gap_before = filters.get("gap_cursor")
+            gaps = reader.gaps(
+                after=after,
+                before=min(before, gap_before)
+                if before and gap_before
+                else before or gap_before,
+                limit=GAP_PAGE_SIZE + 1,
             )
+            context["gaps"] = gaps[:GAP_PAGE_SIZE]
+            if len(gaps) > GAP_PAGE_SIZE:
+                context["next_gap_cursor"] = gaps[
+                    GAP_PAGE_SIZE - 1
+                ].started_at.isoformat()
     except StoreUnavailable:
         context["store_unavailable"] = True
 
@@ -234,7 +245,7 @@ def request_detail(request, event_id, action="detail"):
             if not downloadable:
                 raise Http404
             try:
-                handle = open_body(event_id)
+                handle = open_body(event_id, expected_size=body["captured_bytes"])
             except OSError:
                 raise StoreUnavailable("Retained body unavailable.") from None
             response = FileResponse(

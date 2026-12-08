@@ -6,6 +6,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextvars import copy_context
 from functools import partial
+from threading import BoundedSemaphore
 
 import django
 from django.core.handlers.asgi import get_script_prefix
@@ -13,6 +14,7 @@ from django.core.handlers.asgi import get_script_prefix
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 django.setup(set_prefix=False)
 
+from cases.events import MAX_STREAMS  # noqa: E402
 from cases.events import application as case_events  # noqa: E402
 from config.http_body import PandectASGIHandler  # noqa: E402
 from config.request_logging import track_request  # noqa: E402
@@ -22,12 +24,20 @@ http_application = PandectASGIHandler()
 logger = logging.getLogger("pandect.http")
 # Keep console writes out of the executor used for request I/O.
 http_log_executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pandect-http")
+stream_open_log_slots = BoundedSemaphore(MAX_STREAMS)
 
 
 async def write_http_log(function, *args, **kwargs):
     await asyncio.get_running_loop().run_in_executor(
         http_log_executor, copy_context().run, partial(function, *args, **kwargs)
     )
+
+
+async def log_stream_open():
+    try:
+        await write_http_log(logger.info, "event=http_stream_opened route=case_events")
+    finally:
+        stream_open_log_slots.release()
 
 
 async def dispatch(scope, receive, send):
@@ -52,9 +62,10 @@ async def dispatch(scope, receive, send):
         status = None
         response_bytes = 0
         complete = False
+        open_log = None
 
         async def send_response(message):
-            nonlocal status, response_bytes, complete
+            nonlocal status, response_bytes, complete, open_log
             await send(message)
             if message["type"] == "http.response.start":
                 status = message["status"]
@@ -63,10 +74,15 @@ async def dispatch(scope, receive, send):
                 first_bytes = chunk_size > 0 and response_bytes == 0
                 response_bytes += chunk_size
                 complete = not message.get("more_body", False)
-                if first_bytes and trace.route == "case_events" and status == 200:
-                    await write_http_log(
-                        logger.info, "event=http_stream_opened route=case_events"
-                    )
+                if (
+                    first_bytes
+                    and trace.route == "case_events"
+                    and status == 200
+                    and stream_open_log_slots.acquire(blocking=False)
+                ):
+                    # The stream must be able to observe a disconnect while its
+                    # opening notice waits for a slow console.
+                    open_log = asyncio.create_task(log_stream_open())
 
         application_error = None
         try:
@@ -75,10 +91,13 @@ async def dispatch(scope, receive, send):
             application_error = error
             raise
         finally:
+            elapsed_ms = trace.elapsed_ms()
             if audit is not None:
                 audit.details["route_name"] = trace.route
                 audit.details["response_bytes"] = response_bytes
-            elapsed_ms = trace.elapsed_ms()
+                audit.finish(complete)
+            if open_log is not None:
+                await asyncio.shield(open_log)
             if application_error is not None:
                 await write_http_log(
                     logger.error,

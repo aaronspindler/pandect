@@ -19,6 +19,7 @@
         <p class="errornote" role="alert" tabindex="-1" autofocus>Check the search fields below.</p>
       {% endif %}
       {{ search_form.cursor.errors }}
+      {{ search_form.gap_cursor.errors }}
       <div class="aligned">
         {% for field in search_form.visible_fields %}
           <div class="form-row">{{ field.as_field_group }}</div>
@@ -82,6 +83,7 @@
               <input type="hidden" name="{{ key }}" value="{{ value }}">
             {% endfor %}
             <input type="hidden" name="cursor" value="{{ next_cursor }}">
+            {% if search_form.gap_cursor.value %}{{ search_form.gap_cursor }}{% endif %}
             <input type="submit" value="Show older requests">
           </form>
         {% endif %}
@@ -103,6 +105,15 @@
           <li>{{ gap.started_at|date:"Y-m-d H:i:s" }} – {{ gap.last_at|date:"Y-m-d H:i:s" }}</li>
         {% endfor %}</ul>
         <p>Some requests or bodies may be missing during these intervals.</p>
+        {% if next_gap_cursor %}
+          <form action="{% url 'request_activity' %}#capture-heading" method="post" class="paginator">
+            {% csrf_token %}
+            {% for key, value in filters.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+            {% if search_form.cursor.value %}{{ search_form.cursor }}{% endif %}
+            <input type="hidden" name="gap_cursor" value="{{ next_gap_cursor }}">
+            <input type="submit" value="Show older capture gaps">
+          </form>
+        {% endif %}
       {% endif %}
       {% if capture %}
         {% if capture.stale %}

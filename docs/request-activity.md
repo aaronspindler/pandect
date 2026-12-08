@@ -34,10 +34,10 @@ audit copy before it enters private storage. Recognized authorization tokens,
 session/CSRF cookies, API keys and similar named credentials use a versioned,
 keyed HMAC. Password fields are redacted. The policy also covers recognized
 URL userinfo, token-bearing paths, query parameters, referring URLs and
-credential fields in supported structured bodies. Set
-`PANDECT_REQUEST_ACTIVITY_CREDENTIAL_HEADERS` to additional comma-separated
-header names and reload the web service. This applies prospectively. Previous
-values remain available as captured.
+credential fields in supported structured bodies, including SigV4 credentials
+in signed S3 and R2 links. To classify an additional header as a credential,
+add its name to the comma-separated `PANDECT_REQUEST_ACTIVITY_CREDENTIAL_HEADERS`
+setting and reload the web service. Previous values remain available as captured.
 
 Case-search terms, submitted form fields and uploaded file bytes can be retained
 in the request target or body. A body belongs to the HTTP request UUID and has
@@ -60,12 +60,15 @@ any omission. Redaction can change the retained length.
 | Unavailable | Private storage, the writer or its queue could not accept the body. |
 
 Complete and partial bodies with retained bytes are available as private binary
-downloads. The collector streams opaque bodies and multipart file parts. JSON
-and URL-encoded forms, and each multipart field that needs in-memory handling,
-have a 4 MiB processing limit. Incomplete forms, malformed multipart, ambiguous
-JSON or unsupported encodings can be withheld. URL-encoded and multipart
-forms support UTF-8, including when the charset is omitted. Writer concurrency, queue and
-completion limits protect the web process. The PostgreSQL record and SQLite
+downloads. A download reports a storage error if the saved file length differs
+from the retained byte count. The collector streams opaque bodies and multipart
+file parts. The 4 MiB in-memory processing limit applies to JSON bodies,
+URL-encoded forms and individual multipart fields. Incomplete forms, malformed
+multipart, ambiguous JSON or unsupported encodings can be withheld. JSON
+redaction preserves the original bytes of unrelated values, including the exact
+spelling of numbers. URL-encoded and multipart forms support UTF-8, including
+when the charset is omitted. Limits on concurrent writers, queued bytes and
+completion time protect the web process. The PostgreSQL record and SQLite
 spool contain body metadata only.
 
 ## Set up the hosted service
@@ -109,8 +112,9 @@ the same image, its writer credentials and the shared spool.
 6. For a directly reachable server, leave
    `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES` empty to record the socket peer
    as the client IP. Behind ingress, set it to exact trusted peer addresses or
-   CIDRs. The trusted last hop must overwrite
-   `PANDECT_REQUEST_ACTIVITY_CLIENT_IP_HEADER` (default `CF-Connecting-IP`)
+   CIDRs. An IPv4-mapped IPv6 address or subnet matches its equivalent IPv4
+   peer. The trusted last hop must overwrite the configured header
+   (`PANDECT_REQUEST_ACTIVITY_CLIENT_IP_HEADER`, default `CF-Connecting-IP`)
    with one verified address and prevent clients supplying it. In proxy mode
    an untrusted peer, malformed value or ambiguous header leaves the client IP
    unknown. Block unintended direct routes and test the proxy chain with
@@ -162,21 +166,37 @@ lookup and a new canary. There is no age or permanent row limit on history.
 
 Run `python manage.py request_activity check` against the shared spool every
 30 seconds while capture is enabled and alert on nonzero exit. It checks
-capture and ingest heartbeats, events buffered for over 60 seconds and known
-capture gaps within the past five minutes. The web process keeps serving during
-audit failures. Its bounded in-memory queue and 64 MiB SQLite spool absorb
-short interruptions. A full queue, process crash or unavailable disk can leave
-missing requests. The admin history shows known gap intervals. A crash before
-a gap is durably written can leave only a stale heartbeat or a runtime warning.
+individual web capture heartbeats, the ingest heartbeat, events buffered for
+over 60 seconds and known capture gaps within the past five minutes.
+The web process keeps serving during audit failures. Its bounded in-memory
+queue and 64 MiB SQLite spool absorb short interruptions. A full queue, process
+crash or unavailable disk can leave missing requests. Choose **Show
+older capture gaps** to continue through intervals within the selected dates.
+
+A crashed or stalled web worker can leave a gap even while other workers are
+healthy. The interval starts at that worker's last recorded heartbeat. A crash
+before a worker registers can go undetected. Each web worker holds a reusable
+lock file beside the spool. Keep these files in place while capture is running.
+If worker monitoring fails, a watchdog warns in the web console and capture
+continues while the spool accepts events. Ingestion accepts buffered gap
+intervals recorded across a backward clock adjustment.
 Restore capacity or connectivity and verify that ingestion drains the backlog.
+If the audit body volume is replaced while a web process is running, that
+process marks new body captures unavailable. Verify the intended volume and
+restart the web processes before resuming capture there.
 
 A superuser can delete a single record from its detail page after confirming
 the request UUID. PostgreSQL atomically removes its metadata and records a
 minimal UUID deletion marker. This prevents delayed spool replay from reviving
 the request. Private body removal follows commit. Use
 `python manage.py request_activity cleanup` to retry up to 250 pending body
-deletions per run. Run until the count is zero after restoring the private
-volume. Keep the deletion ledger for as long as older queues or backups exist.
+deletions per run. A missing or busy body stays pending. Cleanup reports the
+unresolved count and saves its place in a private `.cleanup-position` file
+beside the request spool so later records can still be processed. On the
+original volume a per-request receipt makes interrupted removal safe to retry.
+Restore the volume and repeat cleanup until it succeeds
+with zero pending deletions completed. Keep the deletion ledger for as long as
+older queues or backups exist.
 
 Back up the audit database including the deletion ledger, the body directory
 and a consistent SQLite spool together. Protect and back up the fingerprint
@@ -191,8 +211,9 @@ access. Run `python manage.py request_activity cleanup --orphans` with the
 deletion DSN, the restored body directory and its corresponding spool. It
 reconciles stored rows against the ledger and removes abandoned bodies while
 preserving bodies referenced by buffered or retained events. This offline
-command requires an exclusive directory lock. Run ordinary cleanup until all
-pending removals have finished. Restart ingestion, drain the spool, verify
+command requires the restored request spool and an exclusive directory lock.
+Run ordinary cleanup until all pending removals have finished. Restart
+ingestion, drain the spool, verify
 deleted requests stay absent, and verify retained bodies before reopening
 history and capture.
 

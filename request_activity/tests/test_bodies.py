@@ -1,3 +1,4 @@
+import codecs
 import hashlib
 import json
 import os
@@ -134,6 +135,231 @@ class AuditPolicyTests(SimpleTestCase):
         ordinary = b' [ "HtTpS://example.test/?q=ordinary" ] '
         self.assertEqual(self.policy.json(ordinary), ordinary)
 
+    def test_changed_json_preserves_every_unrelated_lexeme_and_encoding(self):
+        document = (
+            '{\r\n "n" : 1.23456789012345678901234567890, "big":1e+99999,'
+            '"small":-0.00000000E-500000, "str": "café \\u0061",'
+            '"nested" : [42.00, { "pass\\u0077ord"  :  "change-me" } ] }\n'
+        )
+        expected = document.replace('"change-me"', '"[redacted]"')
+        for encoding, bom in (
+            ("utf-8", b""),
+            ("utf-8", codecs.BOM_UTF8),
+            ("utf-16-le", codecs.BOM_UTF16_LE),
+            ("utf-16-be", codecs.BOM_UTF16_BE),
+            ("utf-32-le", b""),
+            ("utf-32-be", codecs.BOM_UTF32_BE),
+        ):
+            with self.subTest(encoding=encoding, bom=bom):
+                self.assertEqual(
+                    self.policy.json(bom + document.encode(encoding)),
+                    bom + expected.encode(encoding),
+                )
+        with self.assertRaises(UnsafeBody):
+            self.policy.json(b'{"password": {"a":1, "a": 2}}')
+
+    def test_whitespace_urls_and_named_relative_continuations(self):
+        for name, url in (
+            ("source_url", " \tHtTpS://example.test/?token=marker \n"),
+            ("note", " hT\rtPs://example.test/?token=marker "),
+            ("next", "\u2002invitations/marker/\t"),
+            ("next", " accounts/password/reset/key/marker/ "),
+            ("return_to", "\t?token=marker "),
+            ("return_to", r"invitations\marker"),
+        ):
+            with self.subTest(name=name, url=url):
+                clean = self.policy.url_value(url, name)
+                self.assertNotIn("marker", clean)
+                self.assertEqual(
+                    clean[: len(url) - len(url.lstrip())],
+                    url[: len(url) - len(url.lstrip())],
+                )
+                self.assertTrue(clean.endswith(url[len(url.rstrip()) :]))
+                query = name + "=" + quote(url, safe="")
+                expected = name + "=" + quote(clean, safe="")
+                self.assertEqual(self.policy.target("/?" + query), "/?" + expected)
+                self.assertEqual(self.policy.form(query.encode()), expected.encode())
+                self.assertEqual(
+                    json.loads(self.policy.json(json.dumps({name: url}).encode())),
+                    {name: clean},
+                )
+        for field in ("q", "note"):
+            text = {field: "  invitations/ordinary-case-search/  "}
+            original = json.dumps(text).encode()
+            self.assertEqual(self.policy.json(original), original)
+
+    def test_query_and_form_preserve_literal_percent_search_and_siblings(self):
+        raw = r"q=%25FF&q=%25AB&token=private-value&note=drive\directory"
+        expected = raw.replace(
+            "private-value", self.policy.fingerprint("private-value")
+        )
+        self.assertEqual(
+            self.policy.target("/cases/search/?" + raw), "/cases/search/?" + expected
+        )
+        self.assertEqual(self.policy.form(raw.encode()), expected.encode())
+        malformed_key = b"q=%25FF&%FFprivate=unknown-value&keep=stuff%20here"
+        self.assertEqual(
+            self.policy.form(malformed_key),
+            malformed_key.replace(b"unknown-value", b"[redacted]"),
+        )
+
+    def test_relative_continuations_use_the_actual_request_directory(self):
+        for origin, destination in (
+            ("/accounts/login/", "../confirm-email/synthetic-token/"),
+            (
+                "/accounts/login/",
+                "../../accounts/a/../password/reset/key/synthetic-token/",
+            ),
+            ("/accounts/password/reset/", "./key/synthetic-token/"),
+            ("/accounts/confirm-email/", "synthetic-token/"),
+            ("/accounts/confirm-email/previous", "./synthetic-token/"),
+            ("/cases/test/", "/accounts/./confirm-email/synthetic-token/"),
+        ):
+            with self.subTest(origin=origin, destination=destination):
+                policy = CredentialPolicy.from_environment(
+                    self.policy.key, self.policy.version, request_path=origin
+                )
+                safe = destination.replace(
+                    "synthetic-token", policy.fingerprint("synthetic-token")
+                )
+                field = "next=" + quote(destination, safe="")
+                expected = "next=" + quote(safe, safe="")
+                self.assertEqual(
+                    policy.target(origin + "?" + field),
+                    origin.replace("previous", policy.fingerprint("previous"))
+                    + "?"
+                    + expected,
+                )
+                self.assertEqual(policy.form(field.encode()), expected.encode())
+                self.assertEqual(
+                    json.loads(policy.json(json.dumps({"next": destination}).encode())),
+                    {"next": safe},
+                )
+        current = CredentialPolicy.from_environment(
+            self.policy.key, 1, request_path="/accounts/confirm-email/previous/"
+        )
+        self.assertEqual(
+            current.url_value("ordinary/child/", "next"), "ordinary/child/"
+        )
+
+    def test_nested_url_wrapper_preserves_real_credential_identity(self):
+        for url in (
+            "https://example.test/check?token=a%2520b",
+            "/check?token=a%2520b",
+            "/invitations/a%2520b/",
+        ):
+            clean = url.replace("a%2520b", self.policy.fingerprint("a%20b"))
+            self.assertEqual(self.policy.target(url), clean)
+            for depth in range(1, 4):
+                url, clean = quote(url, safe=""), quote(clean, safe="")
+                with self.subTest(url=url, depth=depth):
+                    query = "wrapper=" + quote(url, safe="")
+                    expected = "wrapper=" + quote(clean, safe="")
+                    self.assertEqual(
+                        self.policy.form(query.encode()), expected.encode()
+                    )
+                    self.assertEqual(self.policy.target("/?" + query), "/?" + expected)
+
+    def test_token_paths_at_different_encoding_layers_preserve_raw_neighbors(self):
+        path = (
+            "/%61rchive/invitations/first%2520value/%2561ccounts/confirm-email/"
+            "second%2520value/odd%2Fbut%2Fordinary/%ff"
+        )
+        suffix = "?q=%25FF&token=query-secret#sig=fragment-secret"
+        expected = path.replace(
+            "first%2520value", self.policy.fingerprint("first%20value")
+        ).replace(
+            "second%2520value", self.policy.fingerprint("second%20value")
+        ) + suffix.replace(
+            "query-secret", self.policy.fingerprint("query-secret")
+        ).replace("fragment-secret", self.policy.fingerprint("fragment-secret"))
+        self.assertEqual(self.policy.target(path + suffix), expected)
+        compound = "misc%252Faccounts%252Fconfirm-email%252Fhidden-secret"
+        self.assertEqual(
+            self.policy.target(path + "/" + compound + suffix),
+            expected.replace("?q=", "/[redacted]?q="),
+        )
+
+    def test_escaping_limit_withholds_path_and_preserves_safe_query_and_fragment(self):
+        path = "/%25252525252Finvitations%25252525252Fprivate"
+        tail = "?q=%25FF&token=private#sig=private"
+        expected_tail = tail.replace("private", self.policy.fingerprint("private"))
+        self.assertEqual(self.policy.target(path + tail), "[redacted]" + expected_tail)
+
+    def test_named_relative_prefix_with_a_wrapped_query(self):
+        nested = "ordinary/child?token=a%2520b&term=%25FF"
+        clean = nested.replace("a%2520b", self.policy.fingerprint("a%20b"))
+        for _ in range(3):
+            nested, clean = quote(nested, safe=""), quote(clean, safe="")
+            raw = "return_to=" + quote(nested, safe="") + "&q=%25FF"
+            expected = "return_to=" + quote(clean, safe="") + "&q=%25FF"
+            self.assertEqual(self.policy.form(raw.encode()), expected.encode())
+            self.assertEqual(
+                self.policy.target("/login/?" + raw), "/login/?" + expected
+            )
+        mixed = {"next": "invitations/ordinary-secret/%3Ftoken%3Dhidden-secret"}
+        captured = self.policy.json(json.dumps(mixed).encode())
+        self.assertNotIn(b"ordinary-secret", captured)
+        self.assertNotIn(b"hidden-secret", captured)
+        excessive = "ordinary?token=hidden-secret"
+        for _ in range(5):
+            excessive = quote(excessive, safe="")
+        self.assertEqual(self.policy.url_value(excessive, "next"), "[redacted]")
+
+    def test_wrapped_query_before_a_literal_fragment_or_query(self):
+        protected = "directory/child?token=synthetic-secret"
+        ordinary = "directory/child?q=%25FF"
+        for _ in range(3):
+            protected, ordinary = quote(protected, safe=""), quote(ordinary, safe="")
+            for suffix in ("#details", "?page=2#details"):
+                with self.subTest(protected=protected, suffix=suffix):
+                    submission = {"next": protected + suffix, "q": "/tmp/%FF"}
+                    retained = json.loads(
+                        self.policy.json(json.dumps(submission).encode())
+                    )
+                    self.assertEqual(retained, {"next": "[redacted]", "q": "/tmp/%FF"})
+                    self.assertEqual(
+                        self.policy.url_value(ordinary + suffix, "next"),
+                        ordinary + suffix,
+                    )
+
+    def test_path_shaped_literal_non_utf8_search_remains_verbatim(self):
+        for value in ("/tmp/%FF", "/tmp/%25FF", "/tmp/%FF?q=literal", "%2ftmp%2f%25FF"):
+            with self.subTest(value=value):
+                query = "q=" + quote(value, safe="") + "&token=secret"
+                expected = query.replace("secret", self.policy.fingerprint("secret"))
+                self.assertEqual(
+                    self.policy.target("/find/?" + query), "/find/?" + expected
+                )
+                self.assertEqual(self.policy.form(query.encode()), expected.encode())
+                original = json.dumps({"note": value}).encode()
+                self.assertEqual(self.policy.json(original), original)
+
+    def test_signed_source_url_preserves_noncredential_fields(self):
+        base = "https://objects.example.test/evidence?"
+        ordinary = "X-Amz-Date=20200101&X-Amz-Expires=600&X-Amz-Algorithm=AWS4"
+        pairs = (
+            ("X-Amz-Credential", "synthetic-access"),
+            ("X-Amz-Signature", "synthetic-signature"),
+            ("X-Amz-Security-Token", "synthetic-session"),
+        )
+        url = base + ordinary + "".join(f"&{k}={v}" for k, v in pairs)
+        safe = (
+            base
+            + ordinary
+            + "".join(f"&{k}={self.policy.fingerprint(v)}" for k, v in pairs)
+        )
+        self.assertEqual(self.policy.header("Referer", url), safe)
+        self.assertEqual(
+            json.loads(self.policy.json(json.dumps({"source_url": url}).encode())),
+            {"source_url": safe},
+        )
+        self.assertEqual(
+            self.policy.header("X-Amz-Security-Token", "synthetic-session"),
+            self.policy.fingerprint("synthetic-session"),
+        )
+        self.assertEqual(self.policy.header("X-Amz-Other", "original"), "original")
+
     def test_nested_password_names_take_precedence_in_query_and_form(self):
         query = "session[pass_word]=secret&token.info.password=secret&session[id]=proof"
         expected = (
@@ -209,12 +435,46 @@ class BodyStorageTests(SimpleTestCase):
         self.assertEqual(self.finish(capture)["state"], "complete")
         result_path = self.directory / f"{self.uid}.body"
         self.assertEqual(result_path.stat().st_mode & 0o777, 0o600)
+        with bodies.open_body(self.uid, expected_size=3) as body:
+            self.assertEqual(body.read(), b"123")
+        result_path.write_bytes(b"12")
+        with self.assertRaises(OSError):
+            bodies.open_body(self.uid, expected_size=3)
         with self.assertRaises(ValueError):
             bodies.open_body("../other")
         result_path.unlink()
         result_path.symlink_to(self.directory / "other")
         with self.assertRaises(OSError):
             bodies.open_body(self.uid)
+
+    def test_replacing_body_volume_does_not_publish_or_acknowledge_deletion(self):
+        first = self.make("application/octet-stream")
+        first.feed(b"retained")
+        self.assertEqual(self.finish(first)["state"], "complete")
+        original_id, self.uid = self.uid, uuid4()
+        link = os.link
+        with tempfile.TemporaryDirectory(dir=self.directory.parent) as temporary:
+            original = Path(temporary) / "old-volume"
+
+            def replace_volume(*args, **kwargs):
+                self.directory.rename(original)
+                self.directory.mkdir(mode=0o700)
+                return link(*args, **kwargs)
+
+            with patch.object(bodies.os, "link", side_effect=replace_volume):
+                writing = self.make("application/octet-stream")
+                writing.feed(b"still being written")
+                self.assertEqual(self.finish(writing)["state"], "unavailable")
+            self.assertEqual(list(self.directory.iterdir()), [])
+            self.assertEqual([p.stem for p in original.iterdir()], [str(original_id)])
+            with self.assertRaises(OSError):
+                bodies.delete_body(original_id)
+            later = self.make("application/octet-stream")
+            later.feed(b"new request")
+            self.assertEqual(self.finish(later)["state"], "unavailable")
+            self.directory.rmdir()
+            original.rename(self.directory)
+            bodies.delete_body(original_id)
 
     def test_split_secret_never_enters_durable_buffer(self):
         for ctype, pieces in (
@@ -376,10 +636,12 @@ class BodyStorageTests(SimpleTestCase):
                 bodies.delete_body(self.uid)
 
     def test_multipart_mixed_scheme_and_nested_password_fields(self):
-        url = "hTTps://example.test/invitations/synthetic-token/"
+        url = "  hTTps://example.test/invitations/synthetic-token/\t"
         raw = (
             b'--b\r\nContent-Disposition: form-data; name="url"\r\n\r\n'
             + url.encode()
+            + b'\r\n--b\r\nContent-Disposition: form-data; name="next"\r\n\r\n'
+            + b"  ?token=synthetic-query  "
             + b'\r\n--b\r\nContent-Disposition: form-data; name="token[password]"\r\n'
             b"\r\nsynthetic-password\r\n--b--\r\n"
         )
@@ -388,9 +650,11 @@ class BodyStorageTests(SimpleTestCase):
         self.assertEqual(self.finish(capture)["state"], "complete")
         self.assertEqual(
             self.read(),
-            raw.replace(url.encode(), self.policy.target(url).encode()).replace(
-                b"synthetic-password", b"[redacted]"
-            ),
+            raw.replace(url.encode(), self.policy.target(url).encode())
+            .replace(
+                b"synthetic-query", self.policy.fingerprint("synthetic-query").encode()
+            )
+            .replace(b"synthetic-password", b"[redacted]"),
         )
 
     def test_malformed_or_interrupted_multipart_is_withheld(self):

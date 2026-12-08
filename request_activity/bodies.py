@@ -12,7 +12,7 @@ from uuid import UUID
 
 from django.utils.http import parse_header_parameters
 
-from .redaction import UnsafeBody, is_url_value
+from .redaction import UnsafeBody
 
 # Limits apply to the private audit writer, independently of request admission.
 MAX_WRITERS = 12
@@ -63,11 +63,18 @@ def _writer_directory():
         return _capture_dirs[path]
 
 
+def _verify_body_volume(parent):
+    # The producer pins its original directory for the offline cleanup lock.
+    # Never publish against that inode after an operator swaps the mount.
+    if not os.path.samestat(os.fstat(parent), _directory().stat(follow_symlinks=False)):
+        raise OSError("Request body volume changed during capture.")
+
+
 def _stem(event_id):
     return str(UUID(str(event_id)))
 
 
-def open_body(event_id):
+def open_body(event_id, *, expected_size=None):
     name = _stem(event_id) + ".body"
     parent = _open_directory(_directory())
     try:
@@ -82,6 +89,9 @@ def open_body(event_id):
     ):
         os.close(fd)
         raise PermissionError("Request bodies require a private regular file.")
+    if expected_size is not None and info.st_size != expected_size:
+        os.close(fd)
+        raise OSError("Retained body size differs from its request record.")
     return os.fdopen(fd, "rb")
 
 
@@ -90,15 +100,65 @@ def _unlink(fd, name):
         os.unlink(name, dir_fd=fd)
 
 
-def delete_body(event_id):
-    name = _stem(event_id)
-    parent = _open_directory(_directory())
+@contextmanager
+def _deletion_directory():
+    directory = _directory()
+    parent = _open_directory(directory)
     try:
+        # A producer must leave the deletion pending if it is looking at a
+        # replacement volume. The original file may still exist on the old one.
+        with _directories_lock:
+            pinned = _capture_dirs.get(directory)
+        if pinned is not None and not os.path.samestat(
+            os.fstat(pinned), os.fstat(parent)
+        ):
+            raise OSError("Request body volume changed before deletion.")
+        yield parent
+    finally:
+        os.close(parent)
+
+
+def delete_body(event_id):
+    """Remove an unreferenced file group during offline reconciliation."""
+    name = _stem(event_id)
+    with _deletion_directory() as parent:
+        for suffix in (".part", ".body", ".deleting"):
+            _unlink(parent, name + suffix)
+        os.fsync(parent)
+        _verify_body_volume(parent)
+
+
+@contextmanager
+def erasing_retained_body(event_id):
+    """Keep volume-local proof of removal until the deletion ledger commits."""
+    name = _stem(event_id)
+    receipt = name + ".deleting"
+    with _deletion_directory() as parent:
+        try:
+            marker = os.stat(receipt, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            saved = os.stat(name + ".body", dir_fd=parent, follow_symlinks=False)
+            if not stat.S_ISREG(saved.st_mode):
+                raise OSError("Retained body is not a regular file.") from None
+            fd = os.open(
+                receipt,
+                os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW,
+                0o600,
+                dir_fd=parent,
+            )
+            os.close(fd)
+        else:
+            if not stat.S_ISREG(marker.st_mode) or marker.st_size:
+                raise OSError("Invalid retained body deletion receipt.")
+        # Persist proof before unlinking, including on a retry after a failed sync.
+        os.fsync(parent)
         _unlink(parent, name + ".part")
         _unlink(parent, name + ".body")
         os.fsync(parent)
-    finally:
-        os.close(parent)
+        _verify_body_volume(parent)
+        yield
+        _unlink(parent, receipt)
+        os.fsync(parent)
 
 
 @contextmanager
@@ -112,7 +172,7 @@ def orphan_candidates():
             def ids():
                 for entry in entries:
                     stem, sep, suffix = entry.name.rpartition(".")
-                    if sep and suffix in {"part", "body"}:
+                    if sep and suffix in {"part", "body", "deleting"}:
                         with suppress(ValueError):
                             if str(UUID(stem)) == stem:
                                 yield UUID(stem)
@@ -197,9 +257,11 @@ class _Multipart:
             data = bytes(self.field_data)
             if self.policy.field_kind(self.field):
                 data = self.policy.safe_field(self.field, data).encode("ascii")
-            elif is_url_value(data):
-                value = data.decode("utf-8", "strict")
-                data = self.policy.target(value).encode("utf-8")
+            else:
+                value = data.decode("utf-8", "surrogateescape")
+                protected = self.policy.url_value(value, self.field)
+                if protected != value:
+                    data = protected.encode("utf-8", "surrogateescape")
             self.write(data)
         self.field_data = None
 
@@ -467,6 +529,7 @@ class BodyCapture:
         created = published = keep = False
         try:
             parent = _writer_directory()
+            _verify_body_volume(parent)
             fd = os.open(
                 part,
                 os.O_WRONLY | os.O_NOFOLLOW | os.O_CREAT | os.O_EXCL,
@@ -488,6 +551,7 @@ class BodyCapture:
             published = True
             os.unlink(part, dir_fd=parent)
             os.fsync(parent)
+            _verify_body_volume(parent)
             keep = self._deliver("complete" if self.complete else "partial", size, "")
         except (OSError, ValueError, RecursionError) as error:
             if isinstance(error, UnsafeBody):

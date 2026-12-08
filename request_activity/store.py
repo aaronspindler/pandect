@@ -3,7 +3,7 @@
 import json
 import os
 import re
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from ipaddress import IPv6Address, ip_address
@@ -291,7 +291,11 @@ class Writer:
             connection.execute(
                 """
                 INSERT INTO request_activity.capture_gaps AS gaps (started_at, last_at)
-                SELECT * FROM unnest(%s::timestamptz[], %s::timestamptz[])
+                SELECT least(first_seen, last_seen),
+                       max(greatest(first_seen, last_seen))
+                FROM unnest(%s::timestamptz[], %s::timestamptz[])
+                    AS observed(first_seen, last_seen)
+                GROUP BY least(first_seen, last_seen)
                 ON CONFLICT (started_at) DO UPDATE
                 SET last_at = greatest(gaps.last_at, excluded.last_at)
                 """,
@@ -438,14 +442,26 @@ class Reader:
 
 
 def _cleanup_deleted_body(connection, event_id):
-    from .bodies import delete_body
+    from .bodies import erasing_retained_body
 
-    delete_body(event_id)
-    connection.execute(
-        """UPDATE request_activity.deletions SET body_pending = false
-           WHERE event_id = %s""",
-        (event_id,),
-    )
+    # Hold the receipt across the durable commit. Locking the ledger row also
+    # serializes deletion by a web request and a concurrent cleanup command.
+    with ExitStack() as receipt:
+        with connection.transaction():
+            connection.execute("SET LOCAL synchronous_commit = on")
+            pending = connection.execute(
+                """SELECT body_pending FROM request_activity.deletions
+                   WHERE event_id = %s FOR UPDATE NOWAIT""",
+                (event_id,),
+            ).fetchone()
+            if not pending or not pending["body_pending"]:
+                return
+            receipt.enter_context(erasing_retained_body(event_id))
+            connection.execute(
+                """UPDATE request_activity.deletions SET body_pending = false
+                   WHERE event_id = %s""",
+                (event_id,),
+            )
 
 
 def delete_event(event_id):
@@ -473,7 +489,7 @@ def delete_event(event_id):
             if removed["body_stored"]:
                 try:
                     _cleanup_deleted_body(connection, event_id)
-                except OSError:
+                except OSError, psycopg.errors.LockNotAvailable:
                     # Private files are now unreachable. The cleanup command retries.
                     pass
         return True
@@ -483,19 +499,32 @@ def delete_event(event_id):
         ) from None
 
 
-def retry_deleted_bodies(limit=250):
-    """Remove files whose durable metadata deletion was already committed."""
+def retry_deleted_bodies(limit=250, *, after=None):
+    """Attempt a bounded page and advance past unavailable bodies for later retry."""
     try:
         with _connect("DELETION") as connection:
-            rows = connection.execute(
-                """SELECT event_id FROM request_activity.deletions WHERE body_pending
-                   ORDER BY deleted_at, event_id LIMIT %s""",
-                (limit,),
-            ).fetchall()
+            for position in (after, None) if after else (None,):
+                where = " AND (deleted_at, event_id) > (%s, %s)" if position else ""
+                rows = connection.execute(
+                    "SELECT deleted_at, event_id FROM request_activity.deletions "
+                    f"WHERE body_pending{where} ORDER BY deleted_at, event_id LIMIT %s",
+                    (*(position or ()), limit),
+                ).fetchall()
+                if rows:
+                    break
+            failures = 0
             for row in rows:
-                _cleanup_deleted_body(connection, row["event_id"])
-            return len(rows)
-    except psycopg.Error, OSError:
+                try:
+                    _cleanup_deleted_body(connection, row["event_id"])
+                except OSError, psycopg.errors.LockNotAvailable:
+                    failures += 1
+            next_position = (
+                (rows[-1]["deleted_at"], rows[-1]["event_id"])
+                if len(rows) == limit
+                else None
+            )
+            return len(rows) - failures, failures, next_position
+    except psycopg.Error:
         raise StoreUnavailable(
             "Request activity body cleanup is unavailable."
         ) from None
@@ -510,6 +539,9 @@ def orphan_body_ids(candidates, queued):
                    WHERE NOT EXISTS (
                        SELECT 1 FROM request_activity.events
                        WHERE event_id = candidate.id AND body_stored
+                   ) AND NOT EXISTS (
+                       SELECT 1 FROM request_activity.deletions
+                       WHERE event_id = candidate.id AND body_pending
                    ) AND (
                        id != ALL(%s::uuid[]) OR EXISTS (
                            SELECT 1 FROM request_activity.deletions

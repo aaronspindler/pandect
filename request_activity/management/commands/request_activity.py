@@ -15,13 +15,17 @@ from django.core.management.base import BaseCommand, CommandError
 from request_activity.spool import (
     acknowledge,
     acknowledge_gaps,
+    check_producers,
+    cleanup_cursor,
     heartbeat_is_stale,
+    open_pending_spool,
     parse_health_timestamp,
     pending_event_ids,
     read_batch,
     read_gap_batch,
     read_health,
     require_private_spool_directory,
+    save_cleanup_position,
 )
 from request_activity.store import (
     StoreUnavailable,
@@ -128,20 +132,27 @@ class Command(BaseCommand):
                 from request_activity.bodies import delete_body, orphan_candidates
 
                 removed = 0
-                with orphan_candidates() as candidates:
+                with orphan_candidates() as candidates, open_pending_spool(spool) as db:
                     reconcile_deleted_rows()
                     for ids in batched(candidates, BATCH_SIZE, strict=False):
-                        queued = pending_event_ids(spool, ids)
+                        queued = pending_event_ids(db, ids)
                         for event_id in orphan_body_ids(ids, queued):
                             delete_body(event_id)
                             removed += 1
                 self.stdout.write(f"Cleaned {removed} orphan request bodies.")
-            count = retry_deleted_bodies()
+            with cleanup_cursor(spool) as (db, after):
+                count, failures, position = retry_deleted_bodies(after=after)
+                save_cleanup_position(db, position)
         except OSError, sqlite3.Error, StoreUnavailable:
             raise CommandError(
                 "Request activity cleanup could not be completed."
             ) from None
         self.stdout.write(f"Completed {count} pending body deletions.")
+        if failures:
+            raise CommandError(
+                f"{failures} body deletions remain unresolved in this batch. "
+                "Check the body volume and repeat cleanup to continue."
+            )
 
     def _ingest(self, spool, *, once):
         try:
@@ -160,8 +171,9 @@ class Command(BaseCommand):
                     if monotonic() >= next_heartbeat:
                         writer.verify()
                         try:
+                            check_producers(spool, datetime.now(UTC))
                             _write_heartbeat(spool)
-                        except OSError:
+                        except OSError, sqlite3.Error:
                             if not heartbeat_unavailable:
                                 self.stderr.write(
                                     "Request activity ingest heartbeat unavailable."

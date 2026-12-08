@@ -1,5 +1,6 @@
 """Private, bounded handoff between the web worker and the database ingester."""
 
+import fcntl
 import json
 import os
 import sqlite3
@@ -7,6 +8,7 @@ import stat
 from collections.abc import Sequence
 from contextlib import closing, contextmanager
 from datetime import UTC, datetime, timedelta
+from itertools import count
 from pathlib import Path
 
 MAX_BYTES = 64 * 1024 * 1024
@@ -96,6 +98,15 @@ def encode_event(event):
     )
 
 
+def _record_gaps(db, gaps):
+    db.executemany(
+        """INSERT INTO pending_gap (started_at, last_at) VALUES (?, ?)
+           ON CONFLICT (started_at) DO UPDATE SET
+               last_at = max(pending_gap.last_at, excluded.last_at)""",
+        gaps,
+    )
+
+
 def write_batch(db, encoded_events, heartbeat_at, last_gap_at, *, gaps=None):
     with db:
         db.executemany(
@@ -107,12 +118,7 @@ def write_batch(db, encoded_events, heartbeat_at, last_gap_at, *, gaps=None):
         )
         if gaps is None:
             gaps = [(last_gap_at, last_gap_at)] if last_gap_at else []
-        db.executemany(
-            """INSERT INTO pending_gap (started_at, last_at) VALUES (?, ?)
-               ON CONFLICT (started_at) DO UPDATE SET
-                   last_at = max(pending_gap.last_at, excluded.last_at)""",
-            gaps,
-        )
+        _record_gaps(db, gaps)
         db.execute(
             """
             INSERT INTO capture_health (singleton, heartbeat_at, last_gap_at)
@@ -124,6 +130,139 @@ def write_batch(db, encoded_events, heartbeat_at, last_gap_at, *, gaps=None):
                         coalesce(excluded.last_gap_at, '')), '')
             """,
             (heartbeat_at, last_gap_at),
+        )
+
+
+def _slot_path(path, slot):
+    return path.with_name(f"{path.name}.producer-{slot}")
+
+
+@contextmanager
+def producer_slot(path):
+    """Hold a process-lifetime flock. Slot files are reused across worker restarts."""
+    path = Path(path)
+    require_private_spool_directory(path)
+    for slot in count():
+        fd = os.open(
+            _slot_path(path, slot), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600
+        )
+        try:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                continue
+            yield slot
+            return
+        finally:
+            os.close(fd)
+
+
+def _slot_is_live(path, slot):
+    try:
+        fd = os.open(_slot_path(path, slot), os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return False
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        return False
+    finally:
+        os.close(fd)
+
+
+def producer_heartbeat(db, path, now, *, slot=None, producer=None):
+    """Record individual coverage and recognize crashes even before a lease is stale."""
+    timestamp = now.isoformat()
+    gaps = []
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        if slot is not None:
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS capture_producer (
+                       slot INTEGER PRIMARY KEY, producer TEXT NOT NULL,
+                       heartbeat_at TEXT NOT NULL
+                   )"""
+            )
+        for old_slot, old_producer, previous in db.execute(
+            "SELECT slot, producer, heartbeat_at FROM capture_producer"
+        ).fetchall():
+            if old_slot == slot:
+                gone = old_producer != producer
+            else:
+                gone = not _slot_is_live(path, old_slot)
+            if gone or heartbeat_is_stale(parse_health_timestamp(previous), now=now):
+                gaps.append((min(previous, timestamp), max(previous, timestamp)))
+            if gone:
+                db.execute("DELETE FROM capture_producer WHERE slot=?", (old_slot,))
+        if slot is not None:
+            # A crash before the first request batch must still leave a health
+            # row on a newly initialized spool for the recovering worker.
+            db.execute(
+                """INSERT INTO capture_health(singleton, heartbeat_at)
+                   VALUES (1, ?) ON CONFLICT(singleton) DO NOTHING""",
+                (timestamp,),
+            )
+            db.execute(
+                """INSERT INTO capture_producer (slot, producer, heartbeat_at)
+                   VALUES (?, ?, ?)
+                   ON CONFLICT(slot) DO UPDATE SET producer=excluded.producer,
+                                                  heartbeat_at=excluded.heartbeat_at""",
+                (slot, producer, timestamp),
+            )
+        if gaps:
+            _record_gaps(db, gaps)
+            db.execute(
+                """UPDATE capture_health
+                   SET last_gap_at=max(coalesce(last_gap_at, ''), ?)
+                   WHERE singleton=1""",
+                (max(end for _, end in gaps),),
+            )
+
+
+def _has_producers(db):
+    return db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='capture_producer'"
+    ).fetchone()
+
+
+def check_producers(path, now):
+    with _connect(path) as db:
+        if db is not None and _has_producers(db):
+            producer_heartbeat(db, Path(path), now)
+
+
+@contextmanager
+def cleanup_cursor(spool):
+    """Keep deletion retry progress independent of the authoritative request spool."""
+    path = spool.with_name(f"{spool.name}.cleanup-position")
+    with _connect(path, create=True) as db:
+        db.execute(
+            """CREATE TABLE IF NOT EXISTS cleanup_position (
+                   singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+                   deleted_at TEXT, event_id TEXT)"""
+        )
+        position = db.execute("SELECT deleted_at, event_id FROM cleanup_position")
+        yield db, position.fetchone()
+
+
+def save_cleanup_position(db, position):
+    with db:
+        db.execute("DELETE FROM cleanup_position")
+        if position:
+            timestamp, event_id = position
+            db.execute(
+                "INSERT INTO cleanup_position VALUES (1, ?, ?)",
+                (timestamp.isoformat(), str(event_id)),
+            )
+
+
+def retire_producer(db, slot, producer):
+    # Only a clean drain gets to retire itself. A crash leaves a durable row.
+    with db:
+        db.execute(
+            "DELETE FROM capture_producer WHERE slot=? AND producer=?", (slot, producer)
         )
 
 
@@ -169,17 +308,23 @@ def acknowledge_gaps(path, gaps):
                 )
 
 
-def pending_event_ids(path, event_ids):
-    """A missing spool during orphan reconciliation is not proof of its contents."""
+@contextmanager
+def open_pending_spool(path):
+    """Validate the offline spool before inspecting or deleting any bodies."""
     with _connect(path) as db:
         if db is None:
             raise FileNotFoundError("Request activity spool is unavailable.")
-        placeholders = ", ".join("?" for _ in event_ids)
-        rows = db.execute(
-            f"SELECT event_id FROM pending_request WHERE event_id IN ({placeholders})",
-            [str(event_id) for event_id in event_ids],
-        ).fetchall()
-        return {row[0] for row in rows}
+        db.execute("SELECT event_id FROM pending_request LIMIT 0")
+        yield db
+
+
+def pending_event_ids(db, event_ids):
+    placeholders = ", ".join("?" for _ in event_ids)
+    rows = db.execute(
+        f"SELECT event_id FROM pending_request WHERE event_id IN ({placeholders})",
+        [str(event_id) for event_id in event_ids],
+    ).fetchall()
+    return {row[0] for row in rows}
 
 
 def acknowledge(path: str | Path, event_ids: Sequence[str]) -> None:
@@ -225,8 +370,13 @@ def read_health(path: str | Path) -> dict | None:
             raise
         if row is None:
             return None
+        oldest_producer = None
+        if _has_producers(db):
+            oldest_producer = db.execute(
+                "SELECT min(heartbeat_at) FROM capture_producer"
+            ).fetchone()[0]
         return {
-            "heartbeat_at": parse_health_timestamp(row[0]),
+            "heartbeat_at": parse_health_timestamp(oldest_producer or row[0]),
             "last_gap_at": parse_health_timestamp(row[1]),
             "queued_oldest_at": parse_health_timestamp(row[2]),
             "queued_count": row[3],

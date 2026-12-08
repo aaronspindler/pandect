@@ -40,7 +40,9 @@ class AuditRequest:
         self.event_id = uuid4()
         self.started = monotonic()
         occurred_at = capture.now()
-        policy = CredentialPolicy.from_environment(capture.key, capture.version)
+        policy = CredentialPolicy.from_environment(
+            capture.key, capture.version, request_path=scope["path"]
+        )
         pairs = [
             (name.decode("latin-1"), value.decode("latin-1"))
             for name, value in scope.get("headers", ())
@@ -85,6 +87,7 @@ class AuditRequest:
         )
         self.body_complete = False
         self.body_failed = False
+        self.finished = False
         self.observed_bytes = 0
         self.public_page = scope["path"] in PUBLIC_PAGES
         self.details = {
@@ -151,6 +154,9 @@ class AuditRequest:
             )
 
     def finish(self, response_complete):
+        if self.finished:
+            return
+        self.finished = True
         self.details["elapsed_ms"] = int((monotonic() - self.started) * 1000)
         self.details["outcome"] = "complete" if response_complete else "interrupted"
 
@@ -165,9 +171,16 @@ class AuditRequest:
             self.details["body"] = body
             if body["state"] == "unavailable":
                 self.capture.note_gap()
-            return self.capture.enqueue(self.event) and not self.body_failed
+            try:
+                return self.capture.enqueue(self.event) and not self.body_failed
+            except Exception:
+                self.capture.note_gap()
+                return False
 
-        self.body.finish(self.body_complete, publish)
+        try:
+            self.body.finish(self.body_complete, publish)
+        except Exception:
+            self.capture.note_gap()
 
 
 def identify_request(request, user):
@@ -235,7 +248,6 @@ class RequestAuditMiddleware:
         try:
             return await self.app({**scope, SCOPE_KEY: audit}, receive, observe_send)
         finally:
-            try:
-                audit.finish(complete)
-            except Exception:
-                audit.capture.note_gap()
+            # Dispatch normally finalized before its console writes. Covers an
+            # early dispatcher failure, or an ASGI app without console logging.
+            audit.finish(complete)

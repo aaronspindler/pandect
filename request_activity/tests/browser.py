@@ -1,6 +1,6 @@
 """Superuser request history navigation and detail disclosure in admin."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
@@ -38,7 +38,16 @@ class RequestHistoryBrowserTests(BrowserTestCase):
         reader.lookup.return_value = SimpleNamespace(
             rows=(record,), first_seen=None, last_seen=None, next_cursor=None
         )
-        reader.gaps.return_value = ()
+        gaps = [
+            SimpleNamespace(
+                started_at=record.occurred_at - timedelta(minutes=offset),
+                last_at=record.occurred_at - timedelta(minutes=offset),
+            )
+            for offset in range(21)
+        ]
+        reader.gaps.side_effect = lambda *, after, before, limit: [
+            gap for gap in gaps if before is None or gap.started_at < before
+        ][:limit]
         reader.get.return_value = record
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
@@ -69,3 +78,20 @@ class RequestHistoryBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Request history")
                 ).to_be_visible()
+                older_gaps = page.get_by_role("button", name="Show older capture gaps")
+                for width, height in ((320, 844), (1440, 900)):
+                    page.set_viewport_size({"width": width, "height": height})
+                    older_gaps.focus()
+                    expect(older_gaps).to_be_in_viewport()
+                    self.assertLessEqual(
+                        page.evaluate(
+                            "document.documentElement.scrollWidth - innerWidth"
+                        ),
+                        1,
+                    )
+                    self.capture(page, engine, f"capture-gaps-{width}-{height}")
+                older_gaps.press("Enter")
+                expect(page.get_by_text("23:40:00", exact=False)).to_be_visible()
+                expect(page.get_by_label("Pandect account")).to_have_value(
+                    str(record.account_id)
+                )

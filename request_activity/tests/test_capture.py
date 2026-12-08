@@ -2,6 +2,8 @@ import json
 import logging
 import os
 import sqlite3
+import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_network
 from pathlib import Path
@@ -14,11 +16,12 @@ from gunicorn.asgi.parser import CallbackRequest, PythonProtocol
 from gunicorn.asgi.protocol import ASGIProtocol
 from gunicorn.config import Config
 
+from config.asgi import dispatch
 from config.privacy import PrivateAccessLogger
 from marketing.views import PUBLIC_PAGES
 from request_activity import spool
 from request_activity.capture import QUEUE_SIZE, RequestCapture
-from request_activity.middleware import AuditRequest
+from request_activity.middleware import AuditRequest, RequestAuditMiddleware
 
 NOW = datetime(2026, 11, 25, 12, tzinfo=UTC)
 KEY = b"synthetic-32-byte-key-for-tests-only"
@@ -88,6 +91,30 @@ class RequestCaptureTests(SimpleTestCase):
         self.assertEqual(trusted["fingerprint"], untrusted["fingerprint"])
         self.assertEqual(trusted["occurred_at"], NOW.isoformat())
         self.assertTrue(trusted["public_html"])
+
+    def test_clock_rollback_preserves_disjoint_gap_observations(self):
+        earlier = NOW - timedelta(minutes=5)
+        self.capture.now = Mock(side_effect=[NOW, earlier])
+        self.capture.note_gap()
+        self.capture.note_gap()
+        self.assertEqual(
+            list(self.capture.gaps),
+            [
+                (NOW.isoformat(), NOW.isoformat()),
+                (earlier.isoformat(), earlier.isoformat()),
+            ],
+        )
+        oldest = earlier - timedelta(minutes=1)
+        self.capture.now = lambda: oldest
+        with patch("request_activity.capture.MAX_GAP_INTERVALS", 2):
+            self.capture.note_gap()
+        self.assertEqual(
+            list(self.capture.gaps),
+            [
+                (earlier.isoformat(), NOW.isoformat()),
+                (oldest.isoformat(), oldest.isoformat()),
+            ],
+        )
 
     def test_canonical_marketing_pages_count_as_public_visits(self):
         for name in PUBLIC_PAGES:
@@ -174,6 +201,43 @@ class RequestCaptureTests(SimpleTestCase):
         event = self.take_event()
         self.assertEqual(event["ip"], "192.168.1.10")
         self.assertEqual(event["details"]["ip_source"], "peer")
+
+    def test_trusted_networks_normalize_mapped_ipv4_prefixes_and_addresses(self):
+        proxy_setting = "PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES"
+        with patch.dict(
+            os.environ,
+            {
+                "PANDECT_REQUEST_ACTIVITY_KEY": KEY.decode(),
+                "PANDECT_REQUEST_ACTIVITY_SPOOL": str(self.path),
+                proxy_setting: (
+                    "::ffff:192.0.2.64/122,::ffff:198.51.100.5,"
+                    "203.0.113.0/25,2001:db8:3::/64"
+                ),
+            },
+            clear=True,
+        ):
+            self.capture = RequestCapture.from_environment(self.logger)
+            for peer, trusted in (
+                ("::ffff:192.0.2.64", True),
+                ("192.0.2.127", True),
+                ("::ffff:192.0.2.128", False),
+                ("198.51.100.5", True),
+                ("::ffff:198.51.100.6", False),
+                ("203.0.113.42", True),
+                ("203.0.113.142", False),
+                ("2001:db8:3::10", True),
+                ("2001:db8:4::10", False),
+            ):
+                with self.subTest(peer=peer):
+                    self.enqueue(
+                        peer=peer, headers=[("CF-Connecting-IP", FORWARDED_IP)]
+                    )
+                    event = self.take_event()
+                    self.assertEqual(event["ip"], FORWARDED_IP if trusted else None)
+            for any_address in ("0.0.0.0/0", "::/0", "::ffff:0:0/96"):
+                with self.subTest(network=any_address), self.assertRaises(ValueError):
+                    os.environ[proxy_setting] = any_address
+                    RequestCapture.from_environment(self.logger)
 
     def test_header_rules_apply_at_capture_and_fingerprints_survive_replay(self):
         custom = [("X-Partner-Context", "synthetic-value")]
@@ -282,6 +346,21 @@ class RequestCaptureTests(SimpleTestCase):
         self.assertEqual(event["details"]["body"]["captured_bytes"], 0)
         self.assertEqual(self.capture.dropped, 1)
 
+    async def test_early_dispatch_error_publishes_or_flags_storage_failure(self):
+        middleware = RequestAuditMiddleware(dispatch)
+        middleware.started, middleware.capture = True, self.capture
+        scope = {"type": "http", "method": "GET", "path": "/"}
+        with patch("config.asgi.get_script_prefix", side_effect=ValueError("early")):
+            with self.assertRaisesMessage(ValueError, "early"):
+                await middleware(scope, None, None)
+            event = self.take_event()
+            self.assertEqual(event["details"]["outcome"], "interrupted")
+            self.assertIsNone(event["status"])
+            with patch.object(self.capture, "enqueue", side_effect=OSError):
+                with self.assertRaisesMessage(ValueError, "early"):
+                    await middleware(scope, None, None)
+            self.assertEqual(self.capture.dropped, 1)
+
     def test_queue_byte_budget_and_distinct_loss_intervals(self):
         with patch("request_activity.capture.QUEUE_BYTES", 1):
             self.enqueue()
@@ -296,6 +375,143 @@ class RequestCaptureTests(SimpleTestCase):
             self.assertEqual(
                 db.execute("SELECT COUNT(*) FROM pending_gap").fetchone()[0], 2
             )
+
+    def test_crashed_producer_is_detected_on_fast_restart_alongside_live_worker(self):
+        with spool.open_writer(self.path) as db, spool.producer_slot(self.path) as live:
+            spool.producer_heartbeat(db, self.path, NOW, slot=live, producer="healthy")
+            script = """
+import sys
+from datetime import datetime
+from pathlib import Path
+from request_activity import spool
+path = Path(sys.argv[1])
+with spool.open_writer(path) as db, spool.producer_slot(path) as slot:
+    now = datetime.fromisoformat(sys.argv[2])
+    spool.producer_heartbeat(db, path, now, slot=slot, producer="crashed")
+    print(slot, flush=True)
+    sys.stdin.buffer.read()
+"""
+            with subprocess.Popen(
+                [sys.executable, "-c", script, str(self.path), NOW.isoformat()],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+            ) as worker:
+                try:
+                    old_slot = int(worker.stdout.readline())
+                    self.assertNotEqual(old_slot, live)
+                finally:
+                    worker.kill()
+                    worker.wait(timeout=5)
+            restart = NOW + timedelta(seconds=1)
+            with spool.producer_slot(self.path) as new_slot:
+                self.assertEqual(new_slot, old_slot)
+                spool.producer_heartbeat(
+                    db, self.path, restart, slot=new_slot, producer="replacement"
+                )
+                self.assertEqual(
+                    spool.read_gap_batch(self.path, 10),
+                    [(NOW.isoformat(), restart.isoformat())],
+                )
+                spool.retire_producer(db, new_slot, "replacement")
+            with spool.producer_slot(self.path) as new_slot:
+                spool.producer_heartbeat(
+                    db, self.path, restart, slot=new_slot, producer="orderly"
+                )
+                spool.retire_producer(db, new_slot, "orderly")
+            spool.retire_producer(db, live, "healthy")
+            self.assertEqual(
+                db.execute("SELECT count(*) FROM capture_producer").fetchone(), (0,)
+            )
+            self.assertEqual(len(list(self.path.parent.glob("*.producer-*"))), 2)
+            self.assertEqual(
+                spool.read_gap_batch(self.path, 10),
+                [(NOW.isoformat(), restart.isoformat())],
+            )
+
+    def test_degraded_producer_remains_visible_until_its_own_heartbeat_recovers(self):
+        with (
+            spool.open_writer(self.path) as db,
+            spool.producer_slot(self.path) as healthy,
+            spool.producer_slot(self.path) as stalled,
+        ):
+            spool.write_batch(db, [], NOW.isoformat(), None)
+            spool.producer_heartbeat(db, self.path, NOW, slot=healthy, producer="good")
+            spool.producer_heartbeat(
+                db, self.path, NOW, slot=stalled, producer="stalled"
+            )
+            now = NOW + timedelta(seconds=35)
+            spool.producer_heartbeat(db, self.path, now, slot=healthy, producer="good")
+            now += timedelta(seconds=15)
+            spool.producer_heartbeat(db, self.path, now, slot=healthy, producer="good")
+            health = spool.read_health(self.path)
+            self.assertTrue(spool.heartbeat_is_stale(health["heartbeat_at"], now=now))
+            self.assertEqual(health["last_gap_at"], now)
+            now += timedelta(seconds=1)
+            spool.producer_heartbeat(
+                db, self.path, now, slot=stalled, producer="stalled"
+            )
+            self.assertFalse(
+                spool.heartbeat_is_stale(
+                    spool.read_health(self.path)["heartbeat_at"], now=now
+                )
+            )
+            self.assertEqual(
+                spool.read_gap_batch(self.path, 10),
+                [(NOW.isoformat(), now.isoformat())],
+            )
+        # Loss of both producers also flags coverage while only the ingester remains.
+        now += timedelta(seconds=1)
+        spool.check_producers(self.path, now)
+        self.assertEqual(spool.read_health(self.path)["last_gap_at"], now)
+
+    def assert_capture_continues_during_monitor_failure(self, operation, error):
+        original = getattr(spool, operation)
+        attempts = []
+
+        def monitor(*args, **kwargs):
+            attempts.append(len(spool.read_batch(self.path, 10)))
+            if len(attempts) in (1, 2, 4):
+                raise error
+            return original(*args, **kwargs)
+
+        for i in range(4):
+            self.capture.enqueue({"event_id": str(i)})
+        self.capture.stop_requested.set()
+        with (
+            patch.object(spool, operation, side_effect=monitor),
+            patch("request_activity.capture.BATCH_SIZE", 1),
+            patch("request_activity.capture.HEARTBEAT_SECONDS", 0),
+        ):
+            self.capture._write()
+        self.assertEqual(attempts[:3], [1, 2, 3])
+        self.assertEqual(
+            spool.read_batch(self.path, 10), [{"event_id": str(i)} for i in range(4)]
+        )
+        # The writer never waits for a potentially blocked logging handler.
+        self.assertEqual(self.logger.method_calls, [])
+        self.capture._watch()
+        self.logger.warning.assert_any_call(
+            "Request activity producer monitoring interruptions since "
+            "worker start: %d. Monitoring unavailable: %s.",
+            self.capture.monitor_interruptions,
+            self.capture.monitor_unavailable,
+        )
+        self.assertEqual(self.capture.dropped, 0)
+        return attempts
+
+    def test_failure_to_acquire_a_producer_slot_does_not_block_event_writes(self):
+        attempts = self.assert_capture_continues_during_monitor_failure(
+            "producer_slot", PermissionError("slot unavailable")
+        )
+        self.assertEqual(attempts, [1, 2, 3])
+
+    def test_initial_and_subsequent_monitor_sweep_failures_do_not_block_event_writes(
+        self,
+    ):
+        attempts = self.assert_capture_continues_during_monitor_failure(
+            "producer_heartbeat", sqlite3.OperationalError("monitor unavailable")
+        )
+        self.assertEqual(attempts, [1, 2, 3, 4])
 
     def test_queued_metadata_is_frozen_and_written_once(self):
         event = {"event_id": "synthetic", "headers": [["x-test", "été"]]}
