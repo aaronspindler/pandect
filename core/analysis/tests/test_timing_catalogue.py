@@ -161,7 +161,9 @@ class TimingCatalogueTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(shown["rows"][0]["weak_label"], "Timing only")
         self.assertIn("finding=1", shown["rows"][0]["url"])
         self.assertIn("weak=1", shown["rows"][0]["url"])
-        self.assertIn("weak=1", shown["next_url"])
+        self.login("viewer")
+        response = self.client.get(self.catalogue_url, {"weak": "1"})
+        self.assertContains(response, 'href="?weak=1&amp;page=2"')
 
     def test_accepted_timing_only_findings_still_require_reveal(self):
         result = self.publish([timing_item()])

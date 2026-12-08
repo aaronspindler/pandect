@@ -1,0 +1,14 @@
+<li>
+  <a class="collection-row" aria-labelledby="{{ id_prefix }}-{{ record.pk }}-title"
+    {% if metadata or metadata_template or status_label %}aria-describedby="{% if metadata or metadata_template %}{{ id_prefix }}-{{ record.pk }}-meta{% if status_label %} {% endif %}{% endif %}{% if status_label %}{{ id_prefix }}-{{ record.pk }}-status{% endif %}"{% endif %}
+    href="{{ url }}{% if list_query %}?{{ list_query }}{% endif %}">
+    {% include 'ui/components/icon.html' with name=icon only %}
+    <span class="collection-row-content">
+      <strong class="collection-row-title" id="{{ id_prefix }}-{{ record.pk }}-title">{{ record }}</strong>
+      {% if metadata or metadata_template %}
+      <span class="collection-row-meta" id="{{ id_prefix }}-{{ record.pk }}-meta">{% if metadata_template %}{% include metadata_template with record=record only %}{% else %}{{ metadata }}{% endif %}</span>
+      {% endif %}
+    </span>
+    {% if status_label %}<span class="status" id="{{ id_prefix }}-{{ record.pk }}-status">{{ status_label }}</span>{% endif %}
+  </a>
+</li>

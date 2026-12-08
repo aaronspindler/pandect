@@ -55,9 +55,10 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - Django admin uses the same allauth sign-in flow and requires staff permissions.
   Authentication rate limits share Django's PostgreSQL cache. An accounts
   migration creates the upstream cache schema; it is not a Pandect domain model.
-- `request_activity/` owns optional [origin request telemetry](request-activity.md),
-  including a private delivery buffer, a separate PostgreSQL database, and a
-  read-only view for authorized site operators.
+- `request_activity/` owns the optional [origin request audit](request-activity.md).
+  One ASGI middleware covers Django and case event streams. A private spool,
+  separate PostgreSQL database and private body directory support installation-wide
+  request history and explicit deletion by Django superusers.
 - `cases/` owns the investigation boundary (`Case`), viewer/editor collaboration
   (`CaseMembership`), and UUID-keyed `CaseInvitation`. Ownership is separate from
   membership. `cases.permissions` supplies current case authorization to product
@@ -84,9 +85,14 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - `marketing/` owns public routes, templates, styles, and tests. It shares small
   design primitives and brand assets with `ui/`, which owns the product shell,
   shared controls, and error templates. Use the shared pagination component for
-  standard page links, including independently paginated sections. Every template
-  and static asset lives in its owning app; template `DIRS` and
-  `STATICFILES_DIRS` are empty.
+  standard page links, including independently paginated sections. Cases,
+  People, and Vehicles share linked rows and form actions. Cases, Images, and
+  Findings use shared search controls, pagination, and empty states where they
+  fit their layouts. Evidence and Findings share the compact search control.
+  App templates supply record content, messages, and filter reset destinations.
+  Pass normalized filters to pagination and return links. Every template and
+  static asset lives in its owning app. Template `DIRS` and `STATICFILES_DIRS`
+  are empty.
 
 ## Primary keys and the initial schema
 

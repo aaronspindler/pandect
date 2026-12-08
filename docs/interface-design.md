@@ -37,6 +37,12 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   Filtering in a split Evidence workspace keeps the original open. Distinguish
   an empty collection, no matches, invalid filters, and unavailable search.
   Preserve the criteria and offer a clear or recovery action.
+- Evidence and Images provide **Clear filters** for the whole collection form.
+  Images returns to the active gallery. In Findings, **Clear search** keeps the
+  structured filters and evidence scope. **Clear filters and sort** keeps the
+  search and selected evidence. **Clear evidence filter** drops the selected
+  evidence and its type while keeping the search and remaining filters. Each
+  reset starts on the first page. Findings resets retain timing-only visibility.
 - Compatible links keep the shell mounted. Entry to **Processing** uses the
   browser's page navigation. Slow in-place navigation and paging display a
   loading message. Paging updates the affected list or report. Back restores

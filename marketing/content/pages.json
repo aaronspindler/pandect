@@ -425,7 +425,8 @@
         "title": "What happens to records I put away?",
         "paras": [
           "Archiving takes a record out of active views and keeps the original and its history. An owner or editor can restore it. Permanently deleting one source requires a superuser with current access to the case, who must first confirm the full list of affected records.",
-          "Only the owner can confirm deletion of the whole case, including archived records. A copy someone already downloaded, such as a shared evidence packet, stays outside Pandect’s access controls."
+          "Only the owner can confirm deletion of the whole case, including archived records. A copy someone already downloaded, such as a shared evidence packet, stays outside Pandect’s access controls.",
+          "If the operator enables request auditing, installation superusers can inspect request headers, IP addresses, browser fingerprints, the signed-in account, and request contents, including search terms and uploads. Known credentials are protected. This history survives case or evidence deletion until a superuser deletes the request record."
         ],
         "links": [
           {

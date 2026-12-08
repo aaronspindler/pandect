@@ -239,8 +239,10 @@ deletion. The owner foreign key uses `PROTECT`, including admin/queryset deletio
 ## Django admin
 
 The operator console is titled **Pandect administration**.
-Hosted sites can also configure a [request activity view](request-activity.md)
-with separate permissions for site operators.
+The installation-wide [request history](request-activity.md) lets Django
+superusers inspect requests, including exact case search terms and uploaded
+content, regardless of case membership. Case and evidence deletion leave
+independently retained request records available until a superuser deletes them.
 
 Open `/admin/` → **Cases**. Scoped administration requires active staff status,
 a currently verified email address, global model permissions, and current case

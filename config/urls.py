@@ -7,7 +7,7 @@ from django.urls import include, path
 from accounts.views import AccountEmailView, timezone_settings
 from cases.activity import stream_unavailable
 from cases.collaboration_views import invitation_accept
-from request_activity.views import request_activity
+from request_activity.views import request_activity, request_detail
 
 from .views import health
 
@@ -30,6 +30,23 @@ urlpatterns = [
         "admin/request-activity/",
         admin.site.admin_view(request_activity),
         name="request_activity",
+    ),
+    path(
+        "admin/request-activity/<uuid:event_id>/",
+        admin.site.admin_view(request_detail),
+        name="request_activity_detail",
+    ),
+    path(
+        "admin/request-activity/<uuid:event_id>/body/",
+        admin.site.admin_view(request_detail),
+        {"action": "body"},
+        name="request_activity_body",
+    ),
+    path(
+        "admin/request-activity/<uuid:event_id>/delete/",
+        admin.site.admin_view(request_detail),
+        {"action": "delete"},
+        name="request_activity_delete",
     ),
     path("admin/", admin.site.urls),
 ]

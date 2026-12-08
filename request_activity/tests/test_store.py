@@ -1,18 +1,20 @@
 """Exercise replay, filtering, and summaries with synthetic request activity."""
 
 import os
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
 from unittest.mock import Mock, patch
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import psycopg
 from django.core.management.base import CommandError
+from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
+from request_activity import store
 from request_activity.management.commands.request_activity import (
     Command,
     _ingest_batch,
@@ -21,6 +23,7 @@ from request_activity.management.commands.request_activity import (
 )
 from request_activity.spool import (
     acknowledge,
+    encode_event,
     open_writer,
     read_batch,
     read_health,
@@ -29,16 +32,16 @@ from request_activity.spool import (
 from request_activity.store import (
     Reader,
     StoreUnavailable,
-    VersionCounts,
     Writer,
+    delete_event,
     initialize_schema,
     normalize_fingerprint,
     normalize_ip,
-    prune_expired,
+    reconcile_deleted_rows,
+    retry_deleted_bodies,
 )
 
 TEST_DSN = os.environ.get("PANDECT_REQUEST_ACTIVITY_TEST_DSN", "")
-TEST_ROW_CAP = 12
 
 
 class RequestStoreTests(TestCase):
@@ -64,9 +67,15 @@ class RequestStoreTests(TestCase):
             with Reader():
                 self.fail("Reject the Pandect database before connecting.")
 
+    @patch(
+        "request_activity.management.commands.request_activity.read_gap_batch",
+        return_value=[],
+    )
     @patch("request_activity.management.commands.request_activity.acknowledge")
     @patch("request_activity.management.commands.request_activity.read_batch")
-    def test_ingest_acknowledges_only_after_commit(self, read_batch, acknowledge):
+    def test_ingest_acknowledges_only_after_commit(
+        self, read_batch, acknowledge, read_gaps
+    ):
         spool = Path("synthetic-buffer.sqlite3")
         event = {"event_id": str(uuid4())}
         read_batch.return_value = [event]
@@ -87,7 +96,7 @@ class RequestStoreTests(TestCase):
             event = {"event_id": str(uuid4())}
             now = datetime.now(UTC)
             with open_writer(spool) as buffered:
-                write_batch(buffered, [event], now.isoformat(), None)
+                write_batch(buffered, [encode_event(event)], now.isoformat(), None)
 
             self.assertEqual(spool.stat().st_mode & 0o777, 0o600)
             directory.chmod(0o755)
@@ -120,7 +129,7 @@ class RequestStoreTests(TestCase):
             directory.chmod(0o700)
             self.assertEqual(_read_heartbeat(spool, "ingest"), heartbeat)
 
-    def test_health_tracks_capture_ingest_and_retention_without_traffic(self):
+    def test_health_tracks_capture_and_ingest_without_expiring_history(self):
         with TemporaryDirectory() as temporary_dir:
             spool = Path(temporary_dir) / "spool.sqlite3"
             now = datetime.now(UTC)
@@ -133,9 +142,6 @@ class RequestStoreTests(TestCase):
                 command._report_health(spool)
 
             _write_heartbeat(spool)
-            with self.assertRaisesRegex(CommandError, "retention is absent"):
-                command._report_health(spool)
-            _write_heartbeat(spool, "retention")
             command._report_health(spool)
             self.assertIn("buffered records: 0", output.getvalue())
 
@@ -162,20 +168,6 @@ class RequestStoreTests(TestCase):
         heartbeat.assert_called_once_with(spool)
         ingest.assert_called_once_with(spool, writer.return_value)
         self.assertIn("Ingested 1 buffered request records", output.getvalue())
-
-    @patch(
-        "request_activity.management.commands.request_activity.prune_expired",
-        return_value=(5, True),
-    )
-    def test_incomplete_retention_does_not_mark_maintenance_current(self, prune):
-        with TemporaryDirectory() as temporary_dir:
-            spool = Path(temporary_dir) / "spool.sqlite3"
-            with self.assertRaisesRegex(CommandError, "Expired .* records remain"):
-                Command(stdout=StringIO())._prune(spool)
-            self.assertIsNone(_read_heartbeat(spool, "retention"))
-            prune.return_value = (1, False)
-            Command(stdout=StringIO())._prune(spool)
-            self.assertIsNotNone(_read_heartbeat(spool, "retention"))
 
 
 @skipUnless(
@@ -206,14 +198,13 @@ class RequestStorePostgreSQLTests(TestCase):
                     "PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN": TEST_DSN,
                     "PANDECT_REQUEST_ACTIVITY_WRITER_DSN": TEST_DSN,
                     "PANDECT_REQUEST_ACTIVITY_READER_DSN": TEST_DSN,
-                    "PANDECT_REQUEST_ACTIVITY_RETENTION_DSN": TEST_DSN,
+                    "PANDECT_REQUEST_ACTIVITY_DELETION_DSN": TEST_DSN,
                 },
             )
         )
         cls.addClassCleanup(cls.drop_schema)
-        with patch("request_activity.store.MAX_RETAINED_EVENTS", TEST_ROW_CAP):
-            initialize_schema()
-            initialize_schema()
+        initialize_schema()
+        initialize_schema()
 
     @classmethod
     def drop_schema(cls):
@@ -222,7 +213,10 @@ class RequestStorePostgreSQLTests(TestCase):
 
     def setUp(self):
         with psycopg.connect(TEST_DSN) as connection:
-            connection.execute("DELETE FROM request_activity.events")
+            connection.execute(
+                """TRUNCATE request_activity.events, request_activity.deletions,
+                            request_activity.capture_gaps"""
+            )
 
     @staticmethod
     def event(when, fingerprint=None, *, public_html=True, ip="2001:db8::1"):
@@ -237,7 +231,7 @@ class RequestStorePostgreSQLTests(TestCase):
             "public_html": public_html,
         }
 
-    def test_replay_lookup_keyset_and_repeat_versions(self):
+    def test_replay_keyset_pagination_and_exact_versioned_lookup(self):
         first = datetime(2026, 1, 1, 23, 50, tzinfo=UTC)
         second = datetime(2026, 1, 2, 0, 1, tzinfo=UTC)
         original = f"v1:{'a' * 64}"
@@ -257,7 +251,9 @@ class RequestStorePostgreSQLTests(TestCase):
         with TemporaryDirectory() as temporary_dir:
             spool = Path(temporary_dir) / "spool.sqlite3"
             with open_writer(spool) as buffered:
-                write_batch(buffered, batch, second.isoformat(), None)
+                write_batch(
+                    buffered, map(encode_event, batch), second.isoformat(), None
+                )
             writer.write(batch)
             self.assertEqual(_ingest_batch(spool, writer), len(batch))
             self.assertEqual(read_batch(spool, limit=10), [])
@@ -280,84 +276,279 @@ class RequestStorePostgreSQLTests(TestCase):
             self.assertEqual(
                 len(reader.lookup(ip="2001:0db8::1", before=second).rows), 3
             )
-            report = reader.repeat_summary(end_date=date(2026, 1, 2))
 
-        self.assertEqual(report.end_date - report.start_date, timedelta(days=29))
-        self.assertEqual(report.eligible_requests, 5)
-        self.assertEqual(report.unknown_fingerprints, 1)
-        self.assertEqual(
-            report.versions, (VersionCounts("v1", 1, 1), VersionCounts("v2", 1, 0))
-        )
-        self.assertEqual(report.latest_record_at, second)
-
-    def test_ingest_charges_capacity_once_per_batch(self):
+    def test_old_and_new_records_search_account_and_preserve_wire_values(self):
         writer = Writer()
         self.addCleanup(writer.close)
-        writer.verify()
-        now = datetime.now(UTC)
-        events = [self.event(now) for _ in range(4)]
-        with writer.connection.transaction():
-            writer.write(events[:1])
-            count_updates = (
-                "SELECT n_tup_upd FROM pg_stat_xact_user_tables "
-                "WHERE relid = 'request_activity.capacity'::regclass"
-            )
-            before = writer.connection.execute(count_updates).fetchone()["n_tup_upd"]
-            writer.write(events)
-            after = writer.connection.execute(count_updates).fetchone()["n_tup_upd"]
-            self.assertEqual(after - before, 1)
+        when = datetime.now(UTC) - timedelta(days=800)
+        legacy = self.event(when)
+        account = uuid4()
+        detail = {
+            "path": "/sample",
+            "headers": [["x-test", "first"], ["x-test", "\x00second"]],
+        }
+        enriched = self.event(when) | {"account_id": str(account), "details": detail}
+        writer.write([legacy, enriched])
+        with Reader() as reader:
+            old = reader.get(legacy["event_id"])
+            self.assertEqual(old.details, {})
+            self.assertIsNone(old.account_id)
+            self.assertEqual(reader.get(enriched["event_id"]).details, detail)
+            page = reader.lookup(account_id=account)
+            self.assertEqual([r.account_id for r in page.rows], [account])
+            self.assertEqual(page.rows[0].details, {"path": "/sample"})
+            self.assertIsNone(reader.get(uuid4()))
 
-    def test_existing_schema_upgrade_bounds_ingestion_even_without_retention(self):
-        # The disposable schema can represent a version one store with history.
-        with psycopg.connect(TEST_DSN) as connection:
-            connection.execute("""
-                DROP FUNCTION request_activity.bound_retained_events() CASCADE
+    def test_million_and_first_request_is_searchable_alongside_old_records(self):
+        now = datetime.now(UTC)
+        old_account = uuid4()
+        old = self.event(now - timedelta(days=800)) | {"account_id": old_account}
+        newest_account = uuid4()
+        newest = self.event(now) | {"account_id": newest_account}
+        writer = Writer()
+        self.addCleanup(writer.close)
+        writer.write([old])
+        with psycopg.connect(TEST_DSN) as db:
+            db.execute("""
+                INSERT INTO request_activity.events
+                    (event_id, occurred_at, method, route, public_html)
+                SELECT lpad(to_hex(n), 32, '0')::uuid, now(), 'GET', 'other', false
+                FROM generate_series(1, 999999) AS n
                 """)
-            connection.execute("DROP TABLE request_activity.capacity")
-            connection.execute("UPDATE request_activity.schema_revision SET version=1")
-        source = "192.0.2.53"
-        now = datetime.now(UTC)
+        writer.write([newest])
+        with Reader() as reader:
+            self.assertEqual(
+                reader.lookup(account_id=old_account).rows[0].event_id,
+                UUID(old["event_id"]),
+            )
+            self.assertEqual(
+                reader.lookup(account_id=newest_account).rows[0].event_id,
+                UUID(newest["event_id"]),
+            )
+
+    def test_legacy_schema_upgrade_preserves_rows_and_removes_capacity(self):
+        legacy = self.event(datetime.now(UTC) - timedelta(days=800))
         writer = Writer()
         self.addCleanup(writer.close)
-        with self.assertRaisesRegex(
-            StoreUnavailable, "Initialize the bounded request activity schema"
-        ):
-            writer.verify()
-        accepted = [self.event(now, ip=source) for _ in range(TEST_ROW_CAP - 1)]
-        accepted.append(self.event(now - timedelta(days=100), ip=source))
-        writer.write(accepted)
-        writer.close()
-        with patch("request_activity.store.MAX_RETAINED_EVENTS", TEST_ROW_CAP):
-            initialize_schema()
-        writer.verify()
-        writer.write(accepted)  # Retrying already accepted records costs no capacity.
-        extra = self.event(now, ip=source)
-        with self.assertRaises(StoreUnavailable):
-            writer.write([extra])
-        with Reader() as reader:
-            self.assertEqual(len(reader.lookup(ip=source).rows), TEST_ROW_CAP)
+        writer.write([legacy])
+        for version in (1, 2):
+            with self.subTest(version=version):
+                with psycopg.connect(TEST_DSN) as connection:
+                    connection.execute("""
+                        ALTER TABLE request_activity.events DROP COLUMN account_id,
+                            DROP COLUMN path_preview, DROP COLUMN details,
+                            DROP COLUMN body_stored
+                        """)
+                    connection.execute(
+                        "DROP TABLE request_activity.deletions, "
+                        "request_activity.capture_gaps"
+                    )
+                    if version == 2:
+                        connection.execute(
+                            "CREATE TABLE request_activity.capacity (n bigint)"
+                        )
+                        connection.execute("""
+                            CREATE FUNCTION request_activity.bound_retained_events()
+                            RETURNS trigger LANGUAGE plpgsql
+                            AS 'BEGIN RETURN NULL; END;'
+                            """)
+                        for operation in ("insert", "delete"):
+                            connection.execute(
+                                sql.SQL("""
+                                CREATE TRIGGER {} AFTER {} ON request_activity.events
+                                FOR EACH STATEMENT EXECUTE PROCEDURE
+                                    request_activity.bound_retained_events()
+                                """).format(
+                                    sql.Identifier(f"count_retained_{operation}s"),
+                                    sql.SQL(operation),
+                                )
+                            )
+                    connection.execute(
+                        "UPDATE request_activity.schema_revision SET version=%s",
+                        (version,),
+                    )
+                initialize_schema()
+                initialize_schema()
+                writer.verify()
+                with Reader() as reader:
+                    self.assertEqual(reader.get(legacy["event_id"]).details, {})
+                with psycopg.connect(TEST_DSN) as connection:
+                    self.assertIsNone(
+                        connection.execute(
+                            "SELECT to_regclass('request_activity.capacity')"
+                        ).fetchone()[0]
+                    )
 
-        self.assertEqual(prune_expired(90), (1, False))
-        writer.write([extra])
-        with Reader() as reader:
-            rows = reader.lookup(ip=source).rows
-        self.assertEqual(len(rows), TEST_ROW_CAP)
-        self.assertTrue(all(row.occurred_at == now for row in rows))
-
-    def test_retention_prunes_old_events_without_deleting_recent_records(self):
-        now = datetime.now(UTC)
-        source = "192.0.2.53"
+    def test_deleted_event_cannot_be_restored_by_replay(self):
         writer = Writer()
         self.addCleanup(writer.close)
-        writer.write(
-            [
-                self.event(when, ip=source)
-                for when in (now - timedelta(days=95), now - timedelta(days=1))
-            ]
-        )
-        removed, pending = prune_expired(90)
-        self.assertGreaterEqual(removed, 1)
-        self.assertFalse(pending)
+        when = datetime.now(UTC)
+        event = self.event(when) | {
+            "details": {"body": {"state": "complete", "captured_bytes": 5}}
+        }
+        event_id = UUID(event["event_id"])
+        with TemporaryDirectory() as directory:
+            buffer = Path(directory) / "pending.sqlite"
+            with open_writer(buffer) as db:
+                write_batch(db, [encode_event(event)], when.isoformat(), None)
+            writer.write([event])
+            with patch(
+                "request_activity.store._cleanup_deleted_body", side_effect=OSError
+            ):
+                self.assertTrue(delete_event(event_id))
+            self.assertFalse(delete_event(event_id))
+            self.assertEqual(_ingest_batch(buffer, writer), 1)
+            with Reader() as reader:
+                self.assertIsNone(reader.get(event_id))
+            with patch("request_activity.bodies.delete_body") as remove:
+                self.assertEqual(retry_deleted_bodies(), 1)
+                self.assertEqual(retry_deleted_bodies(), 0)
+                remove.assert_called_once_with(event_id)
+
+        # After restoring an older data snapshot, restoring the current deletion
+        # ledger and reconciling while offline removes the old record again.
+        with psycopg.connect(TEST_DSN) as connection:
+            connection.execute(
+                """INSERT INTO request_activity.events
+                (event_id, occurred_at, method, route, public_html)
+                VALUES (%s, now(), 'GET', 'other', false)""",
+                (event_id,),
+            )
+        reconcile_deleted_rows()
         with Reader() as reader:
-            rows = reader.lookup(ip=source).rows
-        self.assertEqual([row.occurred_at for row in rows], [now - timedelta(days=1)])
+            self.assertIsNone(reader.get(event_id))
+
+    def test_offline_cleanup_keeps_buffered_and_stored_bodies_and_honors_deletions(
+        self,
+    ):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        now = datetime.now(UTC)
+        body = {"body": {"state": "complete", "captured_bytes": 4}}
+        stored, queued, erased, abandoned = [
+            self.event(now) | {"details": body} for _ in range(4)
+        ]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            bodies = root / "bodies"
+            bodies.mkdir(mode=0o700)
+            spool = root / "spool.sqlite"
+            with patch.dict(
+                os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(bodies)}
+            ):
+                with open_writer(spool) as db:
+                    write_batch(
+                        db, map(encode_event, [queued, erased]), now.isoformat(), None
+                    )
+                writer.write([stored, erased])
+                self.assertTrue(delete_event(erased["event_id"]))
+                # A restore can reintroduce the erased body and a stale pending row.
+                # The durable deletion fence wins even before that spool row is acked.
+                for event in (stored, queued, erased, abandoned):
+                    (bodies / f"{event['event_id']}.body").write_bytes(b"test")
+                Command(stdout=StringIO())._cleanup(spool, orphans=True)
+                self.assertEqual(
+                    {f.stem for f in bodies.iterdir()},
+                    {stored["event_id"], queued["event_id"]},
+                )
+                self.assertEqual(_ingest_batch(spool, writer), 2)
+                with Reader() as reader:
+                    self.assertIsNone(reader.get(erased["event_id"]))
+                    self.assertIsNotNone(reader.get(queued["event_id"]))
+
+    def test_disjoint_gap_intervals_survive_replay_and_restart(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        first = datetime.now(UTC) - timedelta(minutes=20)
+        later = first + timedelta(minutes=10)
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "pending.sqlite"
+            for start in (first, later):
+                end = start + timedelta(seconds=3)
+                gap = (start.isoformat(), end.isoformat())
+                with open_writer(path) as db:
+                    write_batch(db, [], end.isoformat(), end.isoformat(), gaps=[gap])
+                writer.write_gaps([gap])
+                _ingest_batch(path, writer)
+        with Reader() as reader:
+            self.assertEqual([g.started_at for g in reader.gaps()], [later, first])
+            self.assertEqual([g.started_at for g in reader.gaps(after=later)], [later])
+
+    def test_runtime_database_roles_can_only_use_their_own_operations(self):
+        names = {
+            role: sql.Identifier(f"audit_test_{uuid4().hex}")
+            for role in ("WRITER", "READER", "DELETION")
+        }
+        with psycopg.connect(TEST_DSN, autocommit=True) as db:
+            can_create_role = db.execute(
+                """SELECT rolsuper OR rolcreaterole FROM pg_roles
+                   WHERE rolname=current_user"""
+            ).fetchone()[0]
+            if not can_create_role:
+                self.skipTest("Requires a disposable cluster role with CREATEROLE.")
+            privileges = {
+                "WRITER": (
+                    "INSERT ON request_activity.events",
+                    "SELECT(event_id) ON request_activity.deletions",
+                    "INSERT, UPDATE(last_at), SELECT(started_at,last_at) "
+                    "ON request_activity.capture_gaps",
+                ),
+                "READER": (
+                    "SELECT ON request_activity.events, request_activity.capture_gaps",
+                ),
+                "DELETION": (
+                    "DELETE, SELECT(event_id,body_stored) ON request_activity.events",
+                    "INSERT, SELECT, UPDATE(body_pending) "
+                    "ON request_activity.deletions",
+                ),
+            }
+            try:
+                for role, name in names.items():
+                    db.execute(sql.SQL("CREATE ROLE {}").format(name))
+                    db.execute(sql.SQL("GRANT {} TO CURRENT_USER").format(name))
+                    db.execute(
+                        sql.SQL("GRANT USAGE ON SCHEMA request_activity TO {}").format(
+                            name
+                        )
+                    )
+                    for privilege in privileges[role]:
+                        db.execute(
+                            sql.SQL("GRANT {} TO {}").format(sql.SQL(privilege), name)
+                        )
+                original_connect = store._connect
+
+                def connect_as(role):
+                    conn = original_connect(role)
+                    conn.execute(sql.SQL("SET ROLE {}").format(names[role]))
+                    return conn
+
+                with patch("request_activity.store._connect", side_effect=connect_as):
+                    writer = Writer()
+                    self.addCleanup(writer.close)
+                    writer.verify()
+                    event = self.event(datetime.now(UTC))
+                    writer.write([event])
+                    gap = [(event["occurred_at"], event["occurred_at"])]
+                    writer.write_gaps(gap)
+                    with Reader() as reader:
+                        self.assertIsNotNone(reader.get(event["event_id"]))
+                        self.assertEqual(len(reader.gaps()), 1)
+                        with self.assertRaises(psycopg.Error):
+                            reader.connection.execute(
+                                "DELETE FROM request_activity.events"
+                            )
+                    with self.assertRaises(psycopg.errors.InsufficientPrivilege):
+                        writer.connection.execute(
+                            "SELECT details FROM request_activity.events"
+                        )
+                    self.assertTrue(delete_event(event["event_id"]))
+                    writer.write([event])
+                    with Reader() as reader:
+                        self.assertIsNone(reader.get(event["event_id"]))
+            finally:
+                for name in names.values():
+                    if db.execute(
+                        "SELECT to_regrole(%s)", (name.as_string(db),)
+                    ).fetchone()[0]:
+                        db.execute(sql.SQL("DROP OWNED BY {}").format(name))
+                        db.execute(sql.SQL("DROP ROLE {}").format(name))

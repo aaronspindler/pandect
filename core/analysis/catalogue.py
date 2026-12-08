@@ -173,7 +173,12 @@ class FindingScopeForm(forms.Form):
 
 
 class CatalogueForm(FindingScopeForm):
-    q = forms.CharField(label="Search findings", required=False, max_length=200)
+    q = forms.CharField(
+        label="Search findings",
+        required=False,
+        max_length=200,
+        widget=forms.SearchInput,
+    )
     method = forms.ChoiceField(label="Method", required=False)
     sort = forms.ChoiceField(label="Sort by", required=False)
     weak = forms.ChoiceField(
@@ -564,7 +569,6 @@ def catalogue_page(
         for row in page.object_list:
             if not row["unavailable"]:
                 row["excerpt"] = results.findings.get(str(row["id"]), row["excerpt"])
-    prefix = "?" + urlencode(query) + ("&" if query else "") + page_parameter + "="
     visibility_query = query.copy()
     if show_timing_only:
         visibility_query.pop("weak", None)
@@ -592,10 +596,7 @@ def catalogue_page(
         "search_notice": results.notice,
         "show_timing_only": show_timing_only,
         "timing_visibility_url": "?" + urlencode(visibility_query),
-        "previous_url": prefix + str(page.previous_page_number())
-        if page.has_previous()
-        else "",
-        "next_url": prefix + str(page.next_page_number()) if page.has_next() else "",
+        "pagination_query": query,
         "evidence_title": evidence_title,
         "advanced_filters": any(
             filters.get(key) for key in ("method", "kind", "person", "history", "sort")

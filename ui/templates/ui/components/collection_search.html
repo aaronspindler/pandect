@@ -1,0 +1,7 @@
+<form data-collection-form data-collection-hide-empty class="search-form" method="get" role="search" aria-label="{{ label }}"{% if not page.object_list and not query %} hidden{% endif %}>
+  <label for="{{ input_id }}">{{ label }}</label>
+  <div class="actions">
+    <input id="{{ input_id }}" name="q" type="search" value="{{ query }}" maxlength="200" placeholder="{{ placeholder }}">
+    {% include 'ui/components/filter_actions.html' with submit_label='Search' clear_url=clear_url query=query only %}
+  </div>
+</form>

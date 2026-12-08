@@ -375,10 +375,12 @@ actual text.
 
 Inspect each similarity score and rank beside the combined ranking. The
 combined rank gives each method equal weight and averages their ranks. A
-lower average rank means a closer measured style. A tie or a change of
-leader when the weights change produces **Too close to call**. Pandect checks
-what happens when each method is omitted and when writing habits receive
-half the weight. Authorship remains **Inconclusive** for a rankable sample.
+lower average rank means a closer measured style. The summary names a
+**Closest measured style** only when all three methods put the same person
+uniquely first and that person still leads when the weights change. A tie,
+disagreement, or change of leader produces **Too close to call**. The table
+remains available for inspection. A single rankable candidate cannot win
+the comparison. Authorship remains **Inconclusive** for a rankable sample.
 A calibrated authorship estimate or a conclusion that no case writer fits
 requires independent validation on comparable writing.
 
@@ -391,6 +393,18 @@ choose **Compare all three methods** to queue a linked report with the same
 sample, exclusions, and reference inventory.
 On a three-method report made before the group checks, **Reanalyze with copy
 checks** runs the current method on the same inventory.
+On a version 3 report, **Recheck method agreement** queues the current rule.
+Earlier reports retain their saved measurements and decision explanations.
+
+In **Inspect comparison**, each score gap is the writer's score minus the
+strongest other writer's score for that method. Positive gaps indicate a
+lead on that scale. For a unique combined first place, Pandect also omits one
+reference conversation or written context at a time, up to eight evenly
+spaced contexts. The questioned writing, other writers and copy groups stay
+fixed. Each omission links an original from the omitted context and reports
+whether all three methods still put this writer first, another writer drew
+level or ahead, or the remaining writing was insufficient. These checks
+describe how much a result depends on the available references.
 
 Under **Inspect comparison** for any ranked writer, **Compare original
 passages** queues a local pairwise comparison. It uses up to eight
@@ -410,8 +424,11 @@ The candidate list can omit the actual writer. The pair measurements explain
 only the selected comparison and do not update the ranking. Recorded senders
 alone cannot establish how distinctive a habit is in an independently
 verified writer population. The case search returns a null same-author
-probability. The [held-out SMS benchmark](conversation-writer-ranking-benchmark.md)
-reports both donor-present and donor-absent trials.
+probability. The [writer-search benchmark](conversation-writer-ranking-benchmark.md)
+reports correct leads retained and false leads with and without the
+sending participant. It also compares background scores from other writers,
+PPM, and expanded linguistic features at the same development false-lead
+budget on SMS and controlled chat.
 
 Owners and editors queue one local job for the whole sample. The report
 accounts for all eligible reference originals without sampling a fixed number

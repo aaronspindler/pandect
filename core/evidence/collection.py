@@ -128,6 +128,7 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
         "rows": rows,
         "page_obj": page,
         "pagination": pagination,
+        "pagination_query": params,
         "query": query,
         "search_notice": results.notice,
         "checksum": checksum,

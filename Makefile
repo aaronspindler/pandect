@@ -6,6 +6,7 @@ TEST_ARGS ?=
 BROWSER_TEST = $(RUN) python manage.py test --noinput --durations=10 --settings=$(TEST_SETTINGS)
 BROWSER_GROUP_1 = \
 	config.tests.browser \
+	request_activity.tests.browser \
 	accounts.tests.preferences_browser \
 	cases.tests.collaboration_browser \
 	geo.tests.vehicle_import_browser \

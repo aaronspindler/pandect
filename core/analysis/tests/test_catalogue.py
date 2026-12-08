@@ -13,6 +13,7 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.html import escape
 
 from cases.models import CaseMembership
 from core.analysis.catalogue import CatalogueForm, catalogue_page, project_result
@@ -210,7 +211,6 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(
             {row["id"] for row in first["rows"]} & {row["id"] for row in second["rows"]}
         )
-        self.assertIn("page=2", first["next_url"])
 
     def test_return_to_findings_restores_case_query_and_ignores_other_targets(self):
         results = [self.publish(parameters={"sample": n}) for n in range(2)]
@@ -219,6 +219,8 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         selection = {"q": "needle", "kind": "text", "history": "all", "page": "2"}
         with patch("core.analysis.catalogue.PER_PAGE", 1):
             catalogue = self.client.get(self.url, selection)
+        first_page = urlencode(selection | {"page": "1"})
+        self.assertContains(catalogue, f'href="?{escape(first_page)}">Previous</a>')
         row = catalogue.context["rows"][0]
         self.assertEqual(row["headline"], "Literal needle 100% _ <script>")
         detail = self.client.get(row["url"])

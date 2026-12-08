@@ -21,7 +21,7 @@ from geo.map_navigation import import_trips_return_query, trip_intake_params
 from geo.models import VehicleLocationImport
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
-from ui.navigation import list_query
+from ui.navigation import list_params, list_query
 from vehicle.forms import VehicleDeleteForm, VehicleForm
 from vehicle.models import Vehicle
 
@@ -44,7 +44,8 @@ def _log_vehicle_change(event, case_id, vehicle_id):
 @require_safe
 def vehicle_list(request, case_id):
     case = get_case(request.user, case_id)
-    query = request.GET.get("q", "").strip()[:200]
+    params = list_params(request)
+    query = params.get("q", "")
     vehicles = Vehicle.objects.filter(case=case)
     from core.case_search.discovery import discover
 
@@ -60,8 +61,8 @@ def vehicle_list(request, case_id):
             "page_obj": page,
             "query": query,
             "search_notice": results.notice,
-            "search_query": urlencode({"q": query}) if query else "",
-            "list_query": list_query(request),
+            "list_params": params,
+            "list_query": urlencode(params),
         },
         collection=True,
     )

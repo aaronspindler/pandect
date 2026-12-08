@@ -1,10 +1,11 @@
 """Dedicated PostgreSQL storage for operational request records."""
 
+import json
 import os
 import re
 from contextlib import contextmanager
-from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta
+from dataclasses import dataclass, field
+from datetime import datetime
 from ipaddress import IPv6Address, ip_address
 from uuid import UUID
 
@@ -13,12 +14,10 @@ from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 from psycopg.rows import dict_row
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 EVENTS = sql.Identifier("request_activity", "events")
 FINGERPRINT_PATTERN = re.compile(r"v[1-9][0-9]{0,8}:[0-9a-f]{64}")
-MAX_RETAINED_EVENTS = 1_000_000
-RETENTION_BATCH_SIZE = 5000
-RETENTION_BATCH_COUNT = 10
+WRITE_LOCK = 1645204999
 
 
 class StoreUnavailable(Exception):
@@ -84,66 +83,12 @@ def _connect(role):
         ) from None
 
 
-def _install_capacity(connection):
-    # Freeze event writes while initializing from previously retained records.
-    connection.execute("LOCK TABLE request_activity.events IN SHARE ROW EXCLUSIVE MODE")
-    connection.execute("""
-        CREATE TABLE request_activity.capacity (
-            singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-            retained_rows bigint NOT NULL CHECK (retained_rows >= 0)
-        )
-        """)
-    connection.execute("""
-        INSERT INTO request_activity.capacity (retained_rows)
-        SELECT count(*) FROM request_activity.events
-        """)
-    connection.execute(
-        sql.SQL("""
-            CREATE FUNCTION request_activity.bound_retained_events()
-            RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER
-            SET search_path = pg_catalog, pg_temp AS $$
-            DECLARE
-                changed bigint;
-            BEGIN
-                SELECT count(*) INTO changed FROM changed_events;
-                IF TG_OP = 'DELETE' THEN
-                    changed := -changed;
-                END IF;
-                IF changed <> 0 THEN
-                    UPDATE request_activity.capacity
-                    SET retained_rows = retained_rows + changed
-                    WHERE singleton AND (
-                        changed < 0 OR retained_rows <= {maximum} - changed
-                    );
-                    IF NOT FOUND THEN
-                        RAISE EXCEPTION USING ERRCODE = '53000',
-                            MESSAGE = 'Request activity retention capacity reached';
-                    END IF;
-                END IF;
-                RETURN NULL;
-            END;
-            $$
-            """).format(maximum=sql.Literal(MAX_RETAINED_EVENTS))
-    )
-    connection.execute("""
-        REVOKE EXECUTE ON FUNCTION request_activity.bound_retained_events() FROM PUBLIC
-        """)
-    connection.execute("""
-        CREATE TRIGGER count_retained_inserts
-        AFTER INSERT ON request_activity.events REFERENCING NEW TABLE AS changed_events
-        FOR EACH STATEMENT EXECUTE FUNCTION request_activity.bound_retained_events()
-        """)
-    connection.execute("""
-        CREATE TRIGGER count_retained_deletes
-        AFTER DELETE ON request_activity.events REFERENCING OLD TABLE AS changed_events
-        FOR EACH STATEMENT EXECUTE FUNCTION request_activity.bound_retained_events()
-        """)
-
-
 def initialize_schema():
-    """Install or upgrade the independently managed schema before ingest starts."""
+    """Install or upgrade the separate audit database in one transaction."""
     try:
         with _connect("MIGRATION") as connection, connection.transaction():
+            # Building an index over existing history can outlast a web lookup.
+            connection.execute("SET LOCAL statement_timeout = '30min'")
             connection.execute("SELECT pg_advisory_xact_lock(1645204998)")
             connection.execute("CREATE SCHEMA IF NOT EXISTS request_activity")
             connection.execute("""
@@ -155,53 +100,82 @@ def initialize_schema():
             revision = connection.execute(
                 "SELECT version FROM request_activity.schema_revision"
             ).fetchone()
-            if revision:
-                if revision["version"] == 1:
-                    _install_capacity(connection)
-                    connection.execute(
-                        "UPDATE request_activity.schema_revision SET version = %s",
-                        (SCHEMA_VERSION,),
-                    )
-                elif revision["version"] != SCHEMA_VERSION:
-                    raise StoreUnavailable(
-                        "The request activity database has an unsupported schema."
-                    )
+            if revision and revision["version"] == SCHEMA_VERSION:
                 return
+            if revision and revision["version"] not in (1, 2):
+                raise StoreUnavailable("Unsupported request activity schema revision.")
+            if not revision:
+                connection.execute("""
+                    CREATE TABLE request_activity.events (
+                        event_id uuid PRIMARY KEY,
+                        occurred_at timestamptz NOT NULL,
+                        method text NOT NULL CHECK (method ~ '^[A-Z]{1,16}$'),
+                        status smallint CHECK (status BETWEEN 100 AND 599),
+                        route text NOT NULL
+                            CHECK (route ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
+                        ip inet,
+                        fingerprint text CHECK (
+                            fingerprint ~ '^v[1-9][0-9]{0,8}:[0-9a-f]{64}$'
+                        ),
+                        public_html boolean NOT NULL
+                    )
+                    """)
+                connection.execute("""
+                    CREATE INDEX events_time
+                    ON request_activity.events (occurred_at DESC, event_id DESC)
+                    """)
+                for column in ("ip", "fingerprint"):
+                    connection.execute(
+                        sql.SQL("""
+                            CREATE INDEX {index} ON request_activity.events
+                                ({col}, occurred_at DESC, event_id DESC)
+                                WHERE {col} IS NOT NULL
+                            """).format(
+                            index=sql.Identifier(f"events_{column}_time"),
+                            col=sql.Identifier(column),
+                        )
+                    )
+            elif revision["version"] == 2:
+                for trigger in ("count_retained_inserts", "count_retained_deletes"):
+                    connection.execute(
+                        sql.SQL("DROP TRIGGER {} ON request_activity.events").format(
+                            sql.Identifier(trigger)
+                        )
+                    )
+                connection.execute(
+                    "DROP FUNCTION request_activity.bound_retained_events()"
+                )
+                connection.execute("DROP TABLE request_activity.capacity")
             connection.execute("""
-                CREATE TABLE request_activity.events (
+                ALTER TABLE request_activity.events ADD COLUMN account_id uuid,
+                    ADD COLUMN path_preview text, ADD COLUMN details json,
+                    ADD COLUMN body_stored boolean NOT NULL DEFAULT false
+                """)
+            connection.execute("""
+                CREATE INDEX events_account_time ON request_activity.events
+                    (account_id, occurred_at DESC, event_id DESC)
+                    WHERE account_id IS NOT NULL
+                """)
+            connection.execute("""
+                CREATE TABLE request_activity.deletions (
                     event_id uuid PRIMARY KEY,
-                    occurred_at timestamptz NOT NULL,
-                    method text NOT NULL CHECK (method ~ '^[A-Z]{1,16}$'),
-                    status smallint CHECK (status BETWEEN 100 AND 599),
-                    route text NOT NULL CHECK (route ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
-                    ip inet,
-                    fingerprint text
-                        CHECK (fingerprint ~ '^v[1-9][0-9]{0,8}:[0-9a-f]{64}$'),
-                    public_html boolean NOT NULL
+                    deleted_at timestamptz NOT NULL DEFAULT now(),
+                    body_pending boolean NOT NULL
                 )
                 """)
             connection.execute("""
-                CREATE INDEX events_time
-                ON request_activity.events (occurred_at DESC, event_id DESC)
+                CREATE INDEX deletions_pending ON request_activity.deletions
+                    (deleted_at, event_id) WHERE body_pending
                 """)
             connection.execute("""
-                CREATE INDEX events_ip_time
-                ON request_activity.events (ip, occurred_at DESC, event_id DESC)
-                WHERE ip IS NOT NULL
+                CREATE TABLE request_activity.capture_gaps (
+                    started_at timestamptz PRIMARY KEY,
+                    last_at timestamptz NOT NULL CHECK (last_at >= started_at)
+                )
                 """)
-            connection.execute("""
-                CREATE INDEX events_fingerprint_time
-                ON request_activity.events
-                    (fingerprint, occurred_at DESC, event_id DESC)
-                WHERE fingerprint IS NOT NULL
-                """)
-            connection.execute("""
-                CREATE INDEX events_public_time
-                ON request_activity.events (occurred_at) WHERE public_html
-                """)
-            _install_capacity(connection)
             connection.execute(
-                "INSERT INTO request_activity.schema_revision (version) VALUES (%s)",
+                """INSERT INTO request_activity.schema_revision (version) VALUES (%s)
+                   ON CONFLICT (singleton) DO UPDATE SET version = excluded.version""",
                 (SCHEMA_VERSION,),
             )
     except psycopg.Error:
@@ -210,42 +184,12 @@ def initialize_schema():
         ) from None
 
 
-def prune_expired(days):
-    """Expire a bounded batch of records using the separate maintenance role."""
-    if not 1 <= days <= 365:
-        raise ValueError("Request activity retention must be between 1 and 365 days.")
-    cutoff = datetime.now(UTC) - timedelta(days=days)
-    removed = 0
-    try:
-        with _connect("RETENTION") as connection:
-            for _ in range(RETENTION_BATCH_COUNT):
-                count = connection.execute(
-                    """
-                    WITH expired AS (
-                        SELECT event_id FROM request_activity.events
-                        WHERE occurred_at < %s
-                        ORDER BY occurred_at, event_id
-                        LIMIT %s
-                    )
-                    DELETE FROM request_activity.events AS event
-                    USING expired WHERE event.event_id = expired.event_id
-                    """,
-                    (cutoff, RETENTION_BATCH_SIZE),
-                ).rowcount
-                removed += count
-                if count < RETENTION_BATCH_SIZE:
-                    break
-            pending = connection.execute(
-                """
-                SELECT EXISTS (
-                    SELECT 1 FROM request_activity.events WHERE occurred_at < %s
-                ) AS pending
-                """,
-                (cutoff,),
-            ).fetchone()["pending"]
-    except psycopg.Error:
-        raise StoreUnavailable("Request activity retention could not run.") from None
-    return removed, pending
+def _path_preview(details):
+    # Keep list reads small and printable, independent of the complete audit detail.
+    path = (details or {}).get("path")
+    if path is None:
+        return None
+    return "".join(c if c.isprintable() else "�" for c in path[:256])
 
 
 class Writer:
@@ -269,58 +213,89 @@ class Writer:
 
     def verify(self):
         with self._connected() as connection:
-            grants = connection.execute("""
+            ready = connection.execute("""
                 SELECT has_schema_privilege('request_activity', 'USAGE')
-                   AND has_table_privilege('request_activity.events', 'INSERT')
-                       AS ready,
-                   (
-                       SELECT count(*) = 2 FROM pg_catalog.pg_trigger
-                       WHERE tgrelid = 'request_activity.events'::regclass
-                         AND tgname IN (
-                             'count_retained_inserts', 'count_retained_deletes'
-                         )
-                         AND tgenabled IN ('O', 'A')
-                   ) AS bounded
-                """).fetchone()
-        if not grants["ready"]:
+                  AND has_table_privilege('request_activity.events', 'INSERT')
+                  AND has_column_privilege(
+                      'request_activity.deletions', 'event_id', 'SELECT'
+                  ) AND has_table_privilege('request_activity.capture_gaps', 'INSERT')
+                  AND has_column_privilege(
+                      'request_activity.capture_gaps', 'last_at', 'UPDATE'
+                  ) AND has_column_privilege(
+                      'request_activity.capture_gaps', 'last_at', 'SELECT'
+                  ) AND has_column_privilege(
+                      'request_activity.capture_gaps', 'started_at', 'SELECT'
+                  )
+                  AS ready
+                """).fetchone()["ready"]
+        if not ready:
             self.close()
-            raise StoreUnavailable("The request activity writer needs insert access.")
-        if not grants["bounded"]:
-            self.close()
-            raise StoreUnavailable("Initialize the bounded request activity schema.")
+            raise StoreUnavailable(
+                "Initialize the audit schema and grant writer access."
+            )
 
     def write(self, events):
-        with (
-            self._connected() as connection,
-            connection.transaction(),
-            connection.cursor() as cursor,
-        ):
-            cursor.execute("SET LOCAL synchronous_commit = on")
-            cursor.execute(
+        with self._connected() as connection, connection.transaction():
+            connection.execute("SET LOCAL synchronous_commit = on")
+            # A deletion committed while an earlier insert is still queued must win.
+            # Use a separate statement to acquire the lock before the INSERT snapshot.
+            connection.execute("SELECT pg_advisory_xact_lock_shared(%s)", (WRITE_LOCK,))
+            fields = (
+                "event_id",
+                "occurred_at",
+                "method",
+                "status",
+                "route",
+                "ip",
+                "fingerprint",
+                "public_html",
+                "account_id",
+            )
+            values = {field: [e.get(field) for e in events] for field in fields}
+            values["details"] = [
+                json.dumps(e["details"], ensure_ascii=True, separators=(",", ":"))
+                if "details" in e
+                else None
+                for e in events
+            ]
+            values["paths"] = [_path_preview(e.get("details")) for e in events]
+            values["body_stored"] = [
+                e.get("details", {}).get("body", {}).get("state")
+                in {"complete", "partial"}
+                for e in events
+            ]
+            connection.execute(
                 """
                 INSERT INTO request_activity.events
                     (event_id, occurred_at, method, status, route, ip,
-                     fingerprint, public_html)
-                SELECT * FROM unnest(
+                     fingerprint, public_html, account_id, details, path_preview,
+                     body_stored)
+                SELECT batch.* FROM unnest(
                     %(event_id)s::uuid[], %(occurred_at)s::timestamptz[],
                     %(method)s::text[], %(status)s::smallint[], %(route)s::text[],
-                    %(ip)s::inet[], %(fingerprint)s::text[], %(public_html)s::boolean[]
-                )
+                    %(ip)s::inet[], %(fingerprint)s::text[], %(public_html)s::boolean[],
+                    %(account_id)s::uuid[], %(details)s::json[], %(paths)s::text[],
+                    %(body_stored)s::boolean[]
+                ) AS batch(id, occurred, method, status, route, ip, fingerprint,
+                           public_html, account_id, details, path_preview, body_stored)
+                WHERE NOT EXISTS (SELECT 1 FROM request_activity.deletions AS d
+                                  WHERE d.event_id = batch.id)
                 ON CONFLICT DO NOTHING
                 """,
-                {
-                    field: [event[field] for event in events]
-                    for field in (
-                        "event_id",
-                        "occurred_at",
-                        "method",
-                        "status",
-                        "route",
-                        "ip",
-                        "fingerprint",
-                        "public_html",
-                    )
-                },
+                values,
+            )
+
+    def write_gaps(self, gaps):
+        with self._connected() as connection, connection.transaction():
+            connection.execute("SET LOCAL synchronous_commit = on")
+            connection.execute(
+                """
+                INSERT INTO request_activity.capture_gaps AS gaps (started_at, last_at)
+                SELECT * FROM unnest(%s::timestamptz[], %s::timestamptz[])
+                ON CONFLICT (started_at) DO UPDATE
+                SET last_at = greatest(gaps.last_at, excluded.last_at)
+                """,
+                ([g[0] for g in gaps], [g[1] for g in gaps]),
             )
 
     def close(self):
@@ -339,6 +314,14 @@ class RequestRecord:
     ip: str | None
     fingerprint: str | None
     public_html: bool
+    account_id: UUID | None = None
+    details: dict = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class CaptureGap:
+    started_at: datetime
+    last_at: datetime
 
 
 @dataclass(frozen=True)
@@ -347,23 +330,6 @@ class LookupPage:
     first_seen: datetime | None
     last_seen: datetime | None
     next_cursor: tuple[datetime, UUID] | None
-
-
-@dataclass(frozen=True)
-class VersionCounts:
-    version: str
-    distinct_fingerprints: int
-    repeat_fingerprints: int
-
-
-@dataclass(frozen=True)
-class RepeatSummary:
-    start_date: date
-    end_date: date
-    eligible_requests: int
-    unknown_fingerprints: int
-    versions: tuple[VersionCounts, ...]
-    latest_record_at: datetime | None
 
 
 class Reader:
@@ -385,6 +351,7 @@ class Reader:
         *,
         ip=None,
         fingerprint=None,
+        account_id=None,
         after=None,
         before=None,
         cursor=None,
@@ -400,6 +367,10 @@ class Reader:
         if fingerprint is not None:
             filters.append(sql.SQL("fingerprint = %s"))
             values.append(normalize_fingerprint(fingerprint))
+
+        if account_id is not None:
+            filters.append(sql.SQL("account_id = %s"))
+            values.append(UUID(str(account_id)))
 
         first_seen = last_seen = None
         if values:
@@ -429,7 +400,9 @@ class Reader:
         result = self._select(
             sql.SQL("""
                 SELECT event_id, occurred_at, method, status, route, host(ip) AS ip,
-                       fingerprint, public_html
+                       fingerprint, public_html, account_id,
+                       json_strip_nulls(json_build_object('path', path_preview))
+                           AS details
                 FROM {events} WHERE {where}
                 ORDER BY occurred_at DESC, event_id DESC LIMIT %s
                 """).format(events=EVENTS, where=sql.SQL(" AND ").join(filters)),
@@ -441,48 +414,128 @@ class Reader:
         )
         return LookupPage(rows, first_seen, last_seen, next_cursor)
 
-    def repeat_summary(self, *, end_date=None):
-        end_date = end_date or datetime.now(UTC).date()
-        start_date = end_date - timedelta(days=29)
-        after = datetime.combine(start_date, time.min, UTC)
-        before = datetime.combine(end_date, time.max, UTC)
-        summary = self._select(
-            """
-                SELECT split_part(fingerprint, ':', 1) AS version,
-                       sum(requests)::bigint AS requests,
-                       count(fingerprint) AS distinct_fingerprints,
-                       count(fingerprint) FILTER (WHERE repeated) AS repeat_fingerprints
-                FROM (
-                    SELECT fingerprint, count(*) AS requests,
-                           min((occurred_at AT TIME ZONE 'UTC')::date)
-                               < max((occurred_at AT TIME ZONE 'UTC')::date) AS repeated
-                    FROM request_activity.events
-                    WHERE public_html AND occurred_at BETWEEN %s AND %s
-                    GROUP BY fingerprint
-                ) AS observations
-                GROUP BY 1 ORDER BY 1
-                """,
-            (after, before),
+    def get(self, event_id):
+        rows = self._select(
+            """SELECT event_id, occurred_at, method, status, route, host(ip) AS ip,
+                      fingerprint, public_html, account_id,
+                      coalesce(details, '{}'::json) AS details
+               FROM request_activity.events WHERE event_id = %s""",
+            (UUID(str(event_id)),),
         )
-        latest = self._select("""
-            SELECT occurred_at FROM request_activity.events
-            ORDER BY occurred_at DESC, event_id DESC LIMIT 1
-            """)
-        return RepeatSummary(
-            start_date=start_date,
-            end_date=end_date,
-            eligible_requests=sum(group["requests"] for group in summary),
-            unknown_fingerprints=sum(
-                group["requests"] for group in summary if not group["version"]
-            ),
-            versions=tuple(
-                VersionCounts(
-                    group["version"],
-                    group["distinct_fingerprints"],
-                    group["repeat_fingerprints"],
+        return RequestRecord(**rows[0]) if rows else None
+
+    def gaps(self, *, after=None, before=None, limit=20):
+        if not 1 <= limit <= 100:
+            raise ValueError("Choose a page size between 1 and 100.")
+        rows = self._select(
+            """SELECT started_at, last_at FROM request_activity.capture_gaps
+               WHERE (%s::timestamptz IS NULL OR last_at >= %s)
+                 AND (%s::timestamptz IS NULL OR started_at < %s)
+               ORDER BY started_at DESC LIMIT %s""",
+            (after, after, before, before, limit),
+        )
+        return tuple(CaptureGap(**row) for row in rows)
+
+
+def _cleanup_deleted_body(connection, event_id):
+    from .bodies import delete_body
+
+    delete_body(event_id)
+    connection.execute(
+        """UPDATE request_activity.deletions SET body_pending = false
+           WHERE event_id = %s""",
+        (event_id,),
+    )
+
+
+def delete_event(event_id):
+    """Remove one event atomically with its permanent replay fence."""
+    event_id = UUID(str(event_id))
+    try:
+        with _connect("DELETION") as connection:
+            with connection.transaction():
+                connection.execute("SET LOCAL synchronous_commit = on")
+                connection.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
+                removed = connection.execute(
+                    """DELETE FROM request_activity.events WHERE event_id = %s
+                       RETURNING body_stored""",
+                    (event_id,),
+                ).fetchone()
+                if removed is None:
+                    return False
+                connection.execute(
+                    """INSERT INTO request_activity.deletions (event_id, body_pending)
+                       VALUES (%s, %s)
+                       ON CONFLICT (event_id) DO UPDATE
+                       SET body_pending = excluded.body_pending""",
+                    (event_id, removed["body_stored"]),
                 )
-                for group in summary
-                if group["version"] is not None
-            ),
-            latest_record_at=latest[0]["occurred_at"] if latest else None,
-        )
+            if removed["body_stored"]:
+                try:
+                    _cleanup_deleted_body(connection, event_id)
+                except OSError:
+                    # Private files are now unreachable. The cleanup command retries.
+                    pass
+        return True
+    except psycopg.Error:
+        raise StoreUnavailable(
+            "Request activity deletion could not be completed."
+        ) from None
+
+
+def retry_deleted_bodies(limit=250):
+    """Remove files whose durable metadata deletion was already committed."""
+    try:
+        with _connect("DELETION") as connection:
+            rows = connection.execute(
+                """SELECT event_id FROM request_activity.deletions WHERE body_pending
+                   ORDER BY deleted_at, event_id LIMIT %s""",
+                (limit,),
+            ).fetchall()
+            for row in rows:
+                _cleanup_deleted_body(connection, row["event_id"])
+            return len(rows)
+    except psycopg.Error, OSError:
+        raise StoreUnavailable(
+            "Request activity body cleanup is unavailable."
+        ) from None
+
+
+def orphan_body_ids(candidates, queued):
+    """Find body IDs referenced by neither history nor a replayable pending event."""
+    try:
+        with _connect("DELETION") as connection:
+            rows = connection.execute(
+                """SELECT id FROM unnest(%s::uuid[]) AS candidate(id)
+                   WHERE NOT EXISTS (
+                       SELECT 1 FROM request_activity.events
+                       WHERE event_id = candidate.id AND body_stored
+                   ) AND (
+                       id != ALL(%s::uuid[]) OR EXISTS (
+                           SELECT 1 FROM request_activity.deletions
+                           WHERE event_id = candidate.id
+                       )
+                   )""",
+                (list(candidates), list(queued)),
+            ).fetchall()
+            return {row["id"] for row in rows}
+    except psycopg.Error:
+        raise StoreUnavailable(
+            "Request activity reconciliation is unavailable."
+        ) from None
+
+
+def reconcile_deleted_rows():
+    """Honor the restored deletion ledger before presenting restored history."""
+    try:
+        with _connect("DELETION") as connection, connection.transaction():
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
+            connection.execute("""
+                DELETE FROM request_activity.events AS event
+                USING request_activity.deletions AS d
+                WHERE event.event_id = d.event_id
+                """)
+    except psycopg.Error:
+        raise StoreUnavailable(
+            "Restored request deletions could not be reconciled."
+        ) from None

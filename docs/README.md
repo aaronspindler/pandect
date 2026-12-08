@@ -12,7 +12,7 @@ current behavior and the [archive](archive/README.md) for dated reports.
 - [Background workers, diagnostics, and recovery](background-tasks.md)
 - [Operations, storage, backup, and recovery](operations.md)
 - [Dokploy deployment](operations.md#first-dokploy-deployment)
-- [Hosted request activity and operator searches](request-activity.md)
+- [Request audit storage and superuser history](request-activity.md)
 - [Validation, browser checks, CI, and Dependabot](validation.md)
 
 ## Investigation workflows

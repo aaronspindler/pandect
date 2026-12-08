@@ -37,7 +37,11 @@ CROSS_CASE_TIMEOUT_NOTICE = "Search time ran out. Open this case to search it di
 
 
 class SearchForm(forms.Form):
-    q = forms.CharField(max_length=200, required=False)
+    q = forms.CharField(
+        max_length=200,
+        required=False,
+        widget=forms.TextInput(attrs={"id": "case-search-query"}),
+    )
     type = forms.ChoiceField(
         label="Record type",
         required=False,

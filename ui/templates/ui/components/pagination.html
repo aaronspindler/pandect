@@ -3,7 +3,7 @@
 {% with page_key=parameter|default:'page' %}
 <nav class="pagination" aria-label="{{ label }}">
   {% if page.has_previous %}<a class="button button-secondary" href="{% querystring query page.previous_page_number|page_parameter:page_key %}{% if anchor %}#{{ anchor }}{% endif %}">Previous{% if item_label %} {{ item_label }}{% endif %}</a>{% endif %}
-  <span>Page {{ page.number }} of {{ page.paginator.num_pages }}</span>
+  <span>{% if show_range %}{{ page.start_index }}–{{ page.end_index }} of {{ page.paginator.count }}{% else %}Page {{ page.number }} of {{ page.paginator.num_pages }}{% endif %}</span>
   {% if page.has_next %}<a class="button button-secondary" href="{% querystring query page.next_page_number|page_parameter:page_key %}{% if anchor %}#{{ anchor }}{% endif %}">Next{% if item_label %} {{ item_label }}{% endif %}</a>{% endif %}
 </nav>
 {% endwith %}

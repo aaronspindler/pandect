@@ -573,6 +573,9 @@ removing search outlines advances that revision. The worker expires these
 review pages. The final confirmation always rebuilds the complete
 inventory under the case lock. See [file cleanup recovery](#private-storage-and-deletion).
 Deletion does not remove backups or external-provider retention.
+An installation can also retain an independent copy of a search or upload in
+its [request audit](request-activity.md). Superusers can inspect that copy after
+evidence or case deletion until they explicitly delete the request record.
 
 ## Django admin
 

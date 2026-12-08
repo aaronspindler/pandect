@@ -65,8 +65,8 @@ Application events use fixed operation and error codes, status, counts,
 durations, and typed UUIDs where available. Exception diagnostics use the
 exception class and code location. Keep the console streams private because
 UUIDs identify internal records. The optional
-[request activity store](request-activity.md) has its own access and retention
-controls. Local debug console email can contain private links.
+[request audit](request-activity.md) retains detailed requests in separate private
+storage for installation superusers. Local debug console email can contain private links.
 
 ## Switch to one local Celery worker
 
@@ -797,10 +797,12 @@ Strip query strings from case search and suggestion URLs. Their `q` values
 can contain names, identifiers and evidence text. For case map tile redirects,
 omit the query string and the response `Location` header, which include the
 viewed tile coordinates. Keep evidence bodies, passwords, cookies and bearer
-tokens out of telemetry.
+tokens out of ingress, console and collector logs.
 
-The optional [request activity log](request-activity.md) has its own private
-spool, database, and operator permissions. Follow its setup and recovery guide
-when enabling it on a hosted web service.
+The optional [request audit](request-activity.md) retains bodies, request targets
+and headers in its own private storage. Known credentials receive keyed
+fingerprints, and password fields are redacted. Superusers can inspect and delete
+requests across the installation. Follow the guide to configure capture, alert
+on gaps, and recover deleted-record markers before reopening a restored history.
 
 Reference: [Django deployment checklist](https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/).

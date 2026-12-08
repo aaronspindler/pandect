@@ -267,6 +267,11 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 method.press("Enter")
                 card.get_by_text("Inspect comparison", exact=False).press("Enter")
+                expect(card.get_by_text("Score gaps", exact=True)).to_be_visible()
+                overview = page.locator(".contact-assessment")
+                if overview.get_by_role("heading", name="Too close to call").count():
+                    expect(overview).not_to_contain_text("River")
+                    expect(overview).not_to_contain_text("Sam Example")
                 expect(
                     card.get_by_role("link", name="Retained gate message")
                 ).to_be_visible()

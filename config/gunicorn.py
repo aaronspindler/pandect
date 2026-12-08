@@ -16,7 +16,6 @@ logger_class = "config.privacy.PrivateAccessLogger"
 
 
 def post_worker_init(worker):
-    worker.log.start_request_activity()
     logger.info(
         "event=web_worker_initialized storage_backend=%s request_activity_enabled=%s",
         settings.PANDECT_MEDIA_BACKEND,
@@ -25,5 +24,4 @@ def post_worker_init(worker):
 
 
 def worker_exit(server, worker):
-    worker.log.stop_request_activity()
     logger.info("event=web_worker_stopped")

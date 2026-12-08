@@ -79,6 +79,31 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
             {"decision": decision, "revision": revision},
         )
 
+    def test_sighting_validation_links_to_the_direct_connection_fieldset(self):
+        anchor = self.observation("Anchor observation", associated=True)
+        self.observation("Related observation", associated=True)
+        response = self.client.post(
+            reverse("core:analysis:sighting_create", args=[self.case.pk]),
+            {
+                "anchor": f"person-location:{anchor.pk}",
+                "submission_id": str(uuid4()),
+                "links": ["x" * 161],
+            },
+        )
+        self.assertContains(response, '<a href="#id_links_group">', status_code=400)
+        self.assertContains(
+            response, 'id="id_links_group" tabindex="-1"', status_code=400
+        )
+        self.assertContains(
+            response,
+            'aria-describedby="sighting-link-guidance id_links_error"',
+            status_code=400,
+        )
+        self.assertContains(response, 'id="id_links_error"', status_code=400)
+        self.assertFalse(
+            AnalysisRun.objects.filter(operation="sighting_group").exists()
+        )
+
     def test_duplicate_submit_and_review_revision_preserve_a_single_proposal(self):
         first = self.observation("First observation", associated=True)
         self.observation("Second observation", associated=True)

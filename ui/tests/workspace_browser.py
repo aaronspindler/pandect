@@ -1,6 +1,7 @@
 """Exercise private case navigation through real links and browser history."""
 
 from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect
 
@@ -498,12 +499,29 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 self.db(vehicle.delete)
 
     def test_workspace_pagination_without_javascript(self):
+        evidence_url = self.url("core:evidence:list", case_id=self.case.pk)
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
                 self.browser_page(engine, java_script_enabled=False) as (_, page),
             ):
                 self.sign_in(page)
-                page.goto(self.url("core:evidence:list", case_id=self.case.pk))
+                page.goto(evidence_url)
                 page.get_by_role("link", name="Next page", exact=True).click()
-                expect(page.locator("#evidence-records .evidence-row")).to_have_count(2)
+                rows = page.locator("#evidence-records .evidence-row")
+                expect(rows).to_have_count(2)
+                page.goto(evidence_url + "?type=text&state=all&page=2")
+                filters = page.get_by_role("search", name="Evidence list filter")
+                filters.get_by_role("searchbox", name="Filter evidence").fill("Record")
+                filters.get_by_role("button", name="Apply evidence filter").press(
+                    "Enter"
+                )
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query),
+                    {"q": ["Record"], "type": ["text"], "state": ["all"]},
+                )
+                filters.get_by_role("link", name="Clear filters", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(evidence_url)
+                expect(rows).to_have_count(25)

@@ -77,7 +77,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(created)
         self.assertEqual(run.operation, OPERATION)
-        self.assertEqual(run.method_version, "3")
+        self.assertEqual(run.method_version, "4")
         snap_ids = {entry["evidence_id"] for entry in run.inputs}
         self.assertIn(str(disputed.pk), snap_ids)
         self.assertNotIn(str(reply.pk), snap_ids)
@@ -136,6 +136,14 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "Private sample &lt;marker&gt;")
         self.assertContains(response, "82 of 83 reference sources contributed")
         self.assertContains(response, "Too close to call")
+        summary = (
+            response.content.decode()
+            .split('class="contact-assessment"', 1)[1]
+            .split("</section>", 1)[0]
+        )
+        self.assertNotIn(str(author), summary)
+        self.assertNotIn(str(other), summary)
+        self.assertContains(response, "Score gaps")
         exported = self.client.get(download)
         self.assertEqual(exported.status_code, 200)
         downloaded = loads(exported.content)
@@ -150,6 +158,49 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.login("outsider")
         self.assertEqual(self.client.get(detail).status_code, 404)
         self.assertEqual(self.client.get(download).status_code, 404)
+
+    def test_only_a_unanimous_search_names_the_writer_in_the_summary(self):
+        candidate = self.person
+        rival = Person.objects.create(case=self.case, first_name="Second candidate")
+        reference = self.original(candidate, self.peer, 1)
+        self.original(rival, self.peer, 2, body=message(2, capitals=False))
+        run, _ = start_full_writing_search(
+            self.users["owner"], self.case.pk, pasted_text=message(4)
+        )
+        process_run(run.pk)
+        self.login("viewer")
+        detail = reverse("core:analysis:detail", args=[self.case.pk, run.pk])
+        response = self.client.get(detail)
+        self.assertContains(response, f"Closest measured style · {candidate}")
+        self.assertContains(response, "Effect of leaving out one reference context")
+        self.assertContains(response, "1 left too little writing")
+        projected = response.context["full_writing"]["ranked"][0]
+        self.assertEqual(
+            projected["sensitivity"]["omissions"][0]["original"].item.pk, reference.pk
+        )
+
+        # A retained v3 result can have a unique rank leader even when its
+        # own weighting checks abstained. Inspect the actual saved-reader path.
+        saved = AnalysisResult.objects.get(run=run)
+        old = saved.data["full_writing_search"] | {
+            "comparison": {"status": "too_close", "leaders": [str(candidate.pk)]},
+            "reason": "Different method weights change who ranks first.",
+        }
+        AnalysisRun.objects.filter(pk=run.pk).update(method_version="3")
+        AnalysisResult.objects.filter(pk=saved.pk).update(
+            data=saved.data | {"full_writing_search": old}
+        )
+        self.login("editor")
+        response = self.client.get(detail)
+        summary = (
+            response.content.decode()
+            .split('class="contact-assessment"', 1)[1]
+            .split("</section>", 1)[0]
+        )
+        self.assertIn("Too close to call", summary)
+        self.assertNotIn(str(candidate), summary)
+        self.assertContains(response, str(candidate))
+        self.assertContains(response, "Recheck method agreement")
 
     def test_passage_comparison_from_ranking_reopens_for_viewers(self):
         original = self.original(self.person, self.peer, 90)
@@ -320,7 +371,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             upgraded.parameters["writing_scope"], scope | {"masked_names": names}
         )
-        self.assertEqual(upgraded.method_version, "3")
+        self.assertEqual(upgraded.method_version, "4")
         process_run(upgraded.pk)
         upgraded.refresh_from_db()
         self.assertEqual(

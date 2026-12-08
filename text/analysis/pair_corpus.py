@@ -121,22 +121,25 @@ def read_examples(corpus):
     return metadata, sorted(examples, key=lambda e: e.document.id)
 
 
-def partition(examples, seed, *, folds=False):
-    names = ("fold_a", "fold_b") if folds else SPLITS
-    weights = (1, 1) if folds else (3, 1, 1)
-    # Source groups also ensure paired examples never share a conversation or copy.
+def source_groups(examples):
+    """Link entire conversations and copy-linked passages before choosing samples."""
     sources = DocumentGroups(len(examples))
     conversations = {}
     copies = copy_groups([e.document for e in examples])
     for i, example in enumerate(examples):
         sources.join(i, copies[i])
         sources.join(i, conversations.setdefault(example.conversation, i))
-    source_group = {e.document.id: sources.find(i) for i, e in enumerate(examples)}
+    return {e.document.id: sources.find(i) for i, e in enumerate(examples)}
 
+
+def partition(examples, seed, *, folds=False):
+    names = ("fold_a", "fold_b") if folds else SPLITS
+    weights = (1, 1) if folds else (3, 1, 1)
+    source_group = source_groups(examples)
     groups = DocumentGroups(len(examples))
     authors = {}
     for i, example in enumerate(examples):
-        groups.join(i, sources.find(i))
+        groups.join(i, source_group[example.document.id])
         groups.join(i, authors.setdefault(example.author, i))
     components = defaultdict(list)
     for i, example in enumerate(examples):

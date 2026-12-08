@@ -1,121 +1,204 @@
 # Request activity
 
-Request activity is an optional private origin log for site operators.
-Gunicorn records requests for the configured public host after handling them,
-including static files and signed-in routes. Live event requests appear when
-their streams close. Responses served solely at Cloudflare fall outside its
-coverage.
-
-Records include time, method, server-reported status, route label, verified
-client IP and a versioned fingerprint when available. A dedicated key hashes
-normalized User-Agent and Accept-Language values. Similar browsers can share a
-fingerprint, and browser updates or key rotation can change it. Storage excludes
-request and response content, raw targets, header strings, cookies and account
-or case IDs.
+Pandect can retain one audit record for each HTTP request that reaches its ASGI
+application, including anonymous requests, static files, errors and event
+streams. A record is finalized when the response ends or the connection is
+interrupted. Requests served entirely by an upstream cache or rejected before
+ASGI are outside its coverage. Collection is off by default.
 
 ## Review requests
 
-With capture enabled, active staff in **Request activity operators** can open
-the read-only **Request activity** view in administration. Search retained
-history by IP or complete versioned fingerprint, optionally with UTC dates.
-The retention job expires records older than 90 days by default.
-PostgreSQL caps retained request records at one million. At capacity, ingestion
-pauses and the bounded spool can report gaps until expired records are cleared.
+Active Django superusers with admin access can open **Request activity** in
+Django administration. History remains accessible when capture is turned off.
+Browse newest first or filter by a Pandect username or account UUID, exact
+client IP, complete versioned browser fingerprint, and inclusive UTC dates.
+The account UUID continues to work after a rename or account deletion.
+Account searches include activity across signed-in sessions. History is
+installation-wide, including searches and uploads from every case.
 
-The 30-day summary estimates returning browser configurations using eligible
-public HTML requests on at least two UTC dates. The eligible pages include
-the marketing guides listed in the sitemap. The sample packet and invitation
-are excluded. The summary counts fingerprint versions separately, shows
-missing signals, and can include automated requests.
+Open a request for its timestamp, method, endpoint and query, named route when
+resolved, protocol, incoming header pairs, authentication state and account UUID
+when known, peer and client IP, IP source, browser and device signals, elapsed
+time, response status and size, outcome, and request-body details. Browser
+family, version, operating system and device type are estimates from available
+User-Agent and client hints. The versioned browser HMAC uses normalized
+User-Agent and Accept-Language. Similar browsers can share it and a changed
+configuration or key can produce a new value. Early responses can have unknown
+authentication. Older records only contain fields their collector recorded.
+
+### Headers, search terms and bodies
+
+Header names, values, order and duplicates are retained as presented by ASGI.
+Unfamiliar header values remain inspectable. Protection is applied to the
+audit copy before it enters private storage. Recognized authorization tokens,
+session/CSRF cookies, API keys and similar named credentials use a versioned,
+keyed HMAC. Password fields are redacted. The policy also covers recognized
+URL userinfo, token-bearing paths, query parameters, referring URLs and
+credential fields in supported structured bodies. Set
+`PANDECT_REQUEST_ACTIVITY_CREDENTIAL_HEADERS` to additional comma-separated
+header names and reload the web service. This applies prospectively. Previous
+values remain available as captured.
+
+Case-search terms, submitted form fields and uploaded file bytes can be retained
+in the request target or body. A body belongs to the HTTP request UUID and has
+its own lifetime, independent of the case and any saved evidence item. Opaque
+payloads and uploaded file contents may contain sensitive data wherever the
+sender placed it. Audit access includes that data.
+
+The collector observes only bytes read through Pandect's request admission
+controls. It never drains a rejected or unread upload to complete the log.
+The detail shows the observed byte count, retained byte count and the reason for
+any omission. Redaction can change the retained length.
+
+| Body state | Meaning |
+| --- | --- |
+| Complete | All admitted bytes were observed to the end and their audit copy was saved. |
+| Partial | A prefix of an opaque payload was saved before the transfer stopped. |
+| Empty | The application read a complete, zero-byte body. |
+| Unread | The application did not read any bytes or observe an end of body. |
+| Withheld | The structured or encoded content could not be protected safely. |
+| Unavailable | Private storage, the writer or its queue could not accept the body. |
+
+Complete and partial bodies with retained bytes are available as private binary
+downloads. The collector streams opaque bodies and multipart file parts. JSON
+and URL-encoded forms, and each multipart field that needs in-memory handling,
+have a 4 MiB processing limit. Incomplete forms, malformed multipart, ambiguous
+JSON or unsupported encodings can be withheld. URL-encoded and multipart
+forms support UTF-8, including when the charset is omitted. Writer concurrency, queue and
+completion limits protect the web process. The PostgreSQL record and SQLite
+spool contain body metadata only.
 
 ## Set up the hosted service
 
-Collection defaults to off. For the official deployment, verify the actual proxy
-chain and block direct access to the origin from untrusted clients. The last
-trusted hop must deliver a single `CF-Connecting-IP` value from Cloudflare and
-prevent clients from supplying their own value. Verify using synthetic requests
-through the edge and through any alternate route to the origin. Confirm that
-the chosen retention policy fits the deployment's privacy obligations and explain
-the collection in the public notice before enabling it.
+These steps also apply to self-hosting. Run the standalone commands from the
+release image with a nonempty `DJANGO_SECRET_KEY`. The audit commands can use
+their own secret and run independently of the case database.
+For a Compose installation, add the web environment settings and private
+mounts in a local Compose override. Give the ingester its own service using
+the same image, its writer credentials and the shared spool.
 
-Run the standalone management commands with a nonempty `DJANGO_SECRET_KEY`.
-They can use their own value and run independently of the case database.
+1. Provision a separate private PostgreSQL database with separate schema owner,
+   writer, reader and deletion roles. Give each role a DSN with an explicit
+   database name and user. Use `PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN` only for
+   `python manage.py request_activity init`. The owner must be able to create
+   and upgrade the `request_activity` schema. Apply the runtime grants below
+   after initialization.
+2. Provision a persistent local SQLite spool and private body directory on the
+   storage-owning node. Set `PANDECT_REQUEST_ACTIVITY_SPOOL` to an absolute
+   file path and `PANDECT_REQUEST_ACTIVITY_BODY_DIR` to an absolute directory.
+   Create their parent spool directory and body directory with mode `0700`,
+   owned by the service UID. Mount the same spool for capture, ingestion,
+   checks and cleanup. Mount the same body directory for every web process
+   serving history or capturing requests and for cleanup. Keep both outside
+   paths served by the media server. Budget separate capacity for audit bodies,
+   PostgreSQL and its indexes, the spool and journal, and backups, so audit
+   growth cannot exhaust storage for evidence or the case database.
+3. Run `python manage.py request_activity ingest` as a supervised service with
+   `PANDECT_REQUEST_ACTIVITY_WRITER_DSN` and the spool. It acknowledges records
+   and gap intervals after commit and retries outages with bounded backoff.
+   `ingest --once` processes at most one batch of each. Ingestion can drain the
+   spool while web capture is disabled.
+4. Configure `PANDECT_REQUEST_ACTIVITY_READER_DSN` and
+   `PANDECT_REQUEST_ACTIVITY_DELETION_DSN` on the web service for admin history
+   and confirmed deletions. Keep the writer and schema-owner credentials off
+   the web service. Supply the deletion DSN to the cleanup command.
+5. Set a stable, dedicated `PANDECT_REQUEST_ACTIVITY_KEY` of at least 32 bytes
+   and a `PANDECT_REQUEST_ACTIVITY_KEY_VERSION` from 1 to 9999. Increase the
+   version when replacing the key. The version distinguishes fingerprints
+   across rotations. Supply any custom credential header names before capture.
+6. For a directly reachable server, leave
+   `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES` empty to record the socket peer
+   as the client IP. Behind ingress, set it to exact trusted peer addresses or
+   CIDRs. The trusted last hop must overwrite
+   `PANDECT_REQUEST_ACTIVITY_CLIENT_IP_HEADER` (default `CF-Connecting-IP`)
+   with one verified address and prevent clients supplying it. In proxy mode
+   an untrusted peer, malformed value or ambiguous header leaves the client IP
+   unknown. Block unintended direct routes and test the proxy chain with
+   synthetic requests.
+7. Update the deployment's public notice to describe its collection and
+   indefinite retention. Set `PANDECT_REQUEST_ACTIVITY_ENABLED=true` on the
+   web service and run the release's ASGI application. Verify an authenticated
+   and an anonymous canary in history, retained and protected header values,
+   body download, deletion, and denied access for ordinary staff. Check that
+   the runtime, SQL and ingress logs do not include the synthetic secrets.
+   The [operational console](operations.md#application-logs) uses route,
+   status and timing summaries independently of private capture.
 
-1. Provision a separate private PostgreSQL database for request activity. Keep
-   its database, indexes, and backups on storage quotas independent of Pandect's
-   evidence, case database, and broker. Use separate schema owner, writer, reader,
-   and retention credentials. Initialize or upgrade its schema with
-   `python manage.py request_activity init` before starting ingestion, using
-   `PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN`. Keep this credential out of the
-   running web and ingestion services. Grant the runtime roles `CONNECT` on
-   this database and `USAGE` on the `request_activity` schema. Grant the writer
-   `INSERT` and the reader `SELECT` on `request_activity.events`. Grant the
-   retention role `SELECT (event_id, occurred_at)` and `DELETE` on that table.
-   Keep the retention credential out of the web and ingestion processes. The runtime
-   roles need no access to the case database or schema ownership. Keep the
-   telemetry database's statement and error logs private and verify their
-   parameter handling with synthetic requests.
-2. Mount a private persistent local volume into both the web and ingestion
-   containers on the same storage-owning node. Make the spool directory owned
-   by the Pandect UID with mode `0700`, on storage with a quota independent of
-   the case and database volumes. Set `PANDECT_REQUEST_ACTIVITY_SPOOL` to the
-   same absolute SQLite file path in both containers. Capture, ingest, and
-   health checks require a private spool directory for both the buffer and its
-   health marker.
-3. Run `python manage.py request_activity ingest` as a separate supervised
-   service using the release image, spool volume, and
-   `PANDECT_REQUEST_ACTIVITY_WRITER_DSN`. The `--once` option drains a single
-   batch for diagnostics. The ingester can drain already captured records while
-   web capture is disabled.
-4. Schedule `python manage.py request_activity prune` every five minutes with
-   `PANDECT_REQUEST_ACTIVITY_RETENTION_DSN` and the same private spool volume
-   and path. Set `PANDECT_REQUEST_ACTIVITY_RETENTION_DAYS` to a whole number
-   from 1 to 365 when the deployment needs a different retention period.
-   The command expires up to 50,000 rows per invocation. On initial setup
-   or after a backlog, run it until all expired rows are cleared. A shorter
-   retention period can reduce the history available to the 30-day summary.
-5. On the web service, configure `PANDECT_REQUEST_ACTIVITY_READER_DSN`,
-   `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES` as a comma-separated list of exact
-   ingress addresses or CIDRs, and a stable, dedicated
-   `PANDECT_REQUEST_ACTIVITY_KEY` of at least 32 bytes. Set a new
-   `PANDECT_REQUEST_ACTIVITY_KEY_VERSION` when replacing that key. Keep key and
-   DSN values in private service configuration. Confirm the intended
-   `PANDECT_PUBLIC_ORIGIN`, then opt in with `PANDECT_REQUEST_ACTIVITY_ENABLED=true`.
-   Keep the release's Gunicorn ASGI configuration and access hook enabled.
-   The private store holds IPs and fingerprints. The
-   [operational console](operations.md#application-logs) reports named routes,
-   response status, and timing whether or not capture is enabled. Capture
-   warnings also appear in the console.
-6. Use synthetic canaries to verify capture, the approved fields in the private
-   store, the absence of sensitive values from ingress, Gunicorn and collector
-   logs, and access through the intended admin accounts. Repeat after changes to
-   the proxy chain or access log configuration.
+### PostgreSQL grants
 
-Run `python manage.py request_activity check` every 30 seconds and alert on
-nonzero exit. It reports absent or stale heartbeats, records buffered over 60
-seconds, capture gaps within five minutes, and retention over 15 minutes late.
-The retention marker updates after a run clears all expired rows.
+Connect to the private audit database as its administrator. Substitute the
+actual database and role names. The migration role owns the schema and tables.
+These are the privileges the runtime roles need for schema revision 3.
 
-For an existing request activity database, stop ingestion before running
-`request_activity init` once. The upgrade counts existing records and applies
-the retained-row cap without deleting records. Run the retention job until
-capacity is available before restarting ingestion if the store was over its cap.
+```sql
+GRANT CONNECT ON DATABASE pandect_audit TO audit_writer, audit_reader, audit_deleter;
+GRANT USAGE ON SCHEMA request_activity TO audit_writer, audit_reader, audit_deleter;
+
+GRANT INSERT ON request_activity.events TO audit_writer;
+GRANT SELECT (event_id) ON request_activity.deletions TO audit_writer;
+GRANT INSERT, UPDATE (last_at), SELECT (started_at, last_at)
+    ON request_activity.capture_gaps TO audit_writer;
+
+GRANT SELECT ON request_activity.events, request_activity.capture_gaps TO audit_reader;
+
+GRANT DELETE, SELECT (event_id, body_stored) ON request_activity.events TO audit_deleter;
+GRANT INSERT, SELECT, UPDATE (body_pending) ON request_activity.deletions TO audit_deleter;
+```
+
+### Upgrade an existing collector
+
+Stop the scheduled `request_activity prune` job and retire its retention role
+and credentials. Revoke its delete privileges. Disable old capture, let its
+ingester drain normally, and stop it. Back up the private database and spool.
+With the new release, run `python manage.py request_activity init` before
+starting the new ingester or enabling capture. It preserves existing events,
+removes the million-row capacity enforcement and creates the account index,
+gap history and deletion ledger. Allow time for index creation on a large store.
+The new ingester also accepts buffered records in the earlier format.
+Apply the new grants, configure the volumes and secrets, and verify a legacy
+lookup and a new canary. There is no age or permanent row limit on history.
 
 ## Recover and roll back
 
-A background writer moves events from Gunicorn's 512-record memory queue to
-a SQLite spool. The ingester inserts each batch in one PostgreSQL statement,
-counts only new event IDs against capacity, and acknowledges the batch after
-commit so it can replay safely. A crash before spooling or a full buffer can lose
-records. Check capture health and known gaps in administration when interpreting
-missing requests. The spool's main file is capped at 64 MiB. Budget additional
-space for its journal and health markers.
+Run `python manage.py request_activity check` against the shared spool every
+30 seconds while capture is enabled and alert on nonzero exit. It checks
+capture and ingest heartbeats, events buffered for over 60 seconds and known
+capture gaps within the past five minutes. The web process keeps serving during
+audit failures. Its bounded in-memory queue and 64 MiB SQLite spool absorb
+short interruptions. A full queue, process crash or unavailable disk can leave
+missing requests. The admin history shows known gap intervals. A crash before
+a gap is durably written can leave only a stale heartbeat or a runtime warning.
+Restore capacity or connectivity and verify that ingestion drains the backlog.
 
-Size and monitor the separate database, its indexes and backups, and the spool
-volume. Back up request activity independently of case data. Restore a backup
-and verify historical IP and fingerprint queries periodically. Back up the
-fingerprint key separately to preserve matches across restarts or recovery.
+A superuser can delete a single record from its detail page after confirming
+the request UUID. PostgreSQL atomically removes its metadata and records a
+minimal UUID deletion marker. This prevents delayed spool replay from reviving
+the request. Private body removal follows commit. Use
+`python manage.py request_activity cleanup` to retry up to 250 pending body
+deletions per run. Run until the count is zero after restoring the private
+volume. Keep the deletion ledger for as long as older queues or backups exist.
 
-To roll back, remove the web opt-in and let ingestion drain committed records.
-Disabling collection also hides the admin view. Keep the database and spool
-private throughout rollback.
+Back up the audit database including the deletion ledger, the body directory
+and a consistent SQLite spool together. Protect and back up the fingerprint
+key separately. Keep an up-to-date recoverable copy of deletion markers so an
+older snapshot cannot undo a subsequent operator deletion. Test restoration
+with synthetic records, including a deleted UUID and an old buffered copy.
+
+For restoration, stop web producers and the ingester and keep admin history
+offline. Restore matching data, permissions and volumes. Bring the schema to
+the current revision and merge any newer deletion markers before replay or
+access. Run `python manage.py request_activity cleanup --orphans` with the
+deletion DSN, the restored body directory and its corresponding spool. It
+reconciles stored rows against the ledger and removes abandoned bodies while
+preserving bodies referenced by buffered or retained events. This offline
+command requires an exclusive directory lock. Run ordinary cleanup until all
+pending removals have finished. Restart ingestion, drain the spool, verify
+deleted requests stay absent, and verify retained bodies before reopening
+history and capture.
+
+To stop new collection, remove the web opt-in and restart web processes.
+Leave the compatible ingester running to drain the private spool. History
+continues to use the reader DSN. For an application rollback, keep the current
+audit storage and compatible maintenance tools. Withhold audit credentials
+from an older web release whose access controls differ, and leave its old
+pruner disabled. Preserve the new schema, body volume, spool and ledger.

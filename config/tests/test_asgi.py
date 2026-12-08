@@ -2,8 +2,12 @@
 
 import asyncio
 import json
+import logging
+import os
 from datetime import timedelta
 from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -32,6 +36,12 @@ from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD
 from core.evidence_chat.hosted_agent import MAX_BODY, SALT
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from request_activity import bodies
+from request_activity.capture import RequestCapture
+
+
+def audit_events(capture):
+    return [json.loads(payload) for _, payload in capture._next_batch()]
 
 
 class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
@@ -103,6 +113,107 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             return sent, received
 
         return async_to_sync(exchange)()
+
+    def enable_audit(self):
+        directory = self.enterContext(TemporaryDirectory())
+        self.enterContext(
+            patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory})
+        )
+        capture = RequestCapture(
+            spool_path=Path(directory) / "events.sqlite3",
+            trusted_proxies=(),
+            key=b"test-key" * 4,
+            version=1,
+            logger=logging.getLogger("pandect.testing"),
+        )
+        self.enterContext(patch.object(application, "capture", capture))
+        self.enterContext(patch.object(application, "started", True))
+        return capture
+
+    def test_audit_observes_only_admitted_bytes_and_the_authenticated_actor(self):
+        capture = self.enable_audit()
+        self.assertEqual(self.request(self.upload)[0][0]["status"], 401)
+        original = b"synthetic evidence body"
+        csrf = "a" * 32
+        payload = encode_multipart(
+            BOUNDARY,
+            {
+                "kind": "document",
+                "title": "Synthetic audit",
+                "submission_id": str(uuid4()),
+                "csrfmiddlewaretoken": csrf,
+                "file": SimpleUploadedFile("original.txt", original),
+            },
+        )
+        response, _ = self.request(
+            self.upload, role="editor", chunks=[payload[:50], payload[50:]]
+        )
+        self.assertEqual(response[0]["status"], 201)
+        self.assertTrue(bodies.drain_body_writers())
+        rejected, accepted = audit_events(capture)
+        self.assertEqual(rejected["details"]["body"]["state"], "unread")
+        self.assertEqual(rejected["details"]["authentication"], "anonymous")
+        self.assertIsNone(rejected["account_id"])
+        self.assertEqual(accepted["account_id"], str(self.users["editor"].pk))
+        self.assertEqual(accepted["details"]["path"], self.upload)
+        self.assertEqual(accepted["details"]["body"]["state"], "complete")
+        self.assertEqual(accepted["details"]["body"]["observed_bytes"], len(payload))
+        with bodies.open_body(accepted["event_id"]) as stream:
+            captured = stream.read()
+        self.assertIn(original, captured)
+        self.assertNotIn(csrf.encode(), captured)
+        self.assertEqual(
+            DocumentEvidence.objects.get().sha256, sha256(original).hexdigest()
+        )
+        self.request(
+            reverse("account_timezone"),
+            role="editor",
+            chunks=[b""],
+            headers=[(b"x-csrftoken", csrf.encode())],
+            content_type="application/x-www-form-urlencoded",
+        )
+        [empty] = audit_events(capture)
+        self.assertEqual(empty["details"]["body"]["state"], "empty")
+        self.assertEqual(empty["details"]["body"]["observed_bytes"], 0)
+
+    def test_audit_keeps_an_open_stream_separate_from_concurrent_requests(self):
+        capture = self.enable_audit()
+        self.login("viewer")
+        cookie = self.client.session.session_key
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": reverse("case_events", args=[self.case.pk]),
+            "headers": [
+                (b"host", b"testserver"),
+                (b"cookie", f"{settings.SESSION_COOKIE_NAME}={cookie}".encode()),
+            ],
+        }
+
+        async def run():
+            stream = ApplicationCommunicator(application, scope)
+            self.assertEqual((await stream.receive_output())["status"], 200)
+            self.assertIn(b": connected", (await stream.receive_output())["body"])
+            self.assertTrue(capture.queue.empty())
+            anonymous = ApplicationCommunicator(
+                application, {**scope, "headers": [(b"host", b"testserver")]}
+            )
+            self.assertEqual((await anonymous.receive_output())["status"], 404)
+            await anonymous.wait()
+            self.assertEqual(capture.queue.qsize(), 1)
+            await stream.send_input({"type": "http.disconnect"})
+            await stream.wait()
+
+        with patch("config.asgi.case_events.listening", True):
+            async_to_sync(run)()
+        anonymous, event = audit_events(capture)
+        self.assertEqual(anonymous["details"]["authentication"], "anonymous")
+        self.assertIsNone(anonymous["account_id"])
+        self.assertNotEqual(anonymous["event_id"], event["event_id"])
+        self.assertEqual(event["account_id"], str(self.users["viewer"].pk))
+        self.assertEqual(event["details"]["route_name"], "case_events")
+        self.assertEqual(event["details"]["body"]["state"], "unread")
+        self.assertEqual(event["details"]["outcome"], "interrupted")
 
     def test_account_case_and_unknown_route_rejected_without_receiving_body(self):
         for role, status in ((None, 401), ("viewer", 403), ("outsider", 404)):
@@ -513,10 +624,13 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         FILE_UPLOAD_MAX_MEMORY_SIZE=8,
     )
     def test_declared_chunked_and_interrupted_bodies_are_bounded(self):
+        capture = self.enable_audit()
         sent, _ = self.request(
             self.upload, role="owner", headers=[(b"content-length", b"1537")]
         )
         self.assertEqual(sent[0]["status"], 413)
+        [rejected] = audit_events(capture)
+        self.assertEqual(rejected["details"]["body"]["state"], "unread")
         writes = []
         original = RequestBody.write_to_disk
 
@@ -531,6 +645,9 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(sent[0]["status"], 413)
         self.assertEqual(received, [512] * 4)
         self.assertEqual(writes, [512] * 3)
+        self.assertTrue(bodies.drain_body_writers())
+        [oversize] = audit_events(capture)
+        self.assertEqual(oversize["details"]["body"]["observed_bytes"], sum(writes))
         for method, content_type in (
             ("PUT", "multipart/form-data"),
             ("POST", "text/plain"),
@@ -616,6 +733,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertFalse(received)
 
     async def test_static_response_stops_on_disconnect_before_or_during_send(self):
+        capture = self.enable_audit()
         asset = self.media_root / "large.css"
         asset.write_bytes(b"x" * 256 * 1024)
         scope = {
@@ -643,9 +761,14 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
                     # Django's disconnect watcher must cancel this await.
                     await asyncio.Future()
 
-            async with asyncio.timeout(2):
-                await handler(scope, incoming.get, send)
+            with patch("config.asgi.http_application", handler):
+                async with asyncio.timeout(2):
+                    await application(scope, incoming.get, send)
             self.assertEqual(delivered, [] if at_headers else [handler.chunk_size])
+            [event] = audit_events(capture)
+            self.assertEqual(event["details"]["path"], "/static/large.css")
+            self.assertEqual(event["details"]["outcome"], "interrupted")
+            self.assertEqual(event["details"]["authentication"], "unknown")
 
         for at_headers in (True, False):
             with self.subTest(at_headers=at_headers):

@@ -111,9 +111,10 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
         self.login("viewer")
         browse = reverse("core:analysis:browse", args=[self.case.pk])
         self.assertEqual(self.client.get(browse).context["rows"][0]["label"], "Detail")
-        sorted_page = self.client.get(browse, {"sort": "value"}).context
+        sorted_response = self.client.get(browse, {"sort": "value"})
+        sorted_page = sorted_response.context
         self.assertEqual(sorted_page["page_obj"].paginator.count, 34)
-        self.assertIn("sort=value", sorted_page["next_url"])
+        self.assertContains(sorted_response, 'href="?sort=value&amp;page=2"')
         rows = sorted_page["rows"]
         self.assertEqual(
             [row["label"] for row in rows[:4]],

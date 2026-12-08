@@ -6,7 +6,7 @@
 {% block content %}
 <header class="page-header cases-list-header">
   <h1>All cases</h1>
-  {% if page_obj.object_list or query or ownership != 'all' %}
+  {% if page_obj.object_list or query or ownership_filtered %}
     <div class="actions">
       <a class="button button-primary" data-collection-context href="{{ create_case_url }}">Create case</a>
       {% if import_case_url %}<a class="button button-secondary" data-collection-context href="{{ import_case_url }}">Import case</a>{% endif %}
@@ -14,63 +14,51 @@
     </div>
   {% endif %}
 </header>
-{% if page_obj.object_list or query or ownership != 'all' %}
+{% if page_obj.object_list or query or ownership_filtered %}
 <form data-collection-form method="get" class="filter-bar case-list-filters" role="search" aria-label="Search cases">
-<div class="field">
-<label for="case-query">Search cases</label>
-<input id="case-query" type="search" name="q" value="{{ query }}" maxlength="200" placeholder="Search by name or description">
-</div>
-<div class="field"><label for="ownership">Ownership</label>
-<select id="ownership" name="ownership">
-<option value="all" {% if ownership == 'all' %}selected{% endif %}>All cases</option>
-<option value="owned" {% if ownership == 'owned' %}selected{% endif %}>Owned by me</option>
-<option value="shared" {% if ownership == 'shared' %}selected{% endif %}>Shared with me</option>
-</select>
-</div>
-  <button class="button" type="submit">Search</button>
-  <a data-collection-clear data-other-filters="{% if ownership != 'all' %}true{% endif %}" class="button button-secondary" href="{% url 'cases:case_list' %}"{% if not query and ownership == 'all' %} hidden{% endif %}>Clear filters</a>
+  <div class="field">
+    {% include 'ui/components/collection_query_field.html' with input_id='case-query' label='Search cases' query=query placeholder='Search by name or description' only %}
+  </div>
+  <div class="field">
+    <label for="ownership">Ownership</label>
+    <select id="ownership" name="ownership">
+      <option value="all" {% if ownership == 'all' %}selected{% endif %}>All cases</option>
+      <option value="owned" {% if ownership == 'owned' %}selected{% endif %}>Owned by me</option>
+      <option value="shared" {% if ownership == 'shared' %}selected{% endif %}>Shared with me</option>
+    </select>
+  </div>
+  {% url 'cases:case_list' as clear_url %}
+  {% include 'ui/components/filter_actions.html' with submit_label='Search' clear_url=clear_url query=query other_filters=ownership_filtered only %}
 </form>
 {% endif %}
 {% partialdef collection inline %}
 <div data-collection-kind="cases" data-account-return="{{ account_directory_location }}" data-collection-count="{{ page_obj.paginator.count }}">
 {% if page_obj %}
 <p class="result-count muted">{{ page_obj.paginator.count }} case{{ page_obj.paginator.count|pluralize }}</p>
-<div class="record-list">
+<ul class="record-list" aria-label="Cases">
 {% for item in page_obj %}
-<a class="collection-row" href="{% if item.deletion_requested_at %}{% url 'cases:case_delete' item.pk %}{% else %}{% url 'core:analysis:index' item.pk %}{% endif %}">
-{% include 'ui/components/icon.html' with name='folder' %}<span class="collection-row-content">
-  <strong class="collection-row-title">{{ item.name }}</strong>
-  {% if item.description %}<span class="muted">{{ item.description|truncatechars:160 }}</span>{% endif %}
-</span>
-<span class="status">{% if item.deletion_requested_at %}Deletion pending{% else %}{{ item.current_role|title }}{% endif %}</span>
-</a>
+  {% if item.deletion_requested_at %}
+    {% url 'cases:case_delete' item.pk as row_url %}
+    {% firstof 'Deletion pending' as status_label %}
+  {% else %}
+    {% url 'core:analysis:index' item.pk as row_url %}
+    {% firstof item.current_role|title as status_label %}
+  {% endif %}
+  {% include 'ui/components/collection_row.html' with record=item id_prefix='case' icon='folder' url=row_url metadata=item.description|truncatechars:160 status_label=status_label only %}
 {% endfor %}
-</div>
-{% if page_obj.has_other_pages %}<nav class="pagination" aria-label="Case pages">
-{% if page_obj.has_previous %}
-<a class="button" href="?q={{ query|urlencode }}&amp;ownership={{ ownership }}&amp;page={{ page_obj.previous_page_number }}">Previous</a>
-{% endif %}
-<span>{{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}</span>
-{% if page_obj.has_next %}
-<a class="button" href="?q={{ query|urlencode }}&amp;ownership={{ ownership }}&amp;page={{ page_obj.next_page_number }}">Next</a>
-{% endif %}
-</nav>{% endif %}
+</ul>
+{% include 'ui/components/pagination.html' with page=page_obj label='Case pages' query=query_params show_range=True only %}
+{% elif query or ownership_filtered %}
+  {% include 'ui/components/empty_state.html' with heading='No matching cases' message='Try a different name or clear your filters.' only %}
 {% else %}
-<div class="empty-state">
-<h2>
-{% if query or ownership != 'all' %}No matching cases{% else %}No cases yet{% endif %}
-</h2>
-<p>
-{% if query or ownership != 'all' %}Try a different name or clear your filters.{% else %}Create a case to start collecting evidence.{% endif %}
-</p>
-{% if not query and ownership == 'all' %}
-<div class="actions actions-centered">
-<a class="button button-primary" href="{% url 'cases:case_create' %}">Create case</a>
-{% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">Import case</a>{% endif %}
-</div>
-{% endif %}
-</div>
+  {% include 'ui/components/empty_state.html' with heading='No cases yet' message='Create a case to start collecting evidence.' actions_template='cases/list.html#empty_actions' import_case_url=import_case_url only %}
 {% endif %}
 </div>
 {% endpartialdef %}
 {% endblock %}
+{% partialdef empty_actions %}
+<div class="actions actions-centered">
+  <a class="button button-primary" href="{% url 'cases:case_create' %}">Create case</a>
+  {% if import_case_url %}<a class="button button-secondary" href="{{ import_case_url }}">Import case</a>{% endif %}
+</div>
+{% endpartialdef %}

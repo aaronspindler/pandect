@@ -159,6 +159,24 @@ class CaseInterfaceTests(TestCase):
         self.assertContains(response, 'aria-label="Search cases"')
         self.assertContains(response, "Clear filters", count=1)
 
+    def test_case_pager_retains_normalized_search_and_ownership(self):
+        Case.objects.bulk_create(
+            [Case(owner=self.owner, name=f"Harbour & case {n}") for n in range(26)]
+        )
+        shared = Case.objects.create(owner=self.viewer, name="Harbour & case shared")
+        CaseMembership.objects.create(case=shared, user=self.owner)
+        self.login()
+        url = reverse("cases:case_list")
+        response = self.client.get(
+            url, {"q": "  Harbour & case  ", "ownership": "owned", "extra": "ignored"}
+        )
+        self.assertContains(
+            response, 'href="?q=Harbour+%26+case&amp;ownership=owned&amp;page=2"'
+        )
+        self.assertContains(response, "1–25 of 26")
+        self.assertNotContains(response, "extra=ignored")
+        self.assertNotContains(response, "Harbour &amp; case shared")
+
     def test_create_case_cancel_returns_to_filtered_case_list(self):
         self.login()
         parameters = {"q": self.case.name, "ownership": "owned", "page": 1}

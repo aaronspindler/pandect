@@ -4,8 +4,8 @@
     <h2 id="contact-outcome">{% if report.status == 'no_fit' %}No comparable writer fits{% elif report.status == 'insufficient' %}Insufficient writing{% elif report.status == 'lead' and report.closest.person %}One writing profile stood out{% else %}No clear match{% endif %}</h2>
     {% if report.full_sample_tied %}
       <p><strong>Tied for closest{% if report.tied_at_saved_precision %} at saved precision{% endif %}.</strong></p>
-    {% elif report.closest %}
-      <p><strong>Closest writing style</strong> · {{ report.closest.person|default:'Person unavailable' }} · {% if report.closest.style_match_approximate %}About {% endif %}{{ report.closest.style_match|floatformat:'-3' }}/100</p>
+    {% elif report.status == 'lead' and report.closest %}
+      {% partial closest_style %}
     {% endif %}
     <p>{{ report.reason }}</p>
     <p class="contact-overview-links"><a href="#contact-sample">{{ report.sample_used }} contributing message{{ report.sample_used|pluralize }}</a> · {% if report.ranked %}<a href="#contact-ranking">{{ report.ranked.paginator.count }} ranked writer{{ report.ranked.paginator.count|pluralize }}</a>{% else %}0 ranked writers{% endif %}{% if report.ruled_out %} · <a href="#contact-ruled-out">{% if report.ruled_out.paginator.count == 1 and report.ruled_out.0 %}{{ report.ruled_out.0 }}{% else %}{{ report.ruled_out.paginator.count }}{% endif %} ruled out</a>{% endif %}</p>
@@ -44,6 +44,7 @@
 
     <section class="contact-pane" id="contact-ranking" aria-labelledby="contact-ranking-heading">
       <h2 id="contact-ranking-heading">Writers by style similarity</h2>
+      {% if report.status != 'lead' and report.closest and not report.full_sample_tied %}{% partial closest_style %}{% endif %}
       <p class="contact-caption">{{ report.ranked.paginator.count }} of {{ report.other_people }} considered writer{{ report.other_people|pluralize }} ranked{% if report.ruled_out %} · {{ report.ruled_out.paginator.count }} ruled out before comparison{% endif %}</p>
       {% if report.ranked %}<p>A style match of 100 means all six measured habit rates agree. Lower scores indicate a larger gap.</p>{% endif %}
       {% if report.ranked or report.excluded %}<p class="match-scope">{{ report.authorship_estimate_reason }}</p>{% endif %}
@@ -125,4 +126,7 @@
       <dd>Unavailable</dd>
     </div>
   </dl>
+{% endpartialdef %}
+{% partialdef closest_style %}
+  <p><strong>Closest writing style</strong> · {{ report.closest.person|default:'Person unavailable' }} · {% if report.closest.style_match_approximate %}About {% endif %}{{ report.closest.style_match|floatformat:'-3' }}/100</p>
 {% endpartialdef %}

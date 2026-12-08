@@ -1,0 +1,11 @@
+.request-history .results { max-width: 100%; overflow-x: auto; }
+.request-history :is(dd, td, th, code, button) { overflow-wrap: anywhere; }
+.request-history dl { display: grid; grid-template-columns: minmax(8rem, 13rem) minmax(0, 1fr); gap: .5rem 1rem; padding: 1rem; }
+.request-history dt { font-weight: bold; }
+.request-history dd { margin: 0; }
+.request-history dd button { max-width: 100%; text-align: start; }
+.request-history td code { white-space: pre-wrap; }
+@media (max-width: 480px) {
+  .request-history dl { grid-template-columns: minmax(0, 1fr); }
+  .request-history dd { margin-bottom: .5rem; }
+}

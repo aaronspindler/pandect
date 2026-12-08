@@ -11,7 +11,7 @@
 <form method="post" action="{% url 'core:analysis:sighting_create' case.pk %}" class="analysis-form" novalidate>
   {% csrf_token %}{{ form.anchor }}{{ form.submission_id }}
   {% include 'ui/components/form_errors.html' %}
-  <fieldset class="analysis-sources" id="id_links" tabindex="-1" aria-describedby="sighting-link-guidance">
+  <fieldset class="analysis-sources{% if form.links.errors %} field-error{% endif %}" id="{{ form.links.auto_id }}_group" tabindex="-1" aria-describedby="sighting-link-guidance{% if form.links.aria_describedby %} {{ form.links.aria_describedby }}{% endif %}">
     <legend>Select direct connections</legend>
     <p id="sighting-link-guidance">Choose up to {{ selection_limit }} connections with the same anchor observation or image region.</p>
     {% for link in links %}
@@ -28,6 +28,7 @@
     {% empty %}
     <p>No direct connections from available comparisons. Choose another anchor or run an applicable check in Additional analysis.</p>
     {% endfor %}
+    {{ form.links.errors }}
   </fieldset>
   {% if links %}
   <details class="disclosure"{% if context_open %} open{% endif %}>

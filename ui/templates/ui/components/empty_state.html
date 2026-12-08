@@ -1,0 +1,5 @@
+<section class="empty-state{% if compact %} compact-empty{% endif %}">
+  <h2>{{ heading }}</h2>
+  <p>{{ message }}</p>
+  {% if actions_template %}{% include actions_template %}{% endif %}
+</section>

@@ -8,6 +8,7 @@
 
 {% block delete_confirm %}
   <p>This permanently deletes “{{ object }}”, its original files, retained call material, and related analysis, reviews, and generated files. This cannot be undone.</p>
+  {% include "request_activity/deletion_notice.html" %}
   {% if deletion_changed %}<p role="alert">{{ deletion_changed }}</p>{% endif %}
   {% include "core/admin/deletion_summary.html" %}
   <form method="post">

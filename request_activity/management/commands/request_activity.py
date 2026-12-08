@@ -3,7 +3,8 @@
 import os
 import signal
 import sqlite3
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from threading import Event
@@ -13,9 +14,12 @@ from django.core.management.base import BaseCommand, CommandError
 
 from request_activity.spool import (
     acknowledge,
+    acknowledge_gaps,
     heartbeat_is_stale,
     parse_health_timestamp,
+    pending_event_ids,
     read_batch,
+    read_gap_batch,
     read_health,
     require_private_spool_directory,
 )
@@ -23,7 +27,9 @@ from request_activity.store import (
     StoreUnavailable,
     Writer,
     initialize_schema,
-    prune_expired,
+    orphan_body_ids,
+    reconcile_deleted_rows,
+    retry_deleted_bodies,
 )
 
 BATCH_SIZE = 250
@@ -31,7 +37,6 @@ POLL_SECONDS = 1
 HEARTBEAT_SECONDS = 10
 OVERDUE_BACKLOG_SECONDS = 60
 RECENT_GAP_SECONDS = 300
-RETENTION_GRACE = timedelta(minutes=15)
 
 
 def _heartbeat_path(spool, component):
@@ -67,6 +72,10 @@ def _ingest_batch(spool, writer):
     if batch:
         writer.write(batch)
         acknowledge(str(spool), [event["event_id"] for event in batch])
+    gaps = read_gap_batch(str(spool), BATCH_SIZE)
+    if gaps:
+        writer.write_gaps(gaps)
+        acknowledge_gaps(str(spool), gaps)
     return len(batch)
 
 
@@ -76,7 +85,12 @@ class Command(BaseCommand):
     requires_system_checks = []
 
     def add_arguments(self, parser):
-        parser.add_argument("action", choices=("init", "ingest", "prune", "check"))
+        parser.add_argument("action", choices=("init", "ingest", "check", "cleanup"))
+        parser.add_argument(
+            "--orphans",
+            action="store_true",
+            help="Reconcile orphaned bodies offline, with web capture stopped.",
+        )
         parser.add_argument(
             "--once", action="store_true", help="Ingest at most one batch and exit."
         )
@@ -85,6 +99,8 @@ class Command(BaseCommand):
         action = options["action"]
         if options["once"] and action != "ingest":
             raise CommandError("--once is only available with ingest.")
+        if options["orphans"] and action != "cleanup":
+            raise CommandError("--orphans is only available with cleanup.")
         if action == "init":
             try:
                 initialize_schema()
@@ -101,32 +117,31 @@ class Command(BaseCommand):
         spool = Path(path)
         if action == "check":
             self._report_health(spool)
-        elif action == "prune":
-            self._prune(spool)
+        elif action == "cleanup":
+            self._cleanup(spool, orphans=options["orphans"])
         else:
             self._ingest(spool, once=options["once"])
 
-    def _prune(self, spool):
+    def _cleanup(self, spool, *, orphans):
         try:
-            days = int(os.environ.get("PANDECT_REQUEST_ACTIVITY_RETENTION_DAYS", "90"))
-        except ValueError:
+            if orphans:
+                from request_activity.bodies import delete_body, orphan_candidates
+
+                removed = 0
+                with orphan_candidates() as candidates:
+                    reconcile_deleted_rows()
+                    for ids in batched(candidates, BATCH_SIZE, strict=False):
+                        queued = pending_event_ids(spool, ids)
+                        for event_id in orphan_body_ids(ids, queued):
+                            delete_body(event_id)
+                            removed += 1
+                self.stdout.write(f"Cleaned {removed} orphan request bodies.")
+            count = retry_deleted_bodies()
+        except OSError, sqlite3.Error, StoreUnavailable:
             raise CommandError(
-                "Request activity retention must be an integer number of days."
+                "Request activity cleanup could not be completed."
             ) from None
-        try:
-            require_private_spool_directory(spool)
-            removed, pending = prune_expired(days)
-            if not pending:
-                _write_heartbeat(spool, "retention")
-        except OSError:
-            raise CommandError("The private retention marker is unavailable.") from None
-        except (StoreUnavailable, ValueError) as error:
-            raise CommandError(str(error)) from None
-        self.stdout.write(f"Expired {removed} request activity records.")
-        if pending:
-            raise CommandError(
-                "Expired request activity records remain. Run prune again."
-            )
+        self.stdout.write(f"Completed {count} pending body deletions.")
 
     def _ingest(self, spool, *, once):
         try:
@@ -191,7 +206,6 @@ class Command(BaseCommand):
             capture = {}
         now = datetime.now(UTC)
         ingest_heartbeat = _read_heartbeat(spool, "ingest")
-        retention_heartbeat = _read_heartbeat(spool, "retention")
         gap = capture.get("last_gap_at")
         oldest = capture.get("queued_oldest_at")
         queued = capture.get("queued_count")
@@ -202,8 +216,6 @@ class Command(BaseCommand):
         ):
             if heartbeat_is_stale(heartbeat, now=now):
                 problems.append(f"{component} heartbeat is absent or stale")
-        if retention_heartbeat is None or now - retention_heartbeat > RETENTION_GRACE:
-            problems.append("retention is absent or overdue")
         if gap and (now - gap).total_seconds() <= RECENT_GAP_SECONDS:
             problems.append("a capture gap occurred recently")
         if oldest and (now - oldest).total_seconds() > OVERDUE_BACKLOG_SECONDS:
@@ -212,6 +224,4 @@ class Command(BaseCommand):
         self.stdout.write(f"Request activity buffered records: {buffered}.")
         if problems:
             raise CommandError("; ".join(problems))
-        self.stdout.write(
-            "Request activity capture, ingest, and retention are current."
-        )
+        self.stdout.write("Request activity capture and ingest are current.")

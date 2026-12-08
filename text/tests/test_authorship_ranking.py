@@ -36,11 +36,11 @@ class AuthorshipRankingTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(
-            result["comparison"], {"status": "too_close", "leaders": ["c"]}
-        )
+        self.assertEqual(result["comparison"]["reason_code"], "weight_sensitive")
+        self.assertFalse(result["comparison"]["weight_stable"])
+        self.assertEqual(result["comparison"]["leaders"], [])
         self.assertEqual(result["status"], "inconclusive")
-        self.assertEqual(result["nearest_id"], "c")
+        self.assertIsNone(result["nearest_id"])
         self.assertEqual(
             [(row["person_id"], row["combined_rank"]) for row in result["ranked"]],
             [("c", 1), ("a", 2), ("b", 3)],
@@ -48,8 +48,21 @@ class AuthorshipRankingTests(SimpleTestCase):
         self.assertAlmostEqual(result["ranked"][0]["average_rank"], 5 / 3)
         self.assertEqual(
             result["ranked"][0]["method_scores"]["writing_habits"],
-            {"score": 97, "rank": 3},
+            {"score": 97, "rank": 3, "gap": -2},
         )
+
+    def test_stable_ordinal_winner_abstains_if_one_method_prefers_another_writer(self):
+        high = [("a", 90), ("c", 88), ("b", 80)]
+        result = combine_author_ranks(
+            reports(high, high, [("b", 55), ("a", 51), ("c", 49)])
+        )
+        decision = result["comparison"]
+        self.assertTrue(decision["weight_stable"])
+        self.assertEqual(decision["status"], "too_close")
+        self.assertEqual(decision["reason_code"], "method_disagreement")
+        self.assertEqual(decision["leaders"], [])
+        self.assertIsNone(result["nearest_id"])
+        self.assertEqual(result["ranked"][0]["person_id"], "a")
 
     def test_agreement_has_a_leader_even_when_rounding_hides_the_gaps(self):
         result = combine_author_ranks(
@@ -60,14 +73,20 @@ class AuthorshipRankingTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(result["comparison"], {"status": "closest", "leaders": ["a"]})
+        self.assertTrue(result["comparison"]["weight_stable"])
+        self.assertEqual(result["comparison"]["reason_code"], "unanimous")
+        self.assertEqual(result["comparison"]["leaders"], ["a"])
+        self.assertEqual(result["nearest_id"], "a")
         self.assertEqual([row["average_rank"] for row in result["ranked"]], [1, 2])
         self.assertEqual(
             [
                 row["method_scores"]["writing_habits"]["score"]
                 for row in result["ranked"]
             ],
-            [98.0, 98.0],
+            [98.0004, 98.0003],
+        )
+        self.assertAlmostEqual(
+            result["ranked"][0]["method_scores"]["writing_habits"]["gap"], 0.0001
         )
 
     def test_equal_scores_take_the_middle_position_and_combined_ties_share_rank(self):
@@ -79,9 +98,8 @@ class AuthorshipRankingTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(
-            result["comparison"], {"status": "too_close", "leaders": ["a", "b"]}
-        )
+        self.assertEqual(result["comparison"]["reason_code"], "rank_tie")
+        self.assertEqual(result["comparison"]["leaders"], [])
         self.assertIsNone(result["nearest_id"])
         self.assertTrue(result["full_sample_tied"])
         self.assertEqual([row["combined_rank"] for row in result["ranked"]], [1, 1, 3])
@@ -102,7 +120,11 @@ class AuthorshipRankingTests(SimpleTestCase):
             )
         )
 
-        self.assertEqual(result["comparison"], {"status": "unavailable", "leaders": []})
+        self.assertEqual(result["comparison"]["status"], "unavailable")
+        self.assertEqual(result["comparison"]["leaders"], [])
+        self.assertIsNone(
+            result["ranked"][1]["method_scores"]["topic_masked_4gram"]["gap"]
+        )
         self.assertEqual([row["person_id"] for row in result["ranked"]], ["b", "a"])
         for row in result["ranked"]:
             self.assertIsNone(row["combined_rank"])

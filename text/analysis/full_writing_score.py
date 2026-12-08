@@ -3,6 +3,7 @@
 import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
+from copy import deepcopy
 from itertools import batched, groupby
 
 from django.conf import settings
@@ -13,14 +14,17 @@ from core.analysis.sources import output
 from core.evidence.queries import scoped_evidence
 from text.analysis.attributed_sources import source_batches
 from text.analysis.authorship_features import (
+    METHODS,
     WriterProfile,
     WritingMeasurer,
     rank_author_methods,
 )
-from text.analysis.authorship_ranking import combine_author_ranks
+from text.analysis.authorship_ranking import TIE_TOLERANCE, combine_author_ranks
 from text.analysis.pair_methods import MAX_BUNDLE_DOCS
 from text.analysis.shared import spread_indices
 from text.analysis.writing_copy_index import REFERENCE, SAMPLE, CopyIndex, segments
+
+MAX_OMISSION_CONTEXTS = 8
 
 
 def _originals(case, rows, *, saved=False):
@@ -71,12 +75,17 @@ def _context(row):
     return tuple(row.get("context", ())), row.get("writing_type", "")
 
 
-def _profile(originals, measurer):
-    profile = WriterProfile()
-    for _, rows in groupby(originals, key=lambda original: _context(original[0])):
+def _context_profiles(originals, measurer):
+    for key, rows in groupby(originals, key=lambda original: _context(original[0])):
         context = WriterProfile()
         for _, body in rows:
             context.add_group(measurer.measure_document(segments(body)))
+        yield key, context
+
+
+def _profile(originals, measurer):
+    profile = WriterProfile()
+    for _, context in _context_profiles(originals, measurer):
         profile.add_group(context)
     return profile
 
@@ -115,7 +124,7 @@ def _compare_references(case, references, candidates, query, measurer, update_pr
         for measured, (row, body) in enumerate(_originals(case, rows), 1):
             origins[row["writer"]][(row["writing_type"], row["attribution"])] += 1
             if measured % 256 == 0:
-                update_progress(48 + 49 * measured // len(rows))
+                update_progress(48 + 45 * measured // len(rows))
             yield row, body
 
     def profiles():
@@ -129,6 +138,83 @@ def _compare_references(case, references, candidates, query, measurer, update_pr
             yield writer, WriterProfile()
 
     return combine_author_ranks(rank_author_methods(query, profiles())), origins
+
+
+def _reference_omissions(case, query, measurer, report, rows, update_progress):
+    """Compare the first-ranked person's reduced profiles to the original roster."""
+    first_sources = {}
+    for row in rows:
+        first_sources.setdefault(_context(row), row["id"])
+    contexts = sorted(first_sources)
+    selected = [
+        contexts[i]
+        for i in spread_indices(
+            len(contexts), min(MAX_OMISSION_CONTEXTS, len(contexts))
+        )
+    ]
+    base = WriterProfile()
+    groups = {}
+
+    def originals():
+        for i, original in enumerate(_originals(case, sorted(rows, key=_context)), 1):
+            if i % 256 == 0:
+                update_progress(93 + 4 * i // len(rows))
+            yield original
+
+    # Omitting the sole context leaves no writing to score. All other trials
+    # share a single pass over this writer.
+    if len(contexts) > 1:
+        for key, group in _context_profiles(originals(), measurer):
+            if key in selected:
+                groups[key] = group
+            else:
+                base.add_group(group)
+
+    def reduced_profiles():
+        for i, omitted in enumerate(selected):
+            reduced = deepcopy(base)
+            for key, group in groups.items():
+                if key != omitted:
+                    reduced.add_group(group)
+            yield i, reduced
+
+    scores = rank_author_methods(query, reduced_profiles())
+    winner = report["ranked"][0]
+    gaps = [dict() for _ in selected]
+    for method in METHODS:
+        best_other = max(
+            r["method_scores"][method]["score"]
+            for r in report["ranked"]
+            if r["person_id"] != winner["person_id"] and method in r["method_scores"]
+        )
+        for row in scores[method]["ranked"]:
+            gaps[int(row["person_id"])][method] = row["style_match"] - best_other
+
+    omissions = []
+    counts = {"retained": 0, "lost": 0, "insufficient": 0}
+    for (context, kind), margin in zip(selected, gaps, strict=True):
+        if len(margin) < len(METHODS):
+            status = "insufficient"
+        elif all(gap > TIE_TOLERANCE for gap in margin.values()):
+            status = "retained"
+        else:
+            status = "lost"
+        counts[status] += 1
+        omissions.append(
+            {
+                "context": list(context),
+                "writing_type": kind,
+                "source_id": first_sources[context, kind],
+                "status": status,
+                "method_gaps": margin,
+            }
+        )
+    return {
+        "total_contexts": len(contexts),
+        "tested_contexts": len(selected),
+        **counts,
+        "omissions": omissions,
+    }
 
 
 def score_full_writing(case, scope, inputs, update_progress):
@@ -175,6 +261,15 @@ def score_full_writing(case, scope, inputs, update_progress):
     by_writer = defaultdict(list)
     for row in kept_refs:
         by_writer[row["writer"]].append(row)
+    if (
+        report["ranked"]
+        and report["ranked"][0]["combined_rank"] == 1
+        and not report["full_sample_tied"]
+    ):
+        winner = report["ranked"][0]["person_id"]
+        report["comparison"]["reference_omissions"] = _reference_omissions(
+            case, query, measurer, report, by_writer[winner], update_progress
+        )
     for row in (*report["ranked"], *report["excluded"]):
         writer = row["person_id"]
         inspection_ids, eligible = _inspection(by_writer[writer], inspectable[1])

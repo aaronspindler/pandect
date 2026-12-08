@@ -1,0 +1,30 @@
+{
+  "protocol": "writer-recovery-v1",
+  "source_sha256": "c1d5c0155fd14cd9ecb1a635ae33e8a3db6d511789b9cddcdfb2b3a5b8433a3e",
+  "source_policy_sha256": "43de9fbacbee24e90e40116100b0dfe49067595d94005bdf9ca99d95b1368e1c",
+  "variant": "raw_and_style",
+  "features": [
+    "writing_habits",
+    "character_4gram",
+    "topic_masked_4gram",
+    "initial_case",
+    "terminal_punctuation",
+    "punctuation",
+    "function_words",
+    "word_length"
+  ],
+  "model": {
+    "coef": [
+      0.3525888488329484,
+      -0.02014968380573241,
+      -0.028041422207918016,
+      4.182745990508044,
+      0.7228415529376286,
+      42.939072805986804,
+      6.388081268379561,
+      -13.363882391798526
+    ],
+    "intercept": -69.56791697054572
+  },
+  "cutoff": 3.1452554792101637
+}

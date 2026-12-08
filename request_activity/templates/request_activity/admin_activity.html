@@ -3,13 +3,14 @@
 
 {% block extrastyle %}
   {{ block.super }}
+  <link rel="stylesheet" href="{% static 'request_activity/history.css' %}" {% csp_nonce_attr %}>
   <link rel="stylesheet" href="{% static 'admin/css/forms.css' %}" {% csp_nonce_attr %}>
   <link rel="stylesheet" href="{% static 'admin/css/changelists.css' %}" {% csp_nonce_attr %}>
 {% endblock %}
 
 {% block content %}
 {% timezone "UTC" %}
-<div id="content-main">
+<div id="content-main" class="request-history">
   <section class="module" aria-labelledby="request-search-heading">
     <h2 id="request-search-heading">Search requests</h2>
     <form action="{% url 'request_activity' %}" method="post">
@@ -30,7 +31,9 @@
     </form>
   </section>
 
-  {% if store_unavailable %}
+  {% if unconfigured %}
+    <p>Request auditing is off and no history database is configured for this installation.</p>
+  {% elif store_unavailable %}
     <p class="errornote" role="alert">Request history is temporarily unavailable. Try again later.</p>
   {% elif page %}
     <section class="module" aria-labelledby="request-results-heading">
@@ -49,8 +52,9 @@
                 <tr>
                   <th scope="col">Request time (UTC)</th>
                   <th scope="col">Method</th>
-                  <th scope="col">Route</th>
-                  <th scope="col">Server-reported status</th>
+                  <th scope="col">Endpoint</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Account</th>
                   <th scope="col">Client IP</th>
                   <th scope="col">Fingerprint</th>
                 </tr>
@@ -58,10 +62,11 @@
               <tbody>
                 {% for row in page.rows %}
                   <tr>
-                    <td><time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time></td>
+                    <td><a href="{% url 'request_activity_detail' row.event_id %}"><time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time></a></td>
                     <td>{{ row.method }}</td>
-                    <td>{{ row.route }}</td>
+                    <td>{{ row.details.path|default:row.route }}</td>
                     <td>{{ row.status|default_if_none:"Unknown" }}</td>
+                    <td>{{ row.account_id|default_if_none:"—" }}</td>
                     <td>{{ row.ip|default_if_none:"Unknown" }}</td>
                     <td><code>{{ row.fingerprint|default_if_none:"Unknown" }}</code></td>
                   </tr>
@@ -88,47 +93,16 @@
     </section>
   {% endif %}
 
-  {% if summary or summary_unavailable %}
-    <section class="module" aria-labelledby="repeat-fingerprints-heading">
-      <h2 id="repeat-fingerprints-heading">Repeat fingerprints</h2>
-      {% if summary_unavailable %}
-        <p class="errornote" role="alert">Repeat fingerprint counts are temporarily unavailable.</p>
-      {% else %}
-        <p>{{ summary.start_date|date:"Y-m-d" }} through {{ summary.end_date|date:"Y-m-d" }} UTC.</p>
-        <p>Counts fingerprints seen on public page visits on at least two different UTC dates. Browsers can share a fingerprint.</p>
-        <p>
-          <strong>{{ summary.eligible_requests }}</strong> eligible page request{{ summary.eligible_requests|pluralize }}.
-          <strong>{{ summary.unknown_fingerprints }}</strong> without a usable fingerprint.
-        </p>
-        {% if summary.versions %}
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">Version</th>
-                <th scope="col">Distinct fingerprints</th>
-                <th scope="col">Seen on multiple dates</th>
-              </tr>
-            </thead>
-            <tbody>
-              {% for row in summary.versions %}
-                <tr>
-                  <th scope="row">{{ row.version }}</th>
-                  <td>{{ row.distinct_fingerprints }}</td>
-                  <td>{{ row.repeat_fingerprints }}</td>
-                </tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        {% endif %}
-      {% endif %}
-    </section>
-  {% endif %}
-
   {% if page or store_unavailable %}
     <section class="module" aria-labelledby="capture-heading">
       <h2 id="capture-heading">Capture status</h2>
-      {% if summary.latest_record_at %}
-        <p>Latest retained request <time datetime="{{ summary.latest_record_at|date:'c' }}">{{ summary.latest_record_at|date:"Y-m-d H:i:s" }}</time> UTC.</p>
+      {% if not capture_enabled %}<p>New request capture is disabled.</p>{% endif %}
+      {% if gaps %}
+        <h3>Known capture gaps (UTC)</h3>
+        <ul>{% for gap in gaps %}
+          <li>{{ gap.started_at|date:"Y-m-d H:i:s" }} – {{ gap.last_at|date:"Y-m-d H:i:s" }}</li>
+        {% endfor %}</ul>
+        <p>Some requests or bodies may be missing during these intervals.</p>
       {% endif %}
       {% if capture %}
         {% if capture.stale %}

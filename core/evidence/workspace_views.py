@@ -73,6 +73,9 @@ def evidence_list(request, case_id):
     )
     context["nav_section"] = "images" if gallery else "evidence"
     if gallery:
+        context["other_filters"] = context["state"] != "active" or bool(
+            context["checksum"] or context["selected_person"]
+        )
         return render_live(request, "image/gallery.html", context, collection=True)
     state = context["state"]
     counts = evidence_counts_by_type(

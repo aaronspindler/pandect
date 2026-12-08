@@ -749,6 +749,7 @@ textarea {
 
 .collection-query .icon-button {
   flex:none;
+  min-height:44px;
   border:0;
   background:transparent
 }

@@ -801,6 +801,20 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         lifecycle.prepare_window(self.case, src)
         self.assertEqual(HostedSearchItem.objects.filter(source=src).count(), 1)
 
+    def test_case_search_validation_links_to_the_query_input(self):
+        self.login("viewer")
+        response = self.client.get(
+            reverse("core:search:results", args=[self.case.pk]), {"q": "x" * 201}
+        )
+        self.assertContains(response, '<a href="#case-search-query">', status_code=400)
+        self.assertContains(response, '<input id="case-search-query"', status_code=400)
+        self.assertContains(
+            response,
+            'aria-invalid="true" aria-describedby="case-query-errors"',
+            status_code=400,
+        )
+        self.assertContains(response, 'id="case-query-errors"', status_code=400)
+
     @patch("core.case_search.cloudflare.request")
     def test_case_search_describes_ranked_scope_and_links_to_evidence(self, request):
         self.setup_item()

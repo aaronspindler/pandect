@@ -11,6 +11,7 @@
   {% else %}
     {% if analysis_count %}<p><strong>{{ analysis_count }} analysis run{{ analysis_count|pluralize }} will be removed.</strong></p>{% endif %}
     {% include "core/evidence/deletion_inventory.html" %}
+    {% include "request_activity/deletion_notice.html" %}
     <form method="post" class="form-layout">
       {% csrf_token %}{% include "ui/components/form_fields.html" with form=form %}
       <div class="form-actions"><a class="button button-secondary" href="{{ cancel_url }}">Cancel</a><button class="button button-danger" type="submit">Permanently delete evidence</button></div>

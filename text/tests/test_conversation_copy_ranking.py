@@ -46,6 +46,70 @@ class ConversationCopyRankingTests(SimpleTestCase):
                 "full_writing_search"
             ]
 
+    def test_reference_context_omissions_compare_with_unchanged_competitors(self):
+        refs = [
+            (f"candidate-{i}", "candidate", f"thread-{i:02}", message(i))
+            for i in range(10)
+        ]
+        refs += [
+            ("same-thread", "candidate", "thread-00", message(10)),
+            ("other", "other", "elsewhere", message(44, capitals=False)),
+        ]
+        sample = message(100)
+        report = self.rank([], refs, paste=sample)
+        self.assertEqual(report["nearest_id"], "candidate")
+        checks = report["comparison"]["reference_omissions"]
+        self.assertEqual((checks["tested_contexts"], checks["total_contexts"]), (8, 10))
+        self.assertEqual(
+            checks["retained"] + checks["lost"] + checks["insufficient"], 8
+        )
+        self.assertEqual(checks["omissions"][0]["source_id"], "candidate-0")
+        self.assertEqual(checks["omissions"][-1]["source_id"], "candidate-9")
+        for trial in checks["omissions"]:
+            (context,) = trial["context"]
+            remaining = [r for r in refs if (r[1], r[2]) != ("candidate", context)]
+            rerun = self.rank([], remaining, paste=sample)
+            candidate = next(
+                r for r in rerun["ranked"] if r["person_id"] == "candidate"
+            )
+            for method, gap in trial["method_gaps"].items():
+                self.assertAlmostEqual(gap, candidate["method_scores"][method]["gap"])
+            self.assertEqual(
+                trial["status"],
+                "retained" if rerun["nearest_id"] == "candidate" else "lost",
+            )
+
+    def test_single_reference_context_cannot_establish_omission_stability(self):
+        refs = [
+            ("a", "a", "one", message(1)),
+            ("b", "b", "two", message(2, capitals=False)),
+        ]
+        report = self.rank([], refs, paste=message(100))
+        checks = report["comparison"]["reference_omissions"]
+        self.assertEqual(
+            (checks["retained"], checks["lost"], checks["insufficient"]), (0, 0, 1)
+        )
+        self.assertEqual(checks["omissions"][0]["method_gaps"], {})
+
+    def test_unanimous_leader_can_depend_on_a_specific_context(self):
+        refs = [
+            (f"a{i}", "a", f"context-a{i}", message(i, capitals=i < 2))
+            for i in range(3)
+        ] + [
+            (f"b{i}", "b", f"context-b{i}", message(11 + i, capitals=i < 3))
+            for i in range(5)
+        ]
+        report = self.rank([], refs, paste=message(42))
+        self.assertEqual(report["nearest_id"], "a")
+        checks = report["comparison"]["reference_omissions"]
+        self.assertEqual(
+            (checks["retained"], checks["lost"], checks["insufficient"]), (1, 2, 0)
+        )
+        self.assertEqual(
+            [o["source_id"] for o in checks["omissions"] if o["status"] == "lost"],
+            ["a0", "a1"],
+        )
+
     def test_transitive_groups_across_contexts_and_questioned_variants(self):
         samples = [
             ("s1", "q", "first", A),

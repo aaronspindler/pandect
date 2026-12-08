@@ -16,6 +16,7 @@ django.setup(set_prefix=False)
 from cases.events import application as case_events  # noqa: E402
 from config.http_body import PandectASGIHandler  # noqa: E402
 from config.request_logging import track_request  # noqa: E402
+from request_activity.middleware import SCOPE_KEY, RequestAuditMiddleware  # noqa: E402
 
 http_application = PandectASGIHandler()
 logger = logging.getLogger("pandect.http")
@@ -29,7 +30,7 @@ async def write_http_log(function, *args, **kwargs):
     )
 
 
-async def application(scope, receive, send):
+async def dispatch(scope, receive, send):
     if scope["type"] != "http":
         await case_events(scope, receive, send)
         return
@@ -44,7 +45,10 @@ async def application(scope, receive, send):
     if prefix and path.startswith(f"{prefix}/"):
         path = path.removeprefix(prefix)
 
-    with track_request(scope["method"], path) as trace:
+    audit = scope.get(SCOPE_KEY)
+    with track_request(
+        scope["method"], path, audit.event_id if audit else None
+    ) as trace:
         status = None
         response_bytes = 0
         complete = False
@@ -71,6 +75,9 @@ async def application(scope, receive, send):
             application_error = error
             raise
         finally:
+            if audit is not None:
+                audit.details["route_name"] = trace.route
+                audit.details["response_bytes"] = response_bytes
             elapsed_ms = trace.elapsed_ms()
             if application_error is not None:
                 await write_http_log(
@@ -86,3 +93,6 @@ async def application(scope, receive, send):
                 elapsed_ms=elapsed_ms,
                 response_bytes=response_bytes,
             )
+
+
+application = RequestAuditMiddleware(dispatch)

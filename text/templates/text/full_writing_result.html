@@ -1,17 +1,12 @@
 <div class="contact-report">
   <section class="contact-assessment" aria-labelledby="contact-outcome">
     {% if report.comparison %}
-      <h2 id="contact-outcome">{% if report.comparison.status == 'too_close' %}Too close to call{% elif report.comparison.status == 'closest' %}Closest writing style{% elif report.status == 'insufficient' %}Insufficient writing{% else %}Combined ranking unavailable{% endif %}</h2>
-      {% if report.combined_leaders and report.comparison.status != 'unavailable' %}
-        <p><strong>{% if report.combined_leaders|length == 1 %}Leads by average rank{% else %}Tied by average rank{% endif %}</strong> · {% for person in report.combined_leaders %}{% if not forloop.first %}, {% endif %}{% if person %}{{ person }}{% else %}Person unavailable{% endif %}{% endfor %}</p>
-      {% endif %}
+      <h2 id="contact-outcome">{% if report.nearest %}Closest measured style · {{ report.nearest }}{% elif report.comparison.status == 'too_close' %}Too close to call{% elif report.status == 'insufficient' %}Insufficient writing{% elif report.comparison.status == 'closest' %}Saved style ranking{% else %}Combined ranking unavailable{% endif %}</h2>
       <p><strong>Authorship</strong> · Inconclusive</p>
     {% else %}
       <h2 id="contact-outcome">{% if report.status == 'no_fit' %}No case writer fits{% elif report.status == 'insufficient' %}Insufficient writing{% else %}Inconclusive{% endif %}</h2>
       {% if report.full_sample_tied %}
         <p><strong>Tied for closest writing style.</strong></p>
-      {% elif report.nearest %}
-        <p><strong>Closest writing style</strong> · {{ report.nearest }} · {{ report.nearest_score|floatformat:'-3' }}/100</p>
       {% endif %}
     {% endif %}
     <p>{{ report.reason }}</p>
@@ -19,6 +14,8 @@
       {% include 'core/analysis/detail.html#retry_form' with retry_button='Compare all three methods' %}
     {% elif report.comparison and run.method_version == '2' and can_edit and can_retry %}
       {% include 'core/analysis/detail.html#retry_form' with retry_button='Reanalyze with copy checks' %}
+    {% elif run.method_version == '3' and can_edit and can_retry %}
+      {% include 'core/analysis/detail.html#retry_form' with retry_button='Recheck method agreement' %}
     {% endif %}
     <p class="contact-overview-links"><a href="#contact-sample">{% if report.pasted_text %}Saved pasted text{% else %}{{ report.sample_used }} contributing sample source{{ report.sample_used|pluralize }}{% endif %}</a> · <a href="#contact-ranking">{{ report.ranked.paginator.count }} ranked writer{{ report.ranked.paginator.count|pluralize }}</a>{% if report.ruled_out %} · <a href="#contact-ruled-out">{% if report.ruled_out|length == 1 and report.ruled_out.0 %}{{ report.ruled_out.0 }}{% else %}{{ report.ruled_out|length }} people{% endif %} ruled out</a>{% endif %}</p>
   </section>
@@ -115,6 +112,7 @@
   <details class="disclosure">
     <summary>How the comparison was made</summary>
     <p>{% if report.comparison %}Writing habits compare six measured traits. Character patterns compare groups of four characters. The topic-masked method replaces topic words with markers before comparing the patterns. Pandect checks whether the same writer leads when it leaves out one method at a time and when it gives the two character methods half the weight together.{% else %}Style match is 100 minus the average gap across six writing habits.{% endif %}</p>
+    {% if report.comparison.reason_code %}<p>The summary names a writer only when each method ranks that person uniquely first.</p>{% endif %}
     <p>The comparison uses all eligible reference writing, balances well represented contexts, and leaves open the possibility that someone outside the case wrote the sample.</p>
     {% if report.probability_reason %}<p>Overlapping copies count once per source group. References that share wording with the sample or across attributed writers are excluded. Each remaining original contributes at most the weight of 30 words within its context. {{ report.probability_reason }}</p>{% endif %}
   </details>
@@ -134,6 +132,20 @@
   <details class="disclosure">
     <summary>Inspect comparison{% if row.person %}<span class="visually-hidden"> for {{ row.person }}</span>{% endif %}</summary>
     <p class="match-scope">{{ row.messages }} of {{ row.available }} reference source{{ row.available|pluralize }} contributed · {{ row.words }} usable words · {{ row.conversations }} writing context{{ row.conversations|pluralize }}</p>
+    {% if report.comparison.reason_code and row.method_scores %}
+      <p><strong>Score gaps</strong> · points above or below the best other writer on each method</p>
+      <ul>
+        <li>Writing habits · {{ row.method_scores.writing_habits.gap|floatformat:3|default:"Unavailable" }}</li>
+        <li>Character patterns · {{ row.method_scores.character_4gram.gap|floatformat:3|default:"Unavailable" }}</li>
+        <li>Topic-masked patterns · {{ row.method_scores.topic_masked_4gram.gap|floatformat:3|default:"Unavailable" }}</li>
+      </ul>
+    {% endif %}
+    {% if row.sensitivity %}
+      <details class="disclosure"><summary>Effect of leaving out one reference context</summary>
+        <p>{{ row.sensitivity.tested_contexts }} of {{ row.sensitivity.total_contexts }} contexts checked. This writer ranked uniquely first on all methods after {{ row.sensitivity.retained }} omission{{ row.sensitivity.retained|pluralize }}. {{ row.sensitivity.lost }} produced a tie or another first place. {{ row.sensitivity.insufficient }} left too little writing to compare.</p>
+        <ul>{% for check in row.sensitivity.omissions %}<li>{% if check.original %}<a href="{{ check.original.original_url }}">{{ check.original.item.title }}</a>{% else %}Reference context{% endif %} · {% if check.status == 'retained' %}first on all methods{% elif check.status == 'lost' %}tie or another first place{% else %}insufficient writing{% endif %}</li>{% endfor %}</ul>
+      </details>
+    {% endif %}
     {% partial copy_counts %}
     {% if row.inspection_run_id %}
       <p><a class="record-link" href="{% url 'core:analysis:detail' case.pk row.inspection_run_id %}">Open passage comparison<span class="visually-hidden"> for {{ row.person }}</span></a></p>

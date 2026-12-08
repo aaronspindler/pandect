@@ -309,6 +309,64 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Clear filters and sort").press("Enter")
                 expect(page).to_have_url(re.compile(rf"^{re.escape(browse)}\??$"))
 
+    def test_findings_reset_links_keep_their_scope_after_live_paging(self):
+        from core.models import AnalysisFinding
+
+        findings = AnalysisFinding.objects.filter(
+            case=self.case, preview__contains="@example.test"
+        )
+        self.enterContext(
+            indexed(
+                self.case,
+                [("finding", "", key) for key in findings.values_list("pk", flat=True)],
+            )
+        )
+        filters = {
+            "q": "person-",
+            "evidence": str(self.message.pk),
+            "kind": "text-message",
+            "method": "entities",
+            "person": str(self.person.pk),
+            "history": "all",
+            "sort": "value",
+            "weak": "1",
+        }
+        resets = {
+            "Clear search": {"q"},
+            "Clear filters and sort": {"method", "kind", "person", "history", "sort"},
+            "Clear evidence filter": {"evidence", "kind"},
+        }
+        browse_path = reverse(
+            "core:analysis:browse", args=[self.case.pk], query=filters
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                page.goto(self.live_server_url + browse_path)
+                search = page.get_by_role("searchbox", name="Search findings")
+                search.fill("@example.test")
+                expect(page).to_have_url(re.compile(r"[?&]q=%40example\.test(?:&|$)"))
+                pages = page.get_by_role("navigation", name="Finding pages")
+                with page.expect_response(
+                    lambda response: (
+                        response.headers.get("x-pandect-live") == "collection"
+                        and "page=2" in response.url
+                    )
+                ):
+                    pages.get_by_role("link", name="Next", exact=True).press("Enter")
+                expect(pages).to_contain_text("Page 2 of 2")
+                active = filters | {"q": "@example.test"}
+                for label, cleared in resets.items():
+                    reset = page.get_by_role("link", name=label, exact=True)
+                    self.assertEqual(
+                        parse_qs(urlsplit(reset.get_attribute("href")).query),
+                        {
+                            key: [value]
+                            for key, value in active.items()
+                            if key not in cleared
+                        },
+                    )
+
     def test_findings_person_connections_chronology_and_processing_without_javascript(
         self,
     ):

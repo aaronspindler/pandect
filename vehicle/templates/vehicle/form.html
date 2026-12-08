@@ -11,9 +11,18 @@
 <form method="post" class="form-layout" data-unsaved-form>
   {% csrf_token %}
   <div class="field-grid">{% include "ui/components/form_fields.html" with form=form %}</div>
-  <div class="form-actions"><button class="button button-primary" type="submit">{% if review_url %}Add vehicle and return{% elif creating %}Add vehicle{% elif latest_vehicle %}Save reviewed changes{% else %}Save changes{% endif %}</button>
-    {% if review_url %}<a data-dialog-cancel class="button button-secondary" href="{{ review_url }}">Cancel</a>{% elif creating %}<a data-dialog-cancel class="button button-secondary" href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Cancel</a>{% else %}<a data-dialog-cancel class="button button-secondary" href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Cancel</a>{% endif %}
-  </div>
+  {% if review_url %}
+    {% include 'ui/components/form_actions.html' with submit_label='Add vehicle and return' cancel_url=review_url only %}
+  {% else %}
+    {% if creating %}
+      {% url 'vehicle:list' case_id=case.pk as cancel_url %}
+      {% firstof 'Add vehicle' as submit_label %}
+    {% else %}
+      {% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk as cancel_url %}
+      {% if latest_vehicle %}{% firstof 'Save reviewed changes' as submit_label %}{% else %}{% firstof 'Save changes' as submit_label %}{% endif %}
+    {% endif %}
+    {% include 'ui/components/form_actions.html' with submit_label=submit_label cancel_url=cancel_url cancel_query=list_query only %}
+  {% endif %}
 </form>
 {% endpartialdef %}
 {% endblock %}

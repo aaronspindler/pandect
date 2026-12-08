@@ -298,6 +298,18 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
                 page.locator("#open-tool-images").click()
                 expect(page).to_have_url(gallery)
+                page.get_by_text("Search and filters", exact=True).click()
+                page.get_by_label("State", exact=True).select_option("archived")
+                page.get_by_role("button", name="Apply filters", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="No matching images")
+                ).to_be_visible()
+                page.get_by_role("link", name="Clear filters", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(gallery)
                 page.get_by_role("link", name=retained.title, exact=True).click()
                 expect(
                     page.get_by_role("img", name=f"Image preview of {retained.title}")

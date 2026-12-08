@@ -14,16 +14,15 @@
   </div>
   {% endif %}
 </header>
-<details class="disclosure"{% if query or state != 'active' or checksum or selected_person %} open{% endif %}>
+<details class="disclosure"{% if query or other_filters %} open{% endif %}>
   <summary>Search and filters</summary>
   <form data-collection-form method="get" class="filter-bar" role="search" aria-label="Filter images">
     <input type="hidden" name="type" value="image"><input type="hidden" name="view" value="gallery">
     {% if checksum %}<input type="hidden" name="checksum" value="{{ checksum }}">{% endif %}
     {% if selected_person %}<input type="hidden" name="person" value="{{ selected_person.pk }}">{% endif %}
-    <div class="field"><label for="image-search">Search images</label><input type="search" id="image-search" name="q" maxlength="200" value="{{ query }}"></div>
+    <div class="field">{% include 'ui/components/collection_query_field.html' with input_id='image-search' label='Search images' query=query only %}</div>
     <div class="field"><label for="image-state">State</label><select id="image-state" name="state"><option value="active"{% if state == 'active' %} selected{% endif %}>Active</option><option value="archived"{% if state == 'archived' %} selected{% endif %}>Archived</option><option value="all"{% if state == 'all' %} selected{% endif %}>All images</option></select></div>
-    <button class="button button-secondary" type="submit">Apply filters</button>
-    <a data-collection-clear data-other-filters="{% if state != 'active' or checksum or selected_person %}true{% endif %}" href="?type=image&amp;view=gallery"{% if not query and state == 'active' and not checksum and not selected_person %} hidden{% endif %}>Clear filters</a>
+    {% include 'ui/components/filter_actions.html' with submit_label='Apply filters' clear_url='?type=image&amp;view=gallery' query=query other_filters=other_filters only %}
   </form>
 </details>
 {% partialdef collection inline %}
@@ -31,7 +30,7 @@
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
 {% elif rows %}
-<p class="muted">{{ page_obj.paginator.count }} image{{ page_obj.paginator.count|pluralize }}</p>
+<p class="result-count">{{ page_obj.paginator.count }} image{{ page_obj.paginator.count|pluralize }}</p>
 <ul class="image-gallery" aria-label="Case images">
   {% for row in rows %}
   <li><a id="image-{{ row.id }}" href="{{ row.url }}" class="image-gallery-link">
@@ -40,17 +39,13 @@
   </a></li>
   {% endfor %}
 </ul>
-{% if page_obj.has_other_pages %}
-<nav class="pagination" aria-label="Image pages">
-  {% if pagination.previous %}<a class="button button-secondary" href="{{ pagination.previous }}">Previous images</a>{% endif %}
-  <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
-  {% if pagination.next %}<a class="button button-secondary" href="{{ pagination.next }}">Next images</a>{% endif %}
-</nav>
-{% endif %}
-{% elif query or state != 'active' or checksum or selected_person %}
-<div class="empty-state"><h2>No matching images</h2><p>Try another search or clear your filters.</p></div>
+{% include 'ui/components/pagination.html' with page=page_obj label='Image pages' item_label='images' query=pagination_query only %}
+{% elif query or other_filters %}
+  {% include 'ui/components/empty_state.html' with heading='No matching images' message='Try another search or clear your filters.' only %}
+{% elif can_edit %}
+  {% include 'ui/components/empty_state.html' with heading='No images yet' message='Add a photograph or another image to this case.' only %}
 {% else %}
-<div class="empty-state"><h2>No images yet</h2><p>{% if can_edit %}Add a photograph or another image to this case.{% else %}Images appear here when an owner or editor adds them.{% endif %}</p></div>
+  {% include 'ui/components/empty_state.html' with heading='No images yet' message='Images appear here when an owner or editor adds them.' only %}
 {% endif %}
 </div>
 {% endpartialdef %}

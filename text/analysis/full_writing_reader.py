@@ -1,7 +1,5 @@
 """Resolve case-scoped sample and reference links for a saved comparison."""
 
-from uuid import UUID
-
 from django.core.paginator import Paginator
 
 from core.models import AnalysisRun
@@ -12,21 +10,6 @@ from text.analysis.full_writing_score import _originals
 from text.analysis.full_writing_search import SCOPE_VERSION
 
 WRITERS_PER_PAGE = 25
-
-
-def _comparison_leaders(comparison, candidates):
-    leaders = comparison.get("leaders") if isinstance(comparison, dict) else None
-    if not isinstance(leaders, list):
-        return ()
-    person_ids = []
-    for identifier in leaders:
-        if not isinstance(identifier, str) or identifier not in candidates:
-            continue
-        try:
-            person_ids.append(str(UUID(identifier)))
-        except ValueError:
-            continue
-    return person_ids
 
 
 def _method_columns(row):
@@ -43,11 +26,15 @@ def full_writing_report(case, run, scope, report, query):
     excluded = Paginator(report["excluded"], 25).get_page(query.get("excluded_page"))
     people_ids = {row["person_id"] for row in (*ranked, *excluded)}
     people_ids.update(scope["ruled_out_ids"])
-    leader_ids = _comparison_leaders(report.get("comparison"), scope["candidates"])
-    people_ids.update(leader_ids)
-    nearest_id = report["nearest_id"]
-    if nearest_id:
+    comparison = report.get("comparison") or {}
+    nearest_id = report.get("nearest_id")
+    if (
+        comparison.get("reason_code") == "unanimous"
+        and nearest_id in scope["candidates"]
+    ):
         people_ids.add(nearest_id)
+    else:
+        nearest_id = None
     disputed = {
         tuple(row["context"])
         for row in run.inputs
@@ -67,6 +54,9 @@ def full_writing_report(case, run, scope, report, query):
         for person in Person.objects.filter(case=case, pk__in=people_ids)
     }
     example_ids = {identifier for row in ranked for identifier in row["examples"]}
+    sensitivity = comparison.get("reference_omissions") if ranked.number == 1 else None
+    if sensitivity:
+        example_ids.update(row["source_id"] for row in sensitivity["omissions"])
     originals = [row for row in run.inputs if row["id"] in example_ids]
     examples = {
         source.id: source
@@ -75,6 +65,13 @@ def full_writing_report(case, run, scope, report, query):
         )
         for source in group
     }
+    if sensitivity:
+        sensitivity = sensitivity | {
+            "omissions": [
+                row | {"original": examples.get(row["source_id"])}
+                for row in sensitivity["omissions"]
+            ]
+        }
     inspections = {}
     if report.get("inspection_sample_ids") and ranked:
         saved = AnalysisRun.objects.filter(
@@ -93,6 +90,7 @@ def full_writing_report(case, run, scope, report, query):
             "person": people.get(row["person_id"]),
             "inspection_run_id": inspections.get(row["person_id"]),
             "method_columns": _method_columns(row),
+            "sensitivity": sensitivity if row.get("combined_rank") == 1 else None,
             "originals": [
                 examples[identifier]
                 for identifier in row["examples"]
@@ -132,8 +130,6 @@ def full_writing_report(case, run, scope, report, query):
         "ranked": ranked,
         "excluded": excluded,
         "nearest": people.get(nearest_id),
-        "nearest_score": report["ranked"][0]["style_match"] if nearest_id else None,
-        "combined_leaders": [people.get(key) for key in leader_ids],
         "originals_count": scope["sample_count"],
         "sample_page": sample_page,
         "pasted_text": scope["pasted_text"],

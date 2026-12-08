@@ -33,8 +33,8 @@ def resolved_route(request):
 
 
 class RequestLog:
-    def __init__(self, method, path):
-        self.id = uuid4()
+    def __init__(self, method, path, request_id=None):
+        self.id = request_id or uuid4()
         self.method = method if method in HTTPMethod.__members__ else "OTHER"
         self.route = route_label(path)
         self.started_at = monotonic()
@@ -62,8 +62,8 @@ class RequestLog:
 
 
 @contextmanager
-def track_request(method, path):
-    request = RequestLog(method, path)
+def track_request(method, path, request_id=None):
+    request = RequestLog(method, path, request_id)
     token = active_request.set(request)
     try:
         yield request

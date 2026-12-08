@@ -163,12 +163,22 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
             )
         )
         self.login("viewer")
-        filters = {"type": "image", "view": "gallery", "page": 2, "q": "harbour"}
-        gallery = self.client.get(self.url("list"), filters)
+        filters = {
+            "type": "image",
+            "view": "gallery",
+            "page": 2,
+            "q": "harbour",
+            "state": "all",
+        }
+        gallery = self.client.get(self.url("list"), filters | {"ignored": "discard"})
         self.assertContains(gallery, "<h1>Images</h1>")
         self.assertContains(gallery, "size=thumbnail", count=1)
         self.assertNotContains(gallery, "Add image")
         self.assertNotContains(gallery, "Interview notes")
+        self.assertContains(
+            gallery,
+            'href="?type=image&amp;view=gallery&amp;page=1&amp;q=harbour&amp;state=all"',
+        )
         self.assertEqual(gallery.context["rows"][0]["id"], first.pk)
         reader = self.client.get(gallery.context["rows"][0]["url"])
         self.assertContains(reader, "Back to images")

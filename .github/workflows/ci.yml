@@ -98,6 +98,7 @@ jobs:
       POSTGRES_PASSWORD: synthetic-ci-password
       POSTGRES_HOST: 127.0.0.1
       POSTGRES_PORT: "5432"
+      PANDECT_REQUEST_ACTIVITY_TEST_DSN: postgresql://pandect:synthetic-ci-password@127.0.0.1:5432/test_request_activity
     services:
       postgres:
         image: postgres:18.7-trixie@sha256:c699303802144847d238196173655dbbecf7a96aeca1565f2b02eb671a1f0b6b
@@ -138,6 +139,8 @@ jobs:
           printf '%s\n' "$RUNNER_TEMP/age" >> "$GITHUB_PATH"
       - name: Apply initial migrations to PostgreSQL
         run: uv run --locked python manage.py migrate --noinput
+      - name: Create isolated request audit test database
+        run: docker exec ${{ job.services.postgres.id }} createdb -U pandect test_request_activity
       - name: Test against PostgreSQL and validate database configuration
         run: make test database-check TEST_ARGS='--noinput --parallel 2 --timing --durations 20'
 

@@ -123,7 +123,9 @@ def case_list(request):
         {
             "page_obj": page,
             "query": query,
+            "query_params": parameters,
             "ownership": ownership,
+            "ownership_filtered": ownership != "all",
             "create_case_url": reverse("cases:case_create", query=parameters),
             "import_case_url": (
                 reverse("cases:transfer_import", query=parameters)

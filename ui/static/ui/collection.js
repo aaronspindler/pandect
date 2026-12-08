@@ -41,7 +41,8 @@ window.PandectPage((signal) => {
       const params = returnKey
         ? new URLSearchParams(destination.searchParams.get(returnKey))
         : destination.searchParams;
-      for (const key of ["q", "page"]) {
+      const keys = element.hasAttribute("data-collection-reset-page") ? ["q"] : ["q", "page"];
+      for (const key of keys) {
         if (url.searchParams.has(key)) params.set(key, url.searchParams.get(key));
         else params.delete(key);
       }

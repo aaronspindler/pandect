@@ -604,6 +604,9 @@ with urlopen(base_url + "/accounts/login/", timeout=5) as response:
     assert b'name="login"' in response.read()
 PYTHON
 
+# Exercise the optional private audit using the release server and ingester.
+compose exec -T web python - < "$smoke_root/scripts/request-audit-smoke.py"
+
 # Qualify real browser-visible latency on a host with Playwright installed.
 # The public port and fixture configuration belong to this disposable project.
 if [ "$workspace_browser" = 1 ]; then

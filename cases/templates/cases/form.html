@@ -10,10 +10,7 @@
 </div>
 <form method="post" class="form-panel" data-unsaved-form>
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
-<div class="form-actions">
-<button class="button button-primary" type="submit">Create case</button>
-<a class="button" href="{{ case_list_url }}">Cancel</a>
-</div>
+{% include 'ui/components/form_actions.html' with submit_label='Create case' cancel_url=case_list_url only %}
 </form>
 </div>
 {% endblock %}

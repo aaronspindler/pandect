@@ -1,0 +1,6 @@
+{% if field %}
+  <label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}
+{% else %}
+  <label for="{{ input_id }}">{{ label }}</label>
+  <input id="{{ input_id }}" name="q" type="search" value="{{ query }}" maxlength="200"{% if placeholder %} placeholder="{{ placeholder }}"{% endif %}>
+{% endif %}

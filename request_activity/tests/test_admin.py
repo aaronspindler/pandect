@@ -1,4 +1,6 @@
-from datetime import UTC, date, datetime
+import os
+from datetime import UTC, datetime
+from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID
@@ -10,7 +12,6 @@ from django.urls import reverse
 
 from accounts.tests.testing import verify_test_email
 from request_activity.store import StoreUnavailable
-from request_activity.views import OPERATOR_GROUP
 
 EVENT_ID = UUID("226a35ba-b612-42b4-ac81-f915fe6ba0ae")
 OBSERVED_AT = datetime(2026, 11, 25, 18, 30, tzinfo=UTC)
@@ -28,7 +29,7 @@ class RequestActivityAdminTests(TestCase):
         cls.investigator = user_model.objects.create_user("investigator")
         for user in (cls.operator, cls.staff, cls.superuser):
             verify_test_email(user)
-        cls.group = Group.objects.create(name=OPERATOR_GROUP)
+        cls.group = Group.objects.create(name="Request activity operators")
         cls.operator.groups.add(cls.group)
         cls.investigator.groups.add(cls.group)
 
@@ -46,55 +47,74 @@ class RequestActivityAdminTests(TestCase):
         self.reader.lookup.return_value = SimpleNamespace(
             rows=(), first_seen=None, last_seen=None, next_cursor=None
         )
-        self.reader.repeat_summary.return_value = SimpleNamespace(
-            start_date=date(2026, 10, 27),
-            end_date=date(2026, 11, 25),
-            eligible_requests=0,
-            unknown_fingerprints=0,
-            versions=(),
-            latest_record_at=None,
+        self.reader.gaps.return_value = ()
+        self.record = SimpleNamespace(
+            event_id=EVENT_ID,
+            occurred_at=OBSERVED_AT,
+            method="POST",
+            route="cases",
+            status=200,
+            ip="192.0.2.11",
+            fingerprint=FINGERPRINT,
+            account_id=self.investigator.pk,
+            details={
+                "path": "/cases/example/search/",
+                "query": "q=private%20term",
+                "headers": [
+                    ["custom", "<script>unsafe</script>"],
+                    ["custom", "second"],
+                ],
+                "body": {"state": "complete", "captured_bytes": 7, "observed_bytes": 7},
+            },
         )
+        self.reader.get.return_value = self.record
+        self.detail = reverse("request_activity_detail", args=[EVENT_ID])
+        self.body = reverse("request_activity_body", args=[EVENT_ID])
+        self.delete = reverse("request_activity_delete", args=[EVENT_ID])
 
-    def test_only_active_staff_with_the_group_can_open_request_history(self):
-        self.assertEqual(self.client.get(self.url).status_code, 302)
-        for user, denied_status in (
-            (self.investigator, 302),
+    def test_all_routes_require_verified_active_superuser_on_each_request(self):
+        for user, status in (
             (self.staff, 403),
-            (self.superuser, 403),
+            (self.operator, 403),
+            (self.investigator, 302),
         ):
-            with self.subTest(user=user):
-                self.client.force_login(user)
-                self.assertEqual(self.client.get(self.url).status_code, denied_status)
+            self.client.force_login(user)
+            for url in (self.url, self.detail, self.body, self.delete):
+                with self.subTest(user=user, url=url):
+                    self.assertEqual(self.client.get(url).status_code, status)
         self.open_reader.assert_not_called()
-
-        self.client.force_login(self.operator)
-        self.assertContains(
-            self.client.get(self.url), "No request records are available yet."
-        )
+        self.client.force_login(self.superuser)
         self.assertContains(
             self.client.get(reverse("admin:index")), f'href="{self.url}"'
         )
-        self.operator.groups.remove(self.group)
-        self.assertEqual(self.client.get(self.url).status_code, 403)
+        self.assertContains(self.client.get(self.detail), "q=private%20term")
+        self.superuser.is_superuser = False
+        self.superuser.save(update_fields=["is_superuser"])
+        for url in (self.url, self.detail, self.body, self.delete):
+            self.assertEqual(self.client.get(url).status_code, 403)
         self.assertNotContains(
             self.client.get(reverse("admin:index")), f'href="{self.url}"'
         )
-        self.open_reader.assert_called_once()
 
     @override_settings(PANDECT_REQUEST_ACTIVITY_ENABLED=False)
-    def test_disabled_hides_the_link_and_history(self):
-        self.client.force_login(self.operator)
-        self.assertEqual(self.client.get(self.url).status_code, 404)
-        self.assertNotContains(
+    def test_retained_history_remains_searchable_when_capture_is_off(self):
+        self.client.force_login(self.superuser)
+        self.assertContains(
+            self.client.get(self.url), "New request capture is disabled"
+        )
+        self.assertContains(self.client.get(self.detail), "q=private%20term")
+        self.assertContains(
             self.client.get(reverse("admin:index")), f'href="{self.url}"'
         )
-        self.open_reader.assert_not_called()
 
     def test_search_and_older_page_are_exact_private_posts(self):
-        self.client.force_login(self.operator)
+        self.client.force_login(self.superuser)
         self.reader.lookup.return_value = SimpleNamespace(
             rows=(
                 SimpleNamespace(
+                    event_id=EVENT_ID,
+                    account_id=None,
+                    details={},
                     occurred_at=OBSERVED_AT,
                     method="GET",
                     status=200,
@@ -114,13 +134,14 @@ class RequestActivityAdminTests(TestCase):
             "end": "2026-11-25",
         }
         response = self.client.post(self.url, filters)
-        self.assertContains(response, "Server-reported status")
+        self.assertContains(response, self.detail)
         self.assertContains(response, "First seen")
         self.assertContains(response, "2001:db8::4")
         self.assertContains(response, "Show older requests")
         self.assertNotContains(response, "?ip=")
         self.assertIn("no-store", response.headers["Cache-Control"])
         self.reader.lookup.assert_called_once_with(
+            account_id=None,
             ip="2001:db8::4",
             fingerprint=FINGERPRINT,
             after=datetime(2026, 11, 24, tzinfo=UTC),
@@ -137,13 +158,13 @@ class RequestActivityAdminTests(TestCase):
         )
 
     def test_get_query_parameters_do_not_drive_private_search(self):
-        self.client.force_login(self.operator)
+        self.client.force_login(self.superuser)
         response = self.client.get(self.url, {"ip": "198.51.100.24"})
         self.assertNotContains(response, "198.51.100.24")
         self.assertIsNone(self.reader.lookup.call_args.kwargs["ip"])
 
     def test_invalid_filters_and_direct_mutation_never_query_history(self):
-        self.client.force_login(self.operator)
+        self.client.force_login(self.superuser)
         for data, message in (
             ({"ip": "wrong"}, "Enter a valid IPv4 or IPv6 address."),
             ({"fingerprint": "v1:wrong"}, "Enter a complete versioned fingerprint."),
@@ -162,13 +183,13 @@ class RequestActivityAdminTests(TestCase):
 
     def test_post_requires_csrf(self):
         client = Client(enforce_csrf_checks=True)
-        client.force_login(self.operator)
+        client.force_login(self.superuser)
         response = client.post(self.url, {"ip": "198.51.100.24"})
         self.assertEqual(response.status_code, 403)
         self.open_reader.assert_not_called()
 
     def test_store_outage_is_distinct_from_empty_results(self):
-        self.client.force_login(self.operator)
+        self.client.force_login(self.superuser)
         self.assertContains(
             self.client.post(self.url, {"ip": "198.51.100.24"}),
             "No requests match this search.",
@@ -181,19 +202,34 @@ class RequestActivityAdminTests(TestCase):
         self.assertNotContains(response, "hidden result details", status_code=503)
         self.assertNotContains(response, "No request records", status_code=503)
 
-    def test_repeat_summary_and_capture_gap_are_visible(self):
-        self.client.force_login(self.operator)
-        self.reader.repeat_summary.return_value = SimpleNamespace(
-            start_date=date(2026, 10, 27),
-            end_date=date(2026, 11, 25),
-            eligible_requests=10,
-            unknown_fingerprints=2,
-            versions=(
-                SimpleNamespace(
-                    version="v1", distinct_fingerprints=4, repeat_fingerprints=2
-                ),
-            ),
-            latest_record_at=OBSERVED_AT,
+    @override_settings(PANDECT_REQUEST_ACTIVITY_ENABLED=False)
+    @patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_READER_DSN": ""})
+    def test_unconfigured_installation_explains_why_history_is_off(self):
+        self.client.force_login(self.superuser)
+        self.open_reader.side_effect = StoreUnavailable("unconfigured")
+        self.assertContains(
+            self.client.get(self.url), "no history database is configured"
+        )
+
+    def test_search_by_account_username_or_uuid(self):
+        self.client.force_login(self.superuser)
+        for value in (self.investigator.username, str(self.investigator.pk)):
+            self.assertEqual(
+                self.client.post(self.url, {"account": value}).status_code, 200
+            )
+            self.assertEqual(
+                self.reader.lookup.call_args.kwargs["account_id"], self.investigator.pk
+            )
+        self.assertContains(
+            self.client.post(self.url, {"account": "absent"}),
+            "existing username",
+            status_code=400,
+        )
+
+    def test_only_request_history_and_known_gap_intervals_are_displayed(self):
+        self.client.force_login(self.superuser)
+        self.reader.gaps.return_value = (
+            SimpleNamespace(started_at=OBSERVED_AT, last_at=OBSERVED_AT),
         )
         self.capture_health.return_value = {
             "heartbeat_at": OBSERVED_AT,
@@ -203,10 +239,46 @@ class RequestActivityAdminTests(TestCase):
             "stale": True,
         }
         response = self.client.get(self.url)
-        self.assertContains(response, "2026-10-27 through 2026-11-25 UTC")
-        self.assertContains(response, "Seen on multiple dates")
-        self.assertContains(response, "<strong>10</strong> eligible page requests")
-        self.assertContains(response, "<strong>2</strong> without a usable fingerprint")
-        self.assertContains(response, "Latest known capture gap")
+        self.assertNotContains(response, "Repeat fingerprints")
+        self.assertContains(response, "Known capture gaps")
         self.assertContains(response, "6 buffered records")
         self.assertContains(response, "Capture status is stale.")
+
+    def test_details_and_download_escape_inputs_and_require_a_retained_body(self):
+        self.client.force_login(self.superuser)
+        response = self.client.get(self.detail)
+        self.assertContains(response, "&lt;script&gt;unsafe&lt;/script&gt;")
+        self.assertContains(response, self.body)
+        with patch(
+            "request_activity.views.open_body", return_value=BytesIO(b"example")
+        ):
+            response = self.client.get(self.body)
+            self.assertEqual(response["Content-Type"], "application/octet-stream")
+            self.assertIn("attachment", response["Content-Disposition"])
+            self.assertIn("no-store", response["Cache-Control"])
+            self.assertEqual(b"".join(response.streaming_content), b"example")
+        self.record.details = {}
+        self.assertContains(
+            self.client.get(self.detail), "predates detailed request capture"
+        )
+        self.assertEqual(self.client.get(self.body).status_code, 404)
+        self.reader.get.return_value = None
+        self.assertEqual(self.client.get(self.detail).status_code, 404)
+
+    @patch("request_activity.views.delete_event", return_value=True)
+    def test_explicit_superuser_deletion_requires_a_confirmed_csrf_protected_post(
+        self, delete
+    ):
+        self.client.force_login(self.superuser)
+        self.assertContains(self.client.get(self.delete), "Delete this request record?")
+        self.assertEqual(self.client.post(self.delete, {}).status_code, 400)
+        client = Client(enforce_csrf_checks=True)
+        client.force_login(self.superuser)
+        self.assertEqual(
+            client.post(self.delete, {"confirm": str(EVENT_ID)}).status_code, 403
+        )
+        delete.assert_not_called()
+        self.assertRedirects(
+            self.client.post(self.delete, {"confirm": str(EVENT_ID)}), self.url
+        )
+        delete.assert_called_once_with(EVENT_ID)

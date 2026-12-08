@@ -81,24 +81,37 @@ def open_writer(path):
                 )
                 """
             )
+            db.execute(
+                """CREATE TABLE IF NOT EXISTS pending_gap (
+                       started_at TEXT PRIMARY KEY, last_at TEXT NOT NULL
+                   )"""
+            )
         yield db
 
 
-def write_batch(db, events, heartbeat_at, last_gap_at):
+def encode_event(event):
+    """Freeze the metadata as SQLite TEXT with one ASCII byte per character."""
+    return event["event_id"], json.dumps(
+        event, ensure_ascii=True, separators=(",", ":")
+    )
+
+
+def write_batch(db, encoded_events, heartbeat_at, last_gap_at, *, gaps=None):
     with db:
         db.executemany(
             """
             INSERT INTO pending_request (event_id, queued_at, payload)
             VALUES (?, ?, ?) ON CONFLICT (event_id) DO NOTHING
             """,
-            (
-                (
-                    event["event_id"],
-                    heartbeat_at,
-                    json.dumps(event, separators=(",", ":")),
-                )
-                for event in events
-            ),
+            ((event_id, heartbeat_at, payload) for event_id, payload in encoded_events),
+        )
+        if gaps is None:
+            gaps = [(last_gap_at, last_gap_at)] if last_gap_at else []
+        db.executemany(
+            """INSERT INTO pending_gap (started_at, last_at) VALUES (?, ?)
+               ON CONFLICT (started_at) DO UPDATE SET
+                   last_at = max(pending_gap.last_at, excluded.last_at)""",
+            gaps,
         )
         db.execute(
             """
@@ -129,6 +142,44 @@ def read_batch(path: str | Path, limit: int) -> list[dict]:
                 return []
             raise
         return [json.loads(payload) for (payload,) in rows]
+
+
+def read_gap_batch(path, limit):
+    with _connect(path) as db:
+        if db is None:
+            return []
+        try:
+            return db.execute(
+                """SELECT started_at, last_at FROM pending_gap
+                   ORDER BY started_at LIMIT ?""",
+                (limit,),
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return []
+            raise
+
+
+def acknowledge_gaps(path, gaps):
+    with _connect(path) as db:
+        if db is not None:
+            with db:
+                db.executemany(
+                    "DELETE FROM pending_gap WHERE started_at = ? AND last_at = ?", gaps
+                )
+
+
+def pending_event_ids(path, event_ids):
+    """A missing spool during orphan reconciliation is not proof of its contents."""
+    with _connect(path) as db:
+        if db is None:
+            raise FileNotFoundError("Request activity spool is unavailable.")
+        placeholders = ", ".join("?" for _ in event_ids)
+        rows = db.execute(
+            f"SELECT event_id FROM pending_request WHERE event_id IN ({placeholders})",
+            [str(event_id) for event_id in event_ids],
+        ).fetchall()
+        return {row[0] for row in rows}
 
 
 def acknowledge(path: str | Path, event_ids: Sequence[str]) -> None:

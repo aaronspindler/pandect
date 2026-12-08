@@ -19,6 +19,7 @@ from django.urls import Resolver404, resolve
 from accounts.verification import has_verified_email
 from cases.permissions import get_case_with_role
 from config.request_capacity import RequestCapacity
+from request_activity.middleware import identify_request
 
 logger = logging.getLogger("pandect.runtime")
 HEARTBEAT_SECONDS = 15
@@ -39,6 +40,7 @@ def subscription_scope(request, case_id):
     try:
         SessionMiddleware(lambda request: None).process_request(request)
         user = get_user(request)
+        identify_request(request, user)
         if user.is_authenticated and user.is_active and has_verified_email(user):
             try:
                 _, role = get_case_with_role(user, case_id)

@@ -13,8 +13,9 @@ PRIVATE_BODY_SLOTS = RequestCapacity(16, source=4, user=3)
 
 
 class RequestBody:
-    def __init__(self, receive):
+    def __init__(self, receive, audit=None):
         self.receive = receive
+        self.audit = audit
         self.watch_disconnect = asyncio.Event()
         # Only authorized uploads roll over to disk before multipart parsing.
         self.file = tempfile.SpooledTemporaryFile(mode="w+b")
@@ -66,14 +67,17 @@ class RequestBody:
                         await asyncio.to_thread(self.write_to_disk, chunk)
                     else:
                         self.file.write(chunk)
-                if not message.get("more_body", False):
+                complete = not message.get("more_body", False)
+                if self.audit is not None:
+                    self.audit.observe_body(chunk, complete)
+                if complete:
                     self.watch_disconnect.set()
                     return total
 
 
 class PandectASGIHandler(ASGIHandler):
     async def handle(self, scope, receive, send):
-        body = RequestBody(receive)
+        body = RequestBody(receive, scope.get("pandect.audit"))
         try:
             await super().handle({**scope, "pandect.body": body}, body, send)
         finally:

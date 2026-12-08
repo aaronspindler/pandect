@@ -9,6 +9,7 @@
 
 {% block content %}
   <p>This permanently deletes {{ items|length }} selected evidence record{{ items|length|pluralize }}, their original files, imported records, retained call material, and related analysis, reviews, and generated files. This cannot be undone.</p>
+  {% include "request_activity/deletion_notice.html" %}
   {% url opts|admin_urlname:'changelist' as cancel_url %}
   {% if blockers %}
     {% for blocker in blockers %}<p role="alert">{{ blocker }}</p>{% endfor %}

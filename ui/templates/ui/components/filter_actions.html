@@ -1,0 +1,2 @@
+<button class="button button-secondary" type="submit">{{ submit_label }}</button>
+<a data-collection-clear{% if other_filters %} data-other-filters="true"{% endif %} class="button button-secondary" href="{{ clear_url }}"{% if not query and not other_filters %} hidden{% endif %}>Clear filters</a>

@@ -53,6 +53,12 @@ It uses a temporary project, fresh volumes, random loopback ports, and synthetic
 configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
 The AAC recording probe uses the isolated transcription parser and WAV encoder.
+The request audit probe sends a signed-in POST and a case event stream through
+Gunicorn, then verifies PostgreSQL ingestion and the superuser body download.
+The native test jobs also create a separate `test_request_activity` database.
+For equivalent local coverage, point `PANDECT_REQUEST_ACTIVITY_TEST_DSN` at a
+disposable PostgreSQL database with that name and a role allowed to create test
+roles. The tests recreate its audit schema and exercise more than a million rows.
 The smoke test checks that Flower shows distinct task types without exposing
 domain arguments. It also verifies explicit dispatch recovery after a broker
 outage, retained messages after a Redis restart, and queue execution through

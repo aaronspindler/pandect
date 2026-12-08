@@ -8,9 +8,6 @@ from django.utils.cache import add_never_cache_headers
 from django.utils.crypto import salted_hmac
 from gunicorn.glogging import Logger
 
-from request_activity import capture_enabled
-from request_activity.capture import RequestCapture
-
 from .request_logging import active_request, resolved_route
 
 TOKEN_PATH = re.compile(
@@ -151,31 +148,11 @@ class PrivateAccessLogger(Logger):
     def setup(self, cfg):
         super().setup(cfg)
         self.error_log.addFilter(self._redact_errors)
-        self._capture_enabled = capture_enabled()
-        self._request_capture = None
-
-    def start_request_activity(self):
-        if self._capture_enabled:
-            try:
-                capture = RequestCapture.from_environment(self)
-                capture.start()
-            except OSError, RuntimeError, ValueError:
-                self.warning(
-                    "Request activity capture could not start. Check its settings."
-                )
-            else:
-                self._request_capture = capture
-
-    def stop_request_activity(self):
-        if self._request_capture is not None:
-            self._request_capture.stop()
 
     @property
     def access_log_enabled(self):
-        return self._request_capture is not None
+        return False
 
     def access(self, resp, req, environ, request_time):
-        # The ASGI entry point emits the operational request summary. This hook
-        # only feeds the optional private request activity store.
-        if self._request_capture is not None:
-            self._request_capture.enqueue(resp, req, environ, request_time)
+        # The ASGI entry point owns both the safe summary and optional audit.
+        return
