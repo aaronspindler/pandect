@@ -68,7 +68,6 @@
   background: var(--selected);
 }
 .chat-intro h2 { font-size: clamp(1.5rem, 3vw, 2rem); line-height: 1.2; margin-bottom: .5rem; }
-.chat-intro p, .chat-read-intro p { color: var(--secondary); }
 .chat-read-intro { padding-top: 1rem; }
 .chat-read-intro p { margin-bottom: 0; }
 .chat-examples { margin-bottom: 1.5rem; }

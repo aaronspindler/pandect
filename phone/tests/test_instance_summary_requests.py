@@ -9,7 +9,6 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
-from core.analysis.approval import approve_scopes
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.catalogue import project_result
 from core.analysis.errors import AnalysisError
@@ -24,7 +23,7 @@ from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import TRANSCRIPTION_CONFIG
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import approve_scopes, external_grant_kwargs
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
@@ -161,7 +160,7 @@ class InstanceSummaryRequestTests(EvidenceViewTestMixin, TestCase):
             AnalysisRun.objects.filter(operation="session_summaries").count(), 1
         )
 
-    def test_pending_exact_grant_survives_approval_for_the_same_destination(self):
+    def test_pending_run_uses_the_case_generation(self):
         url = self.session(self.message(1))
         self.select_external_ai()
         self.login("editor")
@@ -173,7 +172,7 @@ class InstanceSummaryRequestTests(EvidenceViewTestMixin, TestCase):
         approve_scopes(
             self.case, self.case.owner, [transfer_scope("session_summaries", execution)]
         )
-        self.assertNotEqual(
+        self.assertEqual(
             case_grant_revision(self.case, "session_summaries", execution),
             pinned_revision,
         )
@@ -236,12 +235,10 @@ class InstanceSummaryRequestTests(EvidenceViewTestMixin, TestCase):
             ["gateway", "gateway"],
         )
 
-    def test_unapproved_selected_backend_has_no_private_fallback(self):
+    def test_blocked_case_has_no_private_model_fallback(self):
         original = self.message(1)
         single = self.session(original)
-        self.case.external_analysis_approval = {}
-        self.case.save(update_fields=["external_analysis_approval"])
-        self.case.external_ai_enabled = True
+        self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         self.login("editor")
         for url in (single, self.bulk_url):
@@ -249,7 +246,7 @@ class InstanceSummaryRequestTests(EvidenceViewTestMixin, TestCase):
                 review = self.client.get(url)
                 self.assertContains(
                     review,
-                    "This analysis needs a destination approved in Case settings.",
+                    "Enable external services in Case settings to run this analysis.",
                 )
                 self.assertNotContains(review, "No available sessions need a summary")
                 self.assertNotContains(review, 'name="submission_id"')

@@ -21,6 +21,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.http import NoRedirect
 from core.models import ChatTurn
 
+from .ai import agent_route_revision
 from .checkpoints import authorize_turn
 
 SALT = "pandect.investigation.delivery.v1"
@@ -62,7 +63,7 @@ def dispatch(turn):
         raise AnalysisError("chat_agent_cutover")
     case = authorize_turn(turn)
     config = agent_config()
-    if case.external_analysis_approval.get("agent_url") != config["url"]:
+    if agent_route_revision(case, config["url"]) != turn.approval_revision:
         raise AnalysisError("execution_changed")
     body = json.dumps(
         {

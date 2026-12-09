@@ -186,38 +186,34 @@ its matching retained check if available, including any saved review.
 
 ## Observation maps in findings
 
-**Selected observation positions** loads the case's approved background map with
-the displayed finding or page of results. Circles show reported positions,
+**Selected observation positions** loads configured background tiles when
+external services are available for the case. Circles show reported positions,
 squares show selected address estimates, and diamonds show lookup candidates.
 Markers link to the source observation or retained estimate. The background
 shows geographic context for orientation. Candidate status and retained
 coordinates still govern interpretation.
 
 **Coordinates and sources** works without JavaScript or tiles and includes
-positions outside Web Mercator's latitude range. The interactive markers remain
-available when no background map has been approved. If the interactive map
+positions outside Web Mercator's latitude range. Interactive markers remain
+available with background tiles off. If the interactive map
 cannot start, distinct coordinates also appear in a north-up relative position
 plot with one approximate local distance scale.
 
 ## External tiles and privacy
 
-The locally served [Leaflet build and license](../geo/static/geo/vendor/leaflet/README.md)
-render maps. If the operator configures a tile provider, the case owner can
-review its exact URL template and choose **Approve background map provider**
-under **Case Settings → Approved destinations**. Approval is separate from AI
-processing and geographic lookups. Opening Trips or an observation map after
-approval sends the provider the browser IP, site origin and viewed tile areas.
-Marker details and evidence render within Pandect. Tile images use origin-only
-referrers and follow the provider's cache headers.
+The locally served [Leaflet build](../geo/static/geo/vendor/leaflet/README.md)
+renders maps. Opening Trips or an observation map uses the configured tile
+provider when [external services](cases.md#external-ai-and-hosted-search) are
+available. The provider receives the browser IP, site origin, and viewed tile
+areas. Marker details and evidence render within Pandect. Tile images use
+origin-only referrers and follow the provider's cache headers.
 
-Pandect checks current case access and approval on each tile request before
-sending the browser to the provider. **Revoke approval** stops new tile requests
-from an open page. Tiles the browser already loaded can remain visible until
-the page reloads. Changing the configured URL template requires review of the
-new template. Trip paths, POIs and source links remain available with tiles off.
-Trips and trip details distinguish disabled background maps from pending
-case-owner approval and link owners directly to the provider review. After
-approval, reload an open map to load the background.
+Pandect checks current case access, the external-services switch, and the
+configured destination on each tile redirect. Disabling external services stops
+new redirects from open pages. Tiles the browser already loaded can remain
+visible until reload. Reload an open map after enabling external services or
+changing the provider. Trip paths, POIs, and source links remain available with
+tiles off.
 
 Basemaps provide orientation. Use [Geographic context](analysis-geographic-context.md)
 for explicit lookups with retained responses and provenance.
@@ -231,7 +227,7 @@ explain retry and leave paths, POIs, and lists usable.
 
 | Variable | Default and behavior |
 | --- | --- |
-| `PANDECT_MAP_TILE_URL` | Empty disables background tiles. Configured tiles require approval per case. OpenStreetMap: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. Use an HTTPS raster template with `{z}`, `{x}`, `{y}` and no credentials, query, or fragment. The browser receives the tile destination. |
+| `PANDECT_MAP_TILE_URL` | Empty disables background tiles. OpenStreetMap: `https://tile.openstreetmap.org/{z}/{x}/{y}.png`. Use an HTTPS raster template with `{z}`, `{x}`, `{y}` and no credentials, query, or fragment. The browser receives the tile destination when external services are available. |
 | `PANDECT_MAP_TILE_ATTRIBUTION` | Optional plain-text provider attribution; OpenStreetMap copyright remains visible. |
 
 Compose passes both to the shared application environment. Hosted/high-volume use
@@ -251,6 +247,6 @@ uv run --locked --env-file .env python manage.py test --settings=config.tests.se
 
 The browser journeys use synthetic trips and POIs with mocked tiles. Cover
 keyboard controls, reflow, unavailable tiles, estimate selection, source
-navigation, case-owner tile approval and revocation, and the no-JavaScript list.
+navigation, the case external-services switch, and the no-JavaScript list.
 Keep captures under ignored
 `data/validation/maps/`.

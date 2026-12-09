@@ -11,11 +11,10 @@
   {% if scope_changed %}<p class="notice" role="alert">The sessions or AI service changed. Review the updated selection.</p>{% endif %}
   {% if bulk %}
     {% if review_page.has_other_pages %}
-      <p>Review up to {{ sessions_per_review }} saved sessions at a time. Requests cover eligible sessions on this page.</p>
+      <p>This request covers eligible sessions on this page.</p>
       {% include 'ui/components/pagination.html' with page=review_page label='Session review pages' query=request.GET parameter='review_page' only %}
     {% endif %}
     {% if instances %}
-      <p>Request a separate summary for each included session. Saved summaries are kept.</p>
       <details class="disclosure" id="included-instances">
         <summary>Sessions included · {{ eligible_count }}</summary>
         <ol>{% for instance in instances %}<li><a href="{{ instance.url }}">{% if instance.first_at %}<time datetime="{{ instance.first_at|date:'c' }}">{{ instance.first_at|date:'j M Y, H:i:s T' }}</time>{% else %}Time not recorded{% endif %} · {{ instance.count }} message{{ instance.count|pluralize }}</a></li>{% endfor %}</ol>

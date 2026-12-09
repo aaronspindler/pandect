@@ -66,7 +66,7 @@
           <p><a class="button button-primary" href="{% url 'cases:transfer_download' job.pk %}">Download case package</a></p>
         {% endif %}
       {% else %}
-        <p>You will own this case. It stays private until you invite collaborators. External AI starts off.</p>
+        <p>You will own this case. External services start off.</p>
         <form class="form-layout" method="post" action="{{ confirm_url }}">
           {% csrf_token %}
           {% include 'ui/components/form_fields.html' with form=form %}
@@ -74,7 +74,6 @@
         </form>
       {% endif %}
     {% elif job.status == 'complete' and job.result_case_id %}
-      <p>Your private case is ready.</p>
       <div class="actions">
         <a class="button button-primary" href="{% url 'core:analysis:index' job.result_case_id %}">Open case</a>
         <a class="button button-secondary" href="{% url 'cases:transfer_receipt' job.result_case_id %}">View import receipt</a>

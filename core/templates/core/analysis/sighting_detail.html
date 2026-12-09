@@ -20,9 +20,8 @@
 <p class="notice">Proposal unavailable. Its exact retained sources or comparisons could not be verified.</p>
 {% elif result %}
 {% if stale_code %}<p class="notice">Historical proposal. A source or comparison is no longer current. Review is closed for this version.</p>{% endif %}
-<p>These connections can guide review. A shared identifier, reported association or nearby observation alone cannot verify identity, ownership, presence or a shared event.</p>
 <section class="analysis-section" aria-labelledby="sighting-links">
-  <h2 id="sighting-links" tabindex="-1">Direct connections</h2>
+  <h2 id="sighting-links" tabindex="-1">Candidate connections</h2>
   {% for link in links %}
   <details class="disclosure" open>
     <summary><strong>{{ link.basis }}</strong> · {{ link.endpoints.1.title }}</summary>
@@ -46,7 +45,7 @@
 {% if alternatives.object_list or alternatives.has_other_pages %}
 <section class="analysis-section" aria-labelledby="sighting-alternatives">
   <h2 id="sighting-alternatives">Multiple groupings</h2>
-  <p>These saved proposals share at least one exact observation or region. Each has its own review.</p>
+  <p>Other proposals with a shared observation or image region.</p>
   <ul class="source-list">
     {% for row in alternatives %}<li><a href="{% url 'core:analysis:sighting_detail' case.pk row.run.pk %}">{{ row.title }} · {{ row.description }}</a> <small>{{ row.run.created_at|date:'j M Y, H:i T' }}</small></li>{% endfor %}
   </ul>
@@ -56,7 +55,6 @@
 {% if can_edit and not stale_code %}
 <section class="analysis-section" aria-labelledby="sighting-review-heading">
   <h2 id="sighting-review-heading">Review proposal</h2>
-  <p>Record your assessment of this group. Any later decision adds to its review history.</p>
   <form class="form-actions" method="post" action="{{ review_url }}">
     {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">
     <button class="button button-primary" type="submit" name="decision" value="accepted">Accept for review</button>

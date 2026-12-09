@@ -3,6 +3,8 @@
 from collections import defaultdict
 from dataclasses import dataclass, field
 
+from cases.external import external_services_allowed
+
 
 @dataclass
 class Discovery:
@@ -19,7 +21,7 @@ def discover(case, actor, query, *, kind="", records=False):
     result = Discovery()
     if not query:
         return result
-    if actor is None or not case.external_ai_enabled:
+    if actor is None or not external_services_allowed(case):
         result.notice = NOTICES["search_disabled"]
         return result
     try:

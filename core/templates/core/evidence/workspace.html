@@ -70,8 +70,8 @@
       {% else %}
       <div class="empty-state compact-empty">
         {% if query or selected_kind or selected_person %}<h2>No matching evidence</h2><p>Try another search or clear your filters.</p><a href="{% url 'core:evidence:list' case_id=case.pk %}">Clear filters</a>
-        {% elif state == 'archived' %}<h2>No archived evidence</h2><p>Archived evidence remains available to current case members.</p>
-        {% else %}<h2>No evidence yet</h2>{% if can_edit %}<p>Add files, text, communications, or locations. Supported checks run automatically.</p>{% else %}<p>An owner or editor can add evidence to this case.</p>{% endif %}{% endif %}
+        {% elif state == 'archived' %}<h2>No archived evidence</h2>
+        {% else %}<h2>No evidence yet</h2>{% if can_edit %}<p>Add files, text, communications, or locations.</p>{% endif %}{% endif %}
       </div>
       {% endif %}
     </div>

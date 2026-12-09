@@ -11,14 +11,17 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
-from core.analysis.approval import approve_scopes, revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import snapshot_execution, transfer_scope
 from core.analysis.services import start_run
 from core.analysis.sources import Source
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import (
+    approve_scopes,
+    external_grant_kwargs,
+    revoke_case_execution,
+)
 from core.analysis.worker import process_run
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.task_delivery import TaskDelivery
@@ -120,6 +123,8 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
     def test_disabled_ai_keeps_built_in_keyword_and_exchange_checks(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         self.publish()
         batch = CaseAnalysisBatch.objects.get()
         self.drain(batch)
@@ -735,7 +740,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
         )
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_approval_revocation_stops_import_ai_without_fallback(self):
+    def test_case_external_services_switch_stops_import_ai_without_fallback(self):
         self.select_external_ai()
         final = self.publish()
         initial_batch = CaseAnalysisBatch.objects.get(scope__type="messages")
@@ -744,7 +749,7 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(run.external_processing)
         revoke_case_execution(self.case)
         with patch("core.analysis.gateway.GatewayClient.infer") as send:
-            self.assertEqual(process_run(run.pk), "external_processing_not_approved")
+            self.assertEqual(process_run(run.pk), "external_processing_disabled")
         send.assert_not_called()
         self.login("owner")
         endpoint = reverse(

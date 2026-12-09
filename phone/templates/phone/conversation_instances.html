@@ -72,7 +72,6 @@
 {% else %}
 <section class="empty-state">
   <h2>No saved sessions</h2>
-  <p>Inferred sessions group messages by reported participants and times.</p>
   <div class="actions">
     {% if can_edit %}<a class="button button-primary" href="{% url 'phone:group_conversation' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Group this conversation</a>{% endif %}
     <a data-workspace-link class="button button-secondary" href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">View messages</a>

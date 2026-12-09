@@ -40,12 +40,8 @@ class RequestActivityAdminTests(TestCase):
         reader_patch = patch("request_activity.views.Reader")
         self.open_reader = reader_patch.start()
         self.addCleanup(reader_patch.stop)
-        health_patch = patch(
-            "request_activity.views._capture_health", return_value=None
-        )
-        self.capture_health = health_patch.start()
-        self.addCleanup(health_patch.stop)
         self.reader = self.open_reader.return_value.__enter__.return_value
+        self.reader.health.return_value = None
         self.reader.lookup.return_value = SimpleNamespace(
             rows=(), first_seen=None, last_seen=None, next_cursor=None
         )
@@ -165,6 +161,15 @@ class RequestActivityAdminTests(TestCase):
         self.assertNotContains(response, "198.51.100.24")
         self.assertIsNone(self.reader.lookup.call_args.kwargs["ip"])
 
+    def test_durable_start_shows_when_the_completion_has_not_arrived(self):
+        self.client.force_login(self.superuser)
+        self.record.status = None
+        self.record.details = {"path": "/example/", "outcome": "pending"}
+        self.reader.lookup.return_value.rows = (self.record,)
+        self.assertContains(self.client.get(self.url), "Completion unrecorded")
+        self.assertContains(self.client.get(self.detail), "Completion unrecorded")
+        self.assertEqual(self.client.get(self.body).status_code, 404)
+
     def test_invalid_filters_and_direct_mutation_never_query_history(self):
         self.client.force_login(self.superuser)
         for data, message in (
@@ -205,12 +210,13 @@ class RequestActivityAdminTests(TestCase):
         self.assertNotContains(response, "No request records", status_code=503)
 
     @override_settings(PANDECT_REQUEST_ACTIVITY_ENABLED=False)
-    @patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_READER_DSN": ""})
-    def test_unconfigured_installation_explains_why_history_is_off(self):
+    def test_disabled_capture_still_reports_unavailable_history(self):
         self.client.force_login(self.superuser)
-        self.open_reader.side_effect = StoreUnavailable("unconfigured")
+        self.open_reader.side_effect = StoreUnavailable("database unavailable")
         self.assertContains(
-            self.client.get(self.url), "no history database is configured"
+            self.client.get(self.url),
+            "history is temporarily unavailable",
+            status_code=503,
         )
 
     def test_search_by_account_username_or_uuid(self):
@@ -233,7 +239,7 @@ class RequestActivityAdminTests(TestCase):
         self.reader.gaps.return_value = (
             SimpleNamespace(started_at=OBSERVED_AT, last_at=OBSERVED_AT),
         )
-        self.capture_health.return_value = {
+        self.reader.health.return_value = {
             "heartbeat_at": OBSERVED_AT,
             "last_gap_at": OBSERVED_AT,
             "queued_oldest_at": OBSERVED_AT,
@@ -245,6 +251,11 @@ class RequestActivityAdminTests(TestCase):
         self.assertContains(response, "Known capture gaps")
         self.assertContains(response, "6 buffered records")
         self.assertContains(response, "Capture status is stale.")
+
+        self.reader.health.side_effect = StoreUnavailable
+        response = self.client.get(self.url)
+        self.assertContains(response, "Known capture gaps")
+        self.assertContains(response, "Capture status is unavailable.")
 
     def test_details_and_download_escape_inputs_and_require_a_retained_body(self):
         self.client.force_login(self.superuser)

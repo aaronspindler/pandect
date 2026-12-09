@@ -1,4 +1,4 @@
-"""Choose one exact retained quotation and queue its approved comparison."""
+"""Choose one exact retained quotation and queue its comparison."""
 
 from django import forms
 from django.contrib import messages
@@ -11,6 +11,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from cases.external import external_services_allowed
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
@@ -91,6 +92,7 @@ def _render(request, case, *, draft_data, **context):
         case_context(case, request.user)
         | {
             "nav_section": "analysis",
+            "execution": draft_data.get("execution"),
             "tokens": draft_data["tokens"],
             "submission_id": draft_data["submission_id"],
             "picker_state": draft_data.get("picker_state", {}),
@@ -127,7 +129,7 @@ def prepare(
     rows, claim_sources = _comparison_rows(sources)
     draft = {
         "digest": digest,
-        "revision": str(case.external_ai_revision),
+        "execution": selected_ai_executions(case, OPERATION, {}).get("gateway"),
         "tokens": tokens,
         "submission_id": str(submission_id),
         "chooser_query": chooser_query or {},
@@ -180,8 +182,10 @@ def confirm(request, case_id):
     if form.is_valid():
         try:
             route = selected_ai_executions(case, OPERATION, {}).get("gateway")
-            if not route or draft.get("revision") != str(case.external_ai_revision):
-                raise AnalysisError("external_processing_not_approved")
+            if not external_services_allowed(case):
+                raise AnalysisError("external_processing_disabled")
+            if not route or route != draft.get("execution"):
+                raise AnalysisError("execution_changed")
             run, created = start_available_run(
                 request.user,
                 case,

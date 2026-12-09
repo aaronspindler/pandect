@@ -15,7 +15,7 @@
         <li><a href="#conversation-reporting">Conversation reporting</a></li>
         <li><a href="#rename-case">Case details</a></li>
         <li><a href="#case-access">Case access</a></li>
-        <li><a href="#ai-processing">AI processing</a></li>
+        <li><a href="#ai-processing">External services</a></li>
         <li><a href="#case-data">Case data</a></li>
       </ul>
     </nav>
@@ -26,10 +26,9 @@
         <form method="post" action="{% url 'cases:case_reporting_timezone' case.pk %}#conversation-reporting" class="case-settings-reporting-form" data-unsaved-form>
           {% csrf_token %}
           {% include 'ui/components/form_fields.html' with form=reporting_timezone_form %}
-          <p class="case-settings-reporting-approval">
-            Automatic analysis requires external AI and an approved message-session summary destination.
-            <a href="{% url 'cases:case_settings' case.pk %}?destinations=1#external-analysis">Review AI destinations</a>
-          </p>
+          {% if airgap or not case.external_ai_enabled %}
+            <p class="help-text">Automatic analysis needs <a href="#ai-processing">external services</a>.</p>
+          {% endif %}
           <div class="form-actions">
             <button class="button button-primary" type="submit">Save conversation reporting</button>
           </div>
@@ -41,7 +40,6 @@
         {% if latest_details %}
           <section class="notice" aria-labelledby="latest-details-heading">
             <h3 id="latest-details-heading">Latest saved details</h3>
-            <p>Compare these saved details with your changes below.</p>
             <dl class="metadata-grid">
               <div><dt>Case name</dt><dd>{{ latest_details.name }}</dd></div>
             </dl>
@@ -136,7 +134,6 @@
           <section class="section-header" id="case-export" aria-labelledby="case-export-heading">
             <div>
               <h3 id="case-export-heading">Export case</h3>
-              <p class="muted">Prepare an encrypted package for another Pandect installation.</p>
             </div>
             <a class="button" href="{% url 'cases:transfer_export' case.pk %}">Export case</a>
           </section>
@@ -144,7 +141,6 @@
         <section class="section-header" id="case-retention" aria-labelledby="case-retention-heading">
           <div>
             <h3 id="case-retention-heading">Delete this case</h3>
-            <p class="muted">Permanently remove the case, its people, vehicles, and all retained evidence, including archived originals. There is no in-app undo.</p>
           </div>
           <a class="button button-danger" href="{% url 'cases:case_delete' case.pk %}">Delete case…</a>
         </section>

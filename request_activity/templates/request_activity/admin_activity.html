@@ -32,9 +32,7 @@
     </form>
   </section>
 
-  {% if unconfigured %}
-    <p>Request auditing is off and no history database is configured for this installation.</p>
-  {% elif store_unavailable %}
+  {% if store_unavailable %}
     <p class="errornote" role="alert">Request history is temporarily unavailable. Try again later.</p>
   {% elif page %}
     <section class="module" aria-labelledby="request-results-heading">
@@ -66,7 +64,7 @@
                     <td><a href="{% url 'request_activity_detail' row.event_id %}"><time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time></a></td>
                     <td>{{ row.method }}</td>
                     <td>{{ row.details.path|default:row.route }}</td>
-                    <td>{{ row.status|default_if_none:"Unknown" }}</td>
+                    <td>{% if row.details.outcome == "pending" %}Completion unrecorded{% else %}{{ row.status|default_if_none:"Unknown" }}{% endif %}</td>
                     <td>{{ row.account_id|default_if_none:"—" }}</td>
                     <td>{{ row.ip|default_if_none:"Unknown" }}</td>
                     <td><code>{{ row.fingerprint|default_if_none:"Unknown" }}</code></td>
@@ -116,7 +114,7 @@
         {% endif %}
       {% endif %}
       {% if capture %}
-        {% if capture.stale %}
+        {% if capture.stale and capture_enabled %}
           <p>Capture status is stale. Recent records may be missing.</p>
         {% endif %}
         {% if capture.last_gap_at %}
@@ -124,15 +122,15 @@
         {% endif %}
         {% if capture.queued_count %}
           <p>
-            {{ capture.queued_count }} buffered record{{ capture.queued_count|pluralize }} awaiting ingestion.
+            Web workers reported {{ capture.queued_count }} buffered record{{ capture.queued_count|pluralize }} awaiting a PostgreSQL write.
             {% if capture.queued_oldest_at %}
               Oldest buffered request <time datetime="{{ capture.queued_oldest_at|date:'c' }}">{{ capture.queued_oldest_at|date:"Y-m-d H:i:s" }}</time> UTC.
             {% endif %}
           </p>
-        {% elif not capture.stale %}
-          <p>No buffered records are awaiting ingestion.</p>
+        {% elif capture_enabled and not capture.stale %}
+          <p>Capture is current.</p>
         {% endif %}
-      {% else %}
+      {% elif capture_enabled %}
         <p>Capture status is unavailable.</p>
       {% endif %}
     </section>

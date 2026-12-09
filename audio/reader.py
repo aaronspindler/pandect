@@ -368,7 +368,7 @@ def _moments(case, snapshot, result, cues, reader_url, playable, editor, params)
                 )
             else:
                 context["moments_message"] += (
-                    " New suggestions need a case-approved text analysis route."
+                    " New suggestions require available external text analysis."
                 )
         return context
     references = AnalysisFindingSource.objects.filter(

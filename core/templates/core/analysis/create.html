@@ -6,7 +6,7 @@
 <header class="page-header">
   <div><h1>{{ operation_label|default:'Choose an analysis' }}</h1>
     {% if evidence %}<p>{{ evidence.title }}</p>{% endif %}
-    {% if operation %}<p>{{ result_guidance }}</p>{% else %}<p>Choose what you want to learn beyond the automatic checks.</p>{% endif %}
+    {% if result_guidance %}<p>{{ result_guidance }}</p>{% endif %}
   </div>
   {% if operation %}<a class="record-link" href="{{ chooser_url }}">Change analysis</a>{% endif %}
 </header>
@@ -45,10 +45,8 @@
   {% include 'ui/components/form_errors.html' with error_heading='Review your selection' %}
   {% if form.configuration_readiness %}
     <p class="notice">{{ form.configuration_readiness }}
-      {% if form.configuration_readiness.needs_operator %}Ask the operator to configure the service.
-      {% elif is_owner %}
-        {% if operation == 'geocode_locations' or operation == 'geographic_context' %}<a href="{% url 'cases:case_settings' case.pk %}?destinations=1#geographic-approval-heading">Review geographic destinations</a>.
-        {% else %}<a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Review AI processing in Case settings</a>.{% endif %}
+      {% if form.configuration_readiness.needs_operator %}Ask the operator about service availability.
+      {% elif is_owner %}<a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Open Case settings</a>.
       {% else %}Ask the case owner to review Case settings.{% endif %}
     </p>
   {% endif %}

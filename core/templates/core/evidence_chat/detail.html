@@ -20,13 +20,11 @@
   </div>
 </section>
 <div id="follow-up" tabindex="-1" data-live-region data-live-poll="{{ pending|yesno:'true,false' }}">
+  {% if can_edit %}
   <div class="chat-follow-up chat-reading-column">
-    {% if can_edit %}
-      {% if active_turn and not form.is_bound %}<p class="chat-idle">You can ask a follow-up when the current reply is ready.</p>{% else %}{% include 'core/evidence_chat/composer.html' %}{% endif %}
-    {% else %}
-      <p class="chat-idle">You have read-only access to this chat.</p>
-    {% endif %}
+    {% if active_turn and not form.is_bound %}<p class="chat-idle">Follow up after this reply.</p>{% else %}{% include 'core/evidence_chat/composer.html' %}{% endif %}
   </div>
+  {% endif %}
 </div>
 {% endpartialdef %}
 {% endblock %}

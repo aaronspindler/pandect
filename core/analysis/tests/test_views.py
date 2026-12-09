@@ -278,7 +278,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         PANDECT_GEOCODER_VERSION="1",
         PANDECT_GEOCODER_ATTRIBUTION="Synthetic reference data",
     )
-    def test_geographic_initial_selection_uses_only_the_approved_origin(self):
+    def test_geographic_selection_pins_the_origin_configured_at_submission(self):
         point = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -296,11 +296,16 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             "sources": [f"location:{point.pk}"],
             "submission_id": form["submission_id"].value(),
         }
-        external_grant_kwargs(self.case, "geocode_locations")
         with self.settings(PANDECT_GEOCODER_URL="https://another.example.test/second"):
-            changed = self.client.post(chooser, payload)
-        self.assertContains(changed, "No configured or approved service")
-        self.assertEqual(AnalysisRun.objects.count(), 0)
+            queued = self.client.post(chooser, payload)
+        self.assertEqual(queued.status_code, 302)
+        run = AnalysisRun.objects.get()
+        self.assertEqual(
+            run.parameters["_execution"]["url"], "https://another.example.test/second"
+        )
+        with patch("geo.analysis.external.geocoding.build_opener") as outbound:
+            self.assertEqual(process_run(run.pk), "execution_changed")
+        outbound.assert_not_called()
 
     def test_required_comparison_inputs_are_visible_and_blank_event_never_queues(self):
         point = LocationEvidence.objects.create(
@@ -407,7 +412,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             ),
         )
         form = response.context["form"]
-        self.assertIn("No configured or approved service", str(form.non_field_errors()))
+        self.assertIn("No configured service", str(form.non_field_errors()))
         self.assertEqual(form["sources"].value(), [selected])
         self.assertIn(
             f"document:{document.pk}:-:{runs[1].result.pk}",
@@ -1042,7 +1047,9 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(response, "Search case evidence")
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_external_evidence_requires_approval_current_edit_access_and_csrf(self):
+    def test_external_evidence_requires_case_enabled_current_edit_access_and_csrf(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         url = self.analysis_url(
             "external_evidence", kind="text", evidence_id=self.note.pk
         )
@@ -1053,12 +1060,11 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(self.client.post(url, payload).status_code, expected)
         self.login("owner")
         response = self.client.post(url, payload)
-        self.assertContains(response, "No configured or approved service")
+        self.assertContains(response, "Enable external services")
         self.assertFalse(AnalysisRun.objects.exists())
         csrf_client = Client(enforce_csrf_checks=True)
         csrf_client.force_login(self.users["owner"])
         self.assertEqual(csrf_client.post(url, payload).status_code, 403)
-        external_grant_kwargs(self.case, "content_events")
         self.case.external_ai_enabled = True
         self.case.save(update_fields=["external_ai_enabled"])
         self.assertEqual(self.client.post(url, payload).status_code, 302)
@@ -1177,7 +1183,10 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(self.analysis_url("detail", run=run))
         self.assertContains(response, "source@example.test")
         self.assertContains(response, "Analysis run details")
-        self.assertContains(response, "Limitations")
+        self.assertNotContains(response, "Coverage and notes")
+        self.assertNotContains(
+            response, "Names, organizations, and free-form addresses"
+        )
         self.assertContains(response, "Selected &lt;script&gt;source&lt;/script&gt;")
         self.assertNotContains(response, "<script>source</script>")
         self.assertContains(response, "Characters")
@@ -1198,6 +1207,11 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(data["case_id"], str(self.case.pk))
         self.assertEqual(data["inputs"][0]["sha256"], self.note.sha256)
         self.assertEqual(data["result"]["items"][0]["text"], "source@example.test")
+        self.assertEqual(data["result"]["warnings"], run.result.data["warnings"])
+        self.assertIn(
+            "Names, organizations, and free-form addresses",
+            data["result"]["warnings"][0],
+        )
         self.assertEqual(response["Content-Type"], "application/octet-stream")
         self.assertEqual(
             response["Content-Disposition"],
@@ -1372,10 +1386,13 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.login("editor")
         replacement = CONFIG | {"gateway": "replacement-gateway"}
         with self.settings(PANDECT_AI_GATEWAY=replacement):
+            self.case.external_ai_enabled = False
+            self.case.save(update_fields=["external_ai_enabled"])
             blocked = self.client.post(retry_url, payload, follow=True)
             self.assertContains(blocked, "The service for this run is unavailable.")
             self.assertEqual(AnalysisRun.objects.count(), 1)
-            external_grant_kwargs(self.case, "content_events")
+            self.case.external_ai_enabled = True
+            self.case.save(update_fields=["external_ai_enabled"])
             queued = self.client.post(retry_url, payload)
             run = AnalysisRun.objects.get(previous_run=original)
             self.assertEqual(run.requested_by, self.users["editor"])

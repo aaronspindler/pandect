@@ -279,16 +279,20 @@ class ReprocessingDomainTests(EvidenceViewTestMixin, TestCase):
                 PANDECT_GEOCODER_LOCAL=geocoder_local,
                 PANDECT_MAP_CONTEXT_LOCAL=context_local,
             ):
-                for approved in (False, True):
-                    with self.subTest(geocoder_local=geocoder_local, approved=approved):
-                        batch = self.start(("location",), approved=approved)
+                for external_enabled in (False, True):
+                    with self.subTest(
+                        geocoder_local=geocoder_local, external_enabled=external_enabled
+                    ):
+                        self.case.external_ai_enabled = external_enabled
+                        self.case.save(update_fields=["external_ai_enabled"])
+                        batch = self.start(("location",))
                         self.drain(batch)
                         for operation, local in (
                             ("geocode_locations", geocoder_local),
                             ("geographic_context", context_local),
                         ):
                             runs = list(batch.runs.filter(operation=operation))
-                            self.assertEqual(bool(runs), local or approved)
+                            self.assertEqual(bool(runs), local or external_enabled)
                             for run in runs:
                                 self.assertEqual(run.external_processing, not local)
                                 self.assertEqual(

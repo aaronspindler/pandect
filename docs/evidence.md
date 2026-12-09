@@ -759,9 +759,9 @@ references before removing suspected orphans.
 
 ## Migration and backup
 
-Domains own evidence tables; `core` owns processing. Use the [fresh baseline](architecture.md#primary-keys-and-the-initial-schema).
-Back up PostgreSQL/private storage together before upgrades; database-only backups
-omit files. See [operations](operations.md).
+Domain apps own evidence tables and `core` owns processing. Follow the
+[upgrade procedure](operations.md#upgrades-and-hosted-deployment), including
+the paired PostgreSQL and private storage backup.
 
 References: [Django abstract models](https://docs.djangoproject.com/en/6.1/topics/db/models/#abstract-base-classes),
 [file storage](https://docs.djangoproject.com/en/6.1/topics/files/), and

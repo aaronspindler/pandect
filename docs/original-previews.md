@@ -84,8 +84,8 @@ unresolved passages. Supplied transcripts remain readable alongside the recordin
 **Key moments** shows AI suggestions such as a claim, commitment, or correction,
 with links to the supporting recorded passages. Suggestions come from the
 claims and commitments check for the selected transcript version. Normal intake
-can queue that check when the case owner has approved both the transcription and
-text destinations. Saved suggestions stay readable when external AI is off.
+can queue that check when the transcription and text destinations are configured
+and external services are enabled. Saved suggestions stay readable with services off.
 
 **Audio markers** shows local signal measurements, including near-silent ranges
 and changes in peak level. With **Skip quiet sections** enabled, the player steps

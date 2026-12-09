@@ -7,6 +7,7 @@ from django.db.models.fields.json import KT
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_safe
 
+from cases.external import external_services_allowed
 from cases.models import Case
 from cases.permissions import get_case, get_case_with_role
 from config.access import product_login_required
@@ -76,7 +77,7 @@ def status(request, case_id):
                     status__in=("pending", *ACTIVE_RUNS),
                 )
             )
-        if case.external_ai_enabled:
+        if external_services_allowed(case):
             pending |= Exists(
                 HostedSearchIndex.objects.filter(
                     case_key=case.pk,

@@ -1,6 +1,6 @@
 <div class="images-reader">
   <div class="images-reader-grid">
-    <figure class="evidence-image-preview image-viewer" data-image-preview data-preview-caption="{% if image_metadata.preview_resized %}Resized preview. {% endif %}Preview up to 2,048 pixels on the longest side. Download the original for full detail.">
+    <figure class="evidence-image-preview image-viewer" data-image-preview{% if image_metadata.preview_resized %} data-preview-caption="Resized preview"{% endif %}>
       <div class="actions image-viewer-controls" data-image-viewer-controls hidden>
         <button type="button" class="button button-secondary" data-image-zoom="out" aria-controls="image-viewer-viewport" aria-disabled="true">Zoom out</button>
         <button type="button" class="button button-secondary" data-image-zoom="in" aria-controls="image-viewer-viewport">Zoom in</button>
@@ -11,7 +11,7 @@
         <img src="{% url 'core:evidence:preview' case_id=case.pk kind=kind evidence_id=item.pk %}" data-record-label="Image preview of " alt="Image preview of {{ item.title }}" decoding="async" aria-describedby="image-preview-caption">
       </div>
       <p class="muted image-viewer-pan" id="image-viewer-pan" hidden>Scroll or use arrow keys in the image area to pan.</p>
-      <figcaption id="image-preview-caption" role="status">{% if image_metadata.preview_resized %}Resized preview. {% endif %}Preview up to 2,048 pixels on the longest side. Download the original for full detail.</figcaption>
+      <figcaption id="image-preview-caption" role="status">{% if image_metadata.preview_resized %}Resized preview{% else %}Preview{% endif %}</figcaption>
     </figure>
     {% include "image/metadata_panel.html" %}
   </div>

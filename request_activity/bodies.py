@@ -7,9 +7,11 @@ import stat
 import threading
 from collections import deque
 from contextlib import contextmanager, suppress
+from itertools import batched
 from pathlib import Path
 from uuid import UUID
 
+from django.conf import settings
 from django.utils.http import parse_header_parameters
 
 from .redaction import UnsafeBody
@@ -30,7 +32,12 @@ _directories_lock = threading.Lock()
 
 
 def _directory():
-    path = Path(os.environ.get("PANDECT_REQUEST_ACTIVITY_BODY_DIR", ""))
+    configured = os.environ.get("PANDECT_REQUEST_ACTIVITY_BODY_DIR")
+    path = (
+        Path(configured)
+        if configured
+        else settings.BASE_DIR / "data" / "request-bodies"
+    )
     if not path.is_absolute():
         raise OSError("The private request body directory is not configured.")
     return path
@@ -47,12 +54,20 @@ def _open_directory(path):
     return fd
 
 
+def _create_default_directory(path):
+    # A fresh native checkout may not have its data directory yet.
+    path.parent.mkdir(mode=0o700, exist_ok=True)
+    path.mkdir(mode=0o700, exist_ok=True)
+
+
 def _writer_directory():
     # Keep a shared lock until process exit: a finished body's event may still
     # be in the producer's memory queue. Maintenance needs an exclusive lock.
     path = _directory()
     with _directories_lock:
         if path not in _capture_dirs:
+            if not os.environ.get("PANDECT_REQUEST_ACTIVITY_BODY_DIR"):
+                _create_default_directory(path)
             fd = _open_directory(path)
             try:
                 fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
@@ -118,18 +133,8 @@ def _deletion_directory():
         os.close(parent)
 
 
-def delete_body(event_id):
-    """Remove an unreferenced file group during offline reconciliation."""
-    name = _stem(event_id)
-    with _deletion_directory() as parent:
-        for suffix in (".part", ".body", ".deleting"):
-            _unlink(parent, name + suffix)
-        os.fsync(parent)
-        _verify_body_volume(parent)
-
-
 @contextmanager
-def erasing_retained_body(event_id):
+def erasing_retained_body(event_id, *, capture_pending=False):
     """Keep volume-local proof of removal until the deletion ledger commits."""
     name = _stem(event_id)
     receipt = name + ".deleting"
@@ -137,7 +142,14 @@ def erasing_retained_body(event_id):
         try:
             marker = os.stat(receipt, dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError:
-            saved = os.stat(name + ".body", dir_fd=parent, follow_symlinks=False)
+            try:
+                saved = os.stat(name + ".body", dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError:
+                if not capture_pending:
+                    raise
+                # A crash may leave only staging bytes. Unlink staging first,
+                # then the published name, so a racing link can never survive.
+                saved = os.stat(name + ".part", dir_fd=parent, follow_symlinks=False)
             if not stat.S_ISREG(saved.st_mode):
                 raise OSError("Retained body is not a regular file.") from None
             fd = os.open(
@@ -162,24 +174,44 @@ def erasing_retained_body(event_id):
 
 
 @contextmanager
-def orphan_candidates():
-    """Scan under an exclusive lock after producers have stopped and flushed."""
-    fd = _open_directory(_directory())
-    try:
+def offline_body_directory():
+    """Exclude active producers and pin the directory being reconciled."""
+    directory = _directory()
+    if (
+        not os.environ.get("PANDECT_REQUEST_ACTIVITY_BODY_DIR")
+        and not directory.exists()
+    ):
+        from .store import require_bodyless_history
+
+        # Metadata-only installations may never have opened a body writer.
+        require_bodyless_history()
+        _create_default_directory(directory)
+    with _deletion_directory() as fd:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with os.scandir(fd) as entries:
+        yield fd
 
-            def ids():
-                for entry in entries:
-                    stem, sep, suffix = entry.name.rpartition(".")
-                    if sep and suffix in {"part", "body", "deleting"}:
-                        with suppress(ValueError):
-                            if str(UUID(stem)) == stem:
-                                yield UUID(stem)
 
-            yield ids()
-    finally:
-        os.close(fd)
+def clean_orphan_files(fd, find_orphans, batch_size):
+    def candidates(entries):
+        for entry in entries:
+            stem, _, suffix = entry.name.rpartition(".")
+            if suffix in {"part", "body", "deleting"}:
+                with suppress(ValueError):
+                    event_id = UUID(stem)
+                    if str(event_id) == stem:
+                        yield event_id, suffix
+
+    removed = 0
+    with os.scandir(fd) as entries:
+        for batch in batched(candidates(entries), batch_size, strict=False):
+            files = find_orphans(batch)
+            _verify_body_volume(fd)
+            for event_id, suffix in files:
+                _unlink(fd, f"{event_id}.{suffix}")
+                removed += 1
+    os.fsync(fd)
+    _verify_body_volume(fd)
+    return removed
 
 
 def drain_body_writers(timeout=3.0):

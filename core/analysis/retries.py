@@ -46,11 +46,18 @@ def retry_route(case, run):
 def retry_run(
     actor, case, prior, *, submission_id, require_retained_inputs=False, prepared=False
 ):
+    batch_override = {}
     if prior.operation == "message_leads":
         from phone.message_lead_jobs import current_message_lead
 
         if covered := current_message_lead(case, prior):
             return covered, False
+        if (
+            not case.automatic_message_leads_enabled
+            and prior.batch_id
+            and prior.batch.scope.get("type") == "message_leads"
+        ):
+            batch_override["batch"] = None
     if prior.operation == "screenshot_messages":
         from phone.screenshot_imports import published_screenshot_review
 
@@ -90,6 +97,7 @@ def retry_run(
         submission_id=submission_id,
         require_retained_inputs=require_retained_inputs,
         prepared=prepared,
+        **batch_override,
     )
     if created and prior.operation == "message_leads" and run.batch_id:
         from phone.message_lead_jobs import monitor_message_lead_batch

@@ -90,6 +90,8 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
         self.fail("Reprocessing did not finish preparing its bounded groups")
 
     def test_disabled_case_includes_only_deterministic_methods(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         self.text()
         self.text()
         batch, _ = self.start()

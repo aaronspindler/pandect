@@ -3,14 +3,12 @@
 from enum import StrEnum
 from urllib.parse import urlencode
 
+from django.conf import settings
 from django.db.models import F, Func, IntegerField, OuterRef, Q, Subquery
 from django.urls import reverse
 
-from core.analysis.execution import (
-    available_executions,
-    configured_executions,
-    requires_inference,
-)
+from cases.external import external_services_allowed
+from core.analysis.execution import configured_executions
 from core.analysis.operations import get_operation
 from core.analysis.sources import selection
 from core.evidence.queries import scoped_evidence
@@ -61,12 +59,17 @@ UNSUPPORTED_FORMATS = {
 
 class ConfigurationBlocker(StrEnum):
     MISSING_SERVICE = "A service for this analysis is not configured."
-    AI_DISABLED = "Enable external AI in Case settings to run this analysis."
-    APPROVAL_REQUIRED = "This analysis needs a destination approved in Case settings."
+    EXTERNAL_DISABLED = (
+        "Enable external services in Case settings to run this analysis."
+    )
+    AIRGAPPED = "External services are disabled on this installation."
 
     @property
     def needs_operator(self):
-        return self is ConfigurationBlocker.MISSING_SERVICE
+        return self in {
+            ConfigurationBlocker.MISSING_SERVICE,
+            ConfigurationBlocker.AIRGAPPED,
+        }
 
 
 def configuration_readiness(operation, parameters=None, *, case=None):
@@ -75,14 +78,18 @@ def configuration_readiness(operation, parameters=None, *, case=None):
     configured = configured_executions(operation, parameters, case=case)
     if not configured:
         return ConfigurationBlocker.MISSING_SERVICE
-    if case is None:
+    if (
+        case is None
+        or external_services_allowed(case)
+        or any(
+            execution is None or execution["location"] == "local"
+            for execution in configured.values()
+        )
+    ):
         return ""
-    if requires_inference(operation, parameters) and not case.external_ai_enabled:
-        return ConfigurationBlocker.AI_DISABLED
-    ready = available_executions(case, operation, parameters)
-    if ready:
-        return ""
-    return ConfigurationBlocker.APPROVAL_REQUIRED
+    if settings.PANDECT_AIRGAP:
+        return ConfigurationBlocker.AIRGAPPED
+    return ConfigurationBlocker.EXTERNAL_DISABLED
 
 
 def _inspections(case, operation, selected, records, attachments):

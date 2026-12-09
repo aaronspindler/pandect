@@ -23,7 +23,7 @@
   {% endif %}
   {% if item.review_reason %}<p class="muted">{{ item.review_reason }}{% if focused_finding and review_followup %} <a href="{{ review_followup.1 }}">{{ review_followup.0 }}</a>{% endif %}</p>{% endif %}
   {% if focused_finding %}
-    {% if item.citation_checked %}<p class="muted">The cited wording matches the retained source. Review the interpretation against the passage.</p>{% endif %}
+    {% if item.citation_checked %}<p class="muted">Source wording verified</p>{% endif %}
     {% if run.operation == 'question_synthesis' %}<p><strong>Question</strong> · {{ data.question }}</p>{% endif %}
     {% partial measurements %}
     {% if has_cited_evidence %}
@@ -101,7 +101,7 @@
   {% if item.prepared_preview %}
   <figure>
     <img loading="lazy" class="analysis-plate-preview" src="{{ item.prepared_preview.url }}" width="{{ item.prepared_preview.width }}" height="{{ item.prepared_preview.height }}" alt="Processed plate-region crop used for this reading">
-    <figcaption>Processed crop used for this reading.</figcaption>
+    <figcaption>Processed crop</figcaption>
   </figure>
   {% endif %}
 
@@ -109,7 +109,7 @@
   {% if item.plate_candidate %}<details class="disclosure" open><summary>Region on source image</summary>{% endif %}
   <figure>
     {% include 'image/marked_region.html' with region=item.preview operation=run.operation only %}
-    <figcaption>Retained preview. The outline marks the region used for this candidate in the original pixel orientation.</figcaption>
+    {% if not item.plate_candidate %}<figcaption>Region on the original image</figcaption>{% endif %}
   </figure>
   {% if item.plate_candidate %}</details>{% endif %}
   {% endif %}
@@ -122,7 +122,6 @@
 {% partialdef prior_findings %}
   {% if item.prior_finding_links %}
     <h3>Quoted prior findings</h3>
-    <p class="muted">{% if focused_finding %}These quotations are from earlier analysis results.{% else %}These quotations are from derived findings, not original evidence.{% endif %}</p>
     {% for citation in item.prior_finding_links %}
       <blockquote{% if focused_finding %} class="analysis-source-excerpt"{% endif %}>{{ citation.quote }}</blockquote>
       <p><a href="{{ citation.url }}">Open exact prior finding</a></p>
@@ -131,20 +130,18 @@
 {% endpartialdef %}
 
 {% partialdef limitations %}
-  {% if finding_coverage or finding_warnings or source_review_changed or run.status != 'complete' or run.operation == 'ocr' or run.operation == 'question_synthesis' or item.measurement_note or item.plate_score != None or item.low_ocr_score %}
+  {% if finding_coverage or finding_warnings or source_review_changed or run.status != 'complete' and data.summary or run.operation == 'question_synthesis' and data.unknowns or item.measurement_note or item.plate_score != None or item.low_ocr_score %}
   <section class="analysis-finding-limitations" aria-labelledby="result-limitations">
-    <h2 id="result-limitations">Limitations</h2>
+    <h2 id="result-limitations">Coverage and notes</h2>
     {% if run.status != 'complete' and data.summary %}<p>{{ data.summary }}</p>{% endif %}
     {% if finding_coverage %}<p>{{ finding_coverage }}</p>{% endif %}
     {% for warning in finding_warnings %}<p>{{ warning }}</p>{% endfor %}
     {% if source_review_changed %}<p>An address estimate used by this run is no longer selected. This result retains the estimate used at the time.</p>{% endif %}
-    {% if run.operation == 'ocr' %}<p>OCR can miss text. Compare candidates with the original.</p>{% endif %}
     {% if item.measurement_note %}<p>{{ item.measurement_note }}</p>{% endif %}
     {% partial image_limits %}
-    {% if run.operation == 'question_synthesis' %}
-      <h3>Not established by this selection</h3>
-      <p class="muted">Questions and limitations suggested by AI.</p>
-      <ul class="analysis-notes">{% for unknown in data.unknowns %}<li>{{ unknown }}</li>{% empty %}<li>No additional unknowns were returned. This does not establish completeness.</li>{% endfor %}</ul>
+    {% if run.operation == 'question_synthesis' and data.unknowns %}
+      <h3>Open questions suggested by AI</h3>
+      <ul class="analysis-notes">{% for unknown in data.unknowns %}<li>{{ unknown }}</li>{% endfor %}</ul>
     {% endif %}
   </section>
   {% endif %}
@@ -152,10 +149,10 @@
 
 {% partialdef image_limits %}
   {% if item.plate_score != None %}
-  <p><strong>Plate-likeness: {{ item.plate_score }}/100.</strong> Heuristic score, not a probability.{% if item.weak_plate_region %} Weak region. This region is below the default filter threshold.{% endif %}</p>
+  <p><strong>Plate-likeness score</strong> · {{ item.plate_score }}/100 (heuristic){% if item.weak_plate_region %} · Below the default plate filter{% endif %}</p>
   {% endif %}
   {% if item.low_ocr_score %}
-  <p class="analysis-finding-limit"><strong>Low OCR score.</strong> Compare this candidate with the original. The OCR engine score is uncalibrated.</p>
+  <p class="analysis-finding-limit"><strong>Low OCR score</strong></p>
   {% endif %}
 {% endpartialdef %}
 

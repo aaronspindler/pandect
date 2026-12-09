@@ -84,7 +84,7 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
                         poi.label, "Gym" if kind == "custom" else kind.title()
                     )
                     detail = self.client.get(response.url)
-                    self.assertContains(detail, "Investigator annotation")
+                    self.assertContains(detail, "Investigator POI")
                     self.assertContains(detail, "Synthetic citation")
                     self.assertIn("no-store", detail["Cache-Control"])
 

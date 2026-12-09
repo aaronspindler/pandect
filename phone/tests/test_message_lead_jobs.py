@@ -12,16 +12,15 @@ from django.utils import timezone
 
 from cases.analysis_settings import _publish_change
 from config.celery import app as celery_app
-from core.analysis.approval import approve_scopes, revoke_case_execution
 from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.bulk import prepare_case_analysis_batch, resume_case_analysis
 from core.analysis.execution import (
     case_execution_grant,
     snapshot_execution,
-    transfer_scope,
 )
 from core.analysis.retries import failed_checks, retry_analysis
 from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.testing import revoke_case_execution
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisRun, CaseAnalysisBatch
@@ -69,13 +68,14 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
             occurred_at=datetime(2026, 2, 5, tzinfo=UTC) + timedelta(hours=hours),
         )
 
-    def approve(self, *, publish=True):
+    def enable_automation(self, *, publish=True):
         self.case.external_ai_enabled = True
-        self.case.save(update_fields=["external_ai_enabled"])
-        route = snapshot_execution(OPERATION, {}, case=self.case)
-        approve_scopes(self.case, self.case.owner, [transfer_scope(OPERATION, route)])
+        self.case.automatic_message_leads_enabled = True
+        self.case.save(
+            update_fields=["external_ai_enabled", "automatic_message_leads_enabled"]
+        )
         if publish:
-            _publish_change(self.case)
+            wake_message_lead_scan(self.case.pk)
 
     def release(self):
         call_command("queue_message_lead_scans", verbosity=0)
@@ -91,16 +91,9 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
             execute_delivery(delivery.pk)
         self.fail("Release discovery did not finish.")
 
-    def test_old_text_approval_waits_for_the_owners_message_lead_grant(self):
+    def test_automatic_message_leads_wait_for_the_owner_workflow_preference(self):
         self.message()
-        self.case.external_ai_enabled = True
-        self.case.save(update_fields=["external_ai_enabled"])
         content_route = snapshot_execution("content_events", {}, case=self.case)
-        approve_scopes(
-            self.case,
-            self.case.owner,
-            [transfer_scope("content_events", content_route)],
-        )
         self.release()
         self.assertFalse(self.batches.exists())
         self.assertTrue(
@@ -109,37 +102,21 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
         self.login("owner")
         settings = self.client.get(reverse("cases:case_settings", args=[self.case.pk]))
-        endpoint = reverse("cases:case_ai_settings", args=[self.case.pk])
-        review = self.client.post(
-            endpoint,
-            {
-                "action": "review_current",
-                "confirmation": settings.context["ai_settings_form"][
-                    "confirmation"
-                ].value(),
-            },
-        )
-        message_scope = next(
-            row for row in review.context["destinations"] if row.get("purpose_label")
-        )
-        self.assertContains(review, "checks existing and newly retained messages")
+        self.assertContains(settings, "Automatically look for message leads")
         self.assertContains(
-            review, "message text, reported times and participant references"
+            settings, "message text, reported times, and participant references"
         )
         response = self.client.post(
-            endpoint,
-            dict(review.context["proposal"])
-            | {
-                "action": "approve",
-                "review_confirmation": review.context["review_confirmation"],
-                "allow": [message_scope["scope_id"]],
+            reverse("cases:case_reporting_timezone", args=[self.case.pk]),
+            {
+                "reporting_timezone": "UTC",
+                "expected_message_leads": "",
+                "automatic_message_leads_enabled": "on",
             },
         )
         self.assertEqual(response.status_code, 302)
         self.case.refresh_from_db()
-        self.assertTrue(
-            case_execution_grant(self.case, "content_events", content_route)
-        )
+        self.assertTrue(self.case.automatic_message_leads_enabled)
         self.assertEqual(prepare_case_analysis_batch(self.batches.get().pk), "complete")
         self.assertEqual(self.runs.count(), 1)
 
@@ -170,9 +147,9 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
     @patch("phone.message_lead_jobs.CASES_PER_STEP", 1)
     def test_release_redelivery_resumes_first_page_and_case_handoffs(self):
         self.message()
-        self.approve(publish=False)
-        self.other_case.external_ai_enabled = True
-        self.other_case.save(update_fields=["external_ai_enabled"])
+        self.enable_automation(publish=False)
+        self.other_case.automatic_message_leads_enabled = True
+        self.other_case.save(update_fields=["automatic_message_leads_enabled"])
         call_command("queue_message_lead_scans", verbosity=0)
         pages = TaskDelivery.objects.filter(
             task_path=discover_message_lead_cases.module_path
@@ -235,9 +212,9 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     @patch("phone.message_lead_jobs.CASES_PER_STEP", 1)
     def test_case_failure_is_terminal_and_cannot_block_later_pages(self):
-        self.approve(publish=False)
-        self.other_case.external_ai_enabled = True
-        self.other_case.save(update_fields=["external_ai_enabled"])
+        self.enable_automation(publish=False)
+        self.other_case.automatic_message_leads_enabled = True
+        self.other_case.save(update_fields=["automatic_message_leads_enabled"])
         first = discover_message_lead_cases.enqueue()
         execute_delivery(first.pk)
         wakes = TaskDelivery.objects.filter(
@@ -272,7 +249,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         self.case.save(update_fields=["external_ai_enabled"])
         self.release()
         self.assertFalse(self.batches.exists())
-        self.approve(publish=False)
+        self.enable_automation(publish=False)
         self.release()
         self.release()
         batch = self.batches.get()
@@ -299,7 +276,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
     def test_interrupted_preparation_resumes_once_per_focus(self):
         first = self.message()
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         scope = batch.scope
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "queued")
@@ -329,7 +306,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         first = self.message()
         pending = self.message()
         self.message()
-        self.approve()
+        self.enable_automation()
         initial = self.batches.get()
         prepare_case_analysis_batch(initial.pk)
         # A published focus remains covered across changes of approval.
@@ -344,16 +321,14 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         abandoned = self.runs.get(parameters__focus_message=str(pending.pk))
 
         revoke_case_execution(self.case)
-        self.case.external_ai_enabled = False
-        _publish_change(self.case)
         self.assertEqual(prepare_case_analysis_batch(initial.pk), "execution_changed")
         with patch("core.analysis.gateway.GatewayClient.infer") as inference:
             self.assertIn(
                 process_run(abandoned.pk),
-                {"execution_changed", "external_processing_not_approved"},
+                {"execution_changed", "external_processing_disabled"},
             )
             inference.assert_not_called()
-        self.approve()
+        self.enable_automation()
         resumed = self.batches.exclude(pk=initial.pk).get()
         for _ in range(4):
             if prepare_case_analysis_batch(resumed.pk) == "complete":
@@ -388,13 +363,14 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_unrelated_ai_settings_preserve_cursor_and_queued_attempt(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
         batch.refresh_from_db()
         cursor = batch.source_cursor
-        self.case.external_analysis_efforts = {"content_events": "low"}
-        _publish_change(self.case)
+        _publish_change(
+            self.case, {"external_analysis_efforts": {"content_events": "low"}}
+        )
         self.assertEqual(self.batches.count(), 1)
         batch.refresh_from_db()
         self.assertEqual((batch.status, batch.source_cursor), ("complete", cursor))
@@ -409,7 +385,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_completed_message_lead_can_be_run_again_with_same_inputs(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         prepare_case_analysis_batch(self.batches.get().pk)
         prior = self.runs.get()
         with patch(
@@ -428,7 +404,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
     def test_retry_reselects_active_comparisons_after_archive(self):
         comparison = self.message()
         focus = self.message()
-        self.approve()
+        self.enable_automation()
         prepare_case_analysis_batch(self.batches.get().pk)
         prior = self.runs.get(parameters__focus_message=str(focus.pk))
         self.assertIn(
@@ -463,7 +439,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
             self.case.owner, self.case.pk, "text-message", archived.pk, archived=True
         )
         initial = self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         self.assertEqual(self.runs.count(), 1)
@@ -489,7 +465,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_stalled_attempt_is_fenced_and_retried_at_most_once(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         expired = timezone.now() - DELIVERY_LEASE - timedelta(minutes=1)
@@ -510,13 +486,13 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_reapproval_replacement_retains_one_interruption_retry(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         prior = self.runs.get()
         self.runs.update(status="failed", error_code="gateway_unavailable")
         revoke_case_execution(self.case)
-        self.approve()
+        self.enable_automation()
         new_batch = self.batches.exclude(pk=batch.pk).get()
         prepare_case_analysis_batch(new_batch.pk)
         replacement = self.runs.get(previous_run=prior)
@@ -532,7 +508,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_interrupted_watchdog_redelivery_commits_one_retry_and_one_successor(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         expired = timezone.now() - DELIVERY_LEASE - timedelta(minutes=1)
@@ -564,7 +540,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_resume_failed_preparation_restores_its_retired_watchdog(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare = TaskDelivery.objects.filter(
             task_path="core.analysis.tasks.prepare_case_analysis",
@@ -591,7 +567,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_manual_retry_after_reapproval_rearms_retired_batch_monitor(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         first = self.runs.get()
@@ -603,7 +579,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(execute_delivery(watchdogs.get().pk))
         self.assertFalse(watchdogs.exists())
         revoke_case_execution(self.case)
-        self.approve(publish=False)
+        self.enable_automation(publish=False)
         retry, created, error = retry_analysis(
             self.users["editor"], self.case.pk, first.pk
         )
@@ -625,7 +601,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
 
     def test_orphaned_run_that_never_claimed_its_domain_record_is_redelivered(self):
         self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         prepare_case_analysis_batch(batch.pk)
         run = self.runs.get()
@@ -646,7 +622,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
     def test_oversized_focus_is_counted_and_smaller_message_still_gets_queued(self):
         self.message(body="x" * 32001)
         good = self.message()
-        self.approve()
+        self.enable_automation()
         batch = self.batches.get()
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
         batch.refresh_from_db()

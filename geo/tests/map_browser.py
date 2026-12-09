@@ -28,8 +28,6 @@ from config.tests.browser_artifacts import (
 )
 from config.tests.browser_base import DrainableBrowserLiveServerThread
 from core.analysis.address_estimates import set_address_estimate
-from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
-from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
@@ -67,11 +65,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
         )
         self.case = Case.objects.create(
             owner=self.owner, name="Synthetic harbour investigation"
-        )
-        approve_scopes(
-            self.case,
-            self.owner,
-            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
         )
         self.person = Person.objects.create(case=self.case, first_name="Alex Example")
         self.vehicle = Vehicle.objects.create(case=self.case, make="Synthetic van")
@@ -588,7 +581,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         )
                     ).to_be_visible()
 
-    def test_basemap_requires_approval_and_revocation_reaches_an_open_map(self):
+    def test_case_switch_pauses_tiles_on_an_open_map(self):
         settings_url = self.live_server_url + reverse(
             "cases:case_settings", args=(self.case.pk,)
         )
@@ -602,7 +595,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     page.evaluate("document.documentElement.scrollWidth"), width
                 )
                 capture_png(
-                    page.locator("#external-analysis"),
+                    page.locator("#ai-processing"),
                     path=self.artifacts / f"{engine}-basemap-{state}-{width}.png",
                 )
 
@@ -612,7 +605,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     self.subTest(engine=engine),
                     self.map_browser(playwright, engine) as browser,
                 ):
-                    self.in_database(lambda: revoke_case_execution(self.case))
                     context = browser.new_context()
                     self.authenticate(context)
                     tile_requests = []
@@ -621,31 +613,6 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     section = page.locator("[data-case-map]")
                     page.goto(self.map_url)
                     expect(section).to_have_attribute("data-trip-complete", "true")
-                    expect(section).to_have_attribute("data-tile-url", "")
-
-                    settings_page = context.new_page()
-                    settings_page.goto(self.detail_url)
-                    settings_page.get_by_role(
-                        "link", name="Review background map provider"
-                    ).click()
-                    expect(settings_page).to_have_url(
-                        settings_url + "?destinations=1#tile-approval-heading"
-                    )
-                    self.assertEqual(tile_requests, [])
-                    expect(
-                        settings_page.get_by_text("Browser IP address", exact=False)
-                    ).to_be_visible()
-                    approve = settings_page.get_by_role(
-                        "button", name="Approve background map provider"
-                    )
-                    capture_settings(settings_page, engine, approve, "pending")
-                    approve.click()
-                    expect(
-                        settings_page.get_by_text(
-                            "Background map provider approved for this case."
-                        )
-                    ).to_be_visible()
-                    page.reload()
                     expect(page.locator("[data-map-status]")).to_have_text(
                         "Map loaded."
                     )
@@ -657,30 +624,44 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         r"^https://tile\.openstreetmap\.org/\d+/\d+/\d+\.png$",
                     )
 
-                    settings_page.get_by_text(
-                        "Approved destinations", exact=True
-                    ).click()
-                    revoke = settings_page.get_by_role(
-                        "button",
-                        name=re.compile("Revoke approval for Background map provider"),
+                    settings_page = context.new_page()
+                    settings_page.goto(settings_url + "#ai-processing")
+                    disable = settings_page.get_by_role(
+                        "button", name="Disable external services"
                     )
-                    capture_settings(settings_page, engine, revoke, "approved")
-                    revoke.click()
-                    expect(
-                        settings_page.get_by_text(
-                            "Destination approval revoked for this case."
-                        )
-                    ).to_be_visible()
+                    capture_settings(settings_page, engine, disable, "enabled")
+                    disable.click()
+                    enable = settings_page.get_by_role(
+                        "button", name="Enable external services"
+                    )
+                    expect(enable).to_be_visible()
                     response = context.request.get(tile_endpoint, max_redirects=0)
                     self.assertEqual(response.status, 404)
                     self.assertNotIn("location", response.headers)
+                    tile_count = len(tile_requests)
                     page.reload()
                     expect(section).to_have_attribute("data-tile-url", "")
-                    settings_page.get_by_text(
-                        "Approved destinations", exact=True
+                    expect(
+                        page.get_by_text("Background maps are paused for this case.")
+                    ).to_be_visible()
+                    self.assertEqual(len(tile_requests), tile_count)
+
+                    settings_page.goto(self.detail_url)
+                    settings_page.get_by_role(
+                        "link", name="Manage external services"
                     ).click()
-                    expect(revoke).to_have_count(0)
-                    capture_settings(settings_page, engine, approve, "revoked")
+                    expect(settings_page).to_have_url(settings_url + "#ai-processing")
+                    capture_settings(settings_page, engine, enable, "paused")
+                    enable.click()
+                    expect(disable).to_be_visible()
+                    self.assertEqual(
+                        context.request.get(tile_endpoint, max_redirects=0).status, 404
+                    )
+                    page.reload()
+                    expect(page.locator("[data-map-status]")).to_have_text(
+                        "Map loaded."
+                    )
+                    self.assertNotEqual(tile_requests[-1].url, tile_endpoint)
                     context.close()
 
     def test_poi_marker_content_is_text_even_when_it_contains_markup(self):

@@ -2,15 +2,14 @@
 {% block title %}Repeated identifiers · {{ case.name }}{% endblock %}
 {% block content %}
 <header class="page-header">
-  <div><h1>{% if connection %}{{ identifier_label }} occurrences{% else %}Repeated identifiers{% endif %}</h1><p class="muted">Exact string matches in analyzed material. Matching values do not establish identity, ownership, or association.</p></div>
+  <h1>{% if connection %}{{ identifier_label }} occurrences{% else %}Repeated identifiers{% endif %}</h1>
   <div class="actions">
     <a class="button button-secondary" href="{% url 'core:analysis:relationships' case.pk %}" data-workspace-link>Narrative relationships</a>
     <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
   </div>
 </header>
 {% if connection %}
-<p>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}. Repeated extraction versions of the same original are grouped together.</p>
-{% if connection.checksum_count < connection.original_count %}<p class="notice">Some originals have identical checksums. Copies are not independent corroboration.</p>{% endif %}
+<p>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</p>
 <a class="record-link" href="{% url 'core:analysis:connections' case.pk %}{% if filters.q or filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence %}{% querystring key=None identifier=None page=None %}{% endif %}">Back to repeated identifiers</a>
 {% include 'core/analysis/_catalogue_rows.html' with rows=rows case=case can_edit=can_edit only %}
 {% else %}
@@ -29,8 +28,8 @@
     </div>
   </details>
 </form>
-<div class="analysis-highlights"><ul class="analysis-finding-rows">{% for group in groups %}<li><a class="analysis-finding-link" href="{{ group.url }}"><div><strong>{% if group.unavailable %}Candidate group unavailable{% else %}{{ group.value }}{% endif %}</strong><small>{{ group.label }} · {{ group.original_count }} retained originals</small>{% if group.unavailable %}<small>A representative source is unavailable or changed. Open the group for source status.</small>{% endif %}{% if group.partial_count %}<small>Includes partial analysis</small>{% endif %}{% if group.duplicate_checksums %}<small>Includes matching checksums; copies are not independent corroboration.</small>{% endif %}</div></a></li>{% empty %}<li><p class="muted">No repeated identifier candidates match the analyzed material in this selection.</p>{% if can_edit %}<a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=entities">Check identifiers in text</a>{% endif %}</li>{% endfor %}</ul></div>
+<div class="analysis-highlights"><ul class="analysis-finding-rows">{% for group in groups %}<li><a class="analysis-finding-link" href="{{ group.url }}"><div><strong>{% if group.unavailable %}Candidate group unavailable{% else %}{{ group.value }}{% endif %}</strong><small>{{ group.label }} · {{ group.original_count }} retained originals</small>{% if group.unavailable %}<small>A representative source is unavailable or changed. Open the group for source status.</small>{% endif %}{% if group.partial_count %}<small>Includes partial analysis</small>{% endif %}{% if group.duplicate_checksums %}<small>Matching checksums</small>{% endif %}</div></a></li>{% empty %}<li><p class="muted">No matching repeated identifiers.</p></li>{% endfor %}</ul></div>
 {% endif %}
 {% include 'ui/components/pagination.html' with page=page_obj label='Connection pages' query=request.GET only %}
-<details class="disclosure"><summary>Coverage and interpretation</summary><div class="disclosure-body"><p>Coverage depends on completed checks and available text extraction. Partial results may omit occurrences; an empty view does not establish that no connection exists. Counts describe retained original references; open a group to inspect current source availability.</p>{% if can_edit %}<a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=entities">Check identifiers in text</a> · <a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=native_text">Extract document text</a>{% endif %}</div></details>
+{% if can_edit %}<div class="actions"><a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=entities">Check identifiers in text</a><a class="record-link" href="{% url 'core:analysis:create' case.pk %}?operation=native_text">Extract document text</a></div>{% endif %}
 {% endblock %}

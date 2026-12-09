@@ -134,7 +134,7 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.client.force_login(self.owner)
         response = self.client.get(self.url)
         self.assertContains(
-            response, "Background maps are disabled on this installation."
+            response, "This installation has no background map provider."
         )
         self.assertNotContains(response, "Review background map provider")
 
@@ -669,92 +669,76 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         PANDECT_MAP_TILE_ORIGIN="https://maps.example.test",
         PANDECT_MAP_TILE_ATTRIBUTION="Synthetic provider",
     )
-    def test_tiles_are_private_map_scoped_and_disabled_basemaps_need_no_provider(self):
+    def test_tiles_follow_case_switch_current_provider_and_instance_airgap(self):
         settings_url = reverse("cases:case_settings", args=(self.case.pk,))
-        approval_url = reverse("cases:case_external_analysis", args=(self.case.pk,))
+        switch_url = reverse("cases:case_ai_settings", args=(self.case.pk,))
         origin = "https://maps.example.test"
         template = f"{origin}/{{z}}/{{x}}/{{y}}.png"
+        coordinates = {"z": 4, "x": 8, "y": 6}
+
+        def switch(action):
+            form = self.client.get(settings_url).context["ai_settings_form"]
+            response = self.client.post(
+                switch_url,
+                {"action": action, "confirmation": form.initial["confirmation"]},
+            )
+            self.assertEqual(response.status_code, 302)
+
+        self.client.force_login(self.viewer)
+        response = self.client.get(self.url)
+        tile_path = response.context["tile_url"].split("?")[0]
+        self.assertTrue(tile_path)
+        for url in (self.url, self.detail_url):
+            response = self.client.get(url)
+            self.assertContains(response, f'data-tile-url="{tile_path}?z={{z}}')
+            self.assertNotContains(response, template)
+            self.assertIn(origin, response["Content-Security-Policy"])
+
+        tile = self.client.get(tile_path, coordinates)
+        self.assertRedirects(tile, f"{origin}/4/8/6.png", fetch_redirect_response=False)
+        self.assertIn("no-store", tile["Cache-Control"])
+        self.assertEqual(tile["Referrer-Policy"], "origin")
+        self.assertEqual(
+            self.client.get(tile_path, coordinates | {"x": 16}).status_code, 404
+        )
+        response = self.client.get(reverse("core:evidence:list", args=(self.case.pk,)))
+        self.assertNotIn(origin, response["Content-Security-Policy"])
+
+        with override_settings(
+            PANDECT_MAP_TILE_URL=f"{origin}/other/{{z}}/{{x}}/{{y}}"
+        ):
+            self.assertEqual(self.client.get(tile_path, coordinates).status_code, 404)
+        with override_settings(PANDECT_AIRGAP=True):
+            response = self.client.get(self.url)
+            self.assertContains(response, 'data-tile-url=""')
+            self.assertNotIn(origin, response["Content-Security-Policy"])
+            self.assertEqual(self.client.get(tile_path, coordinates).status_code, 404)
+        self.client.force_login(self.outsider)
+        self.assertEqual(self.client.get(tile_path, coordinates).status_code, 404)
+
+        self.client.force_login(self.owner)
+        switch("disable")
+        denied = self.client.get(tile_path, coordinates)
+        self.assertEqual(denied.status_code, 404)
+        self.assertNotIn("Location", denied.headers)
         for user in (self.viewer, self.editor, self.owner):
             self.client.force_login(user)
             for url in (self.url, self.detail_url):
                 response = self.client.get(url)
                 self.assertContains(response, 'data-tile-url=""')
                 self.assertContains(
-                    response, "The background map provider needs case owner approval."
+                    response, "Background maps are paused for this case."
                 )
                 self.assertContains(
-                    response,
-                    "Review background map provider",
-                    count=int(user == self.owner),
-                )
-                self.assertContains(
-                    response,
-                    "destinations=1#tile-approval-heading",
-                    count=int(user == self.owner),
+                    response, "Manage external services", count=int(user == self.owner)
                 )
                 self.assertNotIn(origin, response["Content-Security-Policy"])
-        settings_response = self.client.get(settings_url)
-        self.assertContains(settings_response, "Approve background map provider")
-        self.assertContains(settings_response, template)
-        confirmation = settings_response.context["external_analysis"][
-            "approve_tiles_confirmation"
-        ]
-        approval = {"action": "approve_tiles", "confirmation": confirmation}
-        self.client.force_login(self.editor)
-        self.assertEqual(self.client.post(approval_url, approval).status_code, 403)
-        self.client.force_login(self.owner)
-        with override_settings(
-            PANDECT_MAP_TILE_URL=f"{origin}/other/{{z}}/{{x}}/{{y}}"
-        ):
-            self.assertEqual(self.client.post(approval_url, approval).status_code, 302)
-            self.assertContains(self.client.get(self.url), 'data-tile-url=""')
-        self.assertEqual(self.client.post(approval_url, approval).status_code, 302)
-        self.case.refresh_from_db()
-        self.assertFalse(self.case.external_ai_enabled)
-        tile_path = reverse(
-            "geo:map_tile",
-            args=(
-                self.case.pk,
-                self.case.external_analysis_approval["grants"][0]["revision"],
-            ),
-        )
-        self.client.force_login(self.viewer)
-        for url in (self.url, self.detail_url):
-            response = self.client.get(url)
-            self.assertContains(response, f'data-tile-url="{tile_path}?z={{z}}')
-            self.assertNotContains(response, template)
-            self.assertIn(origin, response["Content-Security-Policy"])
-        tile = self.client.get(tile_path, {"z": 4, "x": 8, "y": 6})
-        self.assertRedirects(tile, f"{origin}/4/8/6.png", fetch_redirect_response=False)
-        self.assertIn("no-store", tile["Cache-Control"])
-        self.assertEqual(tile["Referrer-Policy"], "origin")
-        self.assertEqual(
-            self.client.get(tile_path, {"z": 4, "x": 16, "y": 6}).status_code, 404
-        )
-        response = self.client.get(reverse("core:evidence:list", args=(self.case.pk,)))
-        self.assertNotIn(origin, response["Content-Security-Policy"])
-        with override_settings(
-            PANDECT_MAP_TILE_URL=f"{origin}/other/{{z}}/{{x}}/{{y}}"
-        ):
-            denied = self.client.get(tile_path, {"z": 4, "x": 8, "y": 6})
-            self.assertEqual(denied.status_code, 404)
-        self.client.force_login(self.outsider)
-        self.assertEqual(
-            self.client.get(tile_path, {"z": 4, "x": 8, "y": 6}).status_code, 404
-        )
-        self.client.force_login(self.owner)
-        approved = self.client.get(settings_url).context["external_analysis"][
-            "destinations"
-        ][0]
-        revocation = {
-            "action": "revoke_destination",
-            "confirmation": approved["revoke_confirmation"],
-        }
-        self.assertEqual(self.client.post(approval_url, revocation).status_code, 302)
-        denied = self.client.get(tile_path, {"z": 4, "x": 8, "y": 6})
-        self.assertEqual(denied.status_code, 404)
-        self.assertNotIn("Location", denied.headers)
-        self.assertNotIn(origin, self.client.get(self.url)["Content-Security-Policy"])
+        switch("enable")
+        new_url = self.client.get(self.url).context["tile_url"].split("?")[0]
+        self.assertTrue(new_url)
+        self.assertNotEqual(new_url, tile_path)
+        self.assertEqual(self.client.get(tile_path, coordinates).status_code, 404)
+        self.assertEqual(self.client.get(new_url, coordinates).status_code, 302)
 
 
 class PersonPOIMapTests(MapCaseFixtures, TestCase):

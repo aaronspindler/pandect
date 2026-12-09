@@ -4,7 +4,7 @@
 {% block content %}
 <div class="detail-layout">
   <div class="page-header">
-    <div><h1>Chronology</h1><p class="help-text">Explicit timestamps from retained evidence. Displayed in {{ display_timezone }}.</p></div>
+    <div><h1>Chronology</h1><p class="help-text">Times shown in {{ display_timezone }}</p></div>
   </div>
   {% include 'core/evidence/_chronology_views.html' with active='recorded' %}
   <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if filters_applied %} · Applied{% endif %}</summary><div class="disclosure-body">
@@ -22,7 +22,6 @@
       {% if show_utc %}<a class="record-link" href="{% querystring clock=None %}">Show local times</a>{% else %}<a class="record-link" href="{% querystring clock='utc' %}">Show UTC times</a>{% endif %}
       {% endif %}
     </div>
-    <p class="help-text">Ordered by recorded time. Equal timestamps and overlapping intervals leave the order of events uncertain.</p>
     <ol class="record-list">
       {% for row in rows %}<li class="record-row"><div>
         <a class="record-link" href="{{ row.url }}">{{ row.title }}</a>

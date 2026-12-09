@@ -1,8 +1,9 @@
-"""Render Case Settings and handle case details and processing approvals."""
+"""Render Case Settings and handle case details and processing preferences."""
 
 import logging
 from functools import partial
 
+from django.conf import settings
 from django.contrib import messages
 from django.db import transaction
 from django.shortcuts import redirect
@@ -10,15 +11,34 @@ from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
 
 from config.access import product_login_required
-from core.analysis.approval import case_approval_context, scope_description
+from core.analysis.approval import scope_description
+from core.analysis.execution import (
+    MAP_TILES,
+    configured_external_executions,
+    configured_map_tiles,
+    transfer_scope,
+)
 
 from . import transfer
-from .analysis_settings import change_ai_settings, change_external_approval
+from .analysis_settings import change_ai_settings
+from .external import external_services_allowed
 from .forms import CaseAISettingsForm, CaseForm, CaseReportingTimezoneForm
 from .permissions import get_case
 from .responses import render_case
 
 logger = logging.getLogger("pandect.cases")
+
+
+def _configured_destinations(case):
+    executions = configured_external_executions(case=case)
+    if tiles := configured_map_tiles():
+        executions[MAP_TILES] = tiles
+    scopes = []
+    for operation, execution in executions.items():
+        scope = transfer_scope(operation, execution)
+        if scope and scope not in scopes:
+            scopes.append(scope)
+    return [scope_description(scope) for scope in scopes]
 
 
 @product_login_required
@@ -95,7 +115,14 @@ def _render_case_settings(
         memberships=case.memberships.select_related("user").order_by("user__username"),
         pending_invitations=[item for item in invitations if item.is_pending],
         invitation_history=[item for item in invitations if not item.is_pending],
-        external_analysis=case_approval_context(case, request.user),
+        airgap=settings.PANDECT_AIRGAP,
+        remote_media=settings.PANDECT_MEDIA_BACKEND == "r2",
+        external_destinations=_configured_destinations(case),
+        hosted_search_configured=bool(
+            settings.PANDECT_CLOUDFLARE_SEARCH.get("token")
+            and settings.PANDECT_CLOUDFLARE_SEARCH.get("account")
+        ),
+        evidence_chat_endpoint=settings.PANDECT_CLOUDFLARE_AGENT.get("url"),
     )
 
 
@@ -107,33 +134,57 @@ def case_reporting_timezone(request, case_id):
         case = get_case(request.user, case_id, owner=True, lock=True)
         form = CaseReportingTimezoneForm(request.POST, case=case)
         if form.is_valid():
+            # Pages opened before this preference was added only edit reporting.
+            edits_message_leads = "expected_message_leads" in request.POST
             if (
                 form.cleaned_data["expected_timezone"] != case.reporting_timezone
                 or form.cleaned_data["expected_enabled"] != case.daily_reports_enabled
+                or (
+                    edits_message_leads
+                    and form.cleaned_data["expected_message_leads"]
+                    != case.automatic_message_leads_enabled
+                )
             ):
                 form.data = form.data.copy()
                 form.data["expected_timezone"] = case.reporting_timezone
                 form.data["expected_enabled"] = case.daily_reports_enabled
+                form.data["expected_message_leads"] = (
+                    case.automatic_message_leads_enabled
+                )
                 saved_zone = case.reporting_timezone or "UTC (default)"
                 saved_reports = "on" if case.daily_reports_enabled else "off"
+                saved_leads = "on" if case.automatic_message_leads_enabled else "off"
                 form.add_error(
                     None,
                     f"The saved reporting timezone is now {saved_zone}. "
                     f"Automatic reports are {saved_reports}. "
+                    f"Automatic message leads are {saved_leads}. "
                     "Review your choice, then save again.",
                 )
                 status = 409
             else:
                 timezone_name = form.cleaned_data["reporting_timezone"]
                 enabled = form.cleaned_data["daily_reports_enabled"]
-                if (timezone_name, enabled) != (
+                automatic_leads = (
+                    form.cleaned_data["automatic_message_leads_enabled"]
+                    if edits_message_leads
+                    else case.automatic_message_leads_enabled
+                )
+                reporting_changed = (timezone_name, enabled) != (
                     case.reporting_timezone,
                     case.daily_reports_enabled,
-                ):
+                )
+                leads_changed = automatic_leads != case.automatic_message_leads_enabled
+                if reporting_changed or leads_changed:
                     case.reporting_timezone = timezone_name
                     case.daily_reports_enabled = enabled
+                    case.automatic_message_leads_enabled = automatic_leads
                     case.save(
-                        update_fields=("reporting_timezone", "daily_reports_enabled")
+                        update_fields=(
+                            "reporting_timezone",
+                            "daily_reports_enabled",
+                            "automatic_message_leads_enabled",
+                        )
                     )
                     transaction.on_commit(
                         partial(
@@ -144,10 +195,18 @@ def case_reporting_timezone(request, case_id):
                             enabled,
                         )
                     )
-                    if enabled and case.external_ai_enabled:
+                    if (
+                        reporting_changed
+                        and enabled
+                        and external_services_allowed(case)
+                    ):
                         from phone.daily_tasks import wake_case_daily_analysis
 
                         wake_case_daily_analysis(case.pk)
+                    if leads_changed:
+                        from phone.message_lead_jobs import wake_message_lead_scan
+
+                        wake_message_lead_scan(case.pk)
                 messages.success(request, "Conversation reporting settings saved.")
                 return redirect(
                     reverse(
@@ -173,66 +232,7 @@ def case_ai_settings(request, case_id):
             status=409 if outcome == "stale" else 200,
             ai_settings_form=form,
         )
-    if outcome == "no_review":
-        return redirect(
-            reverse(
-                "cases:case_settings", args=(case.pk,), fragment="external-analysis"
-            )
-        )
-    if outcome in {"review", "select_destinations"}:
-        return render_case(
-            request,
-            "cases/ai_review.html",
-            case,
-            destinations=[
-                scope_description(scope) | {"scope_id": str(i)}
-                for i, scope in enumerate(change.scopes)
-            ],
-            hosting=form.destinations,
-            proposal=[
-                (
-                    "review_action",
-                    request.POST.get("review_action")
-                    if request.POST.get("action") == "approve"
-                    else request.POST.get("action", "save"),
-                )
-            ]
-            + [
-                (name, form.cleaned_data[name])
-                for name in form.fields
-                if name in form.data
-            ],
-            review_confirmation=change.confirmation,
-            error="Select the destinations you want to approve."
-            if outcome == "select_destinations"
-            else "",
-            selected_scope_ids=change.selected_scope_ids,
-        )
-    messages.success(request, "AI processing settings saved.")
+    messages.success(request, "External service settings saved.")
     return redirect(
         reverse("cases:case_settings", args=(case.pk,), fragment="ai-processing")
-    )
-
-
-@product_login_required
-@require_POST
-def case_external_analysis(request, case_id):
-    outcome = change_external_approval(
-        request.user,
-        case_id,
-        request.POST.get("action"),
-        request.POST.get("confirmation", ""),
-    )
-    if outcome == "stale":
-        messages.error(request, "Settings changed. Review the current destinations.")
-    elif outcome == "destination_revoked":
-        messages.success(request, "Destination approval revoked for this case.")
-    elif outcome == "revoked":
-        messages.success(request, "External analysis approval revoked for this case.")
-    elif outcome == "geographic_approved":
-        messages.success(request, "Geographic destinations approved for this case.")
-    elif outcome == "tiles_approved":
-        messages.success(request, "Background map provider approved for this case.")
-    return redirect(
-        reverse("cases:case_settings", args=(case_id,), fragment="ai-processing")
     )

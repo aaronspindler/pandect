@@ -24,7 +24,6 @@
 {% if data %}
 <section class="analysis-section">
   <h2>{{ data.summary }}</h2>
-  {% if name == 'duplicates' and data.items %}<p class="muted">Identical files may be copies of the same source.</p>{% endif %}
   {% if data.warnings %}<ul class="notice analysis-notes">{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
 </section>
 {% if data.items %}
@@ -43,7 +42,6 @@
   <section aria-labelledby="report-records">
     <h2 id="report-records" tabindex="-1">{% if name == 'duplicates' %}Matching files{% else %}Records{% endif %}</h2>
     {% for table in tables %}{% include 'core/analysis/report_table.html' %}{% endfor %}
-    <p class="muted">Showing {{ data.page_obj.start_index }}–{{ data.page_obj.end_index }} of {{ data.page_obj.paginator.count }} records. Totals cover the full selection.</p>
     {% include 'ui/components/pagination.html' with page=data.page_obj label='Report record pages' query=request.GET anchor='report-records' item_label='records' only %}
   </section>
 {% else %}

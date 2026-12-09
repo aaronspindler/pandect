@@ -18,6 +18,7 @@ from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.models import Case
 from core.analysis.http import NoRedirect
 from core.models import GatewayRequest
@@ -98,6 +99,35 @@ def destination():
     return {key: config.get(key, "") for key in ("account", "namespace")}
 
 
+def configured_destination():
+    current = destination()
+    if (
+        settings.PANDECT_CLOUDFLARE_SEARCH.get("token")
+        and re.fullmatch(r"[0-9a-fA-F]{32}", current["account"])
+        and re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,26}[a-z0-9])?", current["namespace"])
+    ):
+        return current
+    return None
+
+
+def check_external_services(index):
+    if settings.PANDECT_AIRGAP:
+        raise HostedSearchError("search_disabled")
+    case = (
+        Case.objects.filter(pk=index.case_key)
+        .only("external_ai_enabled", "external_ai_revision", "deletion_requested_at")
+        .first()
+    )
+    if index.retired and case is None:
+        return  # A deleted case can leave a cleanup receipt.
+    if (
+        case is None
+        or not external_services_allowed(case)
+        or (not index.retired and case.external_ai_revision != index.revision)
+    ):
+        raise HostedSearchError("search_disabled")
+
+
 def check_deadline(deadline):
     if deadline is None:
         return None
@@ -125,6 +155,8 @@ def request(
     _budget=None,
 ):
     check_deadline(deadline)
+    if settings.PANDECT_AIRGAP:
+        raise HostedSearchError("search_disabled")
     config = settings.PANDECT_CLOUDFLARE_SEARCH
     if (
         not config.get("token")
@@ -176,6 +208,7 @@ def request(
         check_deadline(deadline)
         if track:
             authorize_transfer()
+        check_external_services(index)
 
         outcome = "unavailable"
         response_bytes = 0

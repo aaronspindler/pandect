@@ -426,7 +426,7 @@ class OpenAIGatewayTests(EvidenceViewTestMixin, TestCase):
             [{"kind": "text", "id": str(self.note.pk)}],
             parameters={"backend": "gateway"},
             approved_execution=executions["content_events"],
-            external_grant_revision=self.case.external_analysis_approval["revision"],
+            external_grant_revision=str(self.case.external_ai_revision),
         )
         value = {
             "items": [
@@ -656,13 +656,15 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
             "sources": [f"text:{self.note.pk}"],
         }
 
-    def test_owner_approval_allows_editor_to_create_run_for_current_destination(self):
+    def test_case_switch_controls_editor_use_of_configured_models(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         payload = self.payload()
         self.login("editor")
         denied = self.client.post(
             self.analysis_url, payload | {"external_processing": "on"}
         )
-        self.assertContains(denied, "No configured or approved service")
+        self.assertContains(denied, "Enable external services")
         self.assertEqual(denied.context["form"]["sources"].value(), payload["sources"])
         self.assertFalse(AnalysisRun.objects.exists())
         self.assertFalse(TaskDelivery.objects.exists())
@@ -675,7 +677,7 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(run.external_processing)
         self.assertEqual(run.parameters["_execution"]["model"], "gpt-6.2-sol")
 
-    def test_changed_destination_stops_ai_analysis(self):
+    def test_new_analysis_uses_updated_configuration_directly(self):
         external_grant_kwargs(self.case, "content_events")
         payload = self.payload()
         with self.settings(PANDECT_AI_GATEWAY=OPENAI | {"openai_key_alias": "changed"}):
@@ -687,8 +689,9 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
                 browsed.context["form"]["sources"].value(), payload["sources"]
             )
             result = self.client.post(self.analysis_url, payload)
-        self.assertEqual(result.status_code, 200)
-        self.assertFalse(AnalysisRun.objects.exists())
+        self.assertEqual(result.status_code, 302)
+        run = AnalysisRun.objects.get()
+        self.assertEqual(run.parameters["_execution"]["key_alias"], "changed")
 
     def test_snapshots_and_disclosures_include_alias_but_no_credentials(self):
         retained = gateway_execution("text", "content_events")

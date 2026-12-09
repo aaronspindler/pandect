@@ -2,9 +2,11 @@
 
 Pandect can retain one audit record for each HTTP request that reaches its ASGI
 application, including anonymous requests, static files, errors and event
-streams. A record is finalized when the response ends or the connection is
-interrupted. Requests served entirely by an upstream cache or rejected before
-ASGI are outside its coverage. Collection is off by default.
+streams. Capture saves the request to PostgreSQL at arrival and adds the outcome
+when the response ends or the connection is interrupted. **Completion unrecorded**
+means the request is still running or its worker stopped before saving the
+outcome. Requests served entirely by an upstream cache or rejected before ASGI
+are outside its coverage. Collection is off by default.
 
 ## Review requests
 
@@ -68,158 +70,218 @@ multipart, ambiguous JSON or unsupported encodings can be withheld. JSON
 redaction preserves the original bytes of unrelated values, including the exact
 spelling of numbers. URL-encoded and multipart forms support UTF-8, including
 when the charset is omitted. Limits on concurrent writers, queued bytes and
-completion time protect the web process. The PostgreSQL record and SQLite
-spool contain body metadata only.
+completion time protect the web process. PostgreSQL stores the body metadata.
+Private files hold the retained bytes.
 
-## Set up the hosted service
+## Enable request history
 
-These steps also apply to self-hosting. Run the standalone commands from the
-release image with a nonempty `DJANGO_SECRET_KEY`. The audit commands can use
-their own secret and run independently of the case database.
-For a Compose installation, add the web environment settings and private
-mounts in a local Compose override. Give the ingester its own service using
-the same image, its writer credentials and the shared spool.
+1. Run the normal Pandect migrations during deployment. They create the
+   `request_activity` schema in Pandect's PostgreSQL database.
+2. Keep the existing persistent `/app/data` mount on web and maintenance
+   containers. On first use Pandect creates `/app/data/request-bodies` with
+   mode `0700`. Host installations use `data/request-bodies` in the checkout.
+3. Set `PANDECT_REQUEST_ACTIVITY_ENABLED=true` on the web service and restart
+   it. For Compose, set the flag in `.env` and recreate web. Update the
+   installation's public notice to describe the collection and indefinite
+   retention. Make a request and open **Request activity** in Django admin as
+   a superuser to verify capture.
 
-1. Provision a separate private PostgreSQL database with separate schema owner,
-   writer, reader and deletion roles. Give each role a DSN with an explicit
-   database name and user. Use `PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN` only for
-   `python manage.py request_activity init`. The owner must be able to create
-   and upgrade the `request_activity` schema. Apply the runtime grants below
-   after initialization.
-2. Provision a persistent local SQLite spool and private body directory on the
-   storage-owning node. Set `PANDECT_REQUEST_ACTIVITY_SPOOL` to an absolute
-   file path and `PANDECT_REQUEST_ACTIVITY_BODY_DIR` to an absolute directory.
-   Create their parent spool directory and body directory with mode `0700`,
-   owned by the service UID. Mount the same spool for capture, ingestion,
-   checks and cleanup. Mount the same body directory for every web process
-   serving history or capturing requests and for cleanup. Keep both outside
-   paths served by the media server. Budget separate capacity for audit bodies,
-   PostgreSQL and its indexes, the spool and journal, and backups, so audit
-   growth cannot exhaust storage for evidence or the case database.
-3. Run `python manage.py request_activity ingest` as a supervised service with
-   `PANDECT_REQUEST_ACTIVITY_WRITER_DSN` and the spool. It acknowledges records
-   and gap intervals after commit and retries outages with bounded backoff.
-   `ingest --once` processes at most one batch of each. Ingestion can drain the
-   spool while web capture is disabled.
-4. Configure `PANDECT_REQUEST_ACTIVITY_READER_DSN` and
-   `PANDECT_REQUEST_ACTIVITY_DELETION_DSN` on the web service for admin history
-   and confirmed deletions. Keep the writer and schema-owner credentials off
-   the web service. Supply the deletion DSN to the cleanup command.
-5. Set a stable, dedicated `PANDECT_REQUEST_ACTIVITY_KEY` of at least 32 bytes
-   and a `PANDECT_REQUEST_ACTIVITY_KEY_VERSION` from 1 to 9999. Increase the
-   version when replacing the key. The version distinguishes fingerprints
-   across rotations. Supply any custom credential header names before capture.
-6. For a directly reachable server, leave
-   `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES` empty to record the socket peer
-   as the client IP. Behind ingress, set it to exact trusted peer addresses or
-   CIDRs. An IPv4-mapped IPv6 address or subnet matches its equivalent IPv4
-   peer. The trusted last hop must overwrite the configured header
-   (`PANDECT_REQUEST_ACTIVITY_CLIENT_IP_HEADER`, default `CF-Connecting-IP`)
-   with one verified address and prevent clients supplying it. In proxy mode
-   an untrusted peer, malformed value or ambiguous header leaves the client IP
-   unknown. Block unintended direct routes and test the proxy chain with
-   synthetic requests.
-7. Update the deployment's public notice to describe its collection and
-   indefinite retention. Set `PANDECT_REQUEST_ACTIVITY_ENABLED=true` on the
-   web service and run the release's ASGI application. Verify an authenticated
-   and an anonymous canary in history, retained and protected header values,
-   body download, deletion, and denied access for ordinary staff. Check that
-   the runtime, SQL and ingress logs do not include the synthetic secrets.
-   The [operational console](operations.md#application-logs) uses route,
-   status and timing summaries independently of private capture.
+These defaults use the existing PostgreSQL credentials and derive a dedicated
+fingerprint key from `DJANGO_SECRET_KEY`. Replacing the web container preserves
+committed history, fingerprints and body downloads when it reconnects to the
+same database and data volume. The web process writes the records itself.
+Plan capacity and backups for the indefinite history and body files.
 
-### PostgreSQL grants
+### Optional settings
 
-Connect to the private audit database as its administrator. Substitute the
-actual database and role names. The migration role owns the schema and tables.
-These are the privileges the runtime roles need for schema revision 3.
+- Behind a trusted reverse proxy, set `PANDECT_REQUEST_ACTIVITY_TRUSTED_PROXIES`
+  to trusted peer addresses or CIDRs. The last hop must overwrite
+  `PANDECT_REQUEST_ACTIVITY_CLIENT_IP_HEADER` (default `CF-Connecting-IP`) with
+  one verified client address. An untrusted peer or ambiguous value in proxy
+  mode leaves the client IP unknown. With direct connections the socket peer
+  supplies the client IP. IPv4-mapped IPv6 peers match their IPv4 equivalents.
+- To use a dedicated persistent body mount, set
+  `PANDECT_REQUEST_ACTIVITY_BODY_DIR` to its absolute path. Provision it on
+  every web and maintenance container with mode `0700`, owned by the service
+  UID, outside all publicly served paths. Use the same storage across instances.
+- A dedicated `PANDECT_REQUEST_ACTIVITY_KEY` of at least 32 bytes keeps
+  fingerprints independent of Django secret rotation. Keep the key stable.
+  Increment `PANDECT_REQUEST_ACTIVITY_KEY_VERSION` (1–9999) when changing
+  the effective fingerprint key.
+
+### Separate PostgreSQL database or roles
+
+For a separate audit database, set `PANDECT_REQUEST_ACTIVITY_DSN` to its
+PostgreSQL connection string, including database name and user. Run
+`python manage.py request_activity init` there before starting capture, and on
+subsequent audit schema upgrades. A single DSN can serve every audit operation.
+Use a session-capable PostgreSQL connection for web producers so each worker's
+heartbeat follows its own database session.
+
+Installations using separate roles can override the common DSN with
+`PANDECT_REQUEST_ACTIVITY_WRITER_DSN`, `PANDECT_REQUEST_ACTIVITY_READER_DSN`,
+`PANDECT_REQUEST_ACTIVITY_DELETION_DSN` and `PANDECT_REQUEST_ACTIVITY_MIGRATION_DSN`.
+Set writer, reader and deletion credentials on web and give the migration
+credential only to the initialization command. Point every role at the same
+PostgreSQL primary. Use matching database, host, port, service and host-selection
+settings, including the same spelling for host aliases. Pandect selects the
+primary for readers and a writable session for writers and maintenance. A
+multi-primary endpoint can select a different history.
+A missing role in an external configuration
+requires a common DSN or its own role DSN. For a Compose override, pass the
+role-specific variables through to the relevant service or one-off command.
+
+Where the runtime roles differ from the schema owner, grant the following
+privileges in the selected database. Substitute the actual role names and
+grant database `CONNECT` as needed.
 
 ```sql
-GRANT CONNECT ON DATABASE pandect_audit TO audit_writer, audit_reader, audit_deleter;
 GRANT USAGE ON SCHEMA request_activity TO audit_writer, audit_reader, audit_deleter;
 
-GRANT INSERT ON request_activity.events TO audit_writer;
-GRANT SELECT (event_id) ON request_activity.deletions TO audit_writer;
+GRANT INSERT, SELECT (event_id, capture_pending),
+    UPDATE (status, route, public_html, account_id, details, body_stored, capture_pending)
+    ON request_activity.events TO audit_writer;
+GRANT SELECT (event_id, capture_pending), UPDATE (body_pending, capture_pending)
+    ON request_activity.deletions TO audit_writer;
 GRANT INSERT, UPDATE (last_at), SELECT (started_at, last_at)
     ON request_activity.capture_gaps TO audit_writer;
+GRANT SELECT, INSERT, UPDATE, DELETE ON request_activity.producers TO audit_writer;
 
-GRANT SELECT ON request_activity.events, request_activity.capture_gaps TO audit_reader;
+GRANT SELECT ON request_activity.events, request_activity.capture_gaps,
+    request_activity.producers TO audit_reader;
 
-GRANT DELETE, SELECT (event_id, body_stored) ON request_activity.events TO audit_deleter;
-GRANT INSERT, SELECT, UPDATE (body_pending) ON request_activity.deletions TO audit_deleter;
+GRANT DELETE, SELECT (event_id, body_stored, capture_pending)
+    ON request_activity.events TO audit_deleter;
+GRANT INSERT, SELECT, UPDATE (body_pending, capture_pending)
+    ON request_activity.deletions TO audit_deleter;
+GRANT SELECT, UPDATE ON request_activity.cleanup_position TO audit_deleter;
 ```
 
 ### Upgrade an existing collector
 
-Stop the scheduled `request_activity prune` job and retire its retention role
-and credentials. Revoke its delete privileges. Disable old capture, let its
-ingester drain normally, and stop it. Back up the private database and spool.
-With the new release, run `python manage.py request_activity init` before
-starting the new ingester or enabling capture. It preserves existing events,
-removes the million-row capacity enforcement and creates the account index,
-gap history and deletion ledger. Allow time for index creation on a large store.
-The new ingester also accepts buffered records in the earlier format.
-Apply the new grants, configure the volumes and secrets, and verify a legacy
-lookup and a new canary. There is no age or permanent row limit on history.
+Stop the old web producers. Let the old ingester drain its queue, then stop it
+and back up the audit database, private bodies, fingerprint key and old spool
+together. Retire any older scheduled prune job. Keep the existing audit database
+selected, the original body directory mounted and the original fingerprint key
+and version configured. Changing the destination to an empty database would
+start a separate history.
 
-## Recover and roll back
+Run the new migrations and, for a separate database, run
+`python manage.py request_activity init` and apply the runtime grants above.
+Give the web service the writer credentials previously used by the ingester.
+The upgrade preserves stored records and removes any legacy million-record
+limit. If the old ingester could not drain, replay a consistent, private copy
+of the stopped collector's spool into that same database before reopening
+history or running orphan cleanup.
 
-Run `python manage.py request_activity check` against the shared spool every
-30 seconds while capture is enabled and alert on nonzero exit. It checks
-individual web capture heartbeats, the ingest heartbeat, events buffered for
-over 60 seconds and known capture gaps within the past five minutes.
-The web process keeps serving during audit failures. Its bounded in-memory
-queue and 64 MiB SQLite spool absorb short interruptions. A full queue, process
-crash or unavailable disk can leave missing requests. Choose **Show
-older capture gaps** to continue through intervals within the selected dates.
+```sh
+python manage.py request_activity import-spool --spool /private/backup/requests.sqlite
+```
 
-A crashed or stalled web worker can leave a gap even while other workers are
-healthy. The interval starts at that worker's last recorded heartbeat. A crash
-before a worker registers can go undetected. Each web worker holds a reusable
-lock file beside the spool. Keep these files in place while capture is running.
-If worker monitoring fails, a watchdog warns in the web console and capture
-continues while the spool accepts events. Ingestion accepts buffered gap
-intervals recorded across a backward clock adjustment.
-Restore capacity or connectivity and verify that ingestion drains the backlog.
-If the audit body volume is replaced while a web process is running, that
-process marks new body captures unavailable. Verify the intended volume and
-restart the web processes before resuming capture there.
+The import is read-only on the source and safe to repeat. It preserves
+deletion markers and imports known gaps. On success check an older request,
+a new request and a retained body. Remove the retired
+`PANDECT_REQUEST_ACTIVITY_SPOOL` setting. The web process now writes directly
+to PostgreSQL.
 
-A superuser can delete a single record from its detail page after confirming
-the request UUID. PostgreSQL atomically removes its metadata and records a
-minimal UUID deletion marker. This prevents delayed spool replay from reviving
-the request. Private body removal follows commit. Use
-`python manage.py request_activity cleanup` to retry up to 250 pending body
-deletions per run. A missing or busy body stays pending. Cleanup reports the
-unresolved count and saves its place in a private `.cleanup-position` file
-beside the request spool so later records can still be processed. On the
-original volume a per-request receipt makes interrupted removal safe to retry.
-Restore the volume and repeat cleanup until it succeeds
-with zero pending deletions completed. Keep the deletion ledger for as long as
-older queues or backups exist.
+## Monitor and recover
 
-Back up the audit database including the deletion ledger, the body directory
-and a consistent SQLite spool together. Protect and back up the fingerprint
-key separately. Keep an up-to-date recoverable copy of deletion markers so an
-older snapshot cannot undo a subsequent operator deletion. Test restoration
-with synthetic records, including a deleted UUID and an old buffered copy.
+Run `python manage.py request_activity check` while capture is enabled. It
+reports stale producer heartbeats, writes queued for over 60 seconds and known gaps
+within five minutes. Run it every 30 seconds for alerting. Superusers can page
+through known gap intervals in request history. Queue age for a long-lived
+request's completion starts when the completion enters the queue.
 
-For restoration, stop web producers and the ingester and keep admin history
-offline. Restore matching data, permissions and volumes. Bring the schema to
-the current revision and merge any newer deletion markers before replay or
-access. Run `python manage.py request_activity cleanup --orphans` with the
-deletion DSN, the restored body directory and its corresponding spool. It
-reconciles stored rows against the ledger and removes abandoned bodies while
-preserving bodies referenced by buffered or retained events. This offline
-command requires the restored request spool and an exclusive directory lock.
-Run ordinary cleanup until all pending removals have finished. Restart
-ingestion, drain the spool, verify
-deleted requests stay absent, and verify retained bodies before reopening
-history and capture.
+If PostgreSQL is slow or unavailable, Pandect keeps serving traffic. A worker
+waits up to half a second for the initial audit commit. Uncommitted observations
+can be retried from its bounded memory queue. A full queue or process loss
+during a database outage can leave requests missing. The web console reports
+degradation and workers record known gaps when PostgreSQL is available. A
+worker lost before its first successful registration can go undetected. A
+pending request can lack its final account, response or body details.
+PostgreSQL connections use TCP keepalives and, on supported systems, a timeout
+on unacknowledged writes to detect a lost network path. Explicit libpq TCP
+settings in the audit DSN override these defaults.
 
-To stop new collection, remove the web opt-in and restart web processes.
-Leave the compatible ingester running to drain the private spool. History
-continues to use the reader DSN. For an application rollback, keep the current
-audit storage and compatible maintenance tools. Withhold audit credentials
-from an older web release whose access controls differ, and leave its old
-pruner disabled. Preserve the new schema, body volume, spool and ledger.
+If the body mount changes underneath a running producer, it marks new body
+captures unavailable. Restore the intended mount and restart web before
+resuming capture there. A superuser can explicitly delete a request after
+confirming its UUID. Its PostgreSQL deletion marker fences off later writes or
+imports for that UUID. Private file removal follows the database commit.
+`python manage.py request_activity cleanup` retries up to 250 pending body
+deletions per run. A missing or busy body stays pending while cleanup advances
+past it. For a request deleted before completion, cleanup removes any staging
+or completed file it can verify. If the worker died before confirming whether
+a body existed and cleanup finds no file or deletion receipt, it continues to
+report that deletion as unresolved.
+
+To pause collection, turn off the web opt-in and restart web. Superusers can
+continue to inspect committed history.
+
+### Restore request history
+
+Recover the audit database and private body volume from matching backups. To
+continue the same fingerprints, restore the dedicated key and version, or the
+original `DJANGO_SECRET_KEY` if it supplied the derived key. Keep web and all
+audit producers stopped throughout recovery. A restore drill can leave capture
+off and use a fresh Django secret.
+
+Obtain the complete deletion ledger through the last confirmed deletion. Use
+the authoritative primary with deletions paused at the recovery cutoff, or a
+verified copy from that point. For default Compose storage, export the ledger
+from that source into a new private directory. With a revision 3 source,
+select `false AS capture_pending` for the fourth column.
+
+```sh
+(
+  set -eu
+  umask 077
+  ledger_dir=$(mktemp -d "$HOME/pandect-audit-ledger.XXXXXXXX")
+  docker compose exec -T db sh -c 'exec psql -Xq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh \
+    -c 'COPY (SELECT event_id, deleted_at, body_pending, capture_pending FROM request_activity.deletions) TO STDOUT WITH (FORMAT csv, HEADER)' \
+    > "$ledger_dir/deletions.partial"
+  mv "$ledger_dir/deletions.partial" "$ledger_dir/deletions.csv"
+  printf 'Deletion ledger directory: %s\n' "$ledger_dir"
+)
+```
+
+After the [Compose archive restore](operations.md#restore-in-a-separate-compose-project),
+merge this ledger into the migrated recovery database. For a dedicated audit
+database, point `audit_sql` and the maintenance container at its isolated
+recovery primary. Restore its grants and mount its recovered private body
+volume. The default installation uses the same `recovery` helper as the archive restore.
+
+```sh
+audit_sql() {
+  recovery exec -T db sh -c 'exec psql -Xq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' sh "$@"
+}
+
+latest_ledger=/absolute/private/path/to/deletions.csv
+test -s "$latest_ledger" && audit_sql --single-transaction \
+  -c 'CREATE TEMP TABLE recovered_markers (LIKE request_activity.deletions)' \
+  -c 'COPY recovered_markers (event_id, deleted_at, body_pending, capture_pending) FROM STDIN WITH (FORMAT csv, HEADER MATCH)' \
+  -c 'INSERT INTO request_activity.deletions (event_id, deleted_at, body_pending, capture_pending)
+      SELECT event_id, deleted_at, body_pending, capture_pending FROM recovered_markers
+      ON CONFLICT (event_id) DO UPDATE SET body_pending = excluded.body_pending, capture_pending = excluded.capture_pending' \
+  < "$latest_ledger"
+```
+
+After the merge succeeds, import any outstanding stopped legacy spool and
+remove its retired setting. Run offline cleanup. It removes restored requests
+with a deletion marker, unreferenced files, and abandoned `.part` files.
+It preserves a finalized body for a request whose completion is still unknown.
+A bodyless history can initialize the missing default directory after PostgreSQL
+confirms there are no possible body references. A dedicated mount must exist.
+
+```sh
+recovery run --rm --no-deps -T web python manage.py request_activity cleanup --orphans
+audit_sql -c 'SELECT count(*) AS pending_file_deletions FROM request_activity.deletions WHERE body_pending OR capture_pending'
+audit_sql -c 'SELECT count(*) AS visible_deleted_requests FROM request_activity.events JOIN request_activity.deletions USING (event_id)'
+```
+
+Repeat `request_activity cleanup` for remaining batches. A pending deletion
+from after the snapshot can refer to a file that never existed on the recovered
+volume. Verify the volume and carry any unconfirmed file erasures forward for
+retry. Before reopening history, verify that the latest ledger was merged,
+`visible_deleted_requests` is zero, a known deleted UUID stays absent, and a
+retained body, if present, opens from the recovered volume.

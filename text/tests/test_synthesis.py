@@ -98,7 +98,7 @@ class SynthesisTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(
             reverse("core:analysis:detail", args=[self.case.pk, run.pk])
         )
-        self.assertContains(response, "Not established by this selection")
+        self.assertContains(response, "Open questions suggested by AI")
         self.assertContains(response, "reports cancellation")
         self.assertContains(
             response,

@@ -4,14 +4,14 @@
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">Back to All cases</a>
   <header class="page-header">
-    <div><h1>Import case</h1><p>Upload an encrypted Pandect case package and review its contents before creating a private case.</p></div>
+    <h1>Import case</h1>
   </header>
   {% if transfer_error %}<p class="message error" role="alert">{{ transfer_error }}</p>{% endif %}
   <dl class="metadata-grid">
     <div><dt>Receiving installation</dt><dd>{{ receiving_host }}</dd></div>
     <div><dt>Maximum package size</dt><dd>{{ max_package_bytes|filesizeformat }} ({{ max_package_bytes }} bytes)</dd></div>
   </dl>
-  <p>Have the <code>.pandect</code> file and its recovery code handy.</p>
+  <p>Have the <code>.pandect</code> file and its recovery code ready.</p>
   <form method="post">
     {% csrf_token %}
     <button class="button button-primary" type="submit">Start import</button>

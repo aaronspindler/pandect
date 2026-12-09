@@ -31,8 +31,7 @@ class VehicleImportUploadForm(forms.Form):
         + [(name, name.replace("_", " ")) for name in sorted(available_timezones())],
         help_text=(
             "Defaults to America/Toronto (Eastern time). Match the timezone in "
-            "your miTrail profile preferences. "
-            "An address does not establish its timezone."
+            "your miTrail profile preferences."
         ),
     )
     source = forms.CharField(

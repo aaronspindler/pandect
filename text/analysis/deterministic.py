@@ -23,6 +23,13 @@ from text.analysis.shared import (
 
 VERSION = "text-rules-v1"
 ENTITY_VERSION = "entity-rules-v3"
+ENTITY_SCOPE_WARNING = (
+    "Names, organizations, and free-form addresses are not "
+    "guessed by this deterministic extractor. Mentions do "
+    "not establish ownership or association. Bare domains use a "
+    "conservative documented ASCII/TLD subset; IDNs and other "
+    "suffixes need separately evaluated support."
+)
 WRITING_VERSION = "writing-rules-v3"
 WRITING_SAMPLE_REQUIREMENT = (
     "Each writing sample needs at least 30 usable words, including 12 distinct words."
@@ -221,15 +228,7 @@ def extract_entities(sources, parameters):
             "occurrences": len(items),
             "method": ENTITY_VERSION,
         },
-        warnings=[
-            (
-                "Names, organizations, and free-form addresses are not "
-                "guessed by this deterministic extractor. Mentions do "
-                "not establish ownership or association. Bare domains use a "
-                "conservative documented ASCII/TLD subset; IDNs and other "
-                "suffixes need separately evaluated support."
-            )
-        ],
+        warnings=[ENTITY_SCOPE_WARNING],
         outcome="complete" if items else "empty",
     )
 

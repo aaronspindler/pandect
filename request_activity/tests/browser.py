@@ -35,6 +35,7 @@ class RequestHistoryBrowserTests(BrowserTestCase):
             },
         )
         reader = reader_factory.return_value.__enter__.return_value
+        reader.health.return_value = {"stale": True, "queued_count": 0}
         reader.lookup.return_value = SimpleNamespace(
             rows=(record,), first_seen=None, last_seen=None, next_cursor=None
         )

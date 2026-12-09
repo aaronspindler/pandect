@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Count, Max, Q
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case, require_verified_email
 from core.models import (
     HostedSearchIndex,
@@ -17,9 +18,11 @@ from core.models import (
 )
 from core.task_delivery import TaskDelivery, TaskStatus
 
+from .cloudflare import configured_destination
 from .hosted import NOTICES, authorize
 from .lifecycle import (
     ITEM_FAILURES,
+    case_setting_changed,
     changed,
     enqueue,
     exhausted_deletions,
@@ -146,7 +149,8 @@ def result_published(result):
 
 def search_index_status(case, *, count_passages=True):
     index = None
-    if case.external_ai_enabled:
+    enabled = external_services_allowed(case)
+    if enabled:
         index = (
             HostedSearchIndex.objects.filter(
                 case_key=case.pk, retired=False, revision=case.external_ai_revision
@@ -155,11 +159,7 @@ def search_index_status(case, *, count_passages=True):
             .first()
         )
     recheck = getattr(index, "recheck", None)
-    status = (
-        "disabled"
-        if not case.external_ai_enabled
-        else (index.status if index else "unprepared")
-    )
+    status = "disabled" if not enabled else (index.status if index else "unprepared")
     code = index.error_code if index else ""
     if (
         recheck
@@ -203,7 +203,7 @@ def search_index_status(case, *, count_passages=True):
     return {
         "status": status,
         "label": {
-            "disabled": "External AI is disabled for this case.",
+            "disabled": "External services are off for this case or installation.",
             "unprepared": "The private search instance is awaiting preparation.",
             "queued": "Cloudflare search indexing is in progress.",
             "ready": "Cloudflare search is ready.",
@@ -225,7 +225,7 @@ def search_index_status(case, *, count_passages=True):
 def nudge_case_search(case, actor, token):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
-    if not case.external_ai_enabled:
+    if not external_services_allowed(case):
         return False
     # Workers hold this lock throughout each step, including provider requests.
     index = (
@@ -267,7 +267,7 @@ def recheck_case_search(case, actor, index_id):
     index = HostedSearchIndex.objects.filter(
         pk=index_id, case_key=case.pk, revision=case.external_ai_revision, retired=False
     ).first()
-    if not case.external_ai_enabled or not index:
+    if not external_services_allowed(case) or not index:
         return False
     authorize(case, index)
     _, created = HostedSearchRecheck.objects.get_or_create(index=index)
@@ -296,7 +296,7 @@ def resume_case_search(case, actor):
         )
         .first()
     )
-    if not index or not case.external_ai_enabled:
+    if not index or not external_services_allowed(case):
         return False
     authorize(case, index)
     items = HostedSearchItem.objects.filter(source__index=index)
@@ -319,13 +319,23 @@ def resume_case_search(case, actor):
 def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
+    if not external_services_allowed(case):
+        return False
+    destination = configured_destination()
+    if destination is None:
+        return False
     index = (
         HostedSearchIndex.objects.select_for_update()
-        .filter(case_key=case.pk, retired=False, revision=case.external_ai_revision)
+        .filter(
+            case_key=case.pk,
+            retired=False,
+            revision=case.external_ai_revision,
+            **destination,
+        )
         .first()
     )
-    if not index or not case.external_ai_enabled:
-        return False
+    if not index:
+        return not interrupted_token and case_setting_changed(case) is not None
     authorize(case, index)
     if interrupted_token is not None and (
         index.token != interrupted_token or index.status != "queued"

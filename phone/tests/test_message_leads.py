@@ -8,7 +8,6 @@ from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.test import SimpleTestCase, TestCase, override_settings
 
-from core.analysis.approval import approve_scopes
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     case_grant_revision,
@@ -21,6 +20,7 @@ from core.analysis.result_validation import validate_output
 from core.analysis.services import start_run
 from core.analysis.sources import Source
 from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.testing import approve_scopes
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisFinding

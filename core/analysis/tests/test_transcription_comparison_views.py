@@ -91,15 +91,8 @@ class TranscriptionComparisonViewTests(EvidenceViewTestMixin, TestCase):
             "review-0-reference": "A phrase I heard",
         }
 
-    def test_explicit_consent_is_required_and_submission_is_idempotent(self):
+    def test_comparison_submission_is_idempotent(self):
         form = self.listen()
-        self.assertContains(
-            self.client.post(self.compare_url, form), "Confirm the audio transfer"
-        )
-        self.assertFalse(
-            AnalysisRun.objects.filter(operation=TRANSCRIPTION_COMPARISON).exists()
-        )
-        form["confirm_audio"] = "1"
         first = self.client.post(self.compare_url, form)
         again = self.client.post(self.compare_url, form)
         self.assertEqual(first.status_code, 302)
@@ -113,7 +106,7 @@ class TranscriptionComparisonViewTests(EvidenceViewTestMixin, TestCase):
         )
 
     def test_review_token_cannot_be_forwarded_to_another_editor(self):
-        form = self.listen() | {"confirm_audio": "1"}
+        form = self.listen()
         self.login("editor")
         self.assertEqual(self.client.post(self.compare_url, form).status_code, 404)
         self.assertFalse(
@@ -126,13 +119,13 @@ class TranscriptionComparisonViewTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(response.context["focused_finding"])
         self.assertContains(response, self.compare_url)
 
-    def test_revoked_approval_after_listening_blocks_submission(self):
-        form = self.listen() | {"confirm_audio": "1"}
+    def test_case_switch_after_listening_blocks_submission(self):
+        form = self.listen()
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         response = self.client.post(self.compare_url, form)
         self.assertContains(
-            response, "An approved transcription destination is required"
+            response, "The external transcription service is unavailable"
         )
         self.assertFalse(
             AnalysisRun.objects.filter(operation=TRANSCRIPTION_COMPARISON).exists()
@@ -149,9 +142,7 @@ class TranscriptionComparisonViewTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(decoded.getnframes() / decoded.getframerate(), 1)
 
     def test_comparisons_require_fresh_review_instead_of_generic_retries(self):
-        response = self.client.post(
-            self.compare_url, self.listen() | {"confirm_audio": "1"}
-        )
+        response = self.client.post(self.compare_url, self.listen())
         self.assertEqual(response.status_code, 302)
         run = AnalysisRun.objects.get(operation=TRANSCRIPTION_COMPARISON)
         run.status = AnalysisRun.Status.FAILED

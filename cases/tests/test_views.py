@@ -18,12 +18,9 @@ from cases.admin import CaseAdmin
 from cases.invitations import InvitationUnavailable, resolve_invitation
 from cases.models import Case, CaseInvitation, CaseMembership
 from cases.permissions import get_case_with_role
-from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     available_executions,
-    case_grant_revision,
     configured_external_executions,
-    validate_case_execution_grant,
 )
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.test_openai_gateway import AUTO_OPENAI, OPENAI
@@ -191,82 +188,55 @@ class CaseInterfaceTests(TestCase):
         )
 
     @override_settings(**EXTERNAL_GEOCODER)
-    def test_case_owner_approves_current_destinations_and_can_revoke(self):
+    def test_case_owner_switch_controls_configured_destinations(self):
         self.login()
-        settings = self.url("case_settings")
-        action = self.url("case_external_analysis")
-        form = self.client.get(settings)
-        consent = {
-            "action": "approve",
-            "confirmation": form.context["external_analysis"]["approve_confirmation"],
-        }
-        self.assertContains(form, "geocoder.internal:8080")
-        self.assertContains(form, "Addresses or coordinates")
-        self.assertEqual(available_executions(self.case, "geocode_locations", {}), {})
+        action = self.url("case_ai_settings")
+        settings = self.client.get(self.url("case_settings"))
+        self.assertContains(settings, "geocoder.internal:8080")
+        self.assertContains(settings, "Addresses or coordinates")
+        self.assertIn(
+            "external", available_executions(self.case, "geocode_locations", {})
+        )
+        self.assertFalse(self.case.external_analysis_approval)
+        off = self.ai_draft(action="disable")
 
         for actor, status in (
             (self.viewer, 403),
             (self.editor, 403),
             (self.outsider, 404),
         ):
-            self.login(actor)
-            self.assertEqual(self.client.post(action, consent).status_code, status)
-        self.login()
-        with self.settings(PANDECT_GEOCODER_VERSION="new-dataset"):
-            self.assertContains(
-                self.client.post(action, consent, follow=True), "Settings changed"
-            )
-        self.case.refresh_from_db()
-        self.assertFalse(self.case.external_analysis_approval)
+            with self.subTest(actor=actor):
+                self.login(actor)
+                self.assertEqual(self.client.post(action, off).status_code, status)
 
+        self.login()
         self.assertEqual(self.client.get(action).status_code, 405)
-        self.assertEqual(self.client.post(action, consent).status_code, 302)
+        admin_case = Case.objects.get(pk=self.case.pk)
+        self.assertEqual(self.client.post(action, off).status_code, 302)
+        CaseAdmin(Case, admin.site).save_model(None, admin_case, None, change=True)
+        self.assertEqual(self.client.post(action, off).status_code, 409)
         self.case.refresh_from_db()
+        self.assertFalse(self.case.external_ai_enabled)
+        self.assertEqual(available_executions(self.case, "geocode_locations", {}), {})
+        self.other_case.refresh_from_db()
+        self.assertTrue(self.other_case.external_ai_enabled)
+
         self.assertEqual(
-            self.case.external_analysis_approval["approved_by"], str(self.owner.pk)
+            self.client.post(action, self.ai_draft(action="enable")).status_code, 302
         )
+        self.case.refresh_from_db()
         self.assertIn(
             "external", available_executions(self.case, "geocode_locations", {})
         )
-        self.assertFalse(self.other_case.external_analysis_approval)
-        admin_case = Case.objects.get(pk=self.case.pk)
-        revoke = self.client.get(settings).context["external_analysis"][
-            "revoke_confirmation"
-        ]
-        self.assertEqual(
-            self.client.post(
-                action, {"action": "revoke", "confirmation": revoke}
-            ).status_code,
-            302,
-        )
-        CaseAdmin(Case, admin.site).save_model(None, admin_case, None, change=True)
-        self.client.post(action, consent)
-        self.case.refresh_from_db()
-        self.assertEqual(available_executions(self.case, "geocode_locations", {}), {})
-        self.assertFalse(self.case.external_analysis_approval.get("executions"))
+        self.assertFalse(self.case.external_analysis_approval)
 
     def ai_draft(self, **changes):
         form = self.client.get(self.url("case_settings")).context["ai_settings_form"]
         return {
             "confirmation": form["confirmation"].value(),
-            "action": "save" if form.case.external_ai_enabled else "enable",
+            "action": "save",
             **changes,
         }
-
-    def ai_confirm(self, review, allowed=None, **changes):
-        data = dict(review.context["proposal"])
-        if allowed is None:
-            allowed = [item["scope_id"] for item in review.context["destinations"]]
-        return self.client.post(
-            self.url("case_ai_settings"),
-            data
-            | {
-                "action": "approve",
-                "review_confirmation": review.context["review_confirmation"],
-                "allow": allowed,
-            }
-            | changes,
-        )
 
     def test_case_reporting_timezone_is_owner_only_and_requires_a_named_zone(self):
         self.login()
@@ -347,55 +317,70 @@ class CaseInterfaceTests(TestCase):
         self.assertEqual(self.case.reporting_timezone, "Europe/London")
 
     @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
-    def test_approving_ai_for_a_case_with_reporting_timezone_wakes_analysis(self):
+    def test_enabling_external_services_wakes_enabled_daily_reports(self):
         self.login()
         self.case.reporting_timezone = "America/Toronto"
         self.case.daily_reports_enabled = True
-        self.case.save(update_fields=("reporting_timezone", "daily_reports_enabled"))
-        with patch("phone.daily_tasks.wake_case_daily_analysis") as wake:
-            review = self.client.post(self.url("case_ai_settings"), self.ai_draft())
-            self.assertContains(
-                review, "automatic daily summaries and sentiment labels"
+        self.case.external_ai_enabled = False
+        self.case.save(
+            update_fields=(
+                "reporting_timezone",
+                "daily_reports_enabled",
+                "external_ai_enabled",
             )
-            wake.assert_not_called()
-            self.assertEqual(self.ai_confirm(review).status_code, 302)
+        )
+        with patch("phone.daily_tasks.wake_case_daily_analysis") as wake:
+            self.assertEqual(
+                self.client.post(
+                    self.url("case_ai_settings"), self.ai_draft(action="enable")
+                ).status_code,
+                302,
+            )
             wake.assert_called_once_with(self.case.pk)
 
+    def test_message_leads_preference_is_separate_from_external_services(self):
+        self.login()
+        self.assertFalse(self.case.automatic_message_leads_enabled)
+        original_revision = self.case.external_ai_revision
+        data = {
+            "reporting_timezone": "America/Toronto",
+            "expected_message_leads": "False",
+            "automatic_message_leads_enabled": "on",
+        }
+        with patch("phone.message_lead_jobs.wake_message_lead_scan") as wake:
+            action = self.url("case_reporting_timezone")
+            self.assertEqual(self.client.post(action, data).status_code, 302)
+            wake.assert_called_once_with(self.case.pk)
+            self.case.refresh_from_db()
+            self.assertTrue(self.case.automatic_message_leads_enabled)
+            self.assertEqual(self.case.external_ai_revision, original_revision)
+
+            stale = data | {"expected_timezone": "America/Toronto"}
+            stale.pop("automatic_message_leads_enabled")
+            self.assertEqual(self.client.post(action, stale).status_code, 409)
+            self.case.refresh_from_db()
+            self.assertTrue(self.case.automatic_message_leads_enabled)
+
+        self.assertEqual(
+            self.client.post(
+                self.url("case_ai_settings"), self.ai_draft(action="disable")
+            ).status_code,
+            302,
+        )
+        self.case.refresh_from_db()
+        self.assertFalse(self.case.external_ai_enabled)
+        self.assertTrue(self.case.automatic_message_leads_enabled)
+
     @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
-    def test_first_use_requires_owner_review_and_model_switch_needs_only_save(self):
+    def test_configured_models_are_available_and_assignments_save_directly(self):
         self.login()
         action = self.url("case_ai_settings")
-        draft = self.ai_draft(content_events="gpt-6.2-sol", content_events_effort="low")
-        review = self.client.post(action, draft)
-        self.assertContains(review, "Approve and save")
-        self.assertContains(review, "chat questions")
-        self.case.refresh_from_db()
-        self.assertFalse(self.case.external_analysis_approval)
-        self.assertFalse(self.case.external_ai_enabled)
-        self.assertEqual(self.case.external_analysis_models, {})
-        self.assertEqual(self.case.external_analysis_efforts, {})
-        for actor, status in (
-            (self.viewer, 403),
-            (self.editor, 403),
-            (self.outsider, 404),
-        ):
-            self.login(actor)
-            self.assertEqual(self.client.post(action, draft).status_code, status)
-            self.assertEqual(self.ai_confirm(review).status_code, status)
-        self.login()
-        self.assertEqual(self.client.get(action).status_code, 405)
-        self.assertEqual(
-            self.ai_confirm(review, content_events="gpt-6.1-terra").status_code, 409
-        )
-        self.assertEqual(
-            self.ai_confirm(review, content_events_effort="high").status_code, 409
-        )
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
-        self.case.refresh_from_db()
         self.assertTrue(self.case.external_ai_enabled)
-        self.assertGreaterEqual(len(self.case.external_analysis_approval["grants"]), 1)
-        before = self.case.external_analysis_approval
-        self.assertFalse(self.other_case.external_analysis_approval)
+        self.assertFalse(self.case.external_analysis_approval)
+        self.assertIn("gateway", available_executions(self.case, "evidence_chat", {}))
+        draft = self.ai_draft(content_events="gpt-6.2-sol", content_events_effort="low")
+        self.assertEqual(self.client.post(action, draft).status_code, 302)
+        self.assertEqual(self.client.post(action, draft).status_code, 409)
         self.assertEqual(
             self.client.post(
                 action, self.ai_draft(content_events="gpt-6.1-terra")
@@ -406,9 +391,7 @@ class CaseInterfaceTests(TestCase):
         route = available_executions(self.case, "content_events", {})["gateway"]
         self.assertEqual(route["model"], "gpt-6.1-terra")
         self.assertEqual(route["inference_settings"]["reasoning"], {"effort": "low"})
-        self.assertIn("gateway", available_executions(self.case, "evidence_chat", {}))
-        self.assertEqual(self.case.external_analysis_approval, before)
-        self.assertEqual(self.client.post(action, draft).status_code, 409)
+        self.assertFalse(self.case.external_analysis_approval)
         self.assertEqual(
             self.client.post(action, self.ai_draft(content_events="")).status_code, 302
         )
@@ -416,7 +399,7 @@ class CaseInterfaceTests(TestCase):
         self.assertEqual(self.case.external_analysis_models, {})
 
     @override_settings(PANDECT_AI_GATEWAY=OPENAI)
-    def test_owner_can_select_distinct_vision_models_with_vision_approval(self):
+    def test_owner_can_select_distinct_vision_models(self):
         self.login()
         action = self.url("case_ai_settings")
         form = self.client.get(self.url("case_settings")).context["ai_settings_form"]
@@ -438,17 +421,9 @@ class CaseInterfaceTests(TestCase):
         self.assertTrue(rejected.context["ai_settings_form"].has_error("ocr"))
 
         selected = {"ocr": "gpt-5.4-mini", "plate_ocr": "gpt-6.2-sol"}
-        review = self.client.post(action, self.ai_draft(**selected))
-        self.assertContains(review, "scanned PDF pages")
-        self.case.refresh_from_db()
-        self.assertEqual(self.case.external_analysis_models, {})
-
-        vision_scope = [
-            row["scope_id"]
-            for row in review.context["destinations"]
-            if "scanned PDF pages" in row["material"]
-        ]
-        self.assertEqual(self.ai_confirm(review, vision_scope).status_code, 302)
+        self.assertEqual(
+            self.client.post(action, self.ai_draft(**selected)).status_code, 302
+        )
         self.case.refresh_from_db()
         self.assertEqual(
             self.case.external_analysis_models,
@@ -460,9 +435,7 @@ class CaseInterfaceTests(TestCase):
                 (route["provider"], route["api"], route["model"]),
                 ("openai", "responses", model),
             )
-        self.assertNotIn(
-            "gateway", available_executions(self.case, "content_events", {})
-        )
+        self.assertIn("gateway", available_executions(self.case, "content_events", {}))
 
     @override_settings(
         PANDECT_AI_GATEWAY=AUTO_OPENAI,
@@ -476,27 +449,29 @@ class CaseInterfaceTests(TestCase):
             "secret": "synthetic",
         },
     )
-    def test_disable_stops_approved_work_and_reenable_requires_fresh_consent(self):
+    def test_case_switch_fences_previous_work_and_provisions_configured_index(self):
         from core.models import HostedSearchIndex
 
         self.login()
         action = self.url("case_ai_settings")
-        review = self.client.post(action, self.ai_draft())
-        self.assertContains(review, "https://agent.example.test")
-        with self.settings(
-            PANDECT_CLOUDFLARE_AGENT={"url": "https://changed.example.test"}
-        ):
-            self.assertEqual(self.ai_confirm(review).status_code, 409)
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
-        self.case.refresh_from_db()
-        approved = self.case.external_ai_revision
-        self.assertEqual(
-            self.case.external_analysis_approval["hosted_search"],
-            {"account": "a" * 32, "namespace": "production"},
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=("external_ai_enabled",))
+        page = self.client.get(self.url("case_settings"))
+        self.assertContains(page, "https://agent.example.test")
+        self.assertContains(
+            page, "Legacy notes on people, vehicles, and places of interest"
         )
+        self.assertContains(page, "Dated notes on Important items stay in Pandect.")
+        self.assertContains(page, "Evidence chat excludes legacy notes")
+        self.assertEqual(
+            self.client.post(action, self.ai_draft(action="enable")).status_code, 302
+        )
+        self.case.refresh_from_db()
+        revision = self.case.external_ai_revision
+        self.assertFalse(self.case.external_analysis_approval)
         self.assertTrue(
             HostedSearchIndex.objects.filter(
-                case_key=self.case.pk, revision=approved, retired=False
+                case_key=self.case.pk, revision=revision, retired=False
             ).exists()
         )
         self.assertEqual(
@@ -504,23 +479,20 @@ class CaseInterfaceTests(TestCase):
         )
         self.case.refresh_from_db()
         self.assertFalse(self.case.external_ai_enabled)
-        self.assertNotEqual(self.case.external_ai_revision, approved)
+        self.assertNotEqual(self.case.external_ai_revision, revision)
         self.assertFalse(available_executions(self.case, "content_events", {}))
-        self.assertTrue(
-            HostedSearchIndex.objects.filter(
-                case_key=self.case.pk, revision=approved, retired=True
-            ).exists()
+        self.assertEqual(
+            self.client.post(action, self.ai_draft(action="enable")).status_code, 302
         )
-        self.assertEqual(self.ai_confirm(review).status_code, 409)
+        self.case.refresh_from_db()
+        self.assertTrue(self.case.external_ai_enabled)
+        self.assertNotEqual(self.case.external_ai_revision, revision)
+        self.assertIn("gateway", available_executions(self.case, "content_events", {}))
 
     @override_settings(PANDECT_AI_GATEWAY=CATALOG_OPENAI)
     def test_effort_choices_are_validated_and_saved_per_task(self):
         self.login()
         action = self.url("case_ai_settings")
-        review = self.client.post(action, self.ai_draft())
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
-        self.case.refresh_from_db()
-        approval = self.case.external_analysis_approval
         for model, effort in (
             ("", "none"),
             ("openai/gpt-4o", "high"),
@@ -539,7 +511,6 @@ class CaseInterfaceTests(TestCase):
         self.assertEqual(self.client.post(action, draft).status_code, 302)
         self.case.refresh_from_db()
         self.assertEqual(self.case.external_analysis_efforts, {"evidence_chat": "max"})
-        self.assertEqual(self.case.external_analysis_approval, approval)
         routes = configured_external_executions(self.case)
         self.assertEqual(
             routes["evidence_chat"]["inference_settings"]["reasoning"],
@@ -560,15 +531,14 @@ class CaseInterfaceTests(TestCase):
         self.assertEqual(self.case.external_analysis_efforts, {})
 
     @override_settings(PANDECT_AI_GATEWAY=CATALOG_OPENAI)
-    def test_claude_effort_is_saved_with_an_approved_model_and_can_reset(self):
+    def test_claude_effort_is_saved_with_its_model_and_can_reset(self):
         self.login()
         action = self.url("case_ai_settings")
         draft = self.ai_draft(
             evidence_chat="anthropic/claude-sonnet-4.6",
             evidence_chat_effort="max",
         )
-        review = self.client.post(action, draft)
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
+        self.assertEqual(self.client.post(action, draft).status_code, 302)
         self.case.refresh_from_db()
         self.assertEqual(self.case.external_analysis_efforts, {"evidence_chat": "max"})
         route = available_executions(self.case, "evidence_chat", {})["gateway"]
@@ -586,115 +556,24 @@ class CaseInterfaceTests(TestCase):
         route = available_executions(self.case, "evidence_chat", {})["gateway"]
         self.assertNotIn("output_config", route["inference_settings"])
 
-    @override_settings(
-        PANDECT_AI_GATEWAY=AUTO_OPENAI | {"workers_token": "synthetic-workers-token"}
-    )
-    def test_separate_audio_scope_and_targeted_revocation(self):
+    @override_settings(PANDECT_AI_GATEWAY=CATALOG_OPENAI)
+    def test_model_changes_keep_unrelated_routes_available(self):
         self.login()
         action = self.url("case_ai_settings")
-        review = self.client.post(action, self.ai_draft())
-        text_scope = [
-            row["scope_id"]
-            for row in review.context["destinations"]
-            if row["name"] == "OpenAI"
-        ]
-        self.assertEqual(len(review.context["destinations"]), 4)
-        self.assertTrue(
-            any(
-                row.get("purpose_label") == "Automatic message leads"
-                for row in review.context["destinations"]
-            )
-        )
-        self.assertEqual(self.ai_confirm(review, text_scope).status_code, 302)
-        self.case.refresh_from_db()
-        route = available_executions(self.case, "content_events", {})["gateway"]
-        text_revision = case_grant_revision(self.case, "content_events", route)
-        saved_approval = self.case.external_analysis_approval
-        self.assertEqual(self.client.post(action, self.ai_draft()).status_code, 302)
-        self.case.refresh_from_db()
-        self.assertEqual(self.case.external_analysis_approval, saved_approval)
-        self.assertNotIn(
-            "gateway", available_executions(self.case, "transcription", {})
-        )
-        self.assertEqual(
-            self.client.post(
-                action, self.ai_draft(content_events="gpt-6.2-sol")
-            ).status_code,
-            302,
-        )
-        # A previously saved effort can become unavailable after a default model change.
-        self.case.refresh_from_db()
-        self.case.external_analysis_efforts = {"evidence_chat": "none"}
-        self.case.save(update_fields=("external_analysis_efforts",))
-        audio_review = self.client.post(action, self.ai_draft(action="review_current"))
-        self.assertEqual(len(audio_review.context["destinations"]), 1)
-        self.assertEqual(self.ai_confirm(audio_review).status_code, 302)
-        self.case.refresh_from_db()
-        self.assertEqual(self.case.external_analysis_efforts, {"evidence_chat": "none"})
-        audio = available_executions(self.case, "transcription", {})["gateway"]
-        audio_revision = case_grant_revision(self.case, "transcription", audio)
-
-        def revoke_audio():
-            current = self.client.get(self.url("case_settings")).context[
-                "external_analysis"
-            ]
-            row = next(
-                row
-                for row in current["destinations"]
-                if "recordings" in row["material"]
-            )
-            return self.client.post(
-                self.url("case_external_analysis"),
-                {
-                    "action": "revoke_destination",
-                    "confirmation": row["revoke_confirmation"],
-                },
-            )
-
-        self.assertEqual(revoke_audio().status_code, 302)
-        self.case.refresh_from_db()
-        self.assertNotIn(
-            "gateway", available_executions(self.case, "transcription", {})
-        )
-        self.assertEqual(
-            case_grant_revision(self.case, "content_events", route), text_revision
-        )
-        self.assertEqual(
-            self.ai_confirm(
-                self.client.post(action, self.ai_draft(action="review_current"))
-            ).status_code,
-            302,
-        )
-        self.case.refresh_from_db()
-        with self.assertRaisesMessage(
-            AnalysisError, "external_processing_not_approved"
-        ):
-            validate_case_execution_grant(
-                self.case, "transcription", audio, audio_revision
-            )
-        validate_case_execution_grant(self.case, "content_events", route, text_revision)
-
-    @override_settings(
-        PANDECT_AI_GATEWAY=AUTO_OPENAI
-        | {"workers_token": "synthetic-workers-token", "unified_billing": True}
-    )
-    def test_switch_between_approved_providers_and_preserve_old_receipts(self):
-        self.login()
-        action = self.url("case_ai_settings")
-        review = self.client.post(action, self.ai_draft())
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
-        self.case.refresh_from_db()
         original = available_executions(self.case, "content_events", {})["gateway"]
-        revision = case_grant_revision(self.case, "content_events", original)
+        revision = self.case.external_ai_revision
         model = "anthropic/claude-sonnet-5.5"
-        review = self.client.post(action, self.ai_draft(evidence_chat=model))
         self.assertEqual(
-            [row["name"] for row in review.context["destinations"]], ["Anthropic"]
+            self.client.post(action, self.ai_draft(evidence_chat=model)).status_code,
+            302,
         )
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
         self.case.refresh_from_db()
-        validate_case_execution_grant(self.case, "content_events", original, revision)
+        self.assertEqual(self.case.external_ai_revision, revision)
+        self.assertEqual(
+            available_executions(self.case, "content_events", {})["gateway"], original
+        )
         self.assertEqual(self.case.external_analysis_models["evidence_chat"], model)
+        self.assertIn("gateway", available_executions(self.case, "transcription", {}))
         for choice, provider in (("gpt-6.1-terra", "openai"), (model, "anthropic")):
             self.assertEqual(
                 self.client.post(
@@ -728,10 +607,10 @@ class CaseInterfaceTests(TestCase):
         self.assertTrue(rejected.context["ai_settings_form"].has_error("evidence_chat"))
 
         claude = "anthropic/claude-sonnet-5.5"
-        review = self.client.post(
+        response = self.client.post(
             action, draft | {"evidence_chat": claude, "content_events": saved_model}
         )
-        self.assertEqual(self.ai_confirm(review).status_code, 302)
+        self.assertEqual(response.status_code, 302)
         self.case.refresh_from_db()
         self.assertEqual(
             self.case.external_analysis_models,
@@ -745,36 +624,29 @@ class CaseInterfaceTests(TestCase):
         )
 
     @override_settings(PANDECT_AI_GATEWAY=OPENAI)
-    def test_changed_account_or_alias_invalidates_review_without_saving(self):
+    def test_changed_account_or_alias_invalidates_stale_model_form(self):
         self.login()
         action = self.url("case_ai_settings")
-        review = self.client.post(action, self.ai_draft())
+        draft = self.ai_draft(content_events="gpt-6.2-sol")
         with self.settings(
             PANDECT_AI_GATEWAY=OPENAI | {"openai_key_alias": "replacement"}
         ):
-            self.assertEqual(self.ai_confirm(review).status_code, 409)
+            self.assertEqual(self.client.post(action, draft).status_code, 409)
         self.case.refresh_from_db()
-        self.assertFalse(self.case.external_ai_enabled)
+        self.assertFalse(self.case.external_analysis_models)
         self.assertFalse(self.case.external_analysis_approval)
 
-    @override_settings(PANDECT_AI_GATEWAY={}, **EXTERNAL_GEOCODER)
-    def test_geographic_approval_does_not_enable_external_ai_backend(self):
+    @override_settings(PANDECT_AIRGAP=True, **EXTERNAL_GEOCODER)
+    def test_installation_airgap_overrides_case_settings(self):
         self.login()
-        settings = self.client.get(self.url("case_settings"))
-        self.assertEqual(
-            self.client.post(
-                self.url("case_external_analysis"),
-                {
-                    "action": "approve",
-                    "confirmation": settings.context["external_analysis"][
-                        "approve_confirmation"
-                    ],
-                },
-            ).status_code,
-            302,
+        page = self.client.get(self.url("case_settings"))
+        self.assertContains(page, "Blocked by this installation.")
+        self.assertContains(
+            page,
+            'Automatic analysis needs <a href="#ai-processing">external services</a>.',
         )
-        self.case.refresh_from_db()
-        self.assertFalse(self.case.external_ai_enabled)
+        self.assertTrue(self.case.external_ai_enabled)
+        self.assertEqual(available_executions(self.case, "geocode_locations", {}), {})
 
     def test_settings_keeps_actionable_invitations_outside_history(self):
         now = timezone.now()
@@ -1027,6 +899,19 @@ class CaseInterfaceTests(TestCase):
             abs((invitation.expires_at - timezone.now()).total_seconds() - 7 * 86400),
             10,
         )
+
+    def test_case_switch_blocks_invitation_email(self):
+        Case.objects.filter(pk=self.case.pk).update(external_ai_enabled=False)
+        self.login()
+        response = self.client.post(
+            self.url("invitation_create"),
+            {"email": self.invitee.email, "role": "viewer"},
+        )
+        self.assertEqual(response.status_code, 302)
+        invitation = CaseInvitation.objects.get(case=self.case)
+        self.assertTrue(invitation.delivery_failed)
+        self.assertIsNone(invitation.last_sent_at)
+        self.assertEqual(mail.outbox, [])
 
     def test_get_accept_does_not_grant_access_and_post_accepts_once(self):
         invitation, token = self.invite(role="editor")

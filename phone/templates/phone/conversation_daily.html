@@ -3,7 +3,7 @@
   <div class="section-header conversation-section-header">
     <div>
       <h2 id="daily-breakdown-heading">{% if daily_day %}Messages on {{ daily_day|date:'j F Y' }}{% else %}Daily breakdown{% endif %}</h2>
-      <p class="muted">Reporting timezone {{ reporting_timezone }}{% if not case.reporting_timezone %} (default){% endif %}</p>
+      <p class="muted">Reporting timezone {{ reporting_timezone }}{% if not case.reporting_timezone %} (default){% endif %}{% if not daily_day and page_obj.object_list %} · AI summaries and sentiment{% endif %}</p>
     </div>
     {% if daily_day %}<a data-workspace-link class="record-link" href="{% querystring daily_overview_query %}#daily-{{ daily_day|date:'Y-m-d' }}">Back to daily breakdown</a>{% endif %}
   </div>
@@ -33,7 +33,7 @@
   {% else %}
     {% if undated_count %}<p class="conversation-daily-note muted">{{ undated_count }} message{{ undated_count|pluralize }} without a recorded date. <a data-workspace-link href="{{ request.path }}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Open Messages</a></p>{% endif %}
     {% if page_obj.object_list %}
-    <p class="conversation-daily-note muted">Summaries and sentiment labels are AI suggestions.{% if not enabled %} New analysis requires automatic conversation reports and case owner approval for AI processing.{% if is_owner %} <a data-workspace-link href="{% url 'cases:case_settings' case.pk %}#conversation-reporting">Case Settings</a>{% endif %}{% endif %}</p>
+    {% if not enabled %}<p class="conversation-daily-note muted">New daily analysis unavailable.{% if is_owner %} <a data-workspace-link href="{% url 'cases:case_settings' case.pk %}#conversation-reporting">Case settings</a>{% endif %}</p>{% endif %}
     <ol class="conversation-daily-list">
       {% for row in page_obj %}
       <li class="conversation-daily-row" id="daily-{{ row.day|date:'Y-m-d' }}" tabindex="-1" data-workspace-anchor-focus>

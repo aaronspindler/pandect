@@ -449,12 +449,12 @@ class ScreenshotProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
         self.assertFalse(TextMessageEvidence.objects.filter(case=self.case).exists())
 
-    def test_revoked_case_approval_blocks_queued_transfer(self):
+    def test_blocked_case_stops_queued_transfer(self):
         run = self.prepare()
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         with patch("core.analysis.gateway.build_opener") as opener:
-            self.assertEqual(process_run(run.pk), "external_processing_not_approved")
+            self.assertEqual(process_run(run.pk), "external_processing_disabled")
         opener.assert_not_called()
         self.assertFalse(
             GatewayRequest.objects.filter(case=self.case, run=run).exists()

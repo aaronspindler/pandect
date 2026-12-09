@@ -20,6 +20,7 @@ from django.utils.crypto import salted_hmac
 
 from core.usage_budget import reserve
 
+from .external import external_services_allowed
 from .forms import InvitationForm, InvitationRoleForm
 from .models import Case, CaseInvitation, CaseMembership
 from .permissions import get_case
@@ -106,11 +107,16 @@ def _deliver(invitation, token):
     issued = CaseInvitation.objects.filter(
         pk=invitation.pk, token_digest=invitation.token_digest
     )
+    case = Case.objects.filter(pk=invitation.case_id).first()
+    if case is None or not external_services_allowed(case):
+        issued.update(delivery_failed=True)
+        _log_invitation("case_invitation_external_services_disabled", invitation)
+        return False
     try:
         email = EmailMessage(
-            subject=f"Invitation to {invitation.case.name}",
+            subject=f"Invitation to {case.name}",
             body=(
-                f"You have been invited to the Pandect case {invitation.case.name} "
+                f"You have been invited to the Pandect case {case.name} "
                 f"with {invitation.get_role_display()} access.\n\n"
                 f"Sign in or create an account, verify this email address, then "
                 f"accept the invitation:\n{link}\n\n"

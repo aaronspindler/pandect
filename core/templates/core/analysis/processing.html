@@ -25,7 +25,6 @@
       </a>
     {% endfor %}
   </nav>
-  <p class="processing-meta processing-summary-note">Case-wide work items, including earlier attempts. A check can cover multiple sources.</p>
 </div>
 {% endpartialdef %}
 <div class="processing-toolbar">
@@ -320,9 +319,9 @@
   {% endif %}
   {% else %}
   <p><strong>Selected batch · {{ batch.get_status_display }}</strong></p><p>Requested {{ batch.created_at|date:'j M Y, H:i T' }} · {% if batch.scope.type == 'messages' %}{% include 'core/analysis/message_preparation_progress.html' with batch=batch only %}{% else %}{{ batch.processed_sources }} sources prepared · {{ batch.queued_runs }} initial checks queued.{% endif %}</p>
-  {% if batch.scope.type == 'message_leads' %}<p>Message lead scan. Each check records the messages selected for comparison.</p>{% endif %}
-  {% if batch.scope.type == 'reprocess' %}<p>Reprocessing{% if reprocessing_mode %} · {{ reprocessing_mode }}{% endif %}. Earlier results are retained. Each comparison covers its selected sources.</p>{% endif %}
-  {% if batch.status == 'queued' %}<p role="status">Checks are still being prepared. Queued checks may continue after preparation finishes.</p>{% elif batch.status == 'failed' %}<p role="status">Preparation stopped. {% if batch.error_code == 'access_removed' %}The requester no longer has the required access.{% else %}Review the checks below before making another request.{% endif %}</p>{% endif %}
+  {% if batch.scope.type == 'message_leads' %}<p>Message lead scan</p>{% endif %}
+  {% if batch.scope.type == 'reprocess' %}<p>Reprocessing{% if reprocessing_mode %} · {{ reprocessing_mode }}{% endif %}</p>{% endif %}
+  {% if batch.status == 'queued' %}<p role="status">Preparing checks</p>{% elif batch.status == 'failed' %}<p role="status">Preparation stopped. {% if batch.error_code == 'access_removed' %}The requester no longer has the required access.{% else %}Review the checks below before making another request.{% endif %}</p>{% endif %}
   {% if batch.status == 'failed' and can_edit %}
     {% if batch.scope.analysis_version and batch.requested_by_id == request.user.pk and batch.error_code != 'access_removed' %}<form method="post" action="{% url 'core:analysis:resume_batch' case.pk batch.pk %}">{% csrf_token %}<button class="button button-secondary" type="submit">Resume preparation</button></form>
     {% elif batch.scope.type == 'reprocess' or batch.scope.type == 'added' %}<p><a class="record-link" href="{% url 'core:analysis:reprocess' case.pk %}">Review a new reprocessing request</a></p>

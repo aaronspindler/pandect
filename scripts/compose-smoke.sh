@@ -71,6 +71,7 @@ PANDECT_WEB_PORT=0
 PANDECT_FLOWER_PORT=0
 PANDECT_FLOWER_PASSWORD=synthetic-flower-smoke-password
 PANDECT_CELERY_BROKER_URL=redis://redis:6379/0
+PANDECT_REQUEST_ACTIVITY_ENABLED=true
 ENV
 # Prevent inherited development/CI environment values from overriding isolation.
 for variable in $(python3 -c 'import os; print(" ".join(key for key in os.environ if key.startswith(("DJANGO_", "POSTGRES_"))))'); do
@@ -202,6 +203,8 @@ chunk = _wav_chunk(pcm, metadata["sample_rate"], metadata["channels"])
 assert base64.b64decode(chunk)[:4] == b"RIFF"
 print("Bounded AAC M4A decoding and WAV chunks in the production container: OK")
 PY
+# Send the HTTP fixtures to the container that is about to be replaced.
+audit_receipt=$(compose exec -T web python - capture < "$smoke_root/scripts/request-audit-smoke.py")
 compose stop worker
 compose stop redis
 compose up --no-build --force-recreate --wait --wait-timeout 180 web
@@ -604,8 +607,8 @@ with urlopen(base_url + "/accounts/login/", timeout=5) as response:
     assert b'name="login"' in response.read()
 PYTHON
 
-# Exercise the optional private audit using the release server and ingester.
-compose exec -T web python - < "$smoke_root/scripts/request-audit-smoke.py"
+# Read the original HTTP records and bodies through the new web container.
+compose exec -T web python - verify "$audit_receipt" < "$smoke_root/scripts/request-audit-smoke.py"
 
 # Qualify real browser-visible latency on a host with Playwright installed.
 # The public port and fixture configuration belong to this disposable project.

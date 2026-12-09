@@ -22,7 +22,7 @@ urlpatterns = [
         name="plan_group",
     ),
     path("map/", map_views.case_map, name="case_map"),
-    path("map/tiles/<uuid:grant_revision>/", map_tiles.map_tile, name="map_tile"),
+    path("map/tiles/<uuid:revision>/", map_tiles.map_tile, name="map_tile"),
     path("map/prepare/", map_views.prepare_trips, name="prepare_trips"),
     path("map/trips/<uuid:trip_id>/", map_views.trip_detail, name="trip_detail"),
     path(

@@ -276,7 +276,9 @@ class ChatBrowserTests(BrowserTestCase):
                 )
                 expect(page.get_by_text("Evidence cutoff", exact=False)).to_be_visible()
                 expect(
-                    page.get_by_text("Some evidence was still processing", exact=False)
+                    page.get_by_text(
+                        "Evidence still processing or indexing at cutoff.", exact=True
+                    )
                 ).to_be_visible()
                 expect(
                     page.get_by_role("button", name="Update with current evidence")

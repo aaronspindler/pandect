@@ -1,16 +1,13 @@
+import asyncio
 import json
 import logging
 import os
-import sqlite3
-import subprocess
-import sys
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_network
-from pathlib import Path
-from tempfile import TemporaryDirectory
-from unittest.mock import Mock, patch
+from threading import Event
+from unittest.mock import AsyncMock, Mock, patch
 
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from gunicorn.asgi.parser import CallbackRequest, PythonProtocol
 from gunicorn.asgi.protocol import ASGIProtocol
@@ -19,9 +16,9 @@ from gunicorn.config import Config
 from config.asgi import dispatch
 from config.privacy import PrivateAccessLogger
 from marketing.views import PUBLIC_PAGES
-from request_activity import spool
 from request_activity.capture import QUEUE_SIZE, RequestCapture
-from request_activity.middleware import AuditRequest, RequestAuditMiddleware
+from request_activity.middleware import SCOPE_KEY, AuditRequest, RequestAuditMiddleware
+from request_activity.store import Reader, StoreUnavailable, delete_event
 
 NOW = datetime(2026, 11, 25, 12, tzinfo=UTC)
 KEY = b"synthetic-32-byte-key-for-tests-only"
@@ -36,12 +33,11 @@ BROWSER_HEADERS = (
 
 class RequestCaptureTests(SimpleTestCase):
     def setUp(self):
-        directory = TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.path = Path(directory.name) / "private.sqlite3"
+        self.store = self.enterContext(
+            patch("request_activity.capture.Writer")
+        ).return_value
         self.logger = Mock()
         self.capture = RequestCapture(
-            spool_path=self.path,
             trusted_proxies=(ip_network("198.51.100.0/24"),),
             key=KEY,
             version=1,
@@ -68,8 +64,10 @@ class RequestCaptureTests(SimpleTestCase):
         audit.finish(True)
 
     def take_event(self):
-        [(_, payload)] = self.capture._next_batch()
-        return json.loads(payload)
+        with self.capture.queue_changed:
+            entry = self.capture.queue.popleft()
+            self.capture.queue_bytes -= len(entry.payload)
+        return json.loads(entry.payload)
 
     def test_origin_ip_and_fingerprint_are_independent(self):
         self.enqueue(headers=[("CF-CONNECTING-IP", FORWARDED_IP)])
@@ -189,7 +187,6 @@ class RequestCaptureTests(SimpleTestCase):
         with patch.dict(
             os.environ,
             {
-                "PANDECT_REQUEST_ACTIVITY_SPOOL": str(self.path),
                 "PANDECT_REQUEST_ACTIVITY_KEY": KEY.decode(),
             },
             clear=True,
@@ -208,7 +205,6 @@ class RequestCaptureTests(SimpleTestCase):
             os.environ,
             {
                 "PANDECT_REQUEST_ACTIVITY_KEY": KEY.decode(),
-                "PANDECT_REQUEST_ACTIVITY_SPOOL": str(self.path),
                 proxy_setting: (
                     "::ffff:192.0.2.64/122,::ffff:198.51.100.5,"
                     "203.0.113.0/25,2001:db8:3::/64"
@@ -253,19 +249,18 @@ class RequestCaptureTests(SimpleTestCase):
             self.enqueue(headers=custom)
         self.capture.start()
         self.capture.stop()
-        records = spool.read_batch(self.path, 3)
+        records = self.store.write.call_args.args[0]
         first, second, third = [e["details"]["headers"][-1][1] for e in records]
         self.assertEqual(first, "synthetic-value")
         self.assertTrue(second.startswith("hmac-v1:"))
         self.assertEqual(second, third)
 
-    def test_full_memory_buffer_drops_without_using_spool_or_logger(self):
-        with patch.object(spool, "open_writer") as writer:
-            for _index in range(QUEUE_SIZE + 1):
-                self.enqueue()
-        writer.assert_not_called()
+    def test_full_memory_buffer_drops_without_io_or_logging_on_the_request(self):
+        for _index in range(QUEUE_SIZE + 1):
+            self.enqueue()
+        self.store.write.assert_not_called()
         self.logger.assert_not_called()
-        self.assertEqual(self.capture.queue.qsize(), QUEUE_SIZE)
+        self.assertEqual(len(self.capture.queue), QUEUE_SIZE)
         self.assertEqual(self.capture.dropped, 1)
         self.assertEqual(self.capture.last_gap_at, NOW.isoformat())
 
@@ -350,7 +345,10 @@ class RequestCaptureTests(SimpleTestCase):
         middleware = RequestAuditMiddleware(dispatch)
         middleware.started, middleware.capture = True, self.capture
         scope = {"type": "http", "method": "GET", "path": "/"}
-        with patch("config.asgi.get_script_prefix", side_effect=ValueError("early")):
+        with (
+            patch("config.asgi.get_script_prefix", side_effect=ValueError("early")),
+            patch.object(self.capture, "begin", AsyncMock()),
+        ):
             with self.assertRaisesMessage(ValueError, "early"):
                 await middleware(scope, None, None)
             event = self.take_event()
@@ -371,169 +369,158 @@ class RequestCaptureTests(SimpleTestCase):
         self.capture.start()
         self.capture.stop()
         self.assertEqual(self.capture.dropped, 2)
-        with sqlite3.connect(self.path) as db:
-            self.assertEqual(
-                db.execute("SELECT COUNT(*) FROM pending_gap").fetchone()[0], 2
-            )
+        self.assertEqual(len(self.store.write_gaps.call_args.args[0]), 2)
 
-    def test_crashed_producer_is_detected_on_fast_restart_alongside_live_worker(self):
-        with spool.open_writer(self.path) as db, spool.producer_slot(self.path) as live:
-            spool.producer_heartbeat(db, self.path, NOW, slot=live, producer="healthy")
-            script = """
-import sys
-from datetime import datetime
-from pathlib import Path
-from request_activity import spool
-path = Path(sys.argv[1])
-with spool.open_writer(path) as db, spool.producer_slot(path) as slot:
-    now = datetime.fromisoformat(sys.argv[2])
-    spool.producer_heartbeat(db, path, now, slot=slot, producer="crashed")
-    print(slot, flush=True)
-    sys.stdin.buffer.read()
-"""
-            with subprocess.Popen(
-                [sys.executable, "-c", script, str(self.path), NOW.isoformat()],
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-            ) as worker:
-                try:
-                    old_slot = int(worker.stdout.readline())
-                    self.assertNotEqual(old_slot, live)
-                finally:
-                    worker.kill()
-                    worker.wait(timeout=5)
-            restart = NOW + timedelta(seconds=1)
-            with spool.producer_slot(self.path) as new_slot:
-                self.assertEqual(new_slot, old_slot)
-                spool.producer_heartbeat(
-                    db, self.path, restart, slot=new_slot, producer="replacement"
-                )
-                self.assertEqual(
-                    spool.read_gap_batch(self.path, 10),
-                    [(NOW.isoformat(), restart.isoformat())],
-                )
-                spool.retire_producer(db, new_slot, "replacement")
-            with spool.producer_slot(self.path) as new_slot:
-                spool.producer_heartbeat(
-                    db, self.path, restart, slot=new_slot, producer="orderly"
-                )
-                spool.retire_producer(db, new_slot, "orderly")
-            spool.retire_producer(db, live, "healthy")
-            self.assertEqual(
-                db.execute("SELECT count(*) FROM capture_producer").fetchone(), (0,)
-            )
-            self.assertEqual(len(list(self.path.parent.glob("*.producer-*"))), 2)
-            self.assertEqual(
-                spool.read_gap_batch(self.path, 10),
-                [(NOW.isoformat(), restart.isoformat())],
-            )
+    @override_settings(SECRET_KEY="synthetic-stable-django-secret")
+    def test_default_key_survives_replacement_and_explicit_key_keeps_identity(self):
+        with patch.dict(os.environ, {}, clear=True):
+            first = RequestCapture.from_environment(self.logger)
+            replacement = RequestCapture.from_environment(self.logger)
+        self.assertEqual(first.key, replacement.key)
+        self.assertEqual(len(first.key), 32)
+        self.assertNotEqual(first.key, b"synthetic-stable-django-secret")
+        with patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_KEY": KEY.decode()}):
+            self.assertEqual(RequestCapture.from_environment(self.logger).key, KEY)
+        with patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_KEY": "short"}):
+            with self.assertRaises(ValueError):
+                RequestCapture.from_environment(self.logger)
 
-    def test_degraded_producer_remains_visible_until_its_own_heartbeat_recovers(self):
-        with (
-            spool.open_writer(self.path) as db,
-            spool.producer_slot(self.path) as healthy,
-            spool.producer_slot(self.path) as stalled,
-        ):
-            spool.write_batch(db, [], NOW.isoformat(), None)
-            spool.producer_heartbeat(db, self.path, NOW, slot=healthy, producer="good")
-            spool.producer_heartbeat(
-                db, self.path, NOW, slot=stalled, producer="stalled"
-            )
-            now = NOW + timedelta(seconds=35)
-            spool.producer_heartbeat(db, self.path, now, slot=healthy, producer="good")
-            now += timedelta(seconds=15)
-            spool.producer_heartbeat(db, self.path, now, slot=healthy, producer="good")
-            health = spool.read_health(self.path)
-            self.assertTrue(spool.heartbeat_is_stale(health["heartbeat_at"], now=now))
-            self.assertEqual(health["last_gap_at"], now)
-            now += timedelta(seconds=1)
-            spool.producer_heartbeat(
-                db, self.path, now, slot=stalled, producer="stalled"
-            )
-            self.assertFalse(
-                spool.heartbeat_is_stale(
-                    spool.read_health(self.path)["heartbeat_at"], now=now
-                )
-            )
-            self.assertEqual(
-                spool.read_gap_batch(self.path, 10),
-                [(NOW.isoformat(), now.isoformat())],
-            )
-        # Loss of both producers also flags coverage while only the ingester remains.
-        now += timedelta(seconds=1)
-        spool.check_producers(self.path, now)
-        self.assertEqual(spool.read_health(self.path)["last_gap_at"], now)
+    async def test_middleware_waits_for_the_admission_commit_before_dispatch(self):
+        writing, committed = Event(), Event()
+        dispatched = asyncio.Event()
+        received = []
 
-    def assert_capture_continues_during_monitor_failure(self, operation, error):
-        original = getattr(spool, operation)
-        attempts = []
+        def begin(events):
+            received.extend(events)
+            writing.set()
+            committed.wait(2)
 
-        def monitor(*args, **kwargs):
-            attempts.append(len(spool.read_batch(self.path, 10)))
-            if len(attempts) in (1, 2, 4):
-                raise error
-            return original(*args, **kwargs)
+        self.store.begin.side_effect = begin
 
-        for i in range(4):
-            self.capture.enqueue({"event_id": str(i)})
-        self.capture.stop_requested.set()
-        with (
-            patch.object(spool, operation, side_effect=monitor),
-            patch("request_activity.capture.BATCH_SIZE", 1),
-            patch("request_activity.capture.HEARTBEAT_SECONDS", 0),
-        ):
-            self.capture._write()
-        self.assertEqual(attempts[:3], [1, 2, 3])
-        self.assertEqual(
-            spool.read_batch(self.path, 10), [{"event_id": str(i)} for i in range(4)]
-        )
-        # The writer never waits for a potentially blocked logging handler.
-        self.assertEqual(self.logger.method_calls, [])
-        self.capture._watch()
-        self.logger.warning.assert_any_call(
-            "Request activity producer monitoring interruptions since "
-            "worker start: %d. Monitoring unavailable: %s.",
-            self.capture.monitor_interruptions,
-            self.capture.monitor_unavailable,
-        )
-        self.assertEqual(self.capture.dropped, 0)
-        return attempts
+        async def app(scope, receive, send):
+            dispatched.set()
+            await send({"type": "http.response.start", "status": 204})
+            await send({"type": "http.response.body", "body": b""})
 
-    def test_failure_to_acquire_a_producer_slot_does_not_block_event_writes(self):
-        attempts = self.assert_capture_continues_during_monitor_failure(
-            "producer_slot", PermissionError("slot unavailable")
-        )
-        self.assertEqual(attempts, [1, 2, 3])
+        middleware = RequestAuditMiddleware(app)
+        middleware.started, middleware.capture = True, self.capture
+        scope = {
+            "type": "http",
+            "method": "GET",
+            "path": "/",
+            "headers": [(b"authorization", b"Bearer synthetic-private")],
+        }
+        self.capture.start()
+        try:
+            task = asyncio.create_task(middleware(scope, None, AsyncMock()))
+            self.assertTrue(await asyncio.to_thread(writing.wait, 1))
+            self.assertFalse(dispatched.is_set())
+            committed.set()
+            await task
+        finally:
+            committed.set()
+            await asyncio.to_thread(self.capture.stop)
+        self.assertTrue(dispatched.is_set())
+        [start] = received
+        self.assertNotIn("synthetic-private", str(start))
+        self.assertEqual(start["details"]["outcome"], "pending")
+        self.assertIsNone(start["status"])
+        [end] = self.store.write.call_args.args[0]
+        self.assertEqual(end["event_id"], start["event_id"])
+        self.assertEqual(end["status"], 204)
+        self.assertEqual(end["details"]["outcome"], "complete")
+        self.store.retire.assert_called_once()
 
-    def test_initial_and_subsequent_monitor_sweep_failures_do_not_block_event_writes(
-        self,
-    ):
-        attempts = self.assert_capture_continues_during_monitor_failure(
-            "producer_heartbeat", sqlite3.OperationalError("monitor unavailable")
-        )
-        self.assertEqual(attempts, [1, 2, 3, 4])
+    async def test_slow_admission_fails_open_and_closes_the_same_record(self):
+        release = Event()
 
-    def test_queued_metadata_is_frozen_and_written_once(self):
-        event = {"event_id": "synthetic", "headers": [["x-test", "été"]]}
-        encoded = spool.encode_event(event)
-        self.assertTrue(encoded[1].isascii())
-        with patch("request_activity.spool.json.dumps", wraps=json.dumps) as dumps:
+        def slow(events):
+            release.wait(2)
+
+        self.store.begin.side_effect = slow
+        self.capture.start()
+        event = {
+            "event_id": "test",
+            "occurred_at": NOW.isoformat(),
+            "details": {"outcome": "pending"},
+        }
+        try:
+            with patch("request_activity.capture.ADMISSION_TIMEOUT", 0.01):
+                await asyncio.wait_for(self.capture.begin(event), 0.5)
+            self.assertEqual(self.capture.dropped, 1)
+            event["details"]["outcome"] = "complete"
             self.assertTrue(self.capture.enqueue(event))
-            self.assertEqual(self.capture.queue_bytes, len(encoded[1]))
-            event["headers"].clear()
-            batch = self.capture._next_batch()
-            self.assertEqual(batch, [encoded])
-            self.assertEqual(self.capture.queue_bytes, 0)
-            with spool.open_writer(self.path) as db:
-                spool.write_batch(db, batch, NOW.isoformat(), None)
-                spool.write_batch(db, batch, NOW.isoformat(), None)
-                self.assertEqual(
-                    db.execute(
-                        "SELECT event_id, payload FROM pending_request"
-                    ).fetchall(),
-                    [encoded],
-                )
-            dumps.assert_called_once()
+        finally:
+            release.set()
+            await asyncio.to_thread(self.capture.stop)
+        self.assertEqual(
+            self.store.begin.call_args.args[0][0]["details"]["outcome"], "pending"
+        )
+        self.assertEqual(self.store.write.call_args.args[0], [event])
+        self.store.write_gaps.assert_called()
+
+    def test_writer_retries_a_failed_commit_with_the_same_immutable_snapshot(self):
+        failed = Event()
+
+        def write(events):
+            if not failed.is_set():
+                failed.set()
+                raise StoreUnavailable("unavailable")
+
+        self.store.write.side_effect = write
+        self.enqueue()
+        expected = json.loads(self.capture.queue[0].payload)
+        self.capture.start()
+        try:
+            self.assertTrue(failed.wait(2))
+            # Wake the retry immediately during orderly shutdown after recovery.
+        finally:
+            self.capture.stop()
+        self.assertEqual(self.store.write.call_args_list[-1].args[0], [expected])
+        self.assertEqual(self.store.write.call_count, 2)
+        self.assertEqual(self.capture.queue_bytes, 0)
+        self.store.close.assert_called_once()
+
+    def test_backlog_age_starts_when_stream_completion_is_queued(self):
+        started = (NOW - timedelta(hours=3)).isoformat()
+        event = {"occurred_at": started, "details": {"outcome": "complete"}}
+        self.assertTrue(self.capture.enqueue(event))
+        entry = self.capture.queue[0]
+        self.assertEqual(entry.queued_at, NOW.isoformat())
+        self.assertEqual(json.loads(entry.payload)["occurred_at"], started)
+
+    def test_monitoring_failure_does_not_block_postgresql_capture(self):
+        self.store.heartbeat.side_effect = StoreUnavailable("monitor unavailable")
+        self.enqueue()
+        self.capture.start()
+        self.capture.stop()
+        self.store.write.assert_called_once()
+        self.assertTrue(self.capture.monitor_unavailable)
+        self.assertEqual(self.capture.dropped, 0)
+
+    def test_shutdown_flushes_gaps_observed_while_an_earlier_write_retries(self):
+        later = NOW + timedelta(seconds=5)
+        first = (NOW.isoformat(), NOW.isoformat())
+        second = (later.isoformat(), later.isoformat())
+        saved = []
+
+        def write_gaps(gaps):
+            if self.store.write_gaps.call_count == 1:
+                self.enqueue()
+                self.capture.now = lambda: later
+                self.capture.note_gap()
+                self.capture.stop_requested.set()
+                raise StoreUnavailable("synthetic failed gap write")
+            saved.extend(gaps)
+
+        self.capture.note_gap()
+        self.store.write_gaps.side_effect = write_gaps
+        self.store.retire.side_effect = lambda producer: self.assertEqual(
+            saved, [first, second]
+        )
+        self.capture._write()
+        self.store.retire.assert_called_once()
+        self.assertFalse(self.capture.gaps)
 
     def test_browser_device_and_stable_existing_fingerprint(self):
         pairs = [
@@ -571,81 +558,56 @@ with spool.open_writer(path) as db, spool.producer_slot(path) as slot:
         )
         self.assertEqual(first["fingerprint"], second["fingerprint"])
 
-    def test_shutdown_drains_pending_events_into_private_spool(self):
-        self.enqueue(headers=[("CF-CONNECTING-IP", FORWARDED_IP)])
-        self.capture.last_gap_at = NOW.isoformat()
-        self.capture.start()
-        self.capture.stop()
-        events = spool.read_batch(self.path, 10)
-        self.assertEqual(len(events), 1)
-        self.assertEqual(events[0]["ip"], FORWARDED_IP)
-        self.assertEqual(os.stat(self.path).st_mode & 0o777, 0o600)
-        health = spool.read_health(self.path)
-        self.assertEqual(
-            {
-                field: health[field]
-                for field in (
-                    "heartbeat_at",
-                    "last_gap_at",
-                    "queued_oldest_at",
-                    "queued_count",
-                )
-            },
-            {
-                "heartbeat_at": NOW,
-                "last_gap_at": NOW,
-                "queued_oldest_at": NOW,
-                "queued_count": 1,
-            },
-        )
-        self.assertEqual(spool.read_batch(self.path, 10), events)
-        spool.acknowledge(self.path, [events[0]["event_id"]])
-        self.assertEqual(spool.read_batch(self.path, 10), [])
-        self.assertEqual(spool.read_health(self.path)["queued_count"], 0)
 
-    def test_sqlite_capacity_preserves_committed_events(self):
-        self.enqueue()
-        event = self.take_event()
-        self.enqueue()
-        too_large = self.take_event()
-        too_large["route"] = "synthetic" * 100_000
-        with (
-            patch.object(spool, "MAX_BYTES", 64 * 1024),
-            spool.open_writer(self.path) as db,
-        ):
-            spool.write_batch(db, [spool.encode_event(event)], NOW.isoformat(), None)
-            with self.assertRaises(sqlite3.OperationalError):
-                spool.write_batch(
-                    db, [spool.encode_event(too_large)], NOW.isoformat(), None
-                )
-            self.assertEqual(spool.read_batch(self.path, 10), [event])
-            spool.acknowledge(self.path, [event["event_id"]])
-            self.assertEqual(spool.read_batch(self.path, 10), [])
+class PostgreSQLAdmissionTests(TransactionTestCase):
+    @override_settings(PANDECT_REQUEST_ACTIVITY_ENABLED=True)
+    async def test_an_independent_reader_sees_a_committed_request_before_dispatch(self):
+        def read(event_id):
+            with Reader() as reader:
+                return reader.get(event_id)
 
-    def test_overlapping_writers_preserve_both_events_and_latest_gap(self):
-        self.enqueue()
-        first_event = self.take_event()
-        self.enqueue()
-        second_event = self.take_event()
-        later = (NOW + timedelta(seconds=1)).isoformat()
-        earlier = NOW.isoformat()
-        with (
-            spool.open_writer(self.path) as first_writer,
-            spool.open_writer(self.path) as second_writer,
-        ):
-            spool.write_batch(
-                second_writer, [spool.encode_event(second_event)], later, later
+        async def app(scope, receive, send):
+            event_id = scope[SCOPE_KEY].event_id
+            observed.append(event_id)
+            row = await asyncio.to_thread(read, event_id)
+            self.assertEqual(row.details["outcome"], "pending")
+            self.assertIsNone(row.status)
+            self.assertNotIn("private-marker", str(row.details))
+            await send({"type": "http.response.start", "status": 202})
+            await send({"type": "http.response.body", "body": b""})
+
+        observed = []
+        middleware = RequestAuditMiddleware(app)
+        # Use only the default PostgreSQL test database, including parallel clones.
+        isolated = {
+            f"PANDECT_REQUEST_ACTIVITY_{suffix}": ""
+            for suffix in (
+                "DSN",
+                "WRITER_DSN",
+                "READER_DSN",
+                "DELETION_DSN",
+                "MIGRATION_DSN",
             )
-            spool.write_batch(
-                first_writer, [spool.encode_event(first_event)], earlier, earlier
-            )
-        self.assertEqual(spool.read_batch(self.path, 10), [second_event, first_event])
-        self.assertEqual(
-            spool.read_health(self.path)["last_gap_at"], NOW + timedelta(seconds=1)
-        )
-        self.assertEqual(
-            spool.read_health(self.path)["heartbeat_at"], NOW + timedelta(seconds=1)
-        )
+        }
+        with patch.dict(os.environ, isolated):
+            try:
+                await middleware(
+                    {
+                        "type": "http",
+                        "method": "GET",
+                        "path": "/",
+                        "headers": [(b"authorization", b"Bearer private-marker")],
+                    },
+                    None,
+                    AsyncMock(),
+                )
+            finally:
+                await asyncio.to_thread(middleware.stop)
+            row = await asyncio.to_thread(read, observed[0])
+            self.assertEqual(row.details["outcome"], "complete")
+            self.assertEqual(row.status, 202)
+            self.assertEqual(row.details["body"]["state"], "unread")
+            await asyncio.to_thread(delete_event, observed[0])
 
 
 class RequestAccessLoggerTests(SimpleTestCase):

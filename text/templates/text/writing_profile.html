@@ -10,7 +10,6 @@
     {% if writing_profile.selected != None %}
       <p class="writing-coverage"><strong>{{ writing_profile.selected|floatformat:"0g" }}</strong> {% if writing_scope %}message{{ writing_profile.selected|pluralize }}{% else %}source{{ writing_profile.selected|pluralize }}{% endif %} examined{% if writing_profile.usable != None %} · <strong>{{ writing_profile.usable|floatformat:"0g" }}</strong> with usable writing{% endif %}{% if writing_profile.words != None %} · <strong>{{ writing_profile.words|floatformat:"0g" }}</strong> usable word{{ writing_profile.words|pluralize }}{% endif %}</p>
     {% endif %}
-    <p class="muted">Authorship is unverified.{% if data.warnings %} <a href="#result-limitations">See limitations</a>{% endif %}</p>
   </section>
   {% if writing_profile.insufficient %}
     <section class="analysis-section"><h2>Insufficient writing for a profile</h2><p>{{ data.summary }}</p></section>
@@ -22,7 +21,7 @@
         {% if writing_profile.phrases %}
           <details class="disclosure writing-counts"{% if not writing_profile.cited_phrases %} open{% endif %}>
             <summary>All phrase counts · {{ writing_profile.phrases|length }}</summary>
-            <p class="muted">Occurrences of each saved three-word phrase in the usable writing. A phrase can occur more than once in a source.</p>
+            <p class="muted">Counts include repeated occurrences within a source.</p>
             <table>
               <thead><tr><th scope="col">Phrase</th><th scope="col">Occurrences</th></tr></thead>
               <tbody>{% for phrase in writing_profile.phrases %}<tr><th scope="row">{{ phrase.term }}</th><td>{{ phrase.count|floatformat:"0g" }}</td></tr>{% endfor %}</tbody>

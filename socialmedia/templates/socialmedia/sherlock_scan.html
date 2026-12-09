@@ -22,7 +22,7 @@
   {% if scan_running %}
   <p>{% if scan_state == 'queued' %}This scan is waiting to start.{% else %}Sherlock is checking the username across public sites.{% endif %} You can return from Scan history.</p>
   {% elif scan_state == 'failed' %}
-  <p class="notice">{% if scan_error_code == 'access_removed' %}The requester no longer has access to run this scan.{% elif scan_error_code == 'interrupted' %}The scan was interrupted before results were saved.{% else %}Sherlock could not finish this scan.{% endif %}</p>
+  <p class="notice">{% if scan_error_code == 'access_removed' %}The requester no longer has access to run this scan.{% elif scan_error_code == 'external_services_disabled' %}The scan stopped when external services became unavailable or the case settings changed.{% elif scan_error_code == 'interrupted' %}The scan was interrupted before results were saved.{% else %}Sherlock could not finish this scan.{% endif %}</p>
   {% if can_edit and scan_can_retry %}
   <form method="post" action="{% url 'socialmedia:sherlock_retry' case.pk person.pk scan.pk %}{% querystring %}">
     {% csrf_token %}<button class="button button-primary" type="submit">Retry scan</button>
@@ -31,13 +31,12 @@
   {% else %}
   <section class="content-section" aria-labelledby="profiles">
     <div class="section-header">
-      <h2 id="profiles" tabindex="-1">Profiles</h2>
+      <h2 id="profiles" tabindex="-1">Username matches</h2>
       <nav class="actions" aria-label="Profile results">
         <a class="nav-link" href="{{ request.path }}{% querystring results=None result_page=None %}#profiles"{% if not show_all %} aria-current="page"{% endif %}>Needs review ({{ pending_hits }})</a>
         <a class="nav-link" href="{{ request.path }}{% querystring results='all' result_page=None %}#profiles"{% if show_all %} aria-current="page"{% endif %}>All results ({{ total_hits }})</a>
       </nav>
     </div>
-    {% if total_hits %}<p class="help-text">A username match alone cannot establish who owns the account.</p>{% endif %}
     {% if results.object_list %}
     <ul class="record-list">
       {% for row in results %}
@@ -90,7 +89,7 @@
     {% elif total_hits %}
     <p class="muted">No profiles need review. Earlier decisions are in All results.</p>
     {% else %}
-    <p class="muted">Sherlock found no profiles. See site coverage for checks it could not complete.</p>
+    <p class="muted">No matches found.</p>
     {% endif %}
   </section>
   <section class="content-section" aria-labelledby="site-coverage">

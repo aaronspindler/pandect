@@ -26,6 +26,10 @@ DEBUG = os.environ.get("DJANGO_DEBUG", "false").lower() == "true"
 APP_VERSION = os.environ.get("APP_VERSION", "dev")
 APP_COMMIT_SHA = os.environ.get("APP_COMMIT_SHA", "unknown")
 PANDECT_REQUEST_ACTIVITY_ENABLED = capture_enabled()
+_airgap = os.environ.get("PANDECT_AIRGAP", "false").strip().lower()
+if _airgap not in {"true", "false"}:
+    raise ImproperlyConfigured("PANDECT_AIRGAP must be true or false.")
+PANDECT_AIRGAP = _airgap == "true"
 PANDECT_PUBLIC_ORIGIN = os.environ.get(
     "PANDECT_PUBLIC_ORIGIN", "http://localhost:8000"
 ).rstrip("/")
@@ -287,6 +291,8 @@ MEDIA_ROOT = Path(
     os.environ.get("PANDECT_MEDIA_ROOT", str(BASE_DIR / "data" / "media"))
 )
 PANDECT_MEDIA_BACKEND = os.environ.get("PANDECT_MEDIA_BACKEND", "filesystem")
+if PANDECT_AIRGAP and PANDECT_MEDIA_BACKEND != "filesystem":
+    raise ImproperlyConfigured("Air-gap mode requires filesystem media storage.")
 if PANDECT_MEDIA_BACKEND == "r2":
     r2_credentials = {
         "account_id": os.environ.get("PANDECT_R2_ACCOUNT_ID", ""),
@@ -458,7 +464,14 @@ else:
 DEFAULT_FROM_EMAIL = (
     os.environ.get("DJANGO_DEFAULT_FROM_EMAIL") or f"pandect@{sender_domain}"
 )
-if DEBUG:
+if PANDECT_AIRGAP:
+    MAILERS = {
+        "default": {
+            "BACKEND": "django.core.mail.backends.filebased.EmailBackend",
+            "OPTIONS": {"file_path": MEDIA_ROOT.parent / "mail"},
+        }
+    }
+elif DEBUG:
     MAILERS = {"default": {"BACKEND": "django.core.mail.backends.console.EmailBackend"}}
 else:
     smtp_security = os.environ.get("DJANGO_EMAIL_SECURITY", "starttls")

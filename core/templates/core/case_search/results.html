@@ -14,7 +14,7 @@
 {% elif not case_search_query and not search_form.errors %}
   <section class="case-search-start" aria-labelledby="search-start-heading">
     <h2 id="search-start-heading">Find a passage in this case</h2>
-    <p>Enter a name, a place, or a phrase you remember, such as <em>north entrance</em>. Use the results to open the matching source.</p>
+    <p>Search for a name, place, or phrase such as <em>north entrance</em>.</p>
   </section>
 {% endif %}
 <details class="case-search-filters"{% if search_form.errors or filters_applied %} open{% endif %}>
@@ -26,7 +26,7 @@
 <section aria-labelledby="passages-heading">
   <h2 id="passages-heading">Ranked passages</h2>
   {% if rows %}
-    <p>{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned. Case Search shows up to {{ result_limit }} per search.</p>
+    <p>{% if rows|length == result_limit %}Top {{ result_limit }} passages{% else %}{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned.{% endif %}</p>
     {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
   {% else %}
     <div class="empty-state"><h3>No verified passages found</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>

@@ -268,7 +268,8 @@ FIELDS = {
 
 RESET_FIELDS = {
     "cases.case": (
-        "daily_reports_enabled external_analysis_approval external_analysis_models "
+        "daily_reports_enabled automatic_message_leads_enabled "
+        "external_analysis_approval external_analysis_models "
         "external_analysis_efforts external_ai_enabled external_ai_revision "
         "deletion_requested_at deletion_error"
     ),

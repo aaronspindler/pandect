@@ -56,9 +56,10 @@ See [background workers](background-tasks.md) for queue routing and recovery.
   Authentication rate limits share Django's PostgreSQL cache. An accounts
   migration creates the upstream cache schema; it is not a Pandect domain model.
 - `request_activity/` owns the optional [origin request audit](request-activity.md).
-  One ASGI middleware covers Django and case event streams. A private spool,
-  separate PostgreSQL database and private body directory support installation-wide
-  request history and explicit deletion by Django superusers.
+  One ASGI middleware covers Django and case event streams. Web workers write
+  protected request starts and completions directly to PostgreSQL. By default
+  history uses the installation's database and private body files live on its
+  persistent data volume. Django superusers can inspect and delete requests.
 - `cases/` owns the investigation boundary (`Case`), viewer/editor collaboration
   (`CaseMembership`), and UUID-keyed `CaseInvitation`. Ownership is separate from
   membership. `cases.permissions` supplies current case authorization to product
@@ -106,12 +107,11 @@ labels. Old `evidence`, `analysis`, and `vehicles` labels, tables, permissions,
 imports, and queued task paths are unsupported. `accounts.User` remains in its
 initial migration. Upstream Django and allauth migrations are unchanged.
 
-Use a new PostgreSQL database and empty Redis broker. Do not apply this baseline
-over old migration history or bridge schemas with `--fake`; no data conversion
-is provided.
-Retain existing databases/media until an operator authorizes replacement or
-removal; startup never resets them. Validate in isolation first, then use the same
-revision and new database for web and worker.
+When moving from the pre-domain-app schema, use a new PostgreSQL database
+and empty Redis broker. The baseline offers no in-place data conversion or
+`--fake` migration path from that schema. Retain the old database and media
+until an operator authorizes replacement or removal. For existing domain-app
+databases, follow the [in-place upgrade procedure](operations.md#upgrades-and-hosted-deployment).
 
 ### Dependency boundaries
 
@@ -136,7 +136,7 @@ stay with its entry point.
 | --- | --- |
 | Case invitation issuance, delivery, and acceptance | `cases.invitations` |
 | Case transfer authorization, worker recovery, and portable records | `cases.transfer`, `cases.transfer_tasks`, `cases.transfer_graph` |
-| Case External AI approval and hosted index lifecycle | `cases.analysis_settings`, `core.case_search.lifecycle` |
+| Case external services and hosted index lifecycle | `cases.external`, `cases.analysis_settings`, `core.case_search.lifecycle` |
 | Product evidence intake, duplicate review, and shared archive transitions | `core.evidence.retention` |
 | Important marks and dated notes | `core.important.services` |
 | Analysis submission, worker execution, and retry | `core.analysis.services`, `core.analysis.worker`, `core.analysis.retries` |
@@ -170,19 +170,19 @@ for schema compatibility.
 Cloudflare AI Search owns passage retrieval, matching and indexing. PostgreSQL
 stores the per-case private instance identity, versioned sync inventory and
 durable cleanup work. Each hit must match the current case, retained source
-version and archive state before its text can leave Django. The case owner must
-enable External AI for both Case Search and Case Chat.
+version and archive state before its text can leave Django. Case Search and
+Evidence chat require configured services and enabled external processing.
 
-The investigation Worker uses one Durable Object per Case Chat turn to choose and
+The investigation Worker uses one Durable Object per Evidence chat turn to choose and
 sequence tools. Django enforces the turn's cutoff, permissions, execution budget
-and approved destinations. It verifies citations against original passages and
+and exact configured routes. It verifies citations against original passages and
 publishes the supported answer with coverage limits. Saved answers and analysis
 remain available after index retirement. See [search](cloudflare-search.md) and
 [the Agent](cloudflare-agent.md).
 
 During ingestion a model can propose source-anchored narrative relationships.
 Pandect stores the endpoints, qualification, exact passage and originating result
-in PostgreSQL. Reviewing a lead records an attributable decision. Case Chat can
+in PostgreSQL. Reviewing a lead records an attributable decision. Evidence chat can
 follow an unreviewed lead, and reopens its source before citing it.
 
 `core.analysis.published` owns shared queries for saved analysis and its
@@ -203,7 +203,7 @@ boundary; no FFmpeg executable or separate service is required. See the
 
 Domain `analysis/` packages separate `deterministic`, `metadata`, `ai`, and
 `external` processing. The bounded parser prepares metadata-free images or
-rendered PDF pages for OCR through the case-approved Cloudflare vision route.
+rendered PDF pages for OCR through the configured Cloudflare vision route.
 Geographic services keep their independently configured destinations. Domain
 `workflows.py` modules combine categories without changing investigator choices
 or parameters. Core dispatches reports; phone owns call calculations and geo

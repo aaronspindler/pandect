@@ -2,6 +2,7 @@
 
 from itertools import batched
 
+from django.conf import settings
 from django.db.models.signals import post_delete, post_save, pre_delete, pre_save
 from django.dispatch import receiver
 
@@ -78,7 +79,12 @@ def deleting_case(sender, instance, **kwargs):
     for index in HostedSearchIndex.objects.select_for_update().filter(
         case_key=instance.pk, retired=False
     ):
-        retire(index)
+        retire(
+            index,
+            schedule_cleanup=(
+                instance.external_ai_enabled and not settings.PANDECT_AIRGAP
+            ),
+        )
 
 
 def source_identity(sender, instance):

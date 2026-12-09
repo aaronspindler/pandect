@@ -44,18 +44,13 @@
 .ai-destinations > summary::-webkit-details-marker { display: none; }
 .ai-destinations summary > .icon, .meaning-search-status .icon { width: 1.25rem; height: 1.25rem; }
 .ai-destinations .muted { overflow-wrap: anywhere; }
-.ai-manage { margin-inline-start: auto; color: var(--accent); font-weight: 600; }
-.ai-destinations summary:hover .ai-manage { text-decoration: underline; }
 .ai-destination-details {
   padding: .25rem 0 1rem;
   max-width: 68ch;
 }
 .ai-destination { border-top: 1px solid var(--divider); padding: 1rem 0; overflow-wrap: anywhere; }
-.ai-destination h3, .ai-geography h3 { margin: 0 0 .25rem; }
-.ai-destination p, .ai-geography p { margin: .25rem 0; }
-.ai-destination > strong { display: block; margin-top: .25rem; font-size: .875rem; }
-.ai-destination > button { margin-top: .5rem; }
-.ai-geography { margin-bottom: 1rem; }
+.ai-destination h3 { margin: 0 0 .25rem; }
+.ai-destination p { margin: .25rem 0; }
 
 .ai-models { margin-bottom: 1.5rem; }
 .ai-settings:has(.ai-backend input[value="gateway"]:checked) .ai-local-hint { display: none; }
@@ -107,10 +102,6 @@
 .meaning-search-status strong { display: inline-flex; align-items: center; gap: .5rem; }
 .meaning-search-status a { border-inline-start: 1px solid var(--divider); padding-inline-start: 1rem; }
 .meaning-settings > .disclosure { margin-block: 1rem; }
-.ai-scope-review { border: 0; margin: 1.5rem 0 .5rem; padding: 0; }
-.ai-scope-review legend { font-size: 1.25rem; font-weight: 600; margin-bottom: .5rem; }
-.ai-scope-choice { display: flex; align-items: center; gap: .5rem; min-height: 44px; cursor: pointer; }
-.ai-scope-choice input { margin: 0; }
 
 @media (min-width: 48rem) {
   .ai-models:has(.ai-effort-control:not([hidden])) .ai-model-row {
@@ -123,13 +114,11 @@
   .ai-effort-control { grid-template-columns: minmax(0, 1fr); }
   .ai-destinations > summary {
     display: grid;
-    grid-template-columns: auto 1fr auto;
+    grid-template-columns: auto 1fr;
     align-items: start;
     column-gap: .5rem;
   }
   .ai-destinations summary > .icon { margin-top: .125rem; }
-  .ai-destinations summary .muted { grid-column: 2 / -1; grid-row: 2; }
-  .ai-destinations .ai-manage { grid-column: 3; grid-row: 1; }
   .meaning-search-status a { border: 0; padding-inline-start: 0; }
 }
 @media (forced-colors: active) {

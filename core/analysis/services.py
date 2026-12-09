@@ -9,10 +9,12 @@ from django.db.models import Q
 from django.http import Http404
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case
 from core.analysis.capacity import check_submission_capacity
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
+    case_grant_revision,
     inference_configured,
     requires_inference,
     snapshot_execution,
@@ -66,7 +68,6 @@ def start_run(
     batch=INHERIT_BATCH,
     approved_execution=None,
     external_grant_revision=None,
-    require_configured_inference=False,
     require_retained_inputs=False,
     reuse_published_extraction=False,
     prepared=False,
@@ -119,9 +120,20 @@ def start_run(
     if approved_execution is not None and approved_execution != execution:
         raise AnalysisError("execution_changed")
     if external:
-        if approved_execution is None:
-            raise AnalysisError("external_processing_not_approved")
-        approval = validate_case_execution_grant(
+        if not external_services_allowed(case):
+            raise AnalysisError("external_processing_disabled")
+        if requires_inference(operation, parameters) and not inference_configured(
+            execution
+        ):
+            code = (
+                "gateway_transcription_not_configured"
+                if operation == "transcription"
+                else "gateway_not_configured"
+            )
+            raise AnalysisError(code)
+        if external_grant_revision is None:
+            external_grant_revision = case_grant_revision(case, operation, execution)
+        validate_case_execution_grant(
             case, operation, execution, external_grant_revision
         )
     if operation == "claim_comparison":
@@ -211,20 +223,10 @@ def start_run(
                 cache=cache or SourceResolutionCache(case, active_only=True),
             )
         return existing, False
-    if (
-        (require_configured_inference or (operation == "transcription" and external))
-        and requires_inference(operation, parameters)
-        and not inference_configured(execution)
-    ):
-        if operation == "transcription":
-            raise AnalysisError("gateway_transcription_not_configured")
-        raise AnalysisError("gateway_not_configured")
     if execution is not None:
         parameters = parameters | {"_execution": execution}
     if external:
-        parameters["_external_approval"] = {
-            key: approval[key] for key in ("revision", "approved_by", "approved_at")
-        }
+        parameters["_external_approval"] = {"revision": external_grant_revision}
     if len(json.dumps(parameters, allow_nan=False).encode()) > parameter_limit:
         raise ValidationError("Analysis settings exceed the supported limit.")
     run = AnalysisRun(

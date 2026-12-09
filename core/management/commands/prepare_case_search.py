@@ -1,7 +1,9 @@
 from uuid import UUID
 
+from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.db.models import Exists, OuterRef, Q
 
 from cases.models import Case
 from core.case_search.indexing import prepare_case_search, search_index_status
@@ -10,7 +12,7 @@ from core.models import HostedSearchIndex
 
 
 class Command(BaseCommand):
-    help = "Reconcile approved Cloudflare indexes or retry retired instance cleanup."
+    help = "Reconcile configured Cloudflare indexes or retry retired instance cleanup."
 
     def add_arguments(self, parser):
         parser.add_argument("--case", dest="case_id", type=UUID)
@@ -23,9 +25,17 @@ class Command(BaseCommand):
         self, *, case_id, status, retry, confirm_interrupted, cleanup, **options
     ):
         if cleanup:
+            if settings.PANDECT_AIRGAP:
+                raise CommandError("The installation is in air-gap mode.")
             with transaction.atomic():
                 retired = HostedSearchIndex.objects.select_for_update().filter(
-                    retired=True
+                    ~Exists(
+                        Case.objects.filter(pk=OuterRef("case_key")).filter(
+                            Q(external_ai_enabled=False)
+                            | Q(deletion_requested_at__isnull=False)
+                        )
+                    ),
+                    retired=True,
                 )
                 if case_id:
                     retired = retired.filter(case_key=case_id)

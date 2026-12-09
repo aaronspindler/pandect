@@ -127,10 +127,13 @@ class CaseAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
     def save_model(self, request, obj, form, change):
         if change:
             # Existing case details are read-only. Only the inlines are saved,
-            # so a stale admin instance cannot overwrite a newer case approval.
+            # so a stale admin instance cannot overwrite newer case settings.
             return
+        from core.case_search.lifecycle import case_setting_changed
+
         obj.owner = request.user
         super().save_model(request, obj, form, change)
+        case_setting_changed(obj)
 
     def get_deleted_objects(self, objs, request):
         deleted, counts, permissions, protected = super().get_deleted_objects(

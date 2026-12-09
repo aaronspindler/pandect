@@ -77,6 +77,13 @@ def _authorize_run(run, *, lock=False):
 def _authorize_execution(run, case):
     execution = validate_execution(run, case)
     if run.external_processing:
+        if (
+            run.operation == "message_leads"
+            and not case.automatic_message_leads_enabled
+            and run.batch_id
+            and run.batch.scope.get("type") == "message_leads"
+        ):
+            raise AnalysisError("automatic_message_leads_disabled")
         validate_case_execution_grant(
             case,
             run.operation,
@@ -286,7 +293,11 @@ def process_run(run_id):
                     "source_inputs": run.inputs,
                     **({"execution": execution} if execution is not None else {}),
                     **(
-                        {"external_approval": run.parameters["_external_approval"]}
+                        {
+                            "external_services_revision": run.parameters[
+                                "_external_approval"
+                            ]["revision"]
+                        }
                         if run.external_processing
                         else {}
                     ),

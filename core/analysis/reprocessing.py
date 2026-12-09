@@ -11,6 +11,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.http import Http404
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case, require_verified_email
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
@@ -110,7 +111,7 @@ def analysis_scope(case, kinds):
     return {
         "analysis_version": ANALYSIS_VERSION,
         "search_revision": str(case.external_ai_revision)
-        if case.external_ai_enabled
+        if external_services_allowed(case)
         else "",
         "executions": executions,
         "external_grants": {

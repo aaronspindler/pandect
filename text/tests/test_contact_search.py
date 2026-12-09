@@ -306,7 +306,7 @@ class ContactSelectionTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(rendered.count("<dt>Authorship estimate</dt>"), 3)
                 self.assertEqual(rendered.count("<dd>Unavailable</dd>"), 4)
                 self.assertIn("requires independent validation", rendered)
-                self.assertIn(
+                self.assertNotIn(
                     "A recommended minimum sample size still needs validation.",
                     rendered,
                 )

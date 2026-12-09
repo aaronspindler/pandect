@@ -101,7 +101,6 @@ def _conversation_review(request, case, pair, people, context, executions):
             "form": form,
             "instances": eligible,
             "review_page": page,
-            "sessions_per_review": SESSIONS_PER_REVIEW,
             "eligible_count": len(eligible),
             "message_count": sum(instance["count"] for instance in eligible),
             "oversized": oversized,

@@ -221,7 +221,7 @@ class PersonInterfaceTests(TestCase):
     def test_viewer_is_read_only_and_mutations_remain_denied_directly(self):
         self.client.force_login(self.viewer)
         response = self.client.get(self.url("detail", person=self.person))
-        self.assertContains(response, "viewer access")
+        self.assertContains(response, "Viewer · Read only")
         self.assertNotContains(response, "Edit person")
         self.assertNotContains(response, "Delete person")
         for name, person in (

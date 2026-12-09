@@ -67,7 +67,7 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(detail.context["page_obj"].paginator.count, 2)
         self.assertNotContains(detail, "Finding review")
         self.assertContains(detail, "Partial coverage")
-        self.assertContains(detail, "Copies are not independent corroboration")
+        self.assertContains(detail, "1 distinct checksum")
 
     def test_changed_source_withholds_identifier_and_corrupt_projection(self):
         self.match(self.note)
@@ -88,8 +88,7 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
 
     def test_case_isolation_and_no_matches_coverage_message(self):
         response = self.client.get(self.url)
-        self.assertContains(response, "does not establish that no connection exists")
-        self.assertContains(response, "Coverage and interpretation", count=1)
+        self.assertContains(response, "No matching repeated identifiers.")
         self.login("outsider")
         self.assertEqual(self.client.get(self.url).status_code, 404)
         self.login("owner")
@@ -149,7 +148,7 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(detail.context["page_obj"].paginator.count, 2)
         self.assertContains(detail, "Back to repeated identifiers")
         empty = self.client.get(self.url, {"identifier_type": "phone", "q": "shared"})
-        self.assertContains(empty, "No repeated identifier candidates")
+        self.assertContains(empty, "No matching repeated identifiers.")
         self.assertNotContains(empty, "Check identifiers in text")
         self.login("editor")
         self.assertContains(

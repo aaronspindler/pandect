@@ -46,19 +46,18 @@ UUIDs and the recorded event time when present. Pandect resolves display names
 locally. Automatic requests can include bounded relevant case history as
 described under [message import analysis](#message-csv-imports).
 
-Topic and claim requests allow up to 128,000 selected characters. The case owner
-approves the [Cloudflare route](analysis.md#external-ai-configuration) before
-these checks run. Empty text yields insufficient evidence. See
+Topic and claim requests allow up to 128,000 selected characters. These checks
+use a [configured Cloudflare route](analysis.md#external-ai-configuration)
+when the case allows external services. Empty text yields insufficient evidence. See
 [citation validation](#conversation-sessions-and-interaction).
 
 ## Automatic message leads
 
-The case owner can open **Case settings → Approved destinations → Review pending
-destinations** and approve **Automatic message leads** for the configured
-destination. This approval lets Pandect check eligible existing and newly
-retained messages in the background. The destination receives message text,
-reported times and participant references. Other text approvals leave message
-leads pending. **Processing** shows the scan and its individual checks.
+The case owner can enable automatic message lead scans in **Case settings →
+Conversation reporting**. When external services are available, Pandect checks
+eligible existing and newly retained messages in the background. The configured
+model receives message text, reported times, and participant references.
+**Processing** shows the scan and its individual checks.
 
 - A **possible conflict** compares two direct messages from the same recorded
   sender to different known individual recipients. They may have been sent
@@ -473,8 +472,8 @@ copies count the same way as in **Messages**. A report retains the source
 selection, processing version, and citations. Reports are AI suggestions about
 topics, reported outcomes, and tone expressed in the day's messages.
 
-When the owner enables automatic daily reports, eligible days use the case's
-approved message-session summary route. Pandect checks the day against
+When the owner enables automatic daily reports, eligible days use the configured
+message-session summary route if external services are available. Pandect checks the day against
 `PANDECT_ANALYSIS_MAX_SOURCES`, the method ceiling of 500 messages, and a total
 of 64,000 characters. Long days are processed in bounded requests. When the text or
 configured limits prevent full analysis, the tab shows insufficient coverage
@@ -780,7 +779,7 @@ If you exceed the file count, choose the screenshots again within the limit.
 If an upload matches an active case original, select the files again and choose
 a retained image to use, or confirm **Add duplicate anyway**.
 Preparation uses the case's
-[approved Cloudflare vision route](cases.md#external-ai-and-hosted-search).
+[configured Cloudflare vision route](cases.md#external-ai-and-hosted-search).
 For recognized phone layouts across these apps, Pandect finds message regions
 in the oriented image and sends numbered crops with a metadata-free overview.
 The review highlights those regions and accepts additional visible message regions

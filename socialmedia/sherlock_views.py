@@ -13,6 +13,7 @@ from django.views.decorators.http import (
     require_safe,
 )
 
+from cases.external import external_services_allowed
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.queries import scoped_evidence
@@ -58,6 +59,7 @@ def _scope(request, case_id, person_id, scan_id=None, *, edit=False):
 
 def _context(request, case, person):
     return case_context(case, request.user) | {
+        "external_services_allowed": external_services_allowed(case),
         "person": person,
         "person_url": person_accounts_url(request, person),
         "scans_url": scan_url(request, person),
@@ -77,7 +79,7 @@ def scan_list(request, case_id, person_id):
     case, person, _ = _scope(request, case_id, person_id, edit=submit)
     context = _context(request, case, person)
     form = None
-    if context["can_edit"]:
+    if context["can_edit"] and context["external_services_allowed"]:
         form = SherlockScanForm(request.POST if submit else None, person=person)
         if submit and form.is_valid():
             try:
@@ -163,6 +165,7 @@ def _results_context(request, case, person, scan):
     _link_citations(case, reviews)
     can_retry = (
         status == "failed"
+        and external_services_allowed(case)
         and error_code != "access_removed"
         and (
             person.sherlock_scans.filter(username=scan.username)

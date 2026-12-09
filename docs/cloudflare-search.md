@@ -30,12 +30,12 @@ restores the query and filters from both kinds of reader.
    Dokploy project variable. Set `PANDECT_CLOUDFLARE_ACCOUNT_ID` if it differs
    from `PANDECT_AI_ACCOUNT_ID`.
 3. Review retention and logging. Pandect checks namespace and instance privacy
-   and the current case grant before uploads and queries. Requests set Gateway
+   and the current external services policy before uploads and queries. Requests set Gateway
    headers to skip logging and caching. Service retention terms still apply.
-4. The case owner enables **External AI** in Case settings. Pandect queues a
-   private opaque instance and the eligible inventory. An unrelated model
-   change keeps the index. A changed search destination or a new grant after
-   withdrawal creates a replacement.
+4. For a case with external services enabled, Pandect queues a private opaque
+   instance and the eligible inventory. An unrelated model change keeps the
+   index. Changing the search destination or re-enabling a disabled case
+   creates a replacement.
 
 See the [instance API](https://developers.cloudflare.com/ai-search/api/instances/rest-api/),
 [Items API](https://developers.cloudflare.com/ai-search/api/items/rest-api/),
@@ -53,7 +53,7 @@ Metadata filters narrow results without boosting recency or source type.
 The instance default is ten results. Pandect generally asks for twice the
 caller's limit, up to 50, to allow for rejected candidates. OCR, summaries,
 query rewriting, similarity caching and reranking are off. Evidence chat
-generates answers through its separately approved Agent and model. See
+generates answers through the configured Agent and model. See
 [chunking](https://developers.cloudflare.com/ai-search/configuration/indexing/chunking/),
 [result controls](https://developers.cloudflare.com/ai-search/configuration/retrieval/result-controls/)
 and [limits and pricing](https://developers.cloudflare.com/ai-search/platform/limits-pricing/).
@@ -63,8 +63,8 @@ and [limits and pricing](https://developers.cloudflare.com/ai-search/platform/li
 Older indexes may retain OR keyword matching. Pandect uses the mode stored for
 that index on each query, and index retries preserve current settings.
 
-For an approved update, match the instance to the active local index, case
-grant, account and namespace. Read back its settings and capture existing item
+For an authorized operator update, match the instance to the active local index,
+account and namespace. Read back its settings and capture existing item
 IDs. The embedding model is fixed at creation. Changes to tokenizer, index
 method, OCR or file summaries require reindexing. Send the complete
 `indexing_options` object when changing it.
@@ -85,7 +85,7 @@ vehicles, points of interest, reported social accounts and saved possible trips.
 Legacy notes on person, vehicle and place records can be indexed. Dated
 [Important](cases.md#important-items) notes aren't part of this scope. Binary
 originals stay in Pandect during indexing. External analysis has separate
-approved payloads. Run diagnostics stay with their saved results. The app checks
+operation-specific payloads. Run diagnostics stay with their saved results. The app checks
 current finding eligibility before returning indexed matches, including when an
 older receipt is still present at the provider.
 
@@ -101,7 +101,7 @@ exclude these messages. A trip uses its saved interval. Pandect keeps locators,
 hashes and delivery state to verify the match and reopen the exact original
 passage, attachment, record or finding.
 
-Each case can upload four receipts at once, with privacy and approval checked
+Each case can upload four receipts at once, with privacy and external service policy checked
 per upload. The worker can check 50 recent item statuses, up to ten exact
 receipt filenames, and up to two additional items individually. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
@@ -118,7 +118,7 @@ per installation. Each case in a cross-case search counts as one lookup.
 The rest of the sustained provider capacity serves indexing and retained work.
 
 Passages become searchable individually after indexing completes. Queries
-recheck membership, owner approval, the cutoff and exact source version and
+recheck membership, external service policy, the cutoff and exact source version and
 offset. Evidence chat uses the same locators to verify quotations. Narrative
 relationship suggestions have a separate passage-linked review workflow.
 
@@ -208,7 +208,7 @@ any current delivery to settle first. Pandect checks or recreates the instance,
 reconciles outdated receipts, and restores missing items.
 
 Use `--confirm-interrupted` after confirming the worker stopped. A superseded
-delivery cannot publish against a later case approval. Upload retries keep the
+delivery cannot publish against a later case revision. Upload retries keep the
 receipt key and availability time. The one-day polling limit starts when an upload
 is attempted. A recovered receipt without a recorded attempt gets its polling
 deadline when the worker first confirms its remote status. Unavailable responses
@@ -219,11 +219,12 @@ attempt.
 Items that Cloudflare rejects remain visible as an indexing failure while other
 eligible passages stay searchable.
 
-Disabling external AI immediately prevents further evidence queries and uploads. A durable
-cleanup delivery deletes the captured instance. Whole-case deletion retains the same cleanup
-receipt without source text. A new enablement uses a different instance, so a delayed
-deletion cannot remove the replacement. If confirmation of creation was lost, cleanup
-still issues deletion for the original opaque name. A 404 confirms absence. For an interrupted
+Disabling external services prevents new queries, uploads, and cleanup calls.
+Pandect retires the index and retains a cleanup receipt without source text.
+Re-enabling creates a separate instance and resumes eligible cleanup for the
+original account. A delayed deletion cannot remove the replacement. Whole-case
+deletion retains the same receipt. Cleanup can be performed for a deleted case
+while the installation is online. A 404 confirms absence. For an interrupted
 or failed cleanup, run:
 
 ```sh
@@ -234,5 +235,5 @@ Omit `--case` to resume all pending private instance deletions, including delete
 Retain credentials for the original account until cleanup succeeds. If the installation
 has moved accounts, run cleanup with credentials configured for the original account.
 Search receipts and delivery records are part of the PostgreSQL backup. Restore the current
-approval state before resuming workers. Use the case recovery command to reconcile current
+case settings before resuming workers. Use the case recovery command to reconcile current
 originals after a restore.

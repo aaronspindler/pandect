@@ -8,14 +8,13 @@
 <h1>
 {% if creating %}Invite collaborator{% else %}Change invitation access{% endif %}
 </h1>
-<p class="muted">
-{% if not creating %}{{ invitation.email }} · {% endif %}The recipient must sign in and verify the invited email address before accepting.</p>
+{% if not creating %}<p class="muted">{{ invitation.email }}</p>{% endif %}
 </div>
 </div>
 <form method="post" class="form-panel" data-unsaved-form>
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
 <p class="muted">
-{% if creating %}The invitation expires after {{ invitation_days }} day{{ invitation_days|pluralize }}.{% else %}Saving sends a new invitation link and invalidates the previous link.{% endif %}
+{% if creating %}Expires in {{ invitation_days }} day{{ invitation_days|pluralize }}.{% else %}Sending a new invitation revokes the previous link.{% endif %}
 </p>
 <div class="form-actions">
 <button class="button button-primary" type="submit">

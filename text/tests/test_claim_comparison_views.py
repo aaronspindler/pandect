@@ -9,7 +9,7 @@ from django.urls import reverse
 from django.utils.html import escape
 
 from cases.models import CaseMembership
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import AnalysisError, error_message
 from core.analysis.form_base import SOURCE_PAGE_SIZE
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
@@ -90,6 +90,13 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
                 }
             ]
         }
+
+    def test_destination_change_requires_reviewing_the_new_route(self):
+        draft = self.prepare()
+        with self.settings(PANDECT_AI_GATEWAY=CONFIG | {"gateway": "other-gateway"}):
+            response = self.confirm(draft)
+        self.assertContains(response, error_message("execution_changed"))
+        self.assertFalse(AnalysisRun.objects.filter(operation=self.operation).exists())
 
     def test_exact_case_sources_render_with_citations_and_copies_remain_distinct(self):
         duplicate = self.message_source("Retained copy of original message")

@@ -191,7 +191,7 @@ def geographic_context(sources, parameters, *, client=None, authorize=None):
         not getattr(settings, "PANDECT_MAP_CONTEXT_LOCAL", False)
         and parameters.get("external_processing") is not True
     ):
-        raise AnalysisError("external_processing_confirmation_required")
+        raise AnalysisError("execution_changed")
     if authorize is None:
         raise AnalysisError("current_authorization_required")
     grouping = number(parameters, "distance_m")

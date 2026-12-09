@@ -6,17 +6,16 @@
 <div class="detail-layout">
 <p class="breadcrumb"><a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a></p>
 <div class="page-header">
-  <div>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ person }}</h1>{% endpartialdef %}<p class="help-text">Identity unverified</p></div>
+  <div>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ person }}</h1>{% endpartialdef %}</div>
   <div class="actions">
     {% if related_findings.page_obj.paginator.count %}<a class="record-link" href="#related-findings">Findings · {{ related_findings.page_obj.paginator.count }}</a>{% endif %}
     <a class="button button-secondary" href="{% url 'people:writing_style' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Writing style</a>
     {% if can_edit %}<a data-quick-form class="button button-primary" href="{% url 'people:edit' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit person</a>{% endif %}
   </div>
 </div>
-{% if not can_edit %}<p class="notice">You have viewer access to this person record.</p>{% endif %}
 {% partialdef details inline %}<div id="record-details" data-record-part>
 {% if person.email or person.phone_number or person.address %}
-<section class="content-section" aria-labelledby="contact-heading"><h2 id="contact-heading">Contact details</h2>
+<section class="content-section" aria-labelledby="contact-heading"><h2 id="contact-heading">Reported contact details</h2>
   <dl class="metadata-grid">
     {% if person.email %}<div><dt>Email</dt><dd>{{ person.email }}</dd></div>{% endif %}
     {% if person.phone_number %}<div><dt>Phone number</dt><dd>{{ person.phone_number }}</dd></div>{% endif %}
@@ -65,7 +64,6 @@
 </details>
 <section class="content-section" aria-labelledby="related-evidence">
   <div class="section-header"><h2 id="related-evidence">Related evidence</h2><a class="button button-secondary" href="{{ related_evidence_url }}">Browse related evidence</a></div>
-  <p class="help-text">Explicit person links. These associations do not establish identity or presence.</p>
   {% for row in related_evidence.rows %}{% include 'core/evidence/row.html' %}{% empty %}<p class="muted">No evidence explicitly linked to this person.</p>{% endfor %}
   {% include 'ui/components/pagination.html' with page=related_evidence.page_obj label='Related evidence pages' query=request.GET parameter='evidence_page' anchor='related-evidence' item_label='evidence' only %}
 </section>

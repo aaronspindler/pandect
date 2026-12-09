@@ -44,7 +44,7 @@ EVIDENCE_TYPES = (
         "formats": (
             "Local extraction accepts UTF-8 text, individual EML emails and "
             "unencrypted PDFs. Limits are 16 MiB per source, 100 PDF pages and 2 "
-            "MiB of extracted text. Scanned PDF pages need separately approved "
+            "MiB of extracted text. Scanned PDF pages need configured "
             "external OCR. Office formats can be retained but have no native text "
             "extractor."
         ),
@@ -105,7 +105,7 @@ EVIDENCE_TYPES = (
         "formats": (
             "CSV imports accept supported iMessage and WhatsApp profiles. iMessage "
             "HTML can also retain supplied photos and stickers. Screenshot imports "
-            "require an approved vision model."
+            "require a configured vision model."
         ),
     },
     {
@@ -195,7 +195,7 @@ ANALYSES = {
             "Included. Use UTF-8 text, an individual EML email, or an unencrypted PDF."
         ),
         "limit": (
-            "OCR for scanned pages needs separate case approval. On a PDF with "
+            "OCR for scanned pages needs a configured vision model. On a PDF with "
             "columns, the extracted reading order can differ from the page."
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
@@ -247,7 +247,7 @@ ANALYSES = {
             "the last digit is an 8 or a 3."
         ),
         "setup": (
-            "Requires a vision model approved by the case owner. Supports JPEG, PNG "
+            "Requires a configured vision model. Supports JPEG, PNG "
             "and scanned PDF pages."
         ),
         "limit": (
@@ -266,9 +266,7 @@ ANALYSES = {
             "AI suggests “HBR 204”. Open the plate crop and check whether the "
             "third letter could be a P."
         ),
-        "setup": (
-            "Requires a case-approved vision model and one supported JPEG or PNG."
-        ),
+        "setup": ("Requires a configured vision model and one supported JPEG or PNG."),
         "limit": (
             "Angle, blur and plate layout affect detection. A reading alone cannot "
             "identify an owner or driver."
@@ -287,7 +285,7 @@ ANALYSES = {
             "quoting what the caller reported."
         ),
         "setup": (
-            "Requires a case-approved transcription model and supported English WAV "
+            "Requires a configured transcription model and supported English WAV "
             "or M4A audio."
         ),
         "limit": (
@@ -307,7 +305,7 @@ ANALYSES = {
             "check who actually made the claim."
         ),
         "setup": (
-            "Requires a case-approved text model and original text or a saved "
+            "Requires a configured text model and original text or a saved "
             "extraction or transcript."
         ),
         "limit": (
@@ -460,7 +458,7 @@ ANALYSES = {
         ),
         "setup": (
             "Keyword counts are included. Topic suggestions and summaries require a "
-            "case-approved text model."
+            "configured text model."
         ),
         "limit": (
             "Counts cover the selection. Common-word filtering is designed for "
@@ -479,7 +477,7 @@ ANALYSES = {
             "message."
         ),
         "setup": (
-            "Requires a case-approved text model and usable original text, "
+            "Requires a configured text model and usable original text, "
             "extraction or transcript."
         ),
         "limit": (
@@ -497,7 +495,8 @@ ANALYSES = {
             "The finding links both accounts for review."
         ),
         "setup": (
-            "Automatic checks use the case’s approved text model and retained messages."
+            "Enable automatic message leads in Case settings. Checks use a configured "
+            "text model and retained messages."
         ),
         "limit": (
             "Only direct messages to two known individual recipients qualify for "
@@ -516,7 +515,7 @@ ANALYSES = {
             "possible conflict against the shipment number and date."
         ),
         "setup": (
-            "Requires a case-approved text model. Select a quote in a message or "
+            "Requires a configured text model. Select a quote in a message or "
             "call transcript and one to five other usable text sources."
         ),
         "limit": (
@@ -577,7 +576,7 @@ ANALYSES = {
         ),
         "setup": (
             "Timing and shared-word comparisons run locally. Suggestions about a "
-            "specific connection need retained text and a case-approved model."
+            "specific connection need retained text and a configured model."
         ),
         "limit": (
             "A short interval cannot establish what the call was about. Any AI "
@@ -596,7 +595,7 @@ ANALYSES = {
             "and 9, before quoting the exchange."
         ),
         "setup": (
-            "Requires a case-approved text model and selected direct messages "
+            "Requires a configured text model and selected direct messages "
             "grouped into a session."
         ),
         "limit": (
@@ -855,7 +854,7 @@ ANALYSES = {
         ),
         "setup": (
             "Requires a configured Nominatim-compatible service. An external "
-            "destination needs case-owner approval."
+            "destination also requires external services on for the case."
         ),
         "limit": (
             "A selected position remains an estimate. Pandect keeps the originally "
@@ -875,7 +874,7 @@ ANALYSES = {
         ),
         "setup": (
             "Requires usable coordinates and a configured Overpass-compatible "
-            "service. An external destination needs case-owner approval."
+            "service. External providers require external services on for the case."
         ),
         "limit": (
             "Map coverage changes over time. A nearby mapped building leaves entry "
@@ -1033,7 +1032,7 @@ IMPORTS = {
             "linked to both screenshots."
         ),
         "setup": (
-            "Requires a case-approved vision model. Use up to eight JPEG or PNG "
+            "Requires a configured vision model. Use up to eight JPEG or PNG "
             "screenshots of one supported direct phone chat. Confirm both case "
             "people."
         ),

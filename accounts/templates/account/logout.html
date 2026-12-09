@@ -2,7 +2,7 @@
 {% block head_title %}{% if account_invitation_switch %}Switch accounts{% else %}Sign out{% endif %}{% endblock %}
 {% block content %}
 <h1>{% if account_invitation_switch %}Switch accounts{% else %}Sign out{% endif %}</h1>
-<p>{% if account_invitation_switch %}Sign out, then sign in with the invited email address to continue.{% else %}End your session in this browser.{% endif %}</p>
+{% if account_invitation_switch %}<p>Sign in again with the invited email address.</p>{% endif %}
 <form method="post" action="{% url 'account_logout' %}{% if account_return %}?return_to={{ account_return|urlencode:'' }}{% endif %}" class="form-panel">
   {% csrf_token %}{{ redirect_field }}
   <div class="form-actions">

@@ -10,10 +10,10 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from core.analysis.approval import approve_scopes, revoke_case_execution
 from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.execution import snapshot_execution, transfer_scope
 from core.analysis.tests.test_gateway import CONFIG, response
+from core.analysis.tests.testing import approve_scopes, revoke_case_execution
 from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletion
 from core.evidence.retention import set_evidence_archive
 from core.evidence.source_clocks import message_recorded_days

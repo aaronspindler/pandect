@@ -9,8 +9,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   **Evidence**, and **Processing**. Wide screens also link to Findings, Evidence
   chat, Important items, Conversations, Trips, Images, Chronology, People, and Vehicles.
   On narrow screens the rail becomes top navigation. The same tools are
-  available in the case directory. Case Tools puts the latest records alongside
-  the directory at desktop widths and provides section jumps at every width.
+  available in the case directory. Keep direct links to Findings, Conversations,
+  Trips, and Images on Case Tools. Its latest records sit alongside the directory
+  at desktop widths, with section jumps at every width.
   **All cases** switches cases and filters accessible names and descriptions by
   ownership. Public and account workflows are covered in
   [marketing](marketing.md) and [cases](cases.md#account-settings).
@@ -49,6 +50,10 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   the selection, filters, and scroll position. Short evidence metadata edits,
   people and vehicle forms, and new Important notes use dialogs with full-page
   fallbacks. Keep imports, approvals, and deletion on dedicated pages.
+- Use short, local copy for the next action, current status, and limits that
+  affect the records on screen. Keep general search bounds and methodology in
+  the owning guides. Put transfer scope and irreversible consequences beside
+  the decision.
 
 Chronology shows newer days above older ones. Keep date and clock controls
 outside the day sections and offer ordinary links when scroll loading is
@@ -72,8 +77,8 @@ Creation asks for a name. **Case settings** leads with **Conversation reporting*
 and shows its timezone and automatic daily analysis controls on the page.
 **Case details** provides a separate form for the name. Section links jump to
 those settings and to **Case access**, **AI processing**, and **Case data**.
-Keep the destination, transfer scope, approval requirements, and current
-decision visible. **Models by task** shows the resolved defaults and supported
+Keep the current external services state, destination, and transfer scope
+visible. **Models by task** shows the resolved defaults and supported
 effort choices. Stack model fields at narrow widths and present indexing
 status in Processing.
 Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
@@ -102,7 +107,7 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   and **Download original**. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
   **Analysis history**, and the Evidence list page independently.
-- **Info** holds supporting provenance, integrity, saved descriptions and history.
+- **Info** holds supporting provenance, integrity, saved descriptions, notes, and history.
   Give it a named keyboard focus stop for long content. For active evidence,
   owners and editors can **Edit details**, **Analyze evidence**, and **Mark
   important**. Analyze evidence links directly to identifier and date extraction
@@ -312,7 +317,9 @@ and saved reviews. See [plan and location
 comparisons](analysis-locations.md#compare-plans-with-locations) and
 [source-linked analysis](analysis.md).
 
-- Lead run overviews with findings, citations and visible material limitations.
+- Lead run overviews with findings and citations. Show incomplete coverage in
+  **Coverage and notes** and expand the run notes when warnings specific to the
+  run remain.
   Put selected sources, settings, history, downloads and **Run again** in the
   supporting disclosure. Preserve the destination and versioned source scope.
 - In **Browse all findings**, follow the Evidence layout with a toolbar above

@@ -9,8 +9,7 @@
   </div>
 </header>
 {% if can_queue %}
-<p>Group {{ sources_count }} active message{{ sources_count|pluralize }} using reported times and participant details. Archived messages are excluded. Messages without reported times form separate groups.</p>
-<p>Grouping runs on this server. Boundaries are inferred, and each group links to its original messages.</p>
+<p>{{ sources_count }} active message{{ sources_count|pluralize }}. Messages without reported times form separate groups.</p>
 <form method="post" class="form-layout" data-unsaved-form>
   {% csrf_token %}
   {% include 'ui/components/form_errors.html' %}

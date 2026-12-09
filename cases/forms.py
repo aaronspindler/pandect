@@ -82,13 +82,22 @@ class CaseReportingTimezoneForm(forms.Form):
         required=False,
         label="Automatically analyze daily conversations",
         help_text=(
-            "When automatic analysis runs, Pandect sends message text, reported sender "
-            "identifiers, and source references from existing and future one-to-one "
-            "conversations. Turning this off stops new requests. Counts and saved "
-            "reports stay available."
+            "Sends message text, reported sender identifiers, and source references "
+            "from existing and future one-to-one conversations to the configured model."
+        ),
+    )
+    automatic_message_leads_enabled = forms.BooleanField(
+        required=False,
+        label="Automatically look for message leads",
+        help_text=(
+            "Sends message text, reported times, and participant references from "
+            "existing and new messages through the configured model route."
         ),
     )
     expected_enabled = forms.BooleanField(required=False, widget=forms.HiddenInput)
+    expected_message_leads = forms.BooleanField(
+        required=False, widget=forms.HiddenInput
+    )
     expected_timezone = forms.CharField(
         required=False, max_length=100, widget=forms.HiddenInput
     )
@@ -101,13 +110,15 @@ class CaseReportingTimezoneForm(forms.Form):
                 "expected_timezone": case.reporting_timezone,
                 "daily_reports_enabled": case.daily_reports_enabled,
                 "expected_enabled": case.daily_reports_enabled,
+                "automatic_message_leads_enabled": case.automatic_message_leads_enabled,
+                "expected_message_leads": case.automatic_message_leads_enabled,
             },
             **kwargs,
         )
         self.fields["reporting_timezone"].help_text = (
-            "Sets the day boundaries for Daily breakdown for everyone in this case."
+            "Sets the day boundaries for Daily breakdown."
             if case.reporting_timezone
-            else "Daily breakdown uses UTC (default) until you save a timezone."
+            else "Daily breakdown uses UTC (default)."
         )
 
 
@@ -222,10 +233,6 @@ class CaseAISettingsForm(forms.Form):
                     else "",
                 )
             )
-        from core.analysis.approval import hosted_destinations
-
-        self.destinations = hosted_destinations()
-        inventory["hosting"] = self.destinations
         self.expected_confirmation = execution_confirmation(
             "analysis.case.settings",
             [
@@ -234,7 +241,6 @@ class CaseAISettingsForm(forms.Form):
                 case.external_ai_enabled,
                 saved,
                 case.external_analysis_efforts,
-                case.external_analysis_approval,
             ],
             inventory,
         )

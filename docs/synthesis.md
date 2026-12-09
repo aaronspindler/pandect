@@ -17,7 +17,7 @@ result ID, item index, and quotation offsets. They
 appear as quoted derived findings with separate underlying source attribution.
 
 **Supported observations** and **Contrary evidence** are AI suggestions.
-**Not established by this selection** contains questions and limitations.
+**Open questions suggested by AI** lists remaining questions about the selection.
 Valid quotation anchors do not establish interpretation accuracy.
 
 Review negation, cancellation, hearsay, ambiguity and competing accounts in the
@@ -32,8 +32,8 @@ of 2,000 characters, within shared processing bounds. Finding dependencies
 can nest up to eight levels.
 
 Retained synthesis reruns use their processing route and the selected text and
-findings. External reruns require the case owner's current approval of the
-provider and model. Raw files are excluded. See
+findings. External reruns require an available provider and model and enabled
+external services. Raw files are excluded. See
 [processing boundaries](local-analysis.md) and [external AI setup](analysis.md#external-ai-configuration).
 
 Access and contributing originals are rechecked at enqueue, execution,

@@ -5,16 +5,18 @@ import os
 import re
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+from importlib import import_module
 from ipaddress import IPv6Address, ip_address
 from uuid import UUID
 
 import psycopg
+from django.db import connections
 from psycopg import sql
-from psycopg.conninfo import conninfo_to_dict
-from psycopg.rows import dict_row
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
+from psycopg.rows import dict_row, tuple_row
 
-SCHEMA_VERSION = 3
+HEARTBEAT_GRACE = timedelta(seconds=45)
 EVENTS = sql.Identifier("request_activity", "events")
 FINGERPRINT_PATTERN = re.compile(r"v[1-9][0-9]{0,8}:[0-9a-f]{64}")
 WRITE_LOCK = 1645204999
@@ -46,23 +48,64 @@ def normalize_fingerprint(value):
     return value
 
 
+def _destination(params):
+    # A service file supplies its own defaults. With a service, require
+    # identical explicit overrides instead of guessing what the file contains.
+    service = params.get("service", os.environ.get("PGSERVICE"))
+    endpoint = (
+        ("host", "PGHOST", ""),
+        ("hostaddr", "PGHOSTADDR", ""),
+        ("port", "PGPORT", "5432"),
+        ("load_balance_hosts", "PGLOADBALANCEHOSTS", "disable"),
+    )
+    return (
+        params["dbname"],
+        service,
+        *(
+            params.get(key, None if service else os.environ.get(env) or default)
+            for key, env, default in endpoint
+        ),
+    )
+
+
 def _connection_info(role):
-    dsn = os.environ.get(f"PANDECT_REQUEST_ACTIVITY_{role}_DSN", "")
-    try:
-        values = conninfo_to_dict(dsn)
-    except psycopg.Error:
-        raise StoreUnavailable(
-            "The request activity database connection is not configured."
-        ) from None
-    if not values.get("dbname") or not values.get("user"):
+    # A legacy deployment may have only its reader or writer credentials on a
+    # given service. Never direct a missing role to another database.
+    role_dsns = {
+        name: os.environ.get(f"PANDECT_REQUEST_ACTIVITY_{name}_DSN", "")
+        for name in ("READER", "WRITER", "DELETION", "MIGRATION")
+    }
+    common = os.environ.get("PANDECT_REQUEST_ACTIVITY_DSN")
+    if common or any(role_dsns.values()):
+        dsn = role_dsns[role] or common
+        try:
+            if dsn:
+                configured = [
+                    conninfo_to_dict(value)
+                    for value in (common, *role_dsns.values())
+                    if value
+                ]
+                if (
+                    all(
+                        params.get("user") and params.get("dbname")
+                        for params in configured
+                    )
+                    and len({_destination(params) for params in configured}) == 1
+                ):
+                    return dsn
+        except psycopg.Error:
+            pass
         raise StoreUnavailable(
             "The request activity database connection is not configured."
         )
-    if values["dbname"] == os.environ.get("POSTGRES_DB", "pandect"):
-        raise StoreUnavailable(
-            "Request activity requires a database separate from Pandect."
-        )
-    return dsn
+    db = connections["default"].settings_dict
+    return make_conninfo(
+        dbname=db["NAME"],
+        user=db["USER"],
+        password=db["PASSWORD"],
+        host=db["HOST"],
+        port=db["PORT"],
+    )
 
 
 def _connect(role):
@@ -70,11 +113,26 @@ def _connect(role):
     if role == "READER":
         options += " -c default_transaction_read_only=on"
     try:
-        return psycopg.connect(
-            _connection_info(role),
-            autocommit=True,
-            connect_timeout=5,
+        # Server-side timeouts cannot reach a client across a dead TCP path.
+        # Probe idle sockets and bound unacknowledged writes where supported.
+        params = {
+            "keepalives": "1",
+            "keepalives_idle": "10",
+            "keepalives_interval": "5",
+            "keepalives_count": "3",
+            "tcp_user_timeout": "25000",
+        } | conninfo_to_dict(_connection_info(role))
+        # A standby can have both stale deletion markers and an unrelated
+        # process list. Pin readers to the primary and require writable sessions
+        # even for the read phase of offline file deletion.
+        params.update(
+            connect_timeout="5",
             options=options,
+            target_session_attrs="primary" if role == "READER" else "read-write",
+        )
+        return psycopg.connect(
+            **params,
+            autocommit=True,
             row_factory=dict_row,
         )
     except psycopg.Error:
@@ -84,101 +142,13 @@ def _connect(role):
 
 
 def initialize_schema():
-    """Install or upgrade the separate audit database in one transaction."""
+    """Apply the same schema migration to an operator-managed audit database."""
+    migration = import_module("request_activity.migrations.0001_initial")
     try:
         with _connect("MIGRATION") as connection, connection.transaction():
-            # Building an index over existing history can outlast a web lookup.
-            connection.execute("SET LOCAL statement_timeout = '30min'")
-            connection.execute("SELECT pg_advisory_xact_lock(1645204998)")
-            connection.execute("CREATE SCHEMA IF NOT EXISTS request_activity")
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS request_activity.schema_revision (
-                    singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
-                    version integer NOT NULL
-                )
-                """)
-            revision = connection.execute(
-                "SELECT version FROM request_activity.schema_revision"
-            ).fetchone()
-            if revision and revision["version"] == SCHEMA_VERSION:
-                return
-            if revision and revision["version"] not in (1, 2):
-                raise StoreUnavailable("Unsupported request activity schema revision.")
-            if not revision:
-                connection.execute("""
-                    CREATE TABLE request_activity.events (
-                        event_id uuid PRIMARY KEY,
-                        occurred_at timestamptz NOT NULL,
-                        method text NOT NULL CHECK (method ~ '^[A-Z]{1,16}$'),
-                        status smallint CHECK (status BETWEEN 100 AND 599),
-                        route text NOT NULL
-                            CHECK (route ~ '^[a-z0-9][a-z0-9_-]{0,63}$'),
-                        ip inet,
-                        fingerprint text CHECK (
-                            fingerprint ~ '^v[1-9][0-9]{0,8}:[0-9a-f]{64}$'
-                        ),
-                        public_html boolean NOT NULL
-                    )
-                    """)
-                connection.execute("""
-                    CREATE INDEX events_time
-                    ON request_activity.events (occurred_at DESC, event_id DESC)
-                    """)
-                for column in ("ip", "fingerprint"):
-                    connection.execute(
-                        sql.SQL("""
-                            CREATE INDEX {index} ON request_activity.events
-                                ({col}, occurred_at DESC, event_id DESC)
-                                WHERE {col} IS NOT NULL
-                            """).format(
-                            index=sql.Identifier(f"events_{column}_time"),
-                            col=sql.Identifier(column),
-                        )
-                    )
-            elif revision["version"] == 2:
-                for trigger in ("count_retained_inserts", "count_retained_deletes"):
-                    connection.execute(
-                        sql.SQL("DROP TRIGGER {} ON request_activity.events").format(
-                            sql.Identifier(trigger)
-                        )
-                    )
-                connection.execute(
-                    "DROP FUNCTION request_activity.bound_retained_events()"
-                )
-                connection.execute("DROP TABLE request_activity.capacity")
-            connection.execute("""
-                ALTER TABLE request_activity.events ADD COLUMN account_id uuid,
-                    ADD COLUMN path_preview text, ADD COLUMN details json,
-                    ADD COLUMN body_stored boolean NOT NULL DEFAULT false
-                """)
-            connection.execute("""
-                CREATE INDEX events_account_time ON request_activity.events
-                    (account_id, occurred_at DESC, event_id DESC)
-                    WHERE account_id IS NOT NULL
-                """)
-            connection.execute("""
-                CREATE TABLE request_activity.deletions (
-                    event_id uuid PRIMARY KEY,
-                    deleted_at timestamptz NOT NULL DEFAULT now(),
-                    body_pending boolean NOT NULL
-                )
-                """)
-            connection.execute("""
-                CREATE INDEX deletions_pending ON request_activity.deletions
-                    (deleted_at, event_id) WHERE body_pending
-                """)
-            connection.execute("""
-                CREATE TABLE request_activity.capture_gaps (
-                    started_at timestamptz PRIMARY KEY,
-                    last_at timestamptz NOT NULL CHECK (last_at >= started_at)
-                )
-                """)
-            connection.execute(
-                """INSERT INTO request_activity.schema_revision (version) VALUES (%s)
-                   ON CONFLICT (singleton) DO UPDATE SET version = excluded.version""",
-                (SCHEMA_VERSION,),
-            )
-    except psycopg.Error:
+            with connection.cursor(row_factory=tuple_row) as cursor:
+                migration.upgrade(cursor)
+    except psycopg.Error, ValueError:
         raise StoreUnavailable(
             "The request activity schema could not be initialized."
         ) from None
@@ -193,7 +163,7 @@ def _path_preview(details):
 
 
 class Writer:
-    """Commit a whole spool batch before the caller acknowledges its IDs."""
+    """Persist request starts and completions using one connection per writer."""
 
     def __init__(self):
         _connection_info("WRITER")
@@ -211,30 +181,15 @@ class Writer:
                 "The request activity writer is unavailable."
             ) from None
 
-    def verify(self):
-        with self._connected() as connection:
-            ready = connection.execute("""
-                SELECT has_schema_privilege('request_activity', 'USAGE')
-                  AND has_table_privilege('request_activity.events', 'INSERT')
-                  AND has_column_privilege(
-                      'request_activity.deletions', 'event_id', 'SELECT'
-                  ) AND has_table_privilege('request_activity.capture_gaps', 'INSERT')
-                  AND has_column_privilege(
-                      'request_activity.capture_gaps', 'last_at', 'UPDATE'
-                  ) AND has_column_privilege(
-                      'request_activity.capture_gaps', 'last_at', 'SELECT'
-                  ) AND has_column_privilege(
-                      'request_activity.capture_gaps', 'started_at', 'SELECT'
-                  )
-                  AS ready
-                """).fetchone()["ready"]
-        if not ready:
-            self.close()
-            raise StoreUnavailable(
-                "Initialize the audit schema and grant writer access."
-            )
+    def begin(self, events):
+        self._record(events, pending=True)
 
     def write(self, events):
+        self._record(events, pending=False)
+
+    def _record(self, events, *, pending):
+        if not events:
+            return
         with self._connected() as connection, connection.transaction():
             connection.execute("SET LOCAL synchronous_commit = on")
             # A deletion committed while an earlier insert is still queued must win.
@@ -264,13 +219,14 @@ class Writer:
                 in {"complete", "partial"}
                 for e in events
             ]
+            values["pending"] = pending
             connection.execute(
                 """
                 INSERT INTO request_activity.events
                     (event_id, occurred_at, method, status, route, ip,
                      fingerprint, public_html, account_id, details, path_preview,
-                     body_stored)
-                SELECT batch.* FROM unnest(
+                     body_stored, capture_pending)
+                SELECT batch.*, %(pending)s FROM unnest(
                     %(event_id)s::uuid[], %(occurred_at)s::timestamptz[],
                     %(method)s::text[], %(status)s::smallint[], %(route)s::text[],
                     %(ip)s::inet[], %(fingerprint)s::text[], %(public_html)s::boolean[],
@@ -283,6 +239,87 @@ class Writer:
                 ON CONFLICT DO NOTHING
                 """,
                 values,
+            )
+
+            if not pending:
+                # A second statement sees a concurrent begin committed while INSERT
+                # was waiting on the UUID. Repeated complete records stay immutable.
+                connection.execute(
+                    """
+                    UPDATE request_activity.events e
+                    SET status = v.status, route = v.route,
+                        public_html = v.public_html, account_id = v.account_id,
+                        details = v.details, body_stored = v.has_body,
+                        capture_pending = false
+                    FROM unnest(%(event_id)s::uuid[], %(status)s::smallint[],
+                                %(route)s::text[], %(public_html)s::boolean[],
+                                %(account_id)s::uuid[], %(details)s::json[],
+                                %(body_stored)s::boolean[])
+                         AS v(id, status, route, public_html, account_id,
+                              details, has_body)
+                    WHERE e.event_id = v.id AND e.capture_pending
+                    """,
+                    values,
+                )
+                # The record may have been deleted while its body was being
+                # captured. Schedule that file for deletion exactly once.
+                connection.execute(
+                    """
+                    UPDATE request_activity.deletions d
+                    SET body_pending = v.has_body, capture_pending = false
+                    FROM unnest(%(event_id)s::uuid[], %(body_stored)s::boolean[])
+                         AS v(id, has_body)
+                    WHERE d.event_id = v.id AND d.capture_pending
+                    """,
+                    values,
+                )
+
+    def heartbeat(self, producer, now, queued_count=0, queued_oldest_at=None):
+        with self._connected() as connection, connection.transaction():
+            # A dead database session signals a crash even between heartbeats.
+            # Keep observing stale live producers until they move or recover.
+            connection.execute(
+                """
+                WITH gone AS (
+                    DELETE FROM request_activity.producers p
+                    WHERE NOT EXISTS (SELECT 1 FROM pg_stat_activity a
+                                      WHERE a.pid = p.backend_pid
+                                        AND a.application_name='pandect-audit/' || p.id)
+                    RETURNING heartbeat_at
+                ), lost AS (
+                    SELECT heartbeat_at FROM gone
+                    UNION SELECT heartbeat_at FROM request_activity.producers
+                          WHERE heartbeat_at < %s
+                )
+                INSERT INTO request_activity.capture_gaps AS gaps (started_at, last_at)
+                    SELECT least(heartbeat_at, %s), max(greatest(heartbeat_at, %s))
+                    FROM lost GROUP BY 1
+                ON CONFLICT (started_at) DO UPDATE
+                    SET last_at = greatest(gaps.last_at, excluded.last_at)
+                """,
+                (now - HEARTBEAT_GRACE, now, now),
+            )
+            connection.execute(
+                "SELECT set_config('application_name', %s, false)",
+                (f"pandect-audit/{producer}",),
+            )
+            connection.execute(
+                """
+                INSERT INTO request_activity.producers
+                    (id, backend_pid, heartbeat_at, queued_count, queued_oldest_at)
+                VALUES (%s, pg_backend_pid(), %s, %s, %s)
+                ON CONFLICT (id) DO UPDATE SET backend_pid=excluded.backend_pid,
+                    heartbeat_at=excluded.heartbeat_at,
+                    queued_count=excluded.queued_count,
+                    queued_oldest_at=excluded.queued_oldest_at
+                """,
+                (producer, now, queued_count, queued_oldest_at),
+            )
+
+    def retire(self, producer):
+        with self._connected() as connection:
+            connection.execute(
+                "DELETE FROM request_activity.producers WHERE id = %s", (producer,)
             )
 
     def write_gaps(self, gaps):
@@ -350,6 +387,24 @@ class Reader:
         except psycopg.Error:
             raise StoreUnavailable("Request activity could not be read.") from None
 
+    def health(self):
+        return self._select(
+            """
+            SELECT min(heartbeat_at) AS heartbeat_at,
+                   coalesce(bool_or(heartbeat_at < now() - %s OR NOT EXISTS
+                       (SELECT 1 FROM pg_stat_activity a WHERE a.pid=p.backend_pid
+                        AND a.application_name='pandect-audit/' || p.id)),
+                       true)
+                       AS stale,
+                   coalesce(sum(queued_count),0)::bigint AS queued_count,
+                   min(queued_oldest_at) AS queued_oldest_at,
+                   (SELECT max(last_at) FROM request_activity.capture_gaps)
+                       AS last_gap_at
+            FROM request_activity.producers p
+            """,
+            (HEARTBEAT_GRACE,),
+        )[0]
+
     def lookup(
         self,
         *,
@@ -405,7 +460,8 @@ class Reader:
             sql.SQL("""
                 SELECT event_id, occurred_at, method, status, route, host(ip) AS ip,
                        fingerprint, public_html, account_id,
-                       json_strip_nulls(json_build_object('path', path_preview))
+                       json_strip_nulls(json_build_object('path', path_preview,
+                           'outcome', CASE WHEN capture_pending THEN 'pending' END))
                            AS details
                 FROM {events} WHERE {where}
                 ORDER BY occurred_at DESC, event_id DESC LIMIT %s
@@ -450,15 +506,22 @@ def _cleanup_deleted_body(connection, event_id):
         with connection.transaction():
             connection.execute("SET LOCAL synchronous_commit = on")
             pending = connection.execute(
-                """SELECT body_pending FROM request_activity.deletions
+                """SELECT body_pending, capture_pending FROM request_activity.deletions
                    WHERE event_id = %s FOR UPDATE NOWAIT""",
                 (event_id,),
             ).fetchone()
-            if not pending or not pending["body_pending"]:
+            if not pending or not (
+                pending["body_pending"] or pending["capture_pending"]
+            ):
                 return
-            receipt.enter_context(erasing_retained_body(event_id))
+            receipt.enter_context(
+                erasing_retained_body(
+                    event_id, capture_pending=pending["capture_pending"]
+                )
+            )
             connection.execute(
-                """UPDATE request_activity.deletions SET body_pending = false
+                """UPDATE request_activity.deletions
+                   SET body_pending = false, capture_pending = false
                    WHERE event_id = %s""",
                 (event_id,),
             )
@@ -474,19 +537,20 @@ def delete_event(event_id):
                 connection.execute("SELECT pg_advisory_xact_lock(%s)", (WRITE_LOCK,))
                 removed = connection.execute(
                     """DELETE FROM request_activity.events WHERE event_id = %s
-                       RETURNING body_stored""",
+                       RETURNING body_stored, capture_pending""",
                     (event_id,),
                 ).fetchone()
                 if removed is None:
                     return False
                 connection.execute(
-                    """INSERT INTO request_activity.deletions (event_id, body_pending)
-                       VALUES (%s, %s)
+                    """INSERT INTO request_activity.deletions
+                       (event_id, body_pending, capture_pending) VALUES (%s, %s, %s)
                        ON CONFLICT (event_id) DO UPDATE
-                       SET body_pending = excluded.body_pending""",
-                    (event_id, removed["body_stored"]),
+                       SET body_pending = excluded.body_pending,
+                           capture_pending = excluded.capture_pending""",
+                    (event_id, removed["body_stored"], removed["capture_pending"]),
                 )
-            if removed["body_stored"]:
+            if removed["body_stored"] or removed["capture_pending"]:
                 try:
                     _cleanup_deleted_body(connection, event_id)
                 except OSError, psycopg.errors.LockNotAvailable:
@@ -499,15 +563,24 @@ def delete_event(event_id):
         ) from None
 
 
-def retry_deleted_bodies(limit=250, *, after=None):
+def retry_deleted_bodies(limit=250):
     """Attempt a bounded page and advance past unavailable bodies for later retry."""
     try:
         with _connect("DELETION") as connection:
+            cursor = connection.execute(
+                "SELECT deleted_at, event_id FROM request_activity.cleanup_position"
+            ).fetchone()
+            after = (
+                (cursor["deleted_at"], cursor["event_id"])
+                if cursor["event_id"]
+                else None
+            )
             for position in (after, None) if after else (None,):
                 where = " AND (deleted_at, event_id) > (%s, %s)" if position else ""
                 rows = connection.execute(
                     "SELECT deleted_at, event_id FROM request_activity.deletions "
-                    f"WHERE body_pending{where} ORDER BY deleted_at, event_id LIMIT %s",
+                    f"WHERE (body_pending OR capture_pending){where} "
+                    "ORDER BY deleted_at, event_id LIMIT %s",
                     (*(position or ()), limit),
                 ).fetchall()
                 if rows:
@@ -523,34 +596,38 @@ def retry_deleted_bodies(limit=250, *, after=None):
                 if len(rows) == limit
                 else None
             )
-            return len(rows) - failures, failures, next_position
+            connection.execute(
+                "UPDATE request_activity.cleanup_position "
+                "SET deleted_at=%s, event_id=%s",
+                next_position or (None, None),
+            )
+            return len(rows) - failures, failures
     except psycopg.Error:
         raise StoreUnavailable(
             "Request activity body cleanup is unavailable."
         ) from None
 
 
-def orphan_body_ids(candidates, queued):
-    """Find body IDs referenced by neither history nor a replayable pending event."""
+def orphan_body_files(candidates):
+    """Keep finalized bodies for retained requests and proof for pending deletions."""
     try:
         with _connect("DELETION") as connection:
             rows = connection.execute(
-                """SELECT id FROM unnest(%s::uuid[]) AS candidate(id)
+                """SELECT id, suffix
+                   FROM unnest(%s::uuid[], %s::text[]) AS candidate(id, suffix)
                    WHERE NOT EXISTS (
                        SELECT 1 FROM request_activity.events
-                       WHERE event_id = candidate.id AND body_stored
+                       WHERE event_id = candidate.id
+                         AND candidate.suffix = 'body'
+                         AND (body_stored OR capture_pending)
                    ) AND NOT EXISTS (
                        SELECT 1 FROM request_activity.deletions
-                       WHERE event_id = candidate.id AND body_pending
-                   ) AND (
-                       id != ALL(%s::uuid[]) OR EXISTS (
-                           SELECT 1 FROM request_activity.deletions
-                           WHERE event_id = candidate.id
-                       )
+                       WHERE event_id = candidate.id
+                         AND (body_pending OR capture_pending)
                    )""",
-                (list(candidates), list(queued)),
+                ([item[0] for item in candidates], [item[1] for item in candidates]),
             ).fetchall()
-            return {row["id"] for row in rows}
+            return [(row["id"], row["suffix"]) for row in rows]
     except psycopg.Error:
         raise StoreUnavailable(
             "Request activity reconciliation is unavailable."
@@ -571,3 +648,25 @@ def reconcile_deleted_rows():
         raise StoreUnavailable(
             "Restored request deletions could not be reconciled."
         ) from None
+
+
+def require_bodyless_history():
+    """Only initialize missing storage offline if no request may still have bytes."""
+    try:
+        with _connect("DELETION") as connection, connection.transaction():
+            # Metadata-only installations may need to scan their entire history.
+            connection.execute("SET LOCAL statement_timeout = '30min'")
+            referenced = connection.execute("""
+                SELECT EXISTS (SELECT 1 FROM request_activity.events
+                               WHERE body_stored OR capture_pending)
+                    OR EXISTS (SELECT 1 FROM request_activity.deletions
+                               WHERE body_pending OR capture_pending) AS expected
+                """).fetchone()["expected"]
+    except psycopg.Error:
+        raise StoreUnavailable(
+            "Request body references could not be checked."
+        ) from None
+    if referenced:
+        raise StoreUnavailable(
+            "Restore the request body volume before running cleanup."
+        )

@@ -19,11 +19,9 @@ from PIL import Image
 
 from cases.models import Case, CaseMembership
 from core.analysis.address_estimates import set_address_estimate
-from core.analysis.approval import approve_scopes, pending_scopes
 from core.analysis.catalogue import finding_queryset, project_result
 from core.analysis.errors import AnalysisError
 from core.analysis.estimate_dependencies import verified_estimate_uses
-from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.navigation import finding_url
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
@@ -607,21 +605,17 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
         location, run, _, _ = self.geocode_fixture()
         tile_origin = "https://tiles.example.test"
         url = self.analysis_url("detail", run) + "?page=1&finding=1"
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         self.login("viewer")
         response = self.client.get(url)
         self.assertNotIn(tile_origin, response["Content-Security-Policy"])
         self.assertContains(response, 'data-observation-map data-tile-url=""')
         self.assertContains(response, "Coordinates and sources")
-        self.assertContains(
-            response, "The background map provider needs case owner approval."
-        )
         self.assertTrue(response.context["position_map_available"])
 
-        approve_scopes(
-            self.case,
-            self.users["owner"],
-            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
-        )
+        self.case.external_ai_enabled = True
+        self.case.save(update_fields=["external_ai_enabled"])
         response = self.client.get(url)
         self.assertContains(response, "Selected observation positions")
         self.assertIn(tile_origin, response["Content-Security-Policy"])

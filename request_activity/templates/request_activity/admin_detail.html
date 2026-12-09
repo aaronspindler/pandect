@@ -30,7 +30,7 @@
         <dt>Endpoint</dt><dd>{{ details.path|default:record.route }}</dd>
         {% if details.route_name %}<dt>Route name</dt><dd>{{ details.route_name }}</dd>{% endif %}
         {% if details.query %}<dt>Query</dt><dd><code>{{ details.query }}</code></dd>{% endif %}
-        <dt>Status</dt><dd>{{ record.status|default_if_none:"Unknown" }} {{ details.outcome }}</dd>
+        <dt>Status</dt><dd>{% if details.outcome == "pending" %}Completion unrecorded{% else %}{{ record.status|default_if_none:"Unknown" }} {{ details.outcome }}{% endif %}</dd>
         {% if details.http_version %}<dt>Protocol</dt><dd>{{ details.scheme|upper }} HTTP/{{ details.http_version }}</dd>{% endif %}
         {% if details.elapsed_ms != None %}<dt>Duration</dt><dd>{{ details.elapsed_ms }} ms</dd>{% endif %}
         {% if details.server_host %}<dt>Server</dt><dd>{{ details.server_host }}{% if details.server_port %} (port {{ details.server_port }}){% endif %}</dd>{% endif %}

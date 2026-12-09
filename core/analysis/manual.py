@@ -48,7 +48,7 @@ def start_available_run(
     external_grant_revision=None,
     **kwargs,
 ):
-    """Only server-selected routes receive a standing-grant revision."""
+    """Bind the selection to the current external services revision."""
     if external_grant_revision is None:
         external_grant_revision = case_grant_revision(case, operation, execution)
     return start_run(
@@ -59,7 +59,6 @@ def start_available_run(
         parameters=parameters,
         approved_execution=execution,
         external_grant_revision=external_grant_revision,
-        require_configured_inference=True,
         **kwargs,
     )
 
@@ -88,9 +87,7 @@ def start_selected_analysis(
 
     choices = list(selected_analysis_variants(case, operation, parameters))
     if not choices:
-        raise ValidationError(
-            "No configured or approved service can run this analysis."
-        )
+        raise ValidationError("No configured service is available for this analysis.")
     if (
         len(choices) == 1
         and choices[0][1] is None

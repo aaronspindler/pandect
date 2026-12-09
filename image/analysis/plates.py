@@ -6,6 +6,11 @@ from core.parsers import read_source, run_parser
 from image.analysis import MIN_PLATE_LIKENESS
 
 MAX_PREVIEW_BYTES = 2 * 1024 * 1024
+PLATE_REVIEW_WARNING = (
+    "Plate readings are model suggestions. Rectangular objects can be mistaken "
+    "for plates, and plates can be missed. Compare every reading with the "
+    "original. A reading cannot establish a vehicle's identity or ownership."
+)
 
 
 def plate_ocr(sources, parameters, *, authorize, client):
@@ -135,11 +140,7 @@ def plate_ocr(sources, parameters, *, authorize, client):
                 },
             )
         )
-    warnings = [
-        "Plate readings are model suggestions. Rectangular objects can be mistaken "
-        "for plates, and plates can be missed. Compare every reading with the "
-        "original. A reading cannot establish a vehicle's identity or ownership."
-    ]
+    warnings = [PLATE_REVIEW_WARNING]
     warnings.append(
         "Plate-likeness is an uncalibrated 0–100 heuristic. "
         f"Regions below {MIN_PLATE_LIKENESS} are hidden by default "

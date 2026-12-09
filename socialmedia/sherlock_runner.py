@@ -7,12 +7,13 @@ import socket
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout, suppress
 from hashlib import sha256
 from importlib.resources import files
 from ipaddress import ip_address
 from itertools import batched, chain
 from pathlib import Path
+from threading import Lock, Thread
 from time import monotonic
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -37,26 +38,95 @@ class SherlockScanError(RuntimeError):
     """A scan failed without a trustworthy result."""
 
 
+def _close_probe_channel(channel):
+    with suppress(OSError):
+        channel.shutdown(socket.SHUT_RDWR)
+
+
+@contextmanager
+def _serve_probe_authorization(channel, still_authorized):
+    """Check each child probe against current access in the application."""
+    from django.db import connections
+
+    def serve():
+        try:
+            while True:
+                try:
+                    request = channel.recv(1)
+                except TimeoutError:
+                    continue
+                if request != b"?" or not still_authorized():
+                    return
+                channel.sendall(b"+")
+        except Exception:
+            # A failed check or broken channel must never authorize a probe.
+            return
+        finally:
+            _close_probe_channel(channel)
+            connections.close_all()
+
+    channel.settimeout(AUTHORIZATION_INTERVAL)
+    worker = Thread(target=serve, daemon=True)
+    worker.start()
+    try:
+        yield
+    finally:
+        _close_probe_channel(channel)
+        worker.join(timeout=AUTHORIZATION_INTERVAL)
+
+
+def _probe_authorizer(channel):
+    lock = Lock()
+    channel.settimeout(AUTHORIZATION_INTERVAL)
+
+    def authorize():
+        with lock:
+            try:
+                channel.sendall(b"?")
+                if channel.recv(1) == b"+":
+                    return
+            except OSError:
+                pass
+            # Close on timeout so another probe cannot consume a stale reply.
+            _close_probe_channel(channel)
+            raise SherlockScanError("Case access changed.")
+
+    return authorize
+
+
 def run_sherlock(
     username: str,
     *,
-    still_authorized: Callable[[], bool] | None = None,
+    still_authorized: Callable[[], bool],
 ) -> tuple[str, str, list[dict[str, str]]]:
     if not USERNAME_PATTERN.fullmatch(username):
         raise SherlockScanError("This username cannot be scanned.")
-    if still_authorized is not None and not still_authorized():
+    if not still_authorized():
         raise SherlockScanError("Case access changed.")
 
     deadline = monotonic() + SHERLOCK_SCAN_TIMEOUT
     try:
-        with subprocess.Popen(
-            [sys.executable, "-I", str(Path(__file__).resolve())],
-            env={},
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            encoding="utf-8",
-        ) as process:
+        parent, child = socket.socketpair()
+        with (
+            parent,
+            child,
+            subprocess.Popen(
+                [
+                    sys.executable,
+                    "-I",
+                    str(Path(__file__).resolve()),
+                    str(child.fileno()),
+                ],
+                pass_fds=(child.fileno(),),
+                env={},
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                encoding="utf-8",
+            ) as process,
+            _serve_probe_authorization(parent, still_authorized),
+        ):
+            child.close()
             try:
                 pending_input = username
                 while True:
@@ -71,7 +141,7 @@ def run_sherlock(
                         break
                     except subprocess.TimeoutExpired:
                         pending_input = None
-                        if still_authorized is not None and not still_authorized():
+                        if not still_authorized():
                             raise SherlockScanError("Case access changed.") from None
             finally:
                 if process.poll() is None:
@@ -146,15 +216,17 @@ def _web_url(url: str) -> bool:
 
 
 class _BoundedAdapter(HTTPAdapter):
-    def __init__(self, hosts):
+    def __init__(self, hosts, authorize):
         super().__init__()
         self.hosts = hosts
+        self.authorize = authorize
 
     def send(self, request, **kwargs):
         if not _web_url(request.url) or _host_key(request.url) not in self.hosts:
             raise requests.exceptions.InvalidURL("The probe URL was rejected.")
         request.headers["Accept-Encoding"] = "identity"
         deadline = monotonic() + RESPONSE_TIMEOUT
+        self.authorize()
         with super().send(request, **(kwargs | {"stream": True})) as response:
             body = bytearray()
             if request.method == "HEAD":
@@ -219,7 +291,7 @@ def _site_outcome(site, result, config):
     return _outcome(site, "failed")
 
 
-def _scan(username: str) -> tuple[str, str, list[dict[str, str]]]:
+def _scan(username: str, *, authorize) -> tuple[str, str, list[dict[str, str]]]:
     from sherlock_project import __version__, sherlock
     from sherlock_project.notify import QueryNotify
 
@@ -252,7 +324,7 @@ def _scan(username: str) -> tuple[str, str, list[dict[str, str]]]:
         with requests.Session() as session:
             session.trust_env = False
             session.max_redirects = 3
-            adapter = _BoundedAdapter(hosts)
+            adapter = _BoundedAdapter(hosts, authorize)
             session.mount("https://", adapter)
             session.mount("http://", adapter)
             scoped_requests = SimpleNamespace(
@@ -284,8 +356,8 @@ if __name__ == "__main__":
     if hasattr(signal, "alarm"):
         signal.alarm(SHERLOCK_SCAN_TIMEOUT)
     handle = sys.stdin.read(151)
-    if not USERNAME_PATTERN.fullmatch(handle):
+    if len(sys.argv) != 2 or not USERNAME_PATTERN.fullmatch(handle):
         sys.exit(1)
-    with redirect_stdout(sys.stderr):
-        result = _scan(handle)
+    with socket.socket(fileno=int(sys.argv[1])) as channel, redirect_stdout(sys.stderr):
+        result = _scan(handle, authorize=_probe_authorizer(channel))
     print(json.dumps(result))

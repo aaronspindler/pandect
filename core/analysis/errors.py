@@ -122,14 +122,14 @@ ERROR_MESSAGES = {
         "Open retained messages to run local checks individually, or use case checks."
     ),
     "retry_approval_required": (
-        "Ask the case owner to review external analysis in Case settings, "
-        "then start another run."
+        "External service settings changed. Start another run with the "
+        "current settings."
     ),
     "original_route_unavailable": "The service for this run is unavailable.",
     "retry_external_route_unavailable": (
-        "The external service is unavailable or needs current case approval. "
-        "Review External analysis in Case settings."
+        "The external service is unavailable. Check External services in Case settings."
     ),
+    "automatic_message_leads_disabled": "Automatic message leads are turned off.",
     "plate_image_required": "Choose one original JPEG or PNG image for plate search.",
     "plate_detector_unavailable": (
         "Local plate detection is unavailable. Ask the operator to sync the "
@@ -159,9 +159,11 @@ ERROR_MESSAGES = {
         "configure its credentials and supported models."
     ),
     "external_processing_not_approved": (
-        "The case has no current approval for this external destination. "
-        "Ask the case owner to review external analysis in Case settings, "
-        "then start another run."
+        "This run used an older external processing policy. "
+        "Start another run with the current settings."
+    ),
+    "external_processing_disabled": (
+        "External services are disabled for this case or installation."
     ),
     "gateway_transcription_not_configured": (
         "External transcription is unavailable. Ask the operator to configure "
@@ -177,7 +179,7 @@ ERROR_MESSAGES = {
     ),
     "gateway_case_limit": (
         "This run stopped at the former daily AI request limit. "
-        "Start another run after the case owner has approved the destination."
+        "Start another run if external services are available."
     ),
     "gateway_rate_limit": (
         "The external AI service is busy. Wait before starting another run."

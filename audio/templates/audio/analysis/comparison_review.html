@@ -46,15 +46,11 @@
     </section>
   {% endif %}
   {% if submit_available %}
-    <div class="field field-checkbox">
-      <input type="checkbox" id="confirm-comparison-audio" name="confirm_audio" value="1" required aria-describedby="comparison-recipient comparison-sent-material">
-      <label for="confirm-comparison-audio">Send these excerpts to the destination above</label>
-    </div>
     <div class="form-actions">
-      <button class="button button-primary" type="submit">Start comparison</button>
+      <button class="button button-primary" type="submit" aria-describedby="comparison-recipient comparison-sent-material">Start comparison</button>
     </div>
   {% else %}
-    <p class="notice">A case owner must approve a transcription destination before this comparison can run. {% if is_owner %}<a href="{% url 'cases:case_settings' case.pk %}">Case settings</a>{% endif %}</p>
+    <p class="notice">The external transcription service is unavailable. {% if is_owner %}<a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Case settings</a>{% endif %}</p>
   {% endif %}
 </form>
 {% endblock %}

@@ -15,7 +15,6 @@
     <section class="contact-pane" id="contact-sample" aria-labelledby="contact-sample-heading">
       <h2 id="contact-sample-heading">Sample messages</h2>
       <p class="contact-caption">{{ report.sample_used }} of {{ report.sample_messages }} selected message{{ report.sample_messages|pluralize }} contributed · {{ report.sample_words }} usable word{{ report.sample_words|pluralize }}</p>
-      <p class="match-scope">A recommended minimum sample size still needs validation.</p>
       {% if report.sample_view == 'selected' %}
         <p>This older run records the total used. Individual contributions are unavailable, so all selected originals are shown.</p>
       {% elif report.sample_omitted and report.sample_used %}

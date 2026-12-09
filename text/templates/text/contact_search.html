@@ -68,7 +68,7 @@
             <summary>Rule out people{% if form.rule_out.value %} · {{ form.rule_out.value|length }} selected{% endif %}</summary>
             {% include 'ui/components/form_field.html' with field=form.rule_out only %}
           </details>
-          <p class="help-text">Ranking needs at least 30 usable words and 12 distinct words. The report shows what contributed after exclusions. A recommended minimum has not been validated.</p>
+          <p class="help-text">Ranking needs at least 30 usable words and 12 distinct words.</p>
           <button type="submit" class="button button-primary" name="action" value="analyze">Search case writers</button>
         </form>
       {% else %}<p>No active original messages from this contact are available in this selection.</p>{% endif %}

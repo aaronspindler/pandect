@@ -59,6 +59,8 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(response, self.case.name)
 
     def test_unavailable_search_is_explained_in_each_replaceable_collection(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         source = self.text()
         self.login("viewer")
         targets = [

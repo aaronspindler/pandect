@@ -111,7 +111,7 @@ the reporting timezone and automatic daily analysis. Edit the case name in
 **Case details**, which has its own save action. If a name edit conflicts with
 a newer save, the form retains the draft and shows the latest saved name for
 **Save reviewed changes**. The section links also take owners to **Case access**
-for collaborators and invitations, **AI processing**, and **Case data**. Role
+for collaborators and invitations, **External services**, and **Case data**. Role
 and invitation forms return to the relevant part of **Case access**.
 
 **Case data** offers **Export case** when case transfer is available. **Delete
@@ -126,24 +126,27 @@ limits.
 
 ## External AI and hosted search
 
-Cases start with external AI disabled. A case owner can **Enable external AI**
-after reviewing the Cloudflare account and namespace, Agent and model
-destinations, and transfer scope. Enabling creates one private AI Search
-instance and queues indexing. The scope includes active evidence and derived
-passages, reports, case records, social accounts, places, and legacy notes on
-person, vehicle and POI records. Case Chat excludes those legacy notes when
-gathering sources for a new reply. See [indexed material](cloudflare-search.md) and
-[Chat context](cloudflare-agent.md#investigation-and-recovery).
+New cases can use configured external services. Existing cases keep their
+previous on or off setting, and imported cases start with external services off.
+Case owners can change the setting under **Case settings → External services**.
+That section shows configured destinations and what they may receive. Use
+**Models by task** to choose AI models and reasoning effort. When Cloudflare AI
+Search is configured, Pandect prepares one private index per enabled case.
+See [indexed material](cloudflare-search.md) and
+[Evidence chat context](cloudflare-agent.md#investigation-and-recovery).
 
-**Models by task** assigns models and supported reasoning effort. **Approved
-destinations** shows pending approvals and revocation controls. Text, vision,
-transcription, and geographic lookup have distinct approvals. See
-[configuration and transfer scope](analysis.md#external-ai-configuration).
+**Disable external services** stops new case transfers for model processing,
+hosted search, Evidence chat, external geographic lookups, browser map tiles,
+public account scans, and invitation email. Pending work from the previous
+setting cannot resume against the new one. Saved results, chats, original
+evidence, and local processing remain usable. Data already sent stays subject
+to the provider's retention. Cloudflare index cleanup pauses until transfers
+are enabled again. The operator's [air-gap setting](operations.md#air-gap-mode)
+overrides every case.
 
-**Disable external AI** stops new hosted work, invalidates pending AI work,
-and queues deletion of the private search instance. Authorized users retain
-saved results, chats and source citations, and can still browse, import and run
-deterministic checks. Re-enabling requires current owner approval.
+On upgrade, Pandect retains earlier destination approvals as history. Resubmit
+unfinished external work if its old approval no longer matches the current
+execution settings.
 
 ## Conversation reporting timezone
 
@@ -152,12 +155,12 @@ the top of **Case settings**. It defines the day boundaries for every investigat
 using **Daily breakdown**. Counts use UTC until the owner chooses a timezone.
 
 To analyze existing and future one-to-one conversations, the owner can enable
-**Automatically analyze daily conversations** and approve the message-session
-summary destination in **AI processing**. Pandect sends message text,
+**Automatically analyze daily conversations** when the message-session model
+is configured and external services are enabled. Pandect sends message text,
 reported sender identifiers and source references through that route.
 Turning off automatic reports stops new daily requests. Case members keep
-access to counts and current saved reports. Disabling external AI or revoking
-the destination also stops new requests. See [Daily breakdown](evidence.md#daily-breakdown).
+access to counts and current saved reports. Turning off external services also
+stops new requests. See [Daily breakdown](evidence.md#daily-breakdown).
 
 ## Account settings
 
@@ -337,9 +340,8 @@ parent deletion when the existing lifecycle rules call for it.
 
 ## Scope and migration
 
-Apply the [fresh migration baseline](architecture.md#primary-keys-and-the-initial-schema)
-with the [migration workflow](development.md#run-python-on-the-host). The initial
-case/membership/invitation schema depends on the configured user model.
+The initial case, membership, and invitation schema depends on the configured
+user model. Follow the [upgrade procedure](operations.md#upgrades-and-hosted-deployment).
 
 `cases.permissions` scopes product requests independently of staff/model
 permissions. Requests and [background analysis](analysis.md) must check current

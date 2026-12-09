@@ -6,10 +6,9 @@ import logging
 import os
 from datetime import timedelta
 from hashlib import sha256
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -38,10 +37,6 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from request_activity import bodies
 from request_activity.capture import RequestCapture
-
-
-def audit_events(capture):
-    return [json.loads(payload) for _, payload in capture._next_batch()]
 
 
 class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
@@ -120,18 +115,26 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory})
         )
         capture = RequestCapture(
-            spool_path=Path(directory) / "events.sqlite3",
             trusted_proxies=(),
             key=b"test-key" * 4,
             version=1,
             logger=logging.getLogger("pandect.testing"),
         )
+        events = []
+        self.enterContext(patch.object(capture, "begin", AsyncMock()))
+        self.enterContext(
+            patch.object(
+                capture,
+                "enqueue",
+                side_effect=lambda event: events.append(event) or True,
+            )
+        )
         self.enterContext(patch.object(application, "capture", capture))
         self.enterContext(patch.object(application, "started", True))
-        return capture
+        return events
 
     def test_audit_observes_only_admitted_bytes_and_the_authenticated_actor(self):
-        capture = self.enable_audit()
+        events = self.enable_audit()
         self.assertEqual(self.request(self.upload)[0][0]["status"], 401)
         original = b"synthetic evidence body"
         csrf = "a" * 32
@@ -150,7 +153,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         )
         self.assertEqual(response[0]["status"], 201)
         self.assertTrue(bodies.drain_body_writers())
-        rejected, accepted = audit_events(capture)
+        rejected, accepted = events
         self.assertEqual(rejected["details"]["body"]["state"], "unread")
         self.assertEqual(rejected["details"]["authentication"], "anonymous")
         self.assertIsNone(rejected["account_id"])
@@ -172,12 +175,12 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             headers=[(b"x-csrftoken", csrf.encode())],
             content_type="application/x-www-form-urlencoded",
         )
-        [empty] = audit_events(capture)
+        empty = events[-1]
         self.assertEqual(empty["details"]["body"]["state"], "empty")
         self.assertEqual(empty["details"]["body"]["observed_bytes"], 0)
 
     def test_audit_keeps_an_open_stream_separate_from_concurrent_requests(self):
-        capture = self.enable_audit()
+        events = self.enable_audit()
         self.login("viewer")
         cookie = self.client.session.session_key
         scope = {
@@ -194,19 +197,19 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
             stream = ApplicationCommunicator(application, scope)
             self.assertEqual((await stream.receive_output())["status"], 200)
             self.assertIn(b": connected", (await stream.receive_output())["body"])
-            self.assertTrue(capture.queue.empty())
+            self.assertEqual(events, [])
             anonymous = ApplicationCommunicator(
                 application, {**scope, "headers": [(b"host", b"testserver")]}
             )
             self.assertEqual((await anonymous.receive_output())["status"], 404)
             await anonymous.wait()
-            self.assertEqual(capture.queue.qsize(), 1)
+            self.assertEqual(len(events), 1)
             await stream.send_input({"type": "http.disconnect"})
             await stream.wait()
 
         with patch("config.asgi.case_events.listening", True):
             async_to_sync(run)()
-        anonymous, event = audit_events(capture)
+        anonymous, event = events
         self.assertEqual(anonymous["details"]["authentication"], "anonymous")
         self.assertIsNone(anonymous["account_id"])
         self.assertNotEqual(anonymous["event_id"], event["event_id"])
@@ -624,12 +627,12 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         FILE_UPLOAD_MAX_MEMORY_SIZE=8,
     )
     def test_declared_chunked_and_interrupted_bodies_are_bounded(self):
-        capture = self.enable_audit()
+        events = self.enable_audit()
         sent, _ = self.request(
             self.upload, role="owner", headers=[(b"content-length", b"1537")]
         )
         self.assertEqual(sent[0]["status"], 413)
-        [rejected] = audit_events(capture)
+        rejected = events.pop()
         self.assertEqual(rejected["details"]["body"]["state"], "unread")
         writes = []
         original = RequestBody.write_to_disk
@@ -646,7 +649,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(received, [512] * 4)
         self.assertEqual(writes, [512] * 3)
         self.assertTrue(bodies.drain_body_writers())
-        [oversize] = audit_events(capture)
+        oversize = events.pop()
         self.assertEqual(oversize["details"]["body"]["observed_bytes"], sum(writes))
         for method, content_type in (
             ("PUT", "multipart/form-data"),
@@ -733,7 +736,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertFalse(received)
 
     async def test_static_response_stops_on_disconnect_before_or_during_send(self):
-        capture = self.enable_audit()
+        events = self.enable_audit()
         asset = self.media_root / "large.css"
         asset.write_bytes(b"x" * 256 * 1024)
         scope = {
@@ -765,7 +768,7 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
                 async with asyncio.timeout(2):
                     await application(scope, incoming.get, send)
             self.assertEqual(delivered, [] if at_headers else [handler.chunk_size])
-            [event] = audit_events(capture)
+            event = events.pop()
             self.assertEqual(event["details"]["path"], "/static/large.css")
             self.assertEqual(event["details"]["outcome"], "interrupted")
             self.assertEqual(event["details"]["authentication"], "unknown")

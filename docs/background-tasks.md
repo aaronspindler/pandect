@@ -12,7 +12,7 @@ Existing broker messages published as `pandect.execute` can still run.
 
 | Queue | Work |
 | --- | --- |
-| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Case Chat and hosted search |
+| `default` | Preparation and follow-up scheduling, deterministic checks, imports, Evidence chat and hosted search |
 | `analysis` | New analysis runs that use a configured inference or geographic service, daily conversation reports, Sherlock scans, case transfers, large case deletions, and large admin evidence deletions |
 
 The local Compose `worker` consumes both queues with one Celery prefork pool.
@@ -62,7 +62,7 @@ Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.
 The submitted scope stays separate from the worker's source checkpoint.
 Each continuation commits its cursor and next task together, rechecking edit
-access, execution settings and approval. Failed methods leave other results
+access, execution settings, and the case and installation policy. Failed methods leave other results
 intact. Preparation records up to 100 source or method errors.
 Reprocessing reads source identities first and measures retained material in
 PostgreSQL. If several originals exceed the preparation budget together, the
@@ -151,9 +151,9 @@ their retained provenance. See
 ## Evidence chat recovery
 
 A queue delivery advances a turn in the Cloudflare investigation Worker. Django
-rechecks case access, the owner's approval revision, cutoff and remaining
+rechecks case access, the current route and case revision, cutoff and remaining
 budget for each operation and saves the reply in Pandect. Retry from the
-affected reply. See [Case Chat recovery](cloudflare-agent.md#investigation-and-recovery)
+affected reply. See [Evidence chat recovery](cloudflare-agent.md#investigation-and-recovery)
 for interrupted deliveries.
 
 ## Hosted search indexing
@@ -316,7 +316,7 @@ eligibility. `elapsed_ms` measures delivery execution.
 
 `event=completed` on a delivery means the task returned and saved its delivery
 result. A domain record can report a failure, intermediate stage, or a later
-completion. Analysis, Case Chat, and hosted search log selected domain stages.
+completion. Analysis, Evidence chat, and hosted search log selected domain stages.
 Case transfers, call history imports, daily reports, and Sherlock scans also log
 saved outcomes. Failed analysis logs its run UUID, known operation, safe
 error code, execution stage, exception class, and at most eight application
@@ -338,7 +338,7 @@ This read-only diagnostic shows the outcome and safe error code. A successful
 delivery can accompany a failed analysis. `GatewayRequest` records status,
 byte counts and token usage. For a generic `processing_failed` after a
 completed request, inspect the safe analysis log for validation or publication
-errors. External retries require current case-owner approval.
+errors. External retries require configured routes and enabled external services.
 
 Celery acknowledges jobs after execution and can redeliver when the worker
 disappears. A claim on the delivery UUID allows only one attempt to start.

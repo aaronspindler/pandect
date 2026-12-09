@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db.models import F, Q, Value
 from django.db.models.functions import Abs, Extract, Least, Length
 
+from cases.external import external_services_allowed
 from core.analysis.sources import source_id
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, LOCATION_KINDS
@@ -212,7 +213,7 @@ def wording_selection(case, batch, choices, anchor_texts):
     terms = sorted(words, key=lambda word: (-words[word], word))[:8]
     if not terms:
         return choices
-    if not case.external_ai_enabled or batch.scope.get("search_revision") != str(
+    if not external_services_allowed(case) or batch.scope.get("search_revision") != str(
         case.external_ai_revision
     ):
         return choices

@@ -25,7 +25,7 @@
       <button class="button button-secondary" type="submit" name="action" value="edit">Edit packet</button>
     </form>
   {% else %}
-    <p>Only the text and optional checksums you enter below go into the download. Each selected source has one numbered exhibit. Check what each excerpt reveals before you share it.</p>
+    <p>Review the text and optional source checksums for disclosure.</p>
     <form method="post" class="form-layout">
       {% csrf_token %}
       <input type="hidden" name="selection" value="{{ selection }}">

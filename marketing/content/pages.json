@@ -167,7 +167,7 @@
   "features": {
     "id": "features",
     "title": "Investigation and analysis tools",
-    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Compare accounts, trace timelines, map recorded activity, and share selected evidence. With setup and case-owner approval, use AI to search case material, ask questions with cited answers, read scans, and transcribe audio.",
+    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Compare accounts, trace timelines, map recorded activity, and share selected evidence. With configured services on for the case, use AI to search case material, ask questions with cited answers, read scans, and transcribe audio.",
     "seo_title": "Investigation tools, evidence analysis and Case Chat · Pandect",
     "seo_description": "Explore tools for timelines, conversation comparison, vehicle maps, and evidence reports. See the setup for case search, cited AI answers, OCR, and transcription.",
     "workflow": {
@@ -236,7 +236,7 @@
           },
           {
             "label": "See one day’s messages",
-            "text": "Daily breakdown counts messages by person. The two rows imported from Messages.csv contribute one message each for Sam and Jo on 5 November. The case owner can enable automatic daily reports, set a reporting timezone, and approve the message-session summary route for AI summaries with source links."
+            "text": "Daily breakdown counts messages by person. The two rows imported from Messages.csv contribute one message each for Sam and Jo on 5 November. The case owner can enable automatic daily reports and set a reporting timezone. AI summaries with source links use a configured model when external services are on for the case."
           },
           {
             "label": "Save a detail for later",
@@ -256,11 +256,11 @@
           },
           {
             "label": "Find a passage across records",
-            "text": "With Case Search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. You can also search across eligible cases you can access. Each case needs a private Cloudflare index and approval from its owner."
+            "text": "With Case Search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. You can also search across eligible cases you can access. Search uses a private Cloudflare index for each case with external services enabled."
           },
           {
             "label": "Ask a question about a case",
-            "text": "With the operator’s setup and case-owner approval, Case Chat can look for passages, compare accounts, and answer questions about a timeline. Follow its numbered citations to the original wording. Here, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
+            "text": "With the operator’s setup and external services on for the case, Case Chat can look for passages, compare accounts, and answer questions about a timeline. Follow its numbered citations to the original wording. Here, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
             "id": "case-chat"
           },
           {
@@ -283,24 +283,24 @@
         "id": "requirements",
         "title": "What each tool needs",
         "paras": [
-          "Built-in tools run on the installation. For external AI or geographic lookups that share case data, the operator configures the service and the case owner reviews the destination and data for approval."
+          "Built-in tools run on the installation. The operator configures optional services, and the case owner can turn external services off in Case settings."
         ],
         "rows": [
           {
             "label": "Included",
-            "text": "Runs where Pandect is installed. You can use it with external AI off."
+            "text": "Runs where Pandect is installed, including with external services off."
           },
           {
             "label": "AI optional",
-            "text": "The tool works locally. Its description says which extra suggestions use an approved AI model."
+            "text": "The tool works locally. Its description says which extra suggestions use a configured AI model."
           },
           {
             "label": "Requires AI setup",
-            "text": "The operator sets up the service. The case owner then approves which destination may receive records for this kind of task."
+            "text": "Requires a configured AI service and external services on for the case."
           },
           {
             "label": "Geographic setup",
-            "text": "Needs a map or address lookup service. The case owner approves lookups that share addresses or coordinates outside the installation."
+            "text": "Requires a configured map or lookup service. External providers are available when external services are on for the case."
           }
         ],
         "links": [
@@ -333,9 +333,9 @@
   "trust": {
     "id": "trust",
     "title": "Trust and privacy",
-    "intro": "Keep evidence in private cases and check findings against the original records. Case owners control who has access and approve any external processing the operator configures, including AI.",
+    "intro": "Keep evidence in private cases and check findings against the original records. Case owners control who has access and whether the case uses optional external services, including AI.",
     "seo_title": "Case access, originals and privacy · Pandect",
-    "seo_description": "See who can open a private case, how Pandect keeps original evidence, and what case owners approve before AI or other external services receive case material.",
+    "seo_description": "See who can open a private case, how Pandect keeps original evidence, and which case settings control whether AI or other external services receive case material.",
     "sections": [
       {
         "id": "access",
@@ -354,7 +354,7 @@
           },
           {
             "label": "Owner",
-            "text": "Manage invitations and settings, approve outside services and confirm deletion of the whole case."
+            "text": "Manage invitations and settings, turn external services on or off, and confirm deletion of the whole case."
           }
         ],
         "links": [
@@ -383,25 +383,25 @@
         "title": "When could material leave my installation?",
         "heading_id": "processing-heading",
         "paras": [
-          "External AI starts turned off. You can read your records, search within a conversation and use built-in tools such as PDF text extraction without enabling it."
+          "Configured services can run when the case allows them. You can read records, search within a conversation, and use built-in tools such as PDF text extraction with external services off."
         ],
         "rows": [
           {
             "label": "Search across records",
-            "text": "If the operator configures Cloudflare search and the case owner approves it, eligible text and details can go into a private search index for that case. These can include passages, contact details and findings. Indexing leaves the original files on the installation."
+            "text": "When Cloudflare search is configured and external services are on for the case, eligible text and details can go into a private search index for that case. These can include passages, contact details and findings. Indexing leaves original files in their configured storage."
           },
           {
             "label": "AI questions, images and audio",
-            "text": "Case Chat sends the question and relevant case material to approved Cloudflare services. Reading text in a scan can send an image. Transcribing a recording can send audio. The owner can review the destination and what it may receive before approval."
+            "text": "Case Chat sends the question and relevant case material to configured Cloudflare services. Reading text in a scan can send an image. Transcribing a recording can send audio."
           },
           {
-            "label": "Turn external AI off",
-            "text": "This stops new hosted work and queues deletion of the private search index. Case members can still read their records and saved results whose sources remain available."
+            "label": "Turn external services off",
+            "text": "This stops new requests to optional external services for the case. Copies already sent may remain with providers. The installation’s storage settings still apply. Case members can still read records and saved results whose sources remain available."
           }
         ],
         "links": [
           {
-            "label": "Read about external processing approvals",
+            "label": "Read about external services",
             "target": "https://github.com/aaronspindler/pandect/blob/main/docs/cases.md#external-ai-and-hosted-search"
           }
         ]
@@ -410,7 +410,7 @@
         "id": "maps",
         "title": "What does a map provider see?",
         "paras": [
-          "An address lookup may send the address or a nearby area to an outside service the owner has approved. An operator can also configure a private service.",
+          "When external services are on for the case, an outside lookup may receive the address or a nearby area. The operator can also configure a private lookup service.",
           "If a map uses an external provider’s background tiles, opening it shares your browser’s IP address, the site origin and the area you view. You can read the list of recorded locations without background tiles."
         ],
         "links": [
@@ -458,7 +458,7 @@
         "id": "available",
         "title": "Available today",
         "paras": [
-          "Build timelines, compare conversations, map recorded vehicle activity, and share selected evidence with source references. With configured services and case-owner approval, search case material and ask Case Chat for answers with citations."
+          "Build timelines, compare conversations, map recorded vehicle activity, and share selected evidence with source references. With configured external services on for the case, search case material and ask Case Chat for answers with citations."
         ],
         "links": [
           {
@@ -647,8 +647,8 @@
       {
         "title": "Choose which optional services to use",
         "paras": [
-          "You can create cases, read records and use built-in tools such as PDF text extraction with external AI off. Case Search and Case Chat need configured Cloudflare services and case-owner approval.",
-          "Map imagery and address lookups depend on the geographic services set up by the operator. Case owners approve the services that may receive data when viewing maps or looking up locations."
+          "You can create cases, read records and use built-in tools such as PDF text extraction with external services off. Case Search and Case Chat need configured Cloudflare services and external services on for the case.",
+          "Case owners can turn external services off for a case. The operator can block optional external services across the installation, including external map imagery and address lookups."
         ],
         "links": [
           {"label": "Read about access and external processing", "route": "marketing:trust", "fragment": "processing"}

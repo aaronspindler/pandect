@@ -30,6 +30,9 @@ class Case(models.Model):
     daily_reports_enabled = models.BooleanField(
         default=False, db_default=False, editable=False
     )
+    automatic_message_leads_enabled = models.BooleanField(
+        default=False, db_default=False, editable=False
+    )
     external_analysis_approval = models.JSONField(
         default=dict, blank=True, editable=False
     )
@@ -40,7 +43,7 @@ class Case(models.Model):
         default=dict, db_default={}, blank=True, editable=False
     )
     external_ai_enabled = models.BooleanField(
-        default=False, db_default=False, editable=False
+        default=True, db_default=True, editable=False
     )
     external_ai_revision = models.UUIDField(default=uuid4, editable=False)
     deletion_requested_at = models.DateTimeField(null=True, editable=False)

@@ -69,6 +69,26 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         )
         return self.claim(turn)
 
+    def test_current_worker_route_is_available_without_approval_and_pinned_to_turn(
+        self,
+    ):
+        self.case.external_analysis_approval = {}
+        self.case.save(update_fields=["external_analysis_approval"])
+        turn = self.ask()
+        with (
+            self.settings(
+                PANDECT_CLOUDFLARE_AGENT=WORKER
+                | {"url": "https://other.example.test/step"}
+            ),
+            self.assertRaisesMessage(AnalysisError, "execution_changed"),
+        ):
+            checkpoints.authorize_turn(turn)
+        with (
+            self.settings(PANDECT_AIRGAP=True),
+            self.assertRaisesMessage(AnalysisError, "external_processing_disabled"),
+        ):
+            checkpoints.authorize_turn(turn)
+
     @patch("core.case_search.hosted.search")
     def test_cleanup_failure_allows_partial_evidence_chat(self, search):
         turn = self.ask()
@@ -223,7 +243,7 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(reply, "Driver field blank.")
         self.assertContains(reply, "1 failed check")
-        self.assertContains(reply, "Search indexing had failed")
+        self.assertContains(reply, "Search indexing failed at cutoff")
         self.assertContains(reply, "Evidence cutoff")
         self.assertNotContains(reply, "Sam drove.</p>")
 

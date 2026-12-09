@@ -1,4 +1,4 @@
-"""Case authorization, owner consent and source verification for hosted retrieval."""
+"""Case authorization, configured routing and source verification for retrieval."""
 
 from datetime import timedelta
 from uuid import UUID
@@ -6,6 +6,7 @@ from uuid import UUID
 from django.db import transaction
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case_for_verified_user
 from core.models import HostedSearchIndex, HostedSearchItem
 from core.usage_budget import reserve
@@ -16,8 +17,8 @@ from .lifecycle import case_setting_changed  # noqa: F401
 from .receipt_keys import RECEIPT_FILENAME
 
 NOTICES = {
-    "search_disabled": "The case owner can enable external AI in Case settings.",
-    "search_configuration": "Review the hosted search destination in Case settings.",
+    "search_disabled": "External services are off for this case or installation.",
+    "search_configuration": "Cloudflare AI Search needs an operator configuration.",
     "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
     "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
     "search_rate_limit": "Cloudflare AI Search is busy. Try again shortly.",
@@ -59,15 +60,14 @@ def reserve_interactive_search(actor_id, case_id):
 
 
 def authorize(case, index):
-    if not case.external_ai_enabled:
+    if not external_services_allowed(case):
         raise HostedSearchError("search_disabled")
-    approved = (case.external_analysis_approval or {}).get("hosted_search")
     if (
         case.external_ai_revision != index.revision
         or index.retired
         or case.pk != index.case_key
-        or approved != {"account": index.account, "namespace": index.namespace}
-        or approved != cloudflare.destination()
+        or cloudflare.configured_destination()
+        != {"account": index.account, "namespace": index.namespace}
     ):
         raise HostedSearchError("search_configuration")
 
@@ -94,12 +94,19 @@ def hits(
         cloudflare.check_deadline(deadline)
     through = through or timezone.now()
     case = get_case_for_verified_user(actor.pk, case.pk)
-    if not case.external_ai_enabled:
+    if not external_services_allowed(case):
         raise HostedSearchError("search_disabled")
+    destination = cloudflare.configured_destination()
+    if destination is None:
+        raise HostedSearchError("search_configuration")
     index = HostedSearchIndex.objects.filter(
-        case_key=case.pk, revision=case.external_ai_revision, retired=False
+        case_key=case.pk,
+        revision=case.external_ai_revision,
+        retired=False,
+        **destination,
     ).first()
-    if index is None:
+    if index is None or index.error_code == "search_disabled":
+        case_setting_changed(case)
         raise HostedSearchError("search_preparing")
     authorize(case, index)
     if (

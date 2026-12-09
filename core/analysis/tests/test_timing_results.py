@@ -56,7 +56,7 @@ class TimingResultTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(response.context["timing_only_count"], 1)
         self.assertContains(response, "1 timing-only finding hidden")
         self.assertContains(response, "Show all findings")
-        self.assertContains(response, "Limitations")
+        self.assertContains(response, "Coverage and notes")
         self.assertNotContains(response, self.messages[0].body)
         shown = self.client.get(self.detail_url, {"weak": "1"})
         self.assertEqual([item["index"] for item in shown.context["items"]], [0])
@@ -120,10 +120,12 @@ class TimingResultTests(EvidenceViewTestMixin, TestCase):
             [item["index"] for item in response.context["items"]], [53, 54]
         )
         self.assertContains(response, "Only selected exchanges were checked.")
+        self.assertContains(response, '<details class="analysis-result-limits" open>')
         exact = self.client.get(url, {"finding": "51"})
         self.assertEqual([item["index"] for item in exact.context["items"]], [50])
         self.assertEqual(exact.context["finding_page"].number, 2)
         self.assertEqual(exact.context["finding_page"].paginator.count, 55)
+        self.assertContains(exact, "Only selected exchanges were checked.")
 
     def test_reveal_does_not_bypass_case_or_current_source_access(self):
         for role in ("owner", "editor", "viewer"):

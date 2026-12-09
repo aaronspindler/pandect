@@ -203,7 +203,7 @@ class VehicleInterfaceTests(TestCase):
     def test_viewer_is_read_only_and_mutations_remain_denied_directly(self):
         self.client.force_login(self.viewer)
         response = self.client.get(self.url("detail", vehicle=self.vehicle))
-        self.assertContains(response, "viewer access")
+        self.assertContains(response, "Viewer · Read only")
         self.assertNotContains(response, "Edit vehicle")
         self.assertNotContains(response, "Delete vehicle")
         for name, vehicle in (

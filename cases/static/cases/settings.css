@@ -83,18 +83,9 @@
   grid-column: 1 / -1;
 }
 
-.case-settings-reporting-form :is(.help-text, .case-settings-reporting-approval) {
-  max-width: 68ch;
-}
-
 .case-settings-reporting-form .help-text {
+  max-width: 68ch;
   margin-block-start: .25rem;
-}
-
-.case-settings-reporting-approval {
-  margin-block: .5rem 0;
-  font-size: .875rem;
-  color: var(--secondary);
 }
 
 .case-settings-reporting-form .form-actions {

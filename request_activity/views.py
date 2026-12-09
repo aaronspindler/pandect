@@ -1,8 +1,6 @@
 """Private installation-wide request history for Django superusers."""
 
-import os
 from datetime import UTC, date, datetime, time, timedelta
-from sqlite3 import Error as SQLiteError
 from uuid import UUID
 
 from django import forms
@@ -13,11 +11,9 @@ from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404, HttpResponseNotAllowed
 from django.shortcuts import redirect
 from django.template.response import TemplateResponse
-from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
 
 from .bodies import open_body
-from .spool import heartbeat_is_stale, read_health
 from .store import (
     Reader,
     StoreUnavailable,
@@ -128,19 +124,6 @@ class RequestSearchForm(forms.Form):
         return data
 
 
-def _capture_health():
-    path = os.environ.get("PANDECT_REQUEST_ACTIVITY_SPOOL")
-    if not path:
-        return None
-    try:
-        state = read_health(path)
-    except OSError, SQLiteError, ValueError:
-        return None
-    if state is not None:
-        state["stale"] = heartbeat_is_stale(state["heartbeat_at"], now=timezone.now())
-    return state
-
-
 def _midnight(day):
     return datetime.combine(day, time.min, UTC) if day else None
 
@@ -184,6 +167,11 @@ def _query_activity(context, filters):
                 context["next_gap_cursor"] = gaps[
                     GAP_PAGE_SIZE - 1
                 ].started_at.isoformat()
+            # A missing heartbeat grant on upgrade must not hide retained history.
+            try:
+                context["capture"] = reader.health()
+            except StoreUnavailable:
+                context["capture"] = None
     except StoreUnavailable:
         context["store_unavailable"] = True
 
@@ -205,15 +193,9 @@ def request_activity(request):
     }
     response_status = 200
     if not form.is_bound or form.is_valid():
-        context["capture"] = _capture_health()
         _query_activity(context, form.cleaned_data if form.is_bound else {})
         if context.get("store_unavailable"):
-            if not context["capture_enabled"] and not os.environ.get(
-                "PANDECT_REQUEST_ACTIVITY_READER_DSN"
-            ):
-                context["unconfigured"] = True
-            else:
-                response_status = 503
+            response_status = 503
     else:
         response_status = 400
     return TemplateResponse(

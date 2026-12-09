@@ -1,4 +1,4 @@
-"""Pin approved Cloudflare inference routes and geographic service destinations."""
+"""Pin configured Cloudflare inference routes and geographic service destinations."""
 
 import json
 from urllib.parse import urlsplit
@@ -7,6 +7,7 @@ from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.utils.crypto import salted_hmac
 
+from cases.external import external_services_allowed
 from core.analysis.errors import AnalysisError
 from core.analysis.model_catalog import (
     MODELS,
@@ -337,7 +338,7 @@ def processing_external(operation, parameters, backend="gateway"):
     if requires_inference(operation, parameters):
         if backend != "gateway":
             raise ValidationError(
-                "AI analysis requires an approved Cloudflare AI Gateway destination."
+                "AI analysis requires a configured Cloudflare AI Gateway destination."
             )
         return True
     if operation in GEOGRAPHIC:
@@ -405,7 +406,7 @@ def configured_executions(operation, parameters, *, case=None):
 
 
 def configured_external_executions(case=None):
-    """Return the full external inventory for one case owner's review."""
+    """Return the configured external inventory for a case."""
     executions = {}
     for operation in (*INFERENCE_OPERATIONS, *GEOGRAPHIC):
         specification = OPERATIONS.get(operation)
@@ -431,23 +432,22 @@ def configured_map_tiles():
 
 
 def available_executions(case, operation, parameters):
-    """Include external work only within a current case-owner approval."""
+    """Keep local work available when external services are off."""
+    allow_external = external_services_allowed(case)
     return {
         backend: execution
         for backend, execution in configured_executions(
             operation, parameters, case=case
         ).items()
-        if execution is None
-        or execution["location"] == "local"
-        or case_execution_grant(case, operation, execution)
+        if execution is None or execution["location"] == "local" or allow_external
     }
 
 
 def selected_ai_executions(case, operation, parameters):
-    """Resolve this method against the enabled case’s approved model routes."""
+    """Resolve this method against the case’s configured model routes."""
     return (
         available_executions(case, operation, parameters)
-        if case.external_ai_enabled
+        if external_services_allowed(case)
         else {}
     )
 
@@ -476,30 +476,27 @@ def transfer_scope(operation, execution):
 
 
 def case_execution_grants(case, operation, execution):
-    """Return every valid receipt for this execution, preferred receipt first."""
-    if operation == TRANSCRIPTION_COMPARISON:
-        operation = "transcription"
-    approval = case.external_analysis_approval
+    """Resolve the current case generation for an exact configured route."""
     if (
         not execution
-        or (operation not in GEOGRAPHIC_DESTINATIONS and not case.external_ai_enabled)
-        or execution["location"] != "external"
-        or approval.get("approved_by") != str(case.owner_id)
+        or execution.get("location") != "external"
+        or not external_services_allowed(case)
     ):
         return {}
-    scope = transfer_scope(operation, execution)
-    grants = {
-        grant["revision"]: grant
-        for grant in approval.get("grants", [])
-        if grant["scope"] == scope
-    }
-    # Queued work may retain an earlier exact-model receipt for this operation.
-    if (
-        operation != "message_leads"
-        and approval.get("executions", {}).get(operation) == execution
-    ):
-        grants[approval["revision"]] = approval
-    return grants
+    if operation == MAP_TILES:
+        current = configured_map_tiles()
+    else:
+        parameters = {}
+        specification = OPERATIONS.get(operation)
+        if specification and specification.optional_inference:
+            parameters[specification.optional_inference[0]] = True
+        current = configured_executions(operation, parameters, case=case).get(
+            execution["backend"]
+        )
+    if current != execution:
+        return {}
+    revision = str(case.external_ai_revision)
+    return {revision: {"revision": revision}}
 
 
 def case_execution_grant(case, operation, execution, *, revision=None):
@@ -522,14 +519,18 @@ def batch_grant_revision(scope, operation):
 
 
 def validate_case_execution_grant(case, operation, execution, revision):
+    if not external_services_allowed(case):
+        raise AnalysisError("external_processing_disabled")
     grant = case_execution_grant(case, operation, execution, revision=revision)
     if not revision or not grant:
-        raise AnalysisError("external_processing_not_approved")
+        raise AnalysisError("execution_changed")
     return grant
 
 
 def validate_execution(run, case):
     """Old runs keep their old route; new work cannot drift after queueing."""
+    if run.external_processing and not external_services_allowed(case):
+        raise AnalysisError("external_processing_disabled")
     execution = run.parameters.get("_execution")
     purpose = requires_inference(run.operation, run.parameters)
     if purpose and (
@@ -543,4 +544,6 @@ def validate_execution(run, case):
         run.operation, run.parameters, case=case
     ):
         raise AnalysisError("execution_changed")
+    if purpose and not inference_configured(execution):
+        raise AnalysisError("gateway_not_configured")
     return execution

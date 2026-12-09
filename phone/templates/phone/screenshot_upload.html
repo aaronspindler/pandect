@@ -23,7 +23,7 @@
       <a class="record-link" href="{% url 'core:evidence:list' case.pk %}?checksum={{ duplicate.checksum }}">Inspect matching originals</a>
     </div>
     {% endfor %}
-    <p>Preparation sends image previews to the case’s approved Cloudflare vision route. The originals stay in Evidence.</p>
+    <p>Preparation sends image previews to the configured Cloudflare vision service.</p>
     <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>

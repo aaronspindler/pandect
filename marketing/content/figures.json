@@ -41,7 +41,7 @@
     "caption": "Both highlights read “Only after Safety signs the release.” If you approve them as one message, both images stay linked to it. You can keep them separate or leave the suggestion open for review.",
     "alt": "Two fictional screenshots with Jo’s condition for reopening Bay 4 highlighted in both. The review offers options to treat them as one message, keep them separate, or leave the suggestion open.",
     "link_label": "See how to review overlapping screenshots",
-    "setup": "Preparing the suggested matches uses external AI through Cloudflare. The case owner approves that service first.",
+    "setup": "Preparing the suggested matches uses a configured Cloudflare vision model when external services are on for the case.",
     "image": "marketing/examples/screenshot-overlap.webp",
     "width": 2368,
     "height": 1716
@@ -75,7 +75,7 @@
     "caption": "Sam asked about Friday. Jo replied, “Only after Safety signs the release.” Check the incident file for the sign-off before deciding whether the crew was cleared.",
     "alt": "A fictional Case Chat answer about the Bay 4 safety hold, with numbered citations to Dispatch’s question and Safety’s reply.",
     "link_label": "See a Case Chat answer and its sources",
-    "setup": "New answers require configured Cloudflare AI and search and approval from the case owner. This example shows a fictional saved reply.",
+    "setup": "New answers need configured Cloudflare AI and search with external services on for the case. This example shows a fictional saved reply.",
     "source": {
       "anchor": "case-chat-source",
       "title": "Read the condition in Jo’s reply",

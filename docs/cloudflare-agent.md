@@ -1,17 +1,18 @@
 # Cloudflare investigation Worker
 
-Case Chat runs one Cloudflare Agents SDK Durable Object per turn. Pandect
+Evidence chat runs one Cloudflare Agents SDK Durable Object per turn. Pandect
 dispatches each bounded step with opaque case and turn IDs and a short-lived
-signed capability. The Worker chooses the next operation and requests an approved
+signed capability. The Worker chooses the next operation and requests a configured
 model decision through Pandect's turn-scoped AI Gateway broker. The broker loads
-verified excerpts and context, checks the current owner grant and caller access,
+verified excerpts and context, checks current external service policy and caller access,
 and accounts for provider usage. The Worker receives the proposed decision and
 invokes its typed action. Only Pandect can publish a reply.
 
 ## Configure the private route
 
-From `cloudflare/investigator`, run `npm ci`, `npm test` and
-`npm run check` for the protocol tests and local dry-run bundle.
+Use Node.js 22.12.0 or newer for the locked Wrangler version. From
+`cloudflare/investigator`, run `npm ci`, `npm test` and `npm run check` for
+the protocol tests and local dry-run bundle.
 Configure an operator-owned HTTPS Worker route. Wrangler disables workers.dev,
 preview URLs and observability.
 
@@ -19,14 +20,14 @@ Set the same random `PANDECT_AGENT_SECRET` of at least 32 characters on the
 Worker and Pandect web and worker services. Set `PANDECT_ORIGIN` on the Worker
 to Pandect's canonical HTTPS origin with no trailing slash. On Pandect, set
 `PANDECT_AGENT_URL` to the exact Worker URL ending in `/step`. Evidence chat
-also needs current owner approval, the AI Gateway model and private AI Search.
-The case's External AI settings supply current approval. Routing approvals
-saved before the Agent cutover remain linked to the case for attribution.
+also needs the AI Gateway model, private AI Search, and enabled external
+services. Routing approvals from older turns remain available as provenance.
 
 Worker callbacks require inbound HTTPS access to the Pandect web service at
 `/cases/<case-uuid>/chat/agent/<turn-uuid>/`. Keep credentials, request and
 response bodies out of proxy and Worker logs. The route requires a signed token
-bound to the case, turn, delivery and approval revision. It rejects browser
+bound to the case, turn, delivery, and a revision tied to the current Agent URL.
+It rejects browser
 cookies as authorization. Keep public Agent SDK routes and browser WebSockets
 disabled. Durable Object RPC is invoked only after the Worker verifies Pandect's
 service credential. The Agent stores no transcript, source text or answer in its
@@ -50,8 +51,9 @@ is checked against its quoted passages and assessed separately for support.
 Claims that fail verification are withheld. The population review still retains
 its full record of verified matches and gaps. Usage and search limits
 produce a coverage-limited reply. Pandect starts a population review only when
-the investigator explicitly requests it. The Agent can ask for confirmation
-when bounded search cannot support a population-wide answer. An authorized
+the investigator explicitly requests it. The Agent's `full_review` action asks
+the investigator to submit that request when bounded search cannot support a
+population-wide answer. An authorized
 population review freezes the source manifest and processes bounded batches.
 For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect validates
@@ -71,14 +73,14 @@ python manage.py recover_evidence_chat TURN_UUID --confirm-interrupted DELIVERY_
 ```
 
 Use the second command after confirming that worker stopped. Stale callbacks
-cannot advance a replacement delivery. Revoked case access or approval stops
+cannot advance a replacement delivery. Revoked case access or disabled external services stop
 further transfers. An unfinished population review without recorded investigator
 intent requires a new question. Published reviews retain their saved provenance.
 
 See [Cloudflare Agent routing](https://developers.cloudflare.com/agents/agent-class/routing/).
 
 For per-turn cost estimates, set `PANDECT_AI_PRICES_USD_PER_MILLION` to a
-JSON object keyed by the approved `provider/model`. Each value is a pair of USD
+JSON object keyed by the configured `provider/model`. Each value is a pair of USD
 prices per million input and output tokens. Pandect pins those rates at dispatch
 and calculates the estimate from reported token counts. The usage panel identifies
 unpriced requests. Estimates use ordinary input and output rates. Contract

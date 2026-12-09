@@ -7,10 +7,8 @@ from uuid import uuid4
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from core.analysis.approval import approve_scopes
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
-from core.analysis.execution import transfer_scope
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.tests.test_gateway import TRANSCRIPTION_CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
@@ -140,17 +138,15 @@ class SavedSummaryRangeTests(EvidenceViewTestMixin, TestCase):
             resolve_inputs(first, self.case)
 
     @override_settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_CONFIG)
-    def test_overlapping_request_preserves_ranges_queued_under_an_exact_grant(self):
+    def test_overlapping_request_preserves_ranges_queued_in_the_current_case_generation(
+        self,
+    ):
         session = self.make_session(["First", "Second", "Third"])
         self.login("owner")
         external_grant_kwargs(self.case, "session_summaries")
         self.case.external_ai_enabled = True
         self.case.save(update_fields=["external_ai_enabled"])
         first = self.request_summary(session)
-        execution = first.scope["executions"]["gateway"]
-        approve_scopes(
-            self.case, self.case.owner, [transfer_scope("session_summaries", execution)]
-        )
         # A new request can cover the failed range while the first is still queued.
         pending, failed = first.runs.order_by("created_at")
         failed.status = "failed"
@@ -161,7 +157,7 @@ class SavedSummaryRangeTests(EvidenceViewTestMixin, TestCase):
         )
         retry = self.request_summary(session, url=bulk).runs.get()
         self.assertEqual(retry.inputs, failed.inputs)
-        self.assertNotEqual(
+        self.assertEqual(
             retry.parameters["_external_approval"]["revision"],
             pending.parameters["_external_approval"]["revision"],
         )

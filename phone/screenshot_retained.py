@@ -13,6 +13,7 @@ from django.template.defaultfilters import filesizeformat
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from cases.external import external_services_allowed
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
@@ -103,7 +104,11 @@ def start_retained_review(actor, case_id, image_ids, app, submission_id):
     execution = snapshot_execution(OPERATION, parameters, case=case)
     grant = case_grant_revision(case, OPERATION, execution)
     if not grant:
-        raise AnalysisError("external_processing_not_approved")
+        raise AnalysisError(
+            "gateway_not_configured"
+            if external_services_allowed(case)
+            else "external_processing_disabled"
+        )
     run, _ = start_run(
         actor,
         case.pk,
@@ -113,7 +118,6 @@ def start_retained_review(actor, case_id, image_ids, app, submission_id):
         submission_id=submission_id,
         approved_execution=execution,
         external_grant_revision=grant,
-        require_configured_inference=True,
     )
     return run, {}
 

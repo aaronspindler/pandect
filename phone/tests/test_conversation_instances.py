@@ -121,7 +121,7 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.login("editor")
         self.assertContains(self.client.get(reader), "Group this conversation")
         review = self.client.get(url)
-        self.assertContains(review, "Group 1 active message")
+        self.assertContains(review, "1 active message.")
         form = review.context["form"]
         payload = {
             "reviewed_scope": form["reviewed_scope"].value(),
@@ -194,7 +194,7 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
             "phone:group_conversation",
             args=(self.case.pk, *sorted((self.person.pk, self.other.pk))),
         )
-        self.assertContains(self.client.get(url), "Group 501 active messages")
+        self.assertContains(self.client.get(url), "501 active messages.")
         group = self.group_pair().sessions.get()
         page = instance_page(
             self.case, self.messages, instance_id=group.pk, message_page=11

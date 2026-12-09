@@ -46,10 +46,8 @@
         {% endfor %}
       </tbody>
     </table>
-    {% elif can_edit %}
-    <p class="muted">No recent evidence or findings. <a href="{% url 'core:evidence:create' case.pk %}">Add evidence to this case</a>.</p>
     {% else %}
-    <p class="muted">Evidence appears here when an owner or editor adds it.</p>
+    <p class="muted">No recent evidence or findings.</p>
     {% endif %}
   </div>
   {% endpartialdef %}

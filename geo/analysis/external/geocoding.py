@@ -238,7 +238,7 @@ def geocode_locations(sources, parameters, *, client=None, authorize=None):
         not getattr(settings, "PANDECT_GEOCODER_LOCAL", False)
         and parameters.get("external_processing") is not True
     ):
-        raise GeocodingError("external_processing_confirmation_required")
+        raise GeocodingError("execution_changed")
     if authorize is None:
         raise GeocodingError("current_authorization_required")
     reverse = parameters.get("reverse", False)

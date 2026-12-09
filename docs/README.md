@@ -1,9 +1,10 @@
 # Pandect documentation
 
-Start with the [contributor guide](../AGENTS.md). Apply the
-[project principles](../PRINCIPLES.md) to every change and the
-[design standard](../DESIGN.md) to interface changes. Use the guides below for
-current behavior and the [archive](archive/README.md) for dated reports.
+Start with [AGENTS.md](../AGENTS.md) for contributor rules,
+[PRINCIPLES.md](../PRINCIPLES.md) for project principles, and
+[DESIGN.md](../DESIGN.md) for shared interface standards. Use the owning guides
+below for current behavior and procedures. The [archive](archive/README.md)
+contains dated reports.
 
 ## Setup and operation
 
@@ -43,21 +44,22 @@ current behavior and the [archive](archive/README.md) for dated reports.
 
 ## Codex project configuration
 
-When switching modes in a trusted session, select GPT-6 Astra for planning or
-the [configured implementation model](../.codex/config.toml) for coding. Use
-Fast for both. The project setting `plan_mode_reasoning_effort` sets effort
-only.
+In a trusted session, select GPT-6 Astra for planning and the
+[configured implementation model](../.codex/config.toml) for coding. Choose
+Fast when available. The project config sets planning effort. Select the
+planning model and service tier in the session.
 
 ### Simplicity review
 
-If the [Agentics](https://github.com/aaronspindler/agentics) reviewer is missing,
-run `agentics install --agent simplicity_reviewer` and start a new session.
-
-1. After validation, give `simplicity_reviewer` the task requirements and the
-   final diff. Include new files and exclude unrelated edits, even within a
-   changed file. The reviewer works read-only and must not invoke another reviewer.
-2. Wait for findings and resolve material issues. After substantive fixes, rerun
-   the affected checks and repeat the review.
-3. Report remaining findings. If the custom role cannot load, delegate its
-   shared instructions to a read-only reviewer and disclose the fallback. If
-   review could not run, say why.
+1. After validation, give the [Agentics](https://github.com/aaronspindler/agentics)
+   `simplicity_reviewer` the task requirements and final scoped diff. Include
+   new files and exclude unrelated edits, including edits in the same file.
+   The reviewer must work read-only and must not delegate.
+2. If the role is unavailable, use another reviewer with the same limits. Ask
+   them to flag unnecessary complexity or duplication while preserving the
+   safeguards in [PRINCIPLES.md](../PRINCIPLES.md). If you have the Agentics CLI,
+   install the shared role with `agentics install --agent simplicity_reviewer`
+   and start a new session.
+3. Wait for findings and resolve material issues. After substantive fixes,
+   rerun affected checks and repeat the review. Report remaining findings,
+   a fallback reviewer, or why review could not run.

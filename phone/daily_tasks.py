@@ -317,6 +317,7 @@ def generate_daily_report(report_id, attempt, grant):
             "execution_changed",
             "daily_sources_changed",
             "external_processing_not_approved",
+            "external_processing_disabled",
             "processing_cancelled",
         }:
             status = Status.PENDING
@@ -366,7 +367,7 @@ def _finish(case, report, attempt, status, result, *, exception_type="-"):
 def retry_daily_analysis(actor, case_id, first, second, day):
     case = get_case_for_verified_user(actor.pk, case_id, edit=True, lock=True)
     if not daily_route(case):
-        raise AnalysisError("external_processing_not_approved")
+        raise AnalysisError("original_route_unavailable")
     pair = (
         daily_pair(case, first, second)
         .exclude(first_person_id=F("second_person_id"))

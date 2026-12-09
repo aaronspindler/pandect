@@ -101,6 +101,24 @@ class DeploymentSettingsTests(SimpleTestCase):
         with self.settings(MAILERS=settings["MAILERS"]):
             self.assertIsInstance(mailers.default, ConsoleEmailBackend)
 
+    def test_airgap_uses_local_mail_and_refuses_external_primary_storage(self):
+        settings = self.load_settings(
+            PANDECT_AIRGAP="true", DJANGO_EMAIL_HOST="smtp.example.test"
+        )
+        self.assertTrue(settings["PANDECT_AIRGAP"])
+        self.assertEqual(
+            settings["MAILERS"]["default"]["BACKEND"],
+            "django.core.mail.backends.filebased.EmailBackend",
+        )
+        self.assertEqual(
+            settings["MAILERS"]["default"]["OPTIONS"]["file_path"],
+            settings["MEDIA_ROOT"].parent / "mail",
+        )
+        with self.assertRaisesMessage(ImproperlyConfigured, "filesystem media"):
+            self.load_settings(PANDECT_AIRGAP="true", PANDECT_MEDIA_BACKEND="r2")
+        with self.assertRaisesMessage(ImproperlyConfigured, "PANDECT_AIRGAP"):
+            self.load_settings(PANDECT_AIRGAP="1")
+
     def test_invalid_smtp_security_fails_startup(self):
         with self.assertRaisesMessage(ImproperlyConfigured, "DJANGO_EMAIL_SECURITY"):
             self.load_settings(DJANGO_EMAIL_SECURITY="plaintext")

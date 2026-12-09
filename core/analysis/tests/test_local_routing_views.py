@@ -1,4 +1,4 @@
-"""Deliberate analysis requires the current case approval for model work."""
+"""Deliberate analysis respects the case’s external services switch."""
 
 from unittest.mock import Mock, patch
 
@@ -65,10 +65,12 @@ class AnalysisRoutingFormTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(hasattr(suggested_run, "result"))
 
     @override_settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_CONFIG)
-    def test_selected_external_ai_runs_once_and_requires_approval(self):
+    def test_selected_external_ai_runs_once_when_case_services_are_enabled(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         payload = self.analysis("content_events") | {"backend": "local"}
         response = self.client.post(self.url, payload)
-        self.assertContains(response, "Enable external AI")
+        self.assertContains(response, "Enable external services")
         self.assertFalse(AnalysisRun.objects.exists())
 
         external_grant_kwargs(self.case, "content_events")

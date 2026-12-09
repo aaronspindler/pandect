@@ -196,6 +196,8 @@ class GatewayClient:
 
     def request(self, purpose, payload):
         self.last_receipt_id = None
+        if settings.PANDECT_AIRGAP:
+            raise AnalysisError("external_processing_disabled")
         execution = self._execution()
         external = (
             execution.get("location") == "external"
@@ -387,6 +389,8 @@ class GatewayClient:
                         in {
                             "processing_cancelled",
                             "external_processing_not_approved",
+                            "external_processing_disabled",
+                            "automatic_message_leads_disabled",
                             "execution_changed",
                             "gateway_not_configured",
                             "source_archived",
@@ -413,7 +417,7 @@ class GatewayClient:
         raise AnalysisError("gateway_unavailable")
 
     def image_json(self, encoded, prompt, *, instructions, reference_image=None):
-        """Read prepared JPEGs using the approved vision route."""
+        """Read prepared JPEGs using the configured vision route."""
         content = [{"type": "input_text", "text": f"{prompt} Return a JSON object."}]
         for image in (encoded, reference_image):
             if image is not None:
@@ -442,7 +446,7 @@ class GatewayClient:
         return value
 
     def read_image(self, encoded, *, plate=False):
-        """Transcribe one prepared JPEG through the approved vision route."""
+        """Transcribe one prepared JPEG through the configured vision route."""
         prompt = (
             "Transcribe only the visible text on the possible vehicle plate."
             if plate

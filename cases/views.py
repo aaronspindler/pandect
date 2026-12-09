@@ -143,12 +143,16 @@ def case_list(request):
 def case_create(request):
     form = CaseForm(request.POST if request.method == "POST" else None)
     if request.method == "POST" and form.is_valid():
-        case = form.save(commit=False)
-        case.owner = request.user
-        case.save()
-        transaction.on_commit(
-            partial(logger.info, "event=case_created target=Case/%s", case.pk)
-        )
+        from core.case_search.lifecycle import case_setting_changed
+
+        with transaction.atomic():
+            case = form.save(commit=False)
+            case.owner = request.user
+            case.save()
+            case_setting_changed(case)
+            transaction.on_commit(
+                partial(logger.info, "event=case_created target=Case/%s", case.pk)
+            )
         messages.success(
             request, "Case created. Add evidence to begin your investigation."
         )

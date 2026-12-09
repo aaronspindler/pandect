@@ -148,9 +148,11 @@ does not offer that service as a generic backend.
 Requests have a fixed ten-second timeout. Service identification defaults to
 `Pandect/0.1`; override it when the operator requires different contact details.
 
-Processing requires current edit access. A service designated external also
-requires case-owner approval in Case Settings. Processing rechecks access and
-approval immediately before requests and publication.
+Processing requires current edit access. External services follow the
+[case and installation settings](cases.md#external-ai-and-hosted-search).
+An operator-controlled geocoder explicitly configured as local remains available
+with external services off. Pandect rechecks access and applicable service
+settings before requests and publication.
 Only selected addresses/coordinate queries are sent, without case/person/vehicle
 identifiers or evidence records. Sent requests cannot be recalled.
 

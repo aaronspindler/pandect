@@ -42,8 +42,10 @@ class RetainedContentSearchTests(EvidenceViewTestMixin, TestCase):
                 self.assertIn("no-store", response["Cache-Control"])
 
     def test_disabled_case_has_no_sql_fallback_even_for_an_exact_original(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         self.text()
         self.login("viewer")
         response = self.client.get(self.url("list"), {"q": "Original café"})
         self.assertEqual(response.context["rows"], [])
-        self.assertIn("enable external AI", response.context["search_notice"])
+        self.assertIn("External services are off", response.context["search_notice"])

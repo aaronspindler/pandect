@@ -7,7 +7,7 @@ export const instructions = [
   "Use search for materially different leads, follow to open the sources behind a finding, reports to inspect saved analysis for a numbered source, leads to check narrative relationships, and open for more of a numbered passage.",
   "Unreviewed suggestions, similar names and forwarded wording do not establish identity or independent corroboration. Read and cite the original.",
   "Check an alternative explanation or conflicting account before concluding. Give the best-supported assessment; cite contrary evidence and describe residual uncertainty.",
-  "Use full_review for any population-wide enumeration, absence or count, or when explicitly requested. A ranked sample cannot establish these.",
+  "Choose full_review to ask the investigator to request a full review for a population-wide enumeration, absence, or count. A ranked sample cannot establish those conclusions.",
   "Use propose_extraction only for a numbered PDF whose text is genuinely unavailable. Never repeat work already running. Only the investigator can approve new work.",
   "For answer, give each substantive claim its own exact citations with record id, quotation and zero-based character offset within its numbered excerpt.",
   "Use clarification only for a question to the investigator and lead only for a suggested check. Leave unused strings empty, unused source -1 and unused offset 0.",

@@ -1,10 +1,11 @@
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.http import Http404
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from accounts.tests.testing import verify_test_email
@@ -56,7 +57,7 @@ class SherlockJobsTests(TestCase):
 
     def _delivery(self, scan):
         return TaskDelivery.objects.get(
-            task_path=TASK, args_kwargs={"args": [str(scan.pk)], "kwargs": {}}
+            task_path=TASK, args_kwargs__args__0=str(scan.pk)
         )
 
     def _run(self, scan, *outcomes):
@@ -76,6 +77,10 @@ class SherlockJobsTests(TestCase):
         self.assertEqual(queue_scan(self.owner, self.person, HANDLE).pk, scan.pk)
         self.assertEqual(scan.username, HANDLE)
         self.assertEqual(self._delivery(scan).queue_name, "analysis")
+        self.assertEqual(
+            self._delivery(scan).args_kwargs["args"],
+            [str(scan.pk), str(self.case.external_ai_revision)],
+        )
         self._run(
             scan,
             site_result("Match"),
@@ -272,6 +277,59 @@ class SherlockJobsTests(TestCase):
             execute_delivery(self._delivery(scan).pk)
         scan.refresh_from_db()
         self.assertEqual((scan.status, scan.error_code), ("failed", "access_removed"))
+        self.assertFalse(scan.site_results.exists())
+
+    def test_blocked_case_and_installation_cannot_start_or_retry_scans(self):
+        scan = queue_scan(self.editor, self.person, HANDLE)
+        Case.objects.filter(pk=self.case.pk).update(
+            external_ai_enabled=False, external_ai_revision=uuid4()
+        )
+        with self.assertRaisesMessage(
+            ValidationError, "External services are unavailable"
+        ):
+            queue_scan(self.editor, self.person, "another")
+        with patch(RUNNER) as runner:
+            execute_delivery(self._delivery(scan).pk)
+        runner.assert_not_called()
+        scan.refresh_from_db()
+        self.assertEqual(
+            (scan.status, scan.error_code), ("failed", "external_services_disabled")
+        )
+        with self.assertRaisesMessage(
+            ValidationError, "External services are unavailable"
+        ):
+            retry_scan(self.editor, scan)
+
+        Case.objects.filter(pk=self.case.pk).update(
+            external_ai_enabled=True, external_ai_revision=uuid4()
+        )
+        with (
+            override_settings(PANDECT_AIRGAP=True),
+            self.assertRaisesMessage(
+                ValidationError, "External services are unavailable"
+            ),
+        ):
+            retry_scan(self.editor, scan)
+        self._run(retry_scan(self.editor, scan), site_result("Synthetic"))
+
+    def test_reenabling_external_services_does_not_resume_running_scan(self):
+        scan = queue_scan(self.editor, self.person, HANDLE)
+
+        def toggle(_username, *, still_authorized):
+            self.assertTrue(still_authorized())
+            for enabled in (False, True):
+                Case.objects.filter(pk=self.case.pk).update(
+                    external_ai_enabled=enabled, external_ai_revision=uuid4()
+                )
+                self.assertFalse(still_authorized())
+            return VERSION, CATALOGUE, [site_result("Example")]
+
+        with patch(RUNNER, side_effect=toggle):
+            execute_delivery(self._delivery(scan).pk)
+        scan.refresh_from_db()
+        self.assertEqual(
+            (scan.status, scan.error_code), ("failed", "external_services_disabled")
+        )
         self.assertFalse(scan.site_results.exists())
 
     def test_sanitizes_runner_errors_and_retries_latest_expired_scan(self):

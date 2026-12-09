@@ -68,9 +68,9 @@
       <noscript><p>Open a trip in the list to read its observations without the interactive map.</p></noscript>
       <div class="day-map-caption">
         <p data-day-status role="status"></p>
-        <p>Numbers and colors match the trip list. Lines connect observations. Travel between them is unverified.</p>
+        <p>Numbers and colors match the trip list. Lines connect sampled positions.</p>
         <p data-map-status role="status"{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
-        {% if tile_approval_required and is_owner %}<a class="record-link" href="{{ tile_approval_url }}" data-workspace-document>Review background map provider</a>{% endif %}
+        {% if tile_settings_url and is_owner %}<a class="record-link" href="{{ tile_settings_url }}" data-workspace-document>Manage external services</a>{% endif %}
         {% if tile_url %}<p>The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
       </div>
     </section>
@@ -120,7 +120,7 @@
     </section>
   </div>
   <details class="disclosure day-guide"><summary>Reading the day map</summary>
-    <p>Trips that cross midnight appear on each day they overlap. Each entry links to the whole trip and its sources. Open a trip to inspect reported speed and individual address checks.</p>
+    <p>Open a trip to inspect its sources, reported speeds, and address checks.</p>
     <p id="day-map-help">Use the arrow keys to pan and + or − to zoom. Change days to compare the same map area, or use Fit day to bring the visible trips into view.</p>
   </details>
 </div>

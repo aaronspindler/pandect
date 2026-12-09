@@ -7,16 +7,15 @@
   {% if unavailable %}
     <p role="alert">{{ unavailable }} Ask a new question to review the current sources and settings.</p>
   {% else %}
-    <h2>Extract document text</h2>
+    <h2>Extract embedded PDF text</h2>
     <p>{{ proposal.purpose }}</p>
     <p>Use <a href="{% url 'core:evidence:detail' case.pk 'document' proposal.document_id %}">{{ proposal.document.title }}</a> to answer “{{ turn.question }}”.</p>
-    <p>Pandect extracts text embedded in the original PDF and reuses a matching extraction when available.</p>
     <details><summary>Source and method</summary>
       <dl class="metadata-list"><dt>File</dt><dd>{{ proposal.document.original_filename }}</dd>
       <dt>SHA-256</dt><dd>{{ proposal.sha256 }}</dd>
       <dt>Method version</dt><dd>{{ proposal.method_version }}</dd></dl>
     </details>
-    <p class="chat-coverage">The original question and selected passages go to {{ external_destination }} when this investigation resumes. Its original evidence cutoff still applies.</p>
+    <p class="chat-coverage">Resuming sends the original question and selected passages to {{ external_destination }} using the same evidence cutoff.</p>
     <form method="post" class="actions">
       {% csrf_token %}<input type="hidden" name="confirmation" value="{{ confirmation }}">
       <button class="button button-primary" name="action" value="approve" type="submit">Approve and run</button>

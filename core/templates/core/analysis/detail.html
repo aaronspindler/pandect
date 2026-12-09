@@ -34,15 +34,15 @@
 <section class="analysis-section">
   <div role="status"><h2>{{ run.progress_label }}</h2></div>
   {% include 'core/analysis/run_progress.html' %}
-  {% if run.operation == 'full_writing_search' %}<p>Comparing one sample with the case writing inventory. You can leave and follow this analysis in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
-  {% elif writing_source_page %}<p>{% if writing_contact %}Comparing {{ writing_scope.sample_count }} outgoing message{{ writing_scope.sample_count|pluralize }} from {{ writing_contact }}. {% else %}{{ writing_source_page.paginator.count }} selected messages. {% endif %}You can leave and follow this analysis in <a href="{% url 'core:analysis:processing' case.pk %}">Processing</a>.</p>
-  {% else %}<p>Checks run in the background. You can leave and return to this result.</p>{% endif %}
+  {% if run.operation == 'full_writing_search' %}<p>Comparing one sample with the case writing inventory.</p>
+  {% elif writing_source_page %}<p>{% if writing_contact %}Comparing {{ writing_scope.sample_count }} outgoing message{{ writing_scope.sample_count|pluralize }} from {{ writing_contact }}.{% else %}{{ writing_source_page.paginator.count }} selected messages.{% endif %}</p>{% endif %}
   <div class="actions">
+    {% if run.operation == 'full_writing_search' or writing_source_page %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}">View Processing</a>{% endif %}
     {% if can_edit %}<form method="post" action="{% url 'core:analysis:cancel' case.pk run.pk %}{{ history_suffix }}">{% csrf_token %}<button class="button button-secondary" type="submit">Cancel processing</button></form>{% endif %}
   </div>
 </section>
 {% endif %}
-{% if run.status == 'failed' %}<p class="notice">Processing could not finish. {{ error_message }} {% if can_edit and can_retry %}<a href="#run-again">Run again</a>{% if retry_current_messages %} with a fresh selection of active messages{% else %} with the same inputs{% endif %}.{% endif %} Earlier evidence is retained.</p>{% endif %}
+{% if run.status == 'failed' %}<p class="notice">Processing could not finish. {{ error_message }} {% if can_edit and can_retry %}<a href="#run-again">Run again</a>{% if retry_current_messages %} with a fresh selection of active messages{% else %} with the same inputs{% endif %}.{% endif %}</p>{% endif %}
 {% if run.status == 'failed' %}
   {% if run.failure_acknowledged_at %}<p>Missing coverage acknowledged by {{ run.failure_acknowledged_by|history_name:case }} on <time datetime="{{ run.failure_acknowledged_at|date:'c' }}">{{ run.failure_acknowledged_at }}</time>.</p>
   {% elif can_edit %}<form method="post" action="{% url 'core:analysis:acknowledge' case.pk run.pk %}{{ history_suffix }}">{% csrf_token %}<button class="button" type="submit">Acknowledge missing coverage</button></form>{% endif %}
@@ -76,15 +76,12 @@
 <section class="analysis-result-overview" aria-labelledby="analysis-result-summary">
   <h2 id="analysis-result-summary">{% if run.operation == 'question_synthesis' %}AI suggestions{% else %}{{ data.summary }}{% endif %}</h2>
   {% if writing_coverage %}<p>{{ writing_coverage.selected }} messages examined · {{ writing_coverage.usable }} with usable writing{% if writing_coverage.omitted %} · {{ writing_coverage.omitted }} without usable writing after excluding quotations{% endif %}</p>{% endif %}
-  {% if data.warnings %}<a class="record-link" href="#result-limitations">See limitations</a>{% endif %}
+  {% if result_warnings %}<a class="record-link" href="#result-limitations">See coverage and notes</a>{% endif %}
 </section>
 {% endif %}
 
 {% if result and run.operation == 'question_synthesis' %}<p><strong>Question</strong> · {{ data.question }}</p>{% endif %}
 
-  {% if run.operation == 'ocr' and items %}
-  <p class="muted">OCR can miss text. Compare candidates with the original.</p>
-  {% endif %}
   {% if layout.first_source %}<a class="record-link" href="{% querystring run_query layout=layout.first_source %}#visible-structure">Visible structure</a>
   {% elif layout.source %}{% include 'image/analysis/visible_structure.html' %}{% endif %}
   {% partial finding_filters %}
@@ -107,14 +104,13 @@
   {% if writing_profile %}</details>{% endif %}
   {% endif %}
   {% partial related_links %}
-{% if data.warnings or run.operation == 'question_synthesis' and result %}
-<details class="analysis-result-limits"{% if data.warnings %} open{% endif %}>
-  <summary id="result-limitations">Limitations</summary>
-  {% if data.warnings %}<ul class="analysis-notes">{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
-  {% if run.operation == 'question_synthesis' %}
-  <h3>Not established by this selection</h3>
-  <p class="muted">Questions and limitations suggested by AI.</p>
-  <ul>{% for unknown in data.unknowns %}<li>{{ unknown }}</li>{% empty %}<li>No additional unknowns were returned. This does not establish completeness.</li>{% endfor %}</ul>
+{% if result_warnings or run.operation == 'question_synthesis' and data.unknowns %}
+<details class="analysis-result-limits"{% if result_warnings %} open{% endif %}>
+  <summary id="result-limitations">Coverage and notes</summary>
+  {% if result_warnings %}<ul class="analysis-notes">{% for warning in result_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>{% endif %}
+  {% if run.operation == 'question_synthesis' and data.unknowns %}
+  <h3>Open questions suggested by AI</h3>
+  <ul>{% for unknown in data.unknowns %}<li>{{ unknown }}</li>{% endfor %}</ul>
   {% endif %}
 </details>
 {% endif %}
@@ -128,9 +124,9 @@
   {% if run.previous_run %}<p><a href="{% url 'core:analysis:detail' case.pk run.previous_run_id %}{{ history_suffix }}">Earlier run · {{ run.previous_run.created_at|date:'d M Y, H:i:s T' }}</a></p>{% endif %}
   {% if result and focused_finding and run.status == "complete" %}<p>{{ data.summary }}</p>{% endif %}
   {% if result %}<a class="record-link" href="{% url 'core:analysis:download' case.pk run.pk %}">Download results</a>{% endif %}
-  {% if focused_finding and data.warnings %}
-  <h3>Run limitations</h3>
-  <ul class="analysis-notes">{% for warning in data.warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
+  {% if focused_finding and result_warnings and result_warnings != finding_warnings %}
+  <h3>Original run notes</h3>
+  <ul class="analysis-notes">{% for warning in result_warnings %}<li>{{ warning }}</li>{% endfor %}</ul>
   {% endif %}
   {% if focused_finding %}{% partial references %}{% endif %}
 {% if full_writing_inventory %}
@@ -175,7 +171,7 @@
   <details class="disclosure">
     <summary>Method and settings</summary>
     <p class="muted">Requested by {{ run.requested_by|history_name:case }} · {{ run.created_at|date:'d M Y, H:i:s T' }}</p>
-    <h3>Method and assumptions</h3><p>Method version: {{ run.method_version }}. {{ processing.label }}.{% if processing.legacy %} This run predates execution pinning; its original approval is retained.{% endif %}</p>{% if processing.destination %}<p>{{ processing.destination }}</p>{% elif processing.model %}<p>Model: {{ processing.model }}{% if processing.runtime %} · Runtime: {{ processing.runtime }}{% endif %}</p>{% endif %}{% include 'core/analysis/measurements.html' with measurements=assumptions only %}
+    <h3>Method and assumptions</h3><p>Method version: {{ run.method_version }}. {{ processing.label }}.{% if processing.legacy %} This run predates execution pinning.{% endif %}</p>{% if processing.destination %}<p>{{ processing.destination }}</p>{% elif processing.model %}<p>Model: {{ processing.model }}{% if processing.runtime %} · Runtime: {{ processing.runtime }}{% endif %}</p>{% endif %}{% include 'core/analysis/measurements.html' with measurements=assumptions only %}
   </details>
 {% if retry_blocked and run.status == 'complete' or retry_blocked and focused_finding %}<p>{{ retry_blocked }}{% if run.external_processing and is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Case settings</a>{% endif %}</p>{% endif %}
 {% if can_edit and can_retry %}
@@ -216,11 +212,9 @@
 {% partialdef finding_filters %}
   {% if timing_only_count %}
   <p class="muted">{% if show_timing_only %}Showing {{ timing_only_count }} timing-only finding{{ timing_only_count|pluralize }}. <a class="record-link" href="{% querystring run_query weak=None page=None finding=None %}">Hide timing-only findings</a>{% else %}{{ timing_only_count }} timing-only finding{{ timing_only_count|pluralize }} hidden. <a class="record-link" href="{% querystring run_query weak=1 page=None finding=None %}">Show all findings</a>{% endif %}</p>
-  {% if not items %}<p>Only timing-only findings were saved. Show all findings to inspect them.</p>{% endif %}
   {% endif %}
   {% if weak_region_count %}
-  <p class="muted">{% if show_weak_regions %}Showing {{ weak_region_count }} weak region{{ weak_region_count|pluralize }}. <a href="{% querystring run_query weak=None %}">Hide weak regions</a>{% else %}{{ weak_region_count }} weak region{{ weak_region_count|pluralize }} hidden by the plate-likeness filter. <a href="{% querystring run_query weak=1 %}">Show weak regions</a>{% endif %}</p>
-  {% if not items %}<p>No regions met the plate filter. Inspect the original or show weak regions.</p>{% endif %}
+  <p class="muted">{% if show_weak_regions %}Showing {{ weak_region_count }} weak region{{ weak_region_count|pluralize }}. <a href="{% querystring run_query weak=None %}">Hide weak regions</a>{% else %}{% if not items %}No regions met the plate filter. {% endif %}{{ weak_region_count }} weak region{{ weak_region_count|pluralize }} hidden. <a href="{% querystring run_query weak=1 %}">Show weak regions</a>{% endif %}</p>
   {% endif %}
 
 {% endpartialdef %}

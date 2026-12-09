@@ -570,12 +570,12 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
 
                 page.goto(self.url("core:evidence:chronology", case_id=self.case.pk))
                 expect(
-                    page.get_by_text("Displayed in America/Toronto.", exact=False)
+                    page.get_by_text("Times shown in America/Toronto", exact=True)
                 ).to_be_visible()
                 self.capture_layouts(page, engine, "chronology")
                 page.get_by_role("link", name="Show UTC times").press("Enter")
                 expect(
-                    page.get_by_text("Displayed in UTC.", exact=False)
+                    page.get_by_text("Times shown in UTC", exact=True)
                 ).to_be_visible()
                 page.get_by_role("link", name="Show local times").press("Enter")
                 page.get_by_role(
@@ -1191,9 +1191,6 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 overview = page.get_by_role("navigation", name="Processing overview")
                 queued = overview.get_by_role("link", name="Pending 24", exact=True)
                 expect(queued).to_be_visible()
-                expect(
-                    page.get_by_text("A check can cover multiple sources", exact=False)
-                ).to_be_visible()
                 preparation = page.get_by_role(
                     "link", name=re.compile(r"^Message analysis\b.*View progress$")
                 )

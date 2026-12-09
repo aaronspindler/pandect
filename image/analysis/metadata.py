@@ -9,6 +9,12 @@ from core.analysis.sources import unsupported_source as _unsupported
 from core.parser_contract import MAX_TEXT
 from core.parsers import read_source, run_parser
 
+IMAGE_METADATA_WARNING = (
+    "Metadata is a source claim and may be edited or stripped. A capture "
+    "time without an offset has no assumed timezone; it differs from upload "
+    "and collection time. GPS candidates do not verify presence."
+)
+
 
 def image_metadata(sources, parameters):
     items, warnings = [], []
@@ -93,11 +99,7 @@ def image_metadata(sources, parameters):
             )
         if parsed.get("xmp_warning"):
             warnings.append(parsed["xmp_warning"])
-    warnings.append(
-        "Metadata is a source claim and may be edited or stripped. A capture "
-        "time without an offset has no assumed timezone; it differs from upload "
-        "and collection time. GPS candidates do not verify presence."
-    )
+    warnings.append(IMAGE_METADATA_WARNING)
     return output(
         f"Decoded metadata from {supported} supported images.",
         items=items,

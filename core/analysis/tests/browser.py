@@ -22,16 +22,18 @@ from audio.models import AudioEvidence
 from cases.models import Case, CaseMembership
 from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import BrowserTestCase
-from core.analysis.approval import approve_scopes, pending_scopes, revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.catalogue import project_result
-from core.analysis.execution import MAP_TILES, configured_map_tiles
 from core.analysis.navigation import finding_url
 from core.analysis.services import cancel_run, start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests.test_openai_gateway import AUTO_OPENAI, OPENAI
-from core.analysis.tests.testing import external_grant_kwargs, wav_bytes
+from core.analysis.tests.testing import (
+    external_grant_kwargs,
+    revoke_case_execution,
+    wav_bytes,
+)
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
@@ -70,7 +72,7 @@ class AnalysisBrowserTests(BrowserTestCase):
             "secret": "s" * 32,
         },
     )
-    def test_owner_reviews_and_disables_external_ai_without_javascript(self):
+    def test_owner_changes_external_services_without_javascript(self):
         for engine in self.engines:
             with (
                 self.subTest(engine=engine),
@@ -78,14 +80,10 @@ class AnalysisBrowserTests(BrowserTestCase):
             ):
                 self.authenticate(page)
                 page.goto(self.url("cases:case_settings", case_id=self.case.pk))
-                page.get_by_role("button", name="Enable external AI").click()
+                page.get_by_role("button", name="Disable external services").click()
+                page.get_by_role("button", name="Enable external services").click()
                 expect(
-                    page.get_by_text("Cloudflare AI Search", exact=False).first
-                ).to_be_visible()
-                page.get_by_role("button", name="Approve and save").click()
-                page.get_by_role("button", name="Disable external AI").click()
-                expect(
-                    page.get_by_role("button", name="Enable external AI")
+                    page.get_by_role("button", name="Disable external services")
                 ).to_be_visible()
                 self._assert_reflow(page)
 
@@ -408,7 +406,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     finding.get_by_role("heading", name="Cited evidence")
                 ).to_be_visible()
                 qualification = finding.get_by_text(
-                    "The cited wording matches the retained source.", exact=False
+                    "Source wording verified", exact=True
                 )
                 expect(qualification).to_be_visible()
                 excerpt = finding.locator("blockquote.analysis-source-excerpt")
@@ -1103,7 +1101,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Choose an analysis", exact=True)
                 ).to_be_visible()
 
-    def test_external_rerun_uses_current_case_approval_without_javascript(self):
+    def test_external_rerun_respects_case_switch_without_javascript(self):
         gateway = settings.PANDECT_AI_GATEWAY | {
             "account": "a" * 32,
             "gateway": "synthetic-rerun",
@@ -1243,7 +1241,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     expect(page.locator("main")).not_to_contain_text(
                         "PRIVATE UNVALIDATED RESPONSE"
                     )
-                    limitations = page.get_by_text("Limitations", exact=True)
+                    coverage_notes = page.get_by_text("Coverage and notes", exact=True)
                     expect(
                         page.get_by_role("link", name="Download results", exact=True)
                     ).to_be_hidden()
@@ -1254,7 +1252,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                             exact=True,
                         )
                     ).to_be_hidden()
-                    limitations.focus()
+                    coverage_notes.focus()
                     expect(page.locator(".analysis-result-limits")).to_have_attribute(
                         "open", ""
                     )
@@ -2330,7 +2328,9 @@ class AnalysisBrowserTests(BrowserTestCase):
         PANDECT_MAP_TILE_URL="https://tiles.example.test/{z}/{x}/{y}.png",
         PANDECT_MAP_TILE_ORIGIN="https://tiles.example.test",
     )
-    def test_observation_markers_work_without_background_approval(self):
+    def test_observation_markers_work_while_background_tiles_are_paused(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         observation = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.owner,
@@ -2364,9 +2364,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 region = page.get_by_role("region", name="Observation map")
                 expect(region).to_be_visible()
                 expect(
-                    page.get_by_text(
-                        "The background map provider needs case owner approval."
-                    )
+                    page.get_by_text("Background maps are paused for this case.")
                 ).to_be_visible()
                 marker = region.get_by_role(
                     "button", name="Reported position · Synthetic reported coordinates"
@@ -2384,12 +2382,6 @@ class AnalysisBrowserTests(BrowserTestCase):
         PANDECT_MAP_TILE_ATTRIBUTION="Synthetic map attribution",
     )
     def test_observation_basemaps_load_automatically_and_keep_coordinates(self):
-        self.db(
-            approve_scopes,
-            self.case,
-            self.owner,
-            pending_scopes(self.case, {MAP_TILES: configured_map_tiles()}),
-        )
         observation = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.owner,

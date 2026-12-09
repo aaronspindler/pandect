@@ -7,7 +7,6 @@ from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TestCase, override_settings
 
 from cases.models import Case
-from core.analysis.approval import revoke_case_execution
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     available_executions,
@@ -19,7 +18,7 @@ from core.analysis.execution import (
 )
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, revoke_case_execution
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
@@ -127,11 +126,10 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         return client
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_cloud_requires_current_case_approval_for_the_exact_destination(self):
+    def test_configured_gateway_uses_the_current_case_switch_and_route(self):
         parameters = {"backend": "gateway"}
-        with self.assertRaisesMessage(
-            AnalysisError, "external_processing_not_approved"
-        ):
+        revoke_case_execution(self.case)
+        with self.assertRaisesMessage(AnalysisError, "external_processing_disabled"):
             self.start(
                 parameters=parameters
                 | {
@@ -166,12 +164,12 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         ):
             self.assertEqual(self.process(run), "complete")
         self.assertEqual(
-            run.result.provenance["external_approval"]["approved_by"],
-            str(self.users["owner"].pk),
+            run.result.provenance["external_services_revision"],
+            str(self.case.external_ai_revision),
         )
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_case_revoke_and_reapprove_cannot_resume_previously_queued_work(self):
+    def test_disabling_and_reenabling_cannot_resume_previously_queued_work(self):
         parameters = {"backend": "gateway"}
         grant = external_grant_kwargs(self.case, "content_events")
         old = self.start(parameters=parameters, **grant)
@@ -183,11 +181,27 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         with patch("core.analysis.gateway.build_opener") as transport:
             self.assertEqual(self.process(old), "failed")
         transport.assert_not_called()
-        self.assertEqual(old.error_code, "external_processing_not_approved")
+        self.assertEqual(old.error_code, "execution_changed")
         retry = self.start(parameters=parameters, previous_run=old, **new_grant)
         self.assertEqual(retry.previous_run_id, old.pk)
 
-    def test_private_geographic_results_need_no_ai_or_external_approval(self):
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_instance_airgap_blocks_new_and_previously_queued_external_work(self):
+        run = self.start()
+        with (
+            override_settings(PANDECT_AIRGAP=True),
+            patch("core.analysis.gateway.build_opener") as outbound,
+        ):
+            self.assertFalse(available_executions(self.case, "content_events", {}))
+            with self.assertRaisesMessage(
+                AnalysisError, "external_processing_disabled"
+            ):
+                self.start()
+            self.assertEqual(self.process(run), "failed")
+        outbound.assert_not_called()
+        self.assertEqual(run.error_code, "external_processing_disabled")
+
+    def test_private_geographic_results_can_run_when_external_services_are_off(self):
         observation = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -199,6 +213,7 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         selections = [{"kind": "location", "id": str(observation.pk)}]
         with (
             override_settings(
+                PANDECT_AIRGAP=True,
                 PANDECT_GEOCODER_LOCAL=True,
                 PANDECT_GEOCODER_URL="http://private-geocoder.test",
                 PANDECT_GEOCODER_NAME="Synthetic geocoder",
@@ -229,7 +244,7 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         cloud.assert_not_called()
 
     @override_settings(**EXTERNAL_GEOCODER)
-    def test_revoked_grant_stops_external_geocoding_after_first_authorized_request(
+    def test_disabling_services_stops_external_geocoding_after_the_first_request(
         self,
     ):
         selections = []
@@ -257,7 +272,7 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
         ) as lookup:
             self.assertEqual(self.process(run), "failed")
         lookup.assert_called_once()
-        self.assertEqual(run.error_code, "external_processing_not_approved")
+        self.assertEqual(run.error_code, "external_processing_disabled")
         self.assertFalse(hasattr(run, "result"))
 
     def test_legacy_queued_cloud_run_stops_and_keeps_its_route_and_parameters(self):
@@ -292,13 +307,14 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
             longitude=-79,
         )
         selections = [{"kind": "location", "id": str(observation.pk)}]
+        revoke_case_execution(self.case)
         for operation, flag in (
             ("geocode_locations", "PANDECT_GEOCODER_LOCAL"),
             ("geographic_context", "PANDECT_MAP_CONTEXT_LOCAL"),
         ):
             with self.subTest(operation=operation):
                 with self.assertRaisesMessage(
-                    AnalysisError, "external_processing_not_approved"
+                    AnalysisError, "external_processing_disabled"
                 ):
                     self.start(operation, selections)
                 with override_settings(**{flag: True}):

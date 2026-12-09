@@ -12,8 +12,9 @@ P1 indicates a broad workflow failure, significant evidence handling issue, or
 material shared-service impact. P2 indicates a workflow, reliability, or evidence
 fidelity defect under a bounded condition. P3 indicates a narrower usability or
 maintenance defect. All findings below have high source confidence unless a
-qualification is stated. Source links open the current files at the line
-numbers recorded during review. Later edits and test moves can shift locations.
+qualification is stated. Relative source links use the line numbers recorded
+during review. Later edits and test moves can shift those locations. Links
+with a commit ID open the corresponding code in that dated revision.
 
 ## P1
 
@@ -62,7 +63,7 @@ source hashes, and make resource exhaustion a recoverable outcome.
 [Source enumeration](../../text/writing_views.py#L98) ·
 [Limit bypass](../../core/analysis/services.py#L109) ·
 [Batching](../../text/analysis/attributed_sources.py#L83) ·
-[Scratch storage](../../text/analysis/attributed_writing.py#L536)
+[Scratch storage](https://github.com/aaronspindler/pandect/blob/018e7b33ea20ee0765cc22ce9e9f9d42206cf945/text/analysis/attributed_writing.py#L558-L567)
 
 ## P2
 
@@ -335,7 +336,7 @@ timeouts can return the same status code, so the old count remains under the
 new dates with no indication that it is stale. A synthetic Chromium probe
 confirmed this state. Mark the count pending on edits and distinguish a
 superseded request from a transport failure.
-[Failure handler](../../ui/static/ui/workspace.js#L282) ·
+[Failure handler](https://github.com/aaronspindler/pandect/blob/018e7b33ea20ee0765cc22ce9e9f9d42206cf945/ui/static/ui/workspace.js#L282-L287) ·
 [Writing form](../../text/templates/text/person_writing.html#L40)
 
 ### AUDIT-025 — The Processing browser test still targets a removed disclosure
@@ -397,7 +398,7 @@ for the reviewed workflow. Three now have narrower remaining scope.
 | AUDIT-003 | Superseded for new runs | Selection and source snapshotting now cap a run at 10,000 messages and 16 MiB. Request work under the case lock still scales to those bounds. [Selection](../../text/writing_views.py#L108) · [Limits](../../text/analysis/attributed_sources.py#L47) |
 | AUDIT-004 | Open · P2 | Detail, Important and export still rehash the complete original set. The new caps bound the cost of newly submitted runs. [Result reader](../../core/analysis/run_views.py#L88) |
 | AUDIT-005 | Partial · P2 | The metadata-only path predates the pending work. Version 1 attributed reports now verify original message bytes. Legacy writing reports still use the metadata-only path, relevant when content changes outside normal saves while its stored checksum stays unchanged. [Both report paths](../../core/evidence_chat/analysis_reports.py#L101) |
-| AUDIT-006 | Partial · P2 | The timestamp issue, including in Person Writing, predates the pending work. Updated Person Writing excludes date-only messages from dated selections and treats them as untimed in comparisons. Generic writing, conversation grouping and structured Chat counts still use the placeholder instant. [Writing selection](../../text/writing_views.py#L70) · [Comparison](../../text/analysis/attributed_writing.py#L544) |
+| AUDIT-006 | Partial · P2 | The timestamp issue, including in Person Writing, predates the pending work. Updated Person Writing excludes date-only messages from dated selections and treats them as untimed in comparisons. Generic writing, conversation grouping and structured Chat counts still use the placeholder instant. [Writing selection](../../text/writing_views.py#L70) · [Comparison](https://github.com/aaronspindler/pandect/blob/018e7b33ea20ee0765cc22ce9e9f9d42206cf945/text/analysis/attributed_writing.py#L543-L554) |
 | AUDIT-007 | Open · P2 | The 200-exclusion limit also affected Person Writing at HEAD. Both generations accepted 200 quotation spans and rejected 201 in local probes. |
 | AUDIT-008 | Open · P2 | A failed index with exhausted transport retries still requires recovery to remove archived passages remotely. Local canonical reads reject archived material. [Retry and reconciliation](../../core/case_search/lifecycle.py#L128) |
 | AUDIT-009 | Open · P2 | A wrong-typed receipt status can still escape controlled delivery recovery. The recent polling and scheduling changes leave the status check intact. [Current check](../../core/case_search/lifecycle.py#L206) |

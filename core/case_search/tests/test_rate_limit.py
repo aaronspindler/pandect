@@ -5,9 +5,11 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from uuid import uuid4
 
+from django.contrib.auth import get_user_model
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
 from django.utils import timezone
 
+from cases.models import Case
 from core.case_search import cloudflare, rate_limit
 from core.case_search.hosted import reserve_interactive_search
 from core.case_search.tests.fixtures import CONFIG
@@ -64,11 +66,19 @@ class SharedSearchRateLimitTests(TransactionTestCase):
 
     @patch("core.case_search.cloudflare.build_opener")
     def test_http_429_defers_another_namespace_without_a_network_request(self, opener):
+        owner = get_user_model().objects.create_user(username="search-rate")
+        case = Case.objects.create(owner=owner, name="Synthetic rate limit")
         first = HostedSearchIndex(
-            account=CONFIG["account"], namespace=CONFIG["namespace"]
+            case_key=case.pk,
+            revision=case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
         )
         other_namespace = HostedSearchIndex(
-            account=CONFIG["account"], namespace="other-synthetic"
+            case_key=case.pk,
+            revision=case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace="other-synthetic",
         )
         headers = Message()
         headers["Retry-After"] = "120"

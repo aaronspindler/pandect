@@ -15,11 +15,10 @@ the person being edited.
 draft beside newer values for **Save reviewed changes**. Records belong to
 their original case.
 
-The person page shows contact details, social accounts, and POIs first.
+The person page shows reported contact details, social accounts, and POIs first.
 **Record details** holds saved read-only notes, name components, and timestamps.
-**Related evidence** and **Related findings** follow these sections. The identity
-caption appears below the person's name. Owner-only **Delete person** is at the
-bottom of the page and opens the separate confirmation.
+**Related evidence** and **Related findings** follow these sections. Owner-only
+**Delete person** opens a separate confirmation from the bottom of the page.
 
 Only owners can delete an individual person after named confirmation.
 Person locations and communication links block deletion even when archived.
@@ -79,10 +78,10 @@ fresh review. Deleting the person or case removes its social accounts.
 #### Find accounts with Sherlock
 
 Open **Sherlock scans** under **Social accounts**. Owners and editors can pick
-a saved username or enter a new one, then choose **Run scan**. Pandect sends
-that username to the supported public sites in Sherlock's bundled catalogue,
-including sites Sherlock marks as adult. The scan uses the whole supported
-catalogue and requires no site selection or case setup. The person's name,
+a saved username or enter a new one, then choose **Run scan** when
+[external services](cases.md#external-ai-and-hosted-search) are available.
+Pandect sends that username to the supported public sites in Sherlock's
+bundled catalogue, including sites Sherlock marks as adult. The person's name,
 contacts, and evidence stay in the case. Probes use validated public IPv4
 addresses. The installation admits one queued or running scan at a time, up to
 12 starts per UTC hour and four per account and case. Resubmitting the same
@@ -109,11 +108,12 @@ attached. Viewers can inspect scan results and saved decisions.
 Check **Site coverage** to distinguish a site with no match from a site Sherlock
 skipped, a site that blocked the check, or a request that failed. Closed or
 interrupted scans are accessible from **Processing** and from the person's scan
-history. An interrupted scan becomes a failed attempt at its deadline. The
-scan page and Processing refresh automatically. Owners and editors can retry
-from the status page. Completed and failed scans and their reviews travel with
-a case package. The review keeps its citation when a permanently deleted
-source becomes unavailable.
+history. An interrupted scan becomes a failed attempt at its deadline. Queued
+scans recheck external-services settings before starting, and active scans stop
+at their next authorization check after the settings change. Owners and editors
+can retry from the status page when external services are available again.
+Completed and failed scans and their reviews travel with a case package. The
+review keeps its citation when a permanently deleted source becomes unavailable.
 
 ### Points of interest
 

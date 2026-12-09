@@ -67,8 +67,8 @@ Application events use fixed operation and error codes, status, counts,
 durations, and typed UUIDs where available. Exception diagnostics use the
 exception class and code location. Keep the console streams private because
 UUIDs identify internal records. The optional
-[request audit](request-activity.md) retains detailed requests in separate private
-storage for installation superusers. Local debug console email can contain private links.
+[request audit](request-activity.md) stores detailed records in PostgreSQL for
+installation superusers. Local debug console email can contain private links.
 
 ## Switch to one local Celery worker
 
@@ -180,7 +180,12 @@ off-host. Record the application revision, PostgreSQL and Redis versions, and
 private storage roots with the snapshot. PostgreSQL holds accounts, case and
 evidence metadata, captured text, and private task arguments and results.
 With default Compose storage, `app_data` holds originals and derived files,
-and `redis_data` holds Celery messages already published to the broker.
+and `redis_data` holds Celery messages already published to the broker. When
+request capture is enabled, the default PostgreSQL backup also includes audit
+history and deletion markers, and `app_data` includes private request bodies.
+Include any dedicated audit database or body mount in the same backup. Preserve
+the fingerprint key and version in the secret backup. Keep a recoverable copy
+of the deletion ledger through the most recent confirmed deletion.
 
 ### Capture a matching backup
 
@@ -235,19 +240,20 @@ web. Follow [local setup](development.md) for a separate owner-only recovery
 environment with fresh secrets, closed signups, and external services unset.
 Clear production Django, PostgreSQL, Pandect, and Compose shell overrides. Use
 a new project name with fresh volumes and its own isolated Redis service.
+Run the following steps in the same shell so the recovery helper stays available.
 
 ```sh
+snapshot=/absolute/path/to/completed-snapshot
+recovery_env=/absolute/path/to/recovery.env
+recovery_project=pandect-recovery-$(date -u +%Y%m%d%H%M%S)
+
+recovery() {
+  POSTGRES_PORT=0 PANDECT_WEB_PORT=0 \
+    docker compose -f compose.yaml --env-file "$recovery_env" -p "$recovery_project" "$@"
+}
+
 (
   set -eu
-  snapshot=/absolute/path/to/completed-snapshot
-  recovery_env=/absolute/path/to/recovery.env
-  recovery_project=pandect-recovery-$(date -u +%Y%m%d%H%M%S)
-
-  recovery() {
-    POSTGRES_PORT=0 PANDECT_WEB_PORT=0 \
-      docker compose -f compose.yaml --env-file "$recovery_env" -p "$recovery_project" "$@"
-  }
-
   test -f "$snapshot/COMPLETE"
   existing_volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$recovery_project")
   test -z "$existing_volumes"
@@ -262,14 +268,20 @@ a new project name with fresh volumes and its own isolated Redis service.
   recovery run --rm --no-deps -T redis tar -C /data -xf - \
     < "$snapshot/redis-data.tar"
   recovery run --rm --no-deps -T web python manage.py migrate --check
-
-  recovery up -d --wait web
-  recovery port web 8000
 )
 ```
 
-Web starts on a random loopback port after all restores succeed. Redis and
-workers remain stopped during verification. Verify records and original
+Keep web stopped after the archive restore. If the installation has request
+history, follow [Restore request history](request-activity.md#restore-request-history)
+to merge later deletions and reconcile the restored body volume. This applies to
+paused capture and metadata-only histories too. Once recovery succeeds, start
+web for review on a random loopback port.
+
+```sh
+recovery up -d --wait web && recovery port web 8000
+```
+
+Redis and workers remain stopped during verification. Verify records and original
 checksums. On failure, inspect the isolated project and retry in a fresh one.
 Retain the original project and volumes until recovery is qualified. To stop
 recovery, repeat its Compose flags with `stop`.
@@ -336,8 +348,16 @@ docker compose build
 docker compose run --rm --no-deps web python manage.py migrate --noinput
 ```
 
-Verify the migrated inventory and original checksums, then run
-`docker compose up --no-build --wait` and check worker execution.
+Verify the migrated inventory and original checksums. With Redis ready, queue
+release-time discovery of enabled message lead scans before resuming work:
+
+```sh
+docker compose up -d --wait redis
+docker compose run --rm --no-deps -T web python manage.py queue_message_lead_scans
+docker compose up --no-build --wait
+```
+
+Check worker execution after startup.
 
 Gunicorn serves the application; WhiteNoise serves build-collected public assets.
 Rebuild after template/static changes and deploy matching templates/hashed-asset
@@ -351,6 +371,21 @@ backups. Apply migrations before starting web and workers. Debug
 defaults off, requiring HTTPS session and CSRF cookies. Run
 `python manage.py check --deploy` with actual configuration and resolve findings.
 Trust proxy headers only behind a controlled proxy.
+
+## Air-gap mode
+
+Stop web and workers, set `PANDECT_AIRGAP=true` for all of them, then start
+them with the same configuration. It blocks optional external services for every case,
+including provider cleanup calls and browser map tiles. Case settings still
+record the owner's preference for use when the installation is back online.
+Use filesystem media in this mode. For an installation using R2, move the
+existing media to private local storage before switching the backend.
+
+Account mail is written to the `mail` directory beside the configured media
+directory. Provision it on persistent storage with owner-only access before
+starting web. Use local PostgreSQL, Redis, and any private geographic services.
+Use network egress controls for a physical air gap and to stop exchanges that
+have already started. The application cannot recall data previously sent.
 
 ## Private Cloudflare R2 media storage
 
@@ -611,9 +646,10 @@ failed deploy job.
 
 The [CD workflow](../.github/workflows/cd.yml) accepts successful CI runs
 from upstream `main` pushes. Its secret-free preflight verifies the triggering
-CI attempt and its tested commit before selecting a version. Confirmed docs-only
-runs and fully tested changes that only affect tests or the standalone Worker
-skip Django publication and deployment. See the [CI classification](validation.md#ci-classification-and-the-merge-gate).
+CI attempt and its tested commit before selecting a version. The
+[CI classification](validation.md#ci-classification-and-the-merge-gate) compares
+against the last verified production rollout. A push containing only
+documentation can still release earlier application changes in that range.
 
 For an eligible Django release, native Linux AMD64 and ARM64 builds publish
 `build-<CD run ID>-<attempt>-amd64` and `build-<CD run ID>-<attempt>-arm64`.
@@ -766,7 +802,8 @@ invitation, password reset, and confirmation emails use that exact origin.
 Invitations require verified recipient email and expire after seven days.
 Delivery shares PostgreSQL-backed hourly budgets of 30 sends per owner or case,
 10 per recipient, and 300 per installation, with a one-minute resend cooldown.
-After delivery failure, fix SMTP before owner-initiated resend. Sign-in resumes
+Case invitations stay pending when external services are off. After a delivery
+failure, check the case switch and SMTP before owner-initiated resend. Sign-in resumes
 valid invitations through a short-lived signed browser cookie or existing session.
 
 Configure [SMTP settings](development.md#configuration) before sending mail.
@@ -784,7 +821,7 @@ Keep Email preview off in Cloudflare because account emails contain one-time lin
 Case, account, and invitation responses disable caching and default to
 `Referrer-Policy: same-origin`. This preserves native same-origin form CSRF
 validation while suppressing referrers to other origins. Explicit external source
-links use `noreferrer`. Approved tile redirects use origin-only referrers. Do not
+links use `noreferrer`. External tile redirects use origin-only referrers. Do not
 cache authenticated case material at a reverse proxy or CDN. Preserve
 `config.privacy.PrivateAccessLogger` and the ASGI entry point when overriding
 the Gunicorn command. The [application logs](#application-logs) use named routes.

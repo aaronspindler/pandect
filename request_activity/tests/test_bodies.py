@@ -416,6 +416,10 @@ class BodyStorageTests(SimpleTestCase):
         with bodies.open_body(self.uid) as body:
             return body.read()
 
+    def erase(self, event_id):
+        with bodies.erasing_retained_body(event_id):
+            pass
+
     def test_empty_unread_partial_and_delete(self):
         self.assertEqual(self.finish(self.make(""), complete=False)["state"], "unread")
         self.assertEqual(self.finish(self.make(""))["state"], "empty")
@@ -424,10 +428,24 @@ class BodyStorageTests(SimpleTestCase):
         result = self.finish(capture, complete=False)
         self.assertEqual(result["state"], "partial")
         self.assertEqual(result["captured_bytes"], len(self.read()))
-        bodies.delete_body(self.uid)
-        bodies.delete_body(self.uid)
+        self.erase(self.uid)
         with self.assertRaises(FileNotFoundError):
             self.read()
+
+    def test_default_body_directory_survives_a_new_producer(self):
+        install = self.directory
+        self.directory = install / "data" / "request-bodies"
+        with (
+            self.settings(BASE_DIR=install),
+            patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": ""}),
+        ):
+            capture = self.make("text/plain")
+            capture.feed(b"durable body")
+            self.assertEqual(self.finish(capture)["state"], "complete")
+            self.assertEqual(self.directory.parent.stat().st_mode & 0o777, 0o700)
+            self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
+            self._release_capture_directory()
+            self.assertEqual(self.read(), b"durable body")
 
     def test_bodies_are_private_and_not_interpreted_as_paths(self):
         capture = self.make("application/octet-stream")
@@ -468,13 +486,13 @@ class BodyStorageTests(SimpleTestCase):
             self.assertEqual(list(self.directory.iterdir()), [])
             self.assertEqual([p.stem for p in original.iterdir()], [str(original_id)])
             with self.assertRaises(OSError):
-                bodies.delete_body(original_id)
+                self.erase(original_id)
             later = self.make("application/octet-stream")
             later.feed(b"new request")
             self.assertEqual(self.finish(later)["state"], "unavailable")
             self.directory.rmdir()
             original.rename(self.directory)
-            bodies.delete_body(original_id)
+            self.erase(original_id)
 
     def test_split_secret_never_enters_durable_buffer(self):
         for ctype, pieces in (
@@ -494,7 +512,7 @@ class BodyStorageTests(SimpleTestCase):
                 self.assertEqual(self.finish(capture)["state"], "complete")
                 self.assertNotIn(b"synthetic-secret", self.read())
                 self.assertIn(b"note", self.read())
-                bodies.delete_body(self.uid)
+                self.erase(self.uid)
                 capture = self.make(ctype)
                 for chunk in pieces[:-1]:
                     capture.feed(chunk)
@@ -633,7 +651,7 @@ class BodyStorageTests(SimpleTestCase):
                 self.assertEqual(self.read(), expected)
                 self.assertEqual(result["observed_bytes"], len(raw))
                 self.assertEqual(result["captured_bytes"], len(expected))
-                bodies.delete_body(self.uid)
+                self.erase(self.uid)
 
     def test_multipart_mixed_scheme_and_nested_password_fields(self):
         url = "  hTTps://example.test/invitations/synthetic-token/\t"
@@ -724,11 +742,18 @@ class BodyStorageTests(SimpleTestCase):
         capture = self.make("text/plain")
         capture.feed(b"body")
         self.finish(capture)
-        with self.assertRaises(BlockingIOError), bodies.orphan_candidates():
+        with self.assertRaises(BlockingIOError), bodies.offline_body_directory():
             self.fail("Expected active producer to exclude cleanup")
         self._release_capture_directory()
-        with bodies.orphan_candidates() as ids:
-            self.assertEqual(list(ids), [self.uid])
+        with bodies.offline_body_directory() as fd:
+            candidates = []
+
+            def keep_all(batch):
+                candidates.extend(batch)
+                return []
+
+            self.assertEqual(bodies.clean_orphan_files(fd, keep_all, 100), 0)
+        self.assertEqual(candidates, [(self.uid, "body")])
 
     def test_streamed_multipart_file_larger_than_event_spool(self):
         chunk = bytes(range(256)) * 1024

@@ -82,11 +82,10 @@ class EvidenceForm(BaseEvidenceForm):
         for name in self.type_fields:
             field = self.fields[name]
             field.label = f"Declared {field.label.lower()}{units.get(name, '')}"
-            field.help_text = "Information you supply; not automatically verified."
             if name == "duration":
-                field.help_text += " Use a duration such as 00:01:30."
+                field.help_text = "Use a duration such as 00:01:30."
             elif name == "language":
-                field.help_text += " Use a language tag such as en."
+                field.help_text = "Use a language tag such as en."
         for field in self.fields.values():
             if isinstance(field.widget, forms.Textarea):
                 field.widget.attrs["rows"] = 4
@@ -108,8 +107,7 @@ class EvidenceForm(BaseEvidenceForm):
             self.fields["body"].label = "Original text"
             self.fields["body"].help_text = (
                 f"Up to {filesizeformat(settings.PANDECT_MAX_TEXT_BYTES)}. "
-                "Upload a text file as a Document to preserve its exact bytes; "
-                "browsers can change line endings."
+                "To preserve the exact file bytes, upload the file as a Document."
             )
             self.fields["body"].widget.attrs.update(
                 {

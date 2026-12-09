@@ -77,7 +77,7 @@
       {% endif %}
       {% if selection %}
         {% include 'ui/components/form_field.html' with field=form.app only %}
-        <p>Preparation sends image previews to the case’s approved Cloudflare vision route.</p>
+        <p>Preparation sends image previews to the configured Cloudflare vision service.</p>
         <div class="actions"><button class="button button-primary" type="submit" name="picker_action" value="prepare">Prepare message review</button></div>
       {% endif %}
     </form>

@@ -2,7 +2,7 @@
 <section class="analysis-section" aria-labelledby="visible-structure">
   <h2 id="visible-structure" tabindex="-1">Visible structure</h2>
   <p><a class="record-link" href="{{ layout.source.original_url }}">{{ layout.source.item.title }}</a></p>
-  <p class="muted">These groupings are inferred from visible words and their positions.{% if layout.has_messages %} Displayed names and times leave the sender, delivery time, and reply relationships unverified.{% endif %}</p>
+  <p class="muted">Inferred layout{% if layout.has_messages %} · Names and times as displayed{% endif %}</p>
   {% if layout.previous or layout.next %}
   <nav class="pagination" aria-label="Layout sources">
     {% if layout.previous %}<a class="button button-secondary" href="{% querystring run_query layout=layout.previous %}#visible-structure">Previous source</a>{% endif %}

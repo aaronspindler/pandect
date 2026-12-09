@@ -73,11 +73,6 @@ urlpatterns = [
         settings_views.case_reporting_timezone,
         name="case_reporting_timezone",
     ),
-    path(
-        "<uuid:case_id>/settings/external-analysis/",
-        settings_views.case_external_analysis,
-        name="case_external_analysis",
-    ),
     path("<uuid:case_id>/delete/", views.case_delete, name="case_delete"),
     path(
         "<uuid:case_id>/invitations/new/",

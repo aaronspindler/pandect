@@ -32,7 +32,7 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 page.goto(self.url("core:evidence:create", case_id=self.case.pk))
                 expect(page.locator("[data-bulk-fallback]")).to_be_visible()
                 expect(page.locator("[data-bulk-upload]")).to_be_hidden()
-                page.get_by_role("link", name="add one file at a time").click()
+                page.get_by_role("link", name="Upload one file", exact=True).click()
                 expect(page).to_have_url(
                     self.url("core:evidence:create", case_id=self.case.pk)
                     + "?kind=document"

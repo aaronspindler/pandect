@@ -102,6 +102,7 @@ class AuditRequest:
             "server_host": server_host,
             "server_port": server_port,
             "ip_source": source,
+            "outcome": "pending",
             "authentication": "unknown",
             "content_type": singleton(signals, "content-type", 8192),
             "content_length": singleton(signals, "content-length", 20) or None,
@@ -246,6 +247,10 @@ class RequestAuditMiddleware:
                 complete = not message.get("more_body", False)
 
         try:
+            try:
+                await self.capture.begin(audit.event)
+            except Exception:
+                self.capture.note_gap()
             return await self.app({**scope, SCOPE_KEY: audit}, receive, observe_send)
         finally:
             # Dispatch normally finalized before its console writes. Covers an

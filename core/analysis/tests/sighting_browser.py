@@ -150,7 +150,7 @@ class SightingBrowserTests(BrowserTestCase):
                 page.get_by_text("Available comparisons", exact=True).press("Enter")
                 expect(
                     page.get_by_text(
-                        "image-similarity comparisons are unavailable.",
+                        "Compare reported associations, matching plate readings",
                         exact=False,
                     )
                 ).to_be_visible()

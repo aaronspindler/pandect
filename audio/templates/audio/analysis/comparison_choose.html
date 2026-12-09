@@ -6,7 +6,7 @@
   <div>
     <h1>Choose comparison intervals</h1>
     {% if source_options|length == 1 %}<p>{{ source_options.0.label }}</p>{% endif %}
-    <p>Select up to six intervals in one recording. Include gaps or passages with clear speech to check how the three approaches compare.</p>
+    <p>Choose up to six intervals from one recording. Try a mix of gaps and clear speech.</p>
   </div>
 </header>
 {% if issue %}
@@ -44,8 +44,6 @@
       {% endfor %}
     </fieldset>
     {% include 'ui/components/pagination.html' with page=choices label='Saved interval pages' query=pagination_query|default:request.GET item_label='intervals' only %}
-  {% else %}
-    <p class="muted">Choose exact times from the recording to set up a comparison.</p>
   {% endif %}
   <details class="disclosure"{% if not choices or issue %} open{% endif %}>
     <summary>Add exact ranges</summary>

@@ -10,6 +10,9 @@ from core.parsers import read_source, run_parser
 
 MAX_IMAGES_PER_RUN = 16
 MAX_PREVIEW_BYTES = 2 * 1024 * 1024
+OCR_REVIEW_WARNING = (
+    "Compare candidate text with the original for omissions and misread characters."
+)
 
 
 def ocr(sources, parameters, *, authorize, client):
@@ -112,9 +115,7 @@ def ocr(sources, parameters, *, authorize, client):
                     },
                 )
             )
-    warnings.append(
-        "Compare candidate text with the original for omissions and misread characters."
-    )
+    warnings.append(OCR_REVIEW_WARNING)
     if omitted:
         warnings.append(
             f"{omitted} images or pages exceeded the limit of {MAX_IMAGES_PER_RUN}."

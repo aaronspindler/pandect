@@ -23,7 +23,7 @@ from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 
 
 class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
-    def test_geographic_setup_and_approval_are_shown_before_source_selection(self):
+    def test_geographic_setup_and_case_block_are_shown_before_source_selection(self):
         url = reverse(
             "core:analysis:create",
             args=(self.case.pk,),
@@ -31,7 +31,7 @@ class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
         )
         self.login("owner")
         response = self.client.get(url)
-        message = "Ask the operator to configure the service."
+        message = "Ask the operator about service availability."
         self.assertContains(response, message, count=1)
         self.assertLess(
             response.content.index(message.encode()),
@@ -45,13 +45,20 @@ class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
             PANDECT_MAP_CONTEXT_USER_AGENT="Pandect test",
             PANDECT_MAP_CONTEXT_LOCAL=False,
         ):
+            ready = self.client.get(url)
+            self.assertFalse(ready.context["form"].configuration_readiness)
+            self.case.external_ai_enabled = False
+            self.case.save(update_fields=["external_ai_enabled"])
             owner = self.client.get(url)
-            self.assertContains(owner, "Review geographic destinations")
-            self.assertContains(owner, "?destinations=1#geographic-approval-heading")
+            self.assertContains(
+                owner, "Enable external services in Case settings to run this analysis."
+            )
+            self.assertContains(owner, "Open Case settings")
+            self.assertContains(owner, "#ai-processing")
             self.login("editor")
             editor = self.client.get(url)
             self.assertContains(editor, "Ask the case owner to review Case settings.")
-            self.assertNotContains(editor, "#geographic-approval-heading")
+            self.assertNotContains(editor, "#ai-processing")
 
     def document(self, **kwargs):
         return DocumentEvidence.objects.create(

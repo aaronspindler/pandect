@@ -130,8 +130,8 @@ available after verification. Start a new proposal to use newer comparisons.
 
 ## Evidence chat
 
-A verified owner or editor can ask a question when the owner has enabled external
-AI and approved the configured Cloudflare destinations. In **Case Tools →
+A verified owner or editor can ask a question when the Cloudflare destinations
+are configured and external services are enabled. In **Case Tools →
 Evidence chat**, write a question or choose an example to find passages, trace
 a timeline, or compare accounts. An example opens in the question box for
 editing. **Send** shares the question with current case members and starts the
@@ -152,7 +152,7 @@ requests, and track reviewed entries and gaps. If a bounded search cannot answer
 a population-wide question, Chat can ask you to confirm a wider review in a new
 question. Queued and failed checks leave Chat available.
 
-Case members can read published replies and open their sources while external AI
+Case members can read published replies and open their sources while external processing
 is disabled. Changed or archived sources can withhold a reply. Updating a dated
 answer creates a linked turn with a fresh cutoff. An investigator can approve a
 proposed native PDF extraction and resume the original question against the same
@@ -241,8 +241,9 @@ several citations appear once for each relevant evidence record.
 ## Inspecting run results
 
 Saved results lead with findings, supporting entries, measurements, and cited
-evidence. **Limitations**
-shows warnings and coverage. **Finding details** holds technical anchors and
+evidence. **Coverage and notes** shows gaps, warnings specific to the run, and
+any open questions suggested by AI. Run overviews expand the notes when they
+contain warnings about the run. **Finding details** holds technical anchors and
 secondary measurements. **Analysis run details** or **Details and history**
 holds selected inputs, execution settings, earlier runs, downloads and rerun
 controls. Runs show 50 findings per page. Structured values paginate separately
@@ -290,7 +291,8 @@ recovery. See [worker recovery](background-tasks.md#failure-inspection-and-recov
 
 ## External AI configuration
 
-Pandect runs model-based checks only through Cloudflare AI Gateway. Configure the serving provider and gateway credentials on the web and worker services. Each case owner controls external AI and the material each destination may receive.
+Pandect runs model-based checks through Cloudflare AI Gateway. Configure the
+serving provider and gateway credentials on web and workers.
 
 ### Use external AI
 
@@ -299,8 +301,9 @@ and worker. For [native development](development.md#run-python-on-the-host),
 restart both processes with `uv run --locked --env-file .env`. For a hosted
 installation, apply the same settings to both services.
 
-The owner enables external AI and approves the configured destinations in
-[Case settings](cases.md#external-ai-and-hosted-search).
+Configured models are available when
+[external services](cases.md#external-ai-and-hosted-search) are on for the
+case and the installation is online.
 
 ### Model choices for case owners
 
@@ -478,11 +481,10 @@ its case and run. Other inference also has daily limits of 256 attempts and
 64 MiB per account, and 512 attempts and 128 MiB per case. Provider token and
 billing limits also apply.
 
-Match web/worker configuration. Pandect retains the provider, API format, any
-stored-key alias, and inference settings without secrets. A changed execution
-stops queued work recoverably. Approval binds to a case and named destination.
-After revocation or a destination change, a case owner can review the new routes.
-Start a new request to use newly approved routes. Retained results stay readable.
+Match web and worker configuration. Pandect retains the provider, API format,
+stored-key alias, and inference settings without secrets. Changing the route or
+turning external services off stops queued work for the previous settings.
+Start a new request to use the current route. Retained results stay readable.
 
 Review logging and retention with the provider and, if used, Cloudflare.
 `store=false` for OpenAI and the Cloudflare skip-cache/no-log headers are subject

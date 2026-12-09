@@ -98,7 +98,7 @@ class DocumentPreviewTests(EvidenceViewTestMixin, TestCase):
         item = self.document(content)
         self.login("viewer")
         detail = self.client.get(self.url("detail", item, kind="document"))
-        self.assertContains(detail, "Decoded UTF-8 display")
+        self.assertContains(detail, "Byte-order mark omitted from preview.")
         self.assertContains(detail, "&lt;script&gt;")
         self.assertNotContains(detail, '<script>alert("source")')
         self.assertContains(detail, "end  ")

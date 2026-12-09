@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
-  <header class="page-header"><div><h1>Import message {{ source_label }}</h1><p>Review each conversation and confirm its participants.</p></div></header>
+  <header class="page-header"><div><h1>Import message {{ source_label }}</h1></div></header>
   <p>Up to {{ max_bytes|filesizeformat }} and {{ max_source_rows }} source rows per file. Select up to {{ max_ready_rows }} messages per review.</p>
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form{% if html_batch_limit %} data-html-batch-limit="{{ html_batch_limit }}"{% endif %}>
     {% csrf_token %}{{ form.submission_id }}
@@ -39,7 +39,7 @@
       </div>
     </details>
     <details class="disclosure"{% if form.title.value or form.source.value or form.title.errors or form.source.errors %} open{% endif %}><summary>Source details for a new {{ source_label }}</summary><div class="form-layout">{% include 'ui/components/form_field.html' with field=form.title only %}{% include 'ui/components/form_field.html' with field=form.source only %}</div></details>
-    <p class="muted">The original {{ source_label }} stays in Evidence. Review the messages and participants before adding them.{% if form.errors and not form.document.value %} Select the file again to retry.{% endif %}</p>
+    <p class="muted">Preparation saves the original {{ source_label }} to Evidence.{% if form.errors and not form.document.value %} Select the file again to retry.{% endif %}</p>
     {% if html_batch_limit %}
       <p role="status" data-html-batch-feedback hidden></p>
       <ul class="import-results" data-html-batch-errors hidden></ul>

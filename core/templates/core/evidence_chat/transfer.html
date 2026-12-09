@@ -1,3 +1,3 @@
 {% if external_destination %}
-<p class="chat-transfer help-text">Cloudflare AI Search finds relevant evidence. Your question, relevant chat history and excerpts go to <strong>{{ external_destination }}</strong>. Start your question with <strong>Full review:</strong> to request a review of all eligible evidence. A full review can send multiple requests.</p>
+<p class="chat-transfer help-text">Search uses Cloudflare AI Search. Your question, relevant chat history and excerpts go to <strong>{{ external_destination }}</strong>.{% if show_full_review %} Start with <strong>Full review:</strong> to review all eligible evidence across one or more requests.{% endif %}</p>
 {% endif %}

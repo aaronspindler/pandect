@@ -65,7 +65,7 @@ PAIR_MESSAGE_OPERATIONS = frozenset(
 INPUT_GUIDANCE = {
     "plate_ocr": (
         "One retained JPEG or PNG image. Geometric detection searches for "
-        "possible plates. An approved model reads the central line. Misses and false "
+        "possible plates. The model reads the central line. Misses and false "
         "candidates are possible; review every reading against the original."
     ),
     "native_text": (
@@ -84,7 +84,7 @@ INPUT_GUIDANCE = {
         "are each limited to 16 MiB."
     ),
     "ocr": (
-        "JPEG and PNG images or scanned PDF pages, read by the approved vision model. "
+        "JPEG and PNG images or scanned PDF pages, read by the vision model. "
         "Only prepared images are sent. Handwriting, mixed text, other languages "
         "and poor scans may have incomplete coverage. Inspect extracted text "
         "against the original."

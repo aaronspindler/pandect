@@ -129,7 +129,7 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(response.context["weak_region_count"], 4)
         self.assertContains(response, "Show weak regions")
         self.assertNotContains(response, "NOISE987")
-        self.assertContains(response, "Heuristic score, not a probability")
+        self.assertContains(response, "Plate-likeness score")
         shown = self.client.get(url, {"weak": "1"})
         self.assertEqual(len(shown.context["items"]), 5)
         self.assertTrue(all("weak=1" in item["url"] for item in shown.context["items"]))
@@ -175,8 +175,8 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "No regions met the plate filter")
         self.assertFalse(ExtractedPassage.objects.filter(result=run.result).exists())
         shown = self.client.get(url, {"weak": "1"})
-        self.assertContains(shown, "Plate-likeness: 0/100")
-        self.assertContains(shown, "Weak region")
+        self.assertContains(shown, "0/100 (heuristic)")
+        self.assertContains(shown, "Below the default plate filter")
 
     def test_historical_unscored_results_remain_visible(self):
         run = self.start()

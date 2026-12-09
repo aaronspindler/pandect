@@ -298,6 +298,7 @@ def _historical_fields(label, row):
     elif label == "core.analysisresult":
         provenance = row["provenance"].copy()
         provenance.pop("external_approval", None)
+        provenance.pop("external_services_revision", None)
         if "execution" in provenance:
             provenance["execution"] = _historical_execution(provenance["execution"])
         row["provenance"] = provenance
@@ -1758,6 +1759,7 @@ def insert(graph, owner, name, files):
     case = instances["cases.case"][UUID(graph["case_id"])]
     case.owner = owner
     case.name = name
+    case.external_ai_enabled = False
     # Self-links and current-generation links can point to a later insert.
     with connection.cursor() as cursor:
         cursor.execute("SET CONSTRAINTS ALL DEFERRED")

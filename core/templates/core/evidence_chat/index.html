@@ -10,7 +10,6 @@
   <div class="chat-intro">
     <span class="chat-intro-icon">{% include 'ui/components/icon.html' with name='message' %}</span>
     <h2 id="chat-start-heading">What would you like to find?</h2>
-    <p>Ask about the active evidence in this case. Follow citations back to the original records.</p>
   </div>
   {% if question_starters %}
   <section class="chat-examples" aria-labelledby="question-ideas-heading">
@@ -20,10 +19,9 @@
   {% endif %}
   {% include 'core/evidence_chat/composer.html' %}
 </section>
-{% else %}
+{% elif can_edit %}
 <div class="chat-read-intro">
-  {% if can_edit %}{% include 'core/evidence_chat/composer.html' %}
-  {% else %}<p>You can read the chats shared with this case. Owners and editors can ask questions.</p>{% endif %}
+  {% include 'core/evidence_chat/composer.html' %}
 </div>
 {% endif %}
 {% endblock %}

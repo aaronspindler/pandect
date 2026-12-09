@@ -7,10 +7,23 @@ from core.analysis.review_signals import REVIEW_SIGNALS
 from document.analysis import presentation as document
 from geo.analysis import presentation as geo
 from image.analysis import presentation as image
+from image.analysis.ai import OCR_REVIEW_WARNING
+from image.analysis.metadata import IMAGE_METADATA_WARNING
+from image.analysis.plates import PLATE_REVIEW_WARNING
 from phone.analysis import presentation as phone
 from phone.analysis.ingest import import_selection_warning
 from text.analysis import presentation as text
 from text.analysis.ai import CITED_SUGGESTION_BASIS, CITED_SUGGESTION_WARNING
+from text.analysis.deterministic import ENTITY_SCOPE_WARNING
+
+# These saved notes describe methods in general. Keep coverage specific to the run.
+METHOD_WARNINGS = (
+    CITED_SUGGESTION_WARNING,
+    ENTITY_SCOPE_WARNING,
+    IMAGE_METADATA_WARNING,
+    OCR_REVIEW_WARNING,
+    PLATE_REVIEW_WARNING,
+)
 
 GROUPED_RESULTS = "core/analysis/result_groups.html"
 RESULT_VIEWS = {
@@ -90,7 +103,7 @@ def result_view(operation, items, formatter, *, query=None):
     return groups, template
 
 
-def focused_finding_context(operation, item, data):
+def focused_finding_context(operation, item, data, result_warnings):
     """Disclose technical locators and shorten only recognized retained wording."""
     if operation == "question_synthesis" and item["ai_suggestion"]:
         item["label"] = item["label"].removesuffix(" · AI suggestion")
@@ -128,7 +141,7 @@ def focused_finding_context(operation, item, data):
         if item.get("review_reason") == REVIEW_SIGNALS["quoted_claim"]:
             item["review_reason"] = ""
 
-    warnings = list(data.get("warnings") or ())
+    warnings = list(result_warnings)
     selection = data.get("metrics", {}).get("import_selection")
     coverage = ""
     if isinstance(selection, dict):
@@ -146,11 +159,4 @@ def focused_finding_context(operation, item, data):
                     f"Selected {selected} of {imported} newly imported messages. "
                     "Results cover the saved selection."
                 )
-    if operation == "content_events" and item["ai_suggestion"]:
-        warnings = [
-            "AI can misread tone, quotations, dates, or missing context."
-            if warning == CITED_SUGGESTION_WARNING
-            else warning
-            for warning in warnings
-        ]
     return {"finding_warnings": warnings, "finding_coverage": coverage}

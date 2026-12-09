@@ -15,8 +15,9 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | Find vehicle plates | One retained JPEG/PNG image | Geometric detection and a model reading of a prepared crop for each possible plate. Crops, source rectangles, preparation details and detection scores remain reviewable. This is a bounded heuristic for roughly horizontal rectangular plates with a central Latin text line; other shapes, scripts and layouts can be missed. |
 | Transcription | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings), English input | Candidate text with source recording intervals and original-timeline chunk offsets. No speaker identity or diarization. |
 
-Uploads queue applicable deterministic file checks and case-approved model
-checks. Follow-up analysis and hosted search use the exact saved extraction.
+Uploads queue applicable deterministic file checks. Configured model checks
+also run when external services are on. Follow-up analysis and hosted search
+use the exact saved extraction.
 Verify uncertain material against the original.
 
 ## Reviewing image metadata and OCR
@@ -128,7 +129,7 @@ no speech, unclear speech, or an indeterminate result. The listening copy uses
 16 kHz mono. The original remains available for review.
 
 After confirmation, Pandect sends only prepared audio windows to the current
-case-approved transcription destination. It compares 8 kHz and 16 kHz on the
+configured transcription destination. It compares 8 kHz and 16 kHz on the
 same 30-second grid, and 16 kHz with each target centered where possible. The
 listening reference stays in the case. Processing retains the model, original
 audio checksum, original-time bounds, audio preparation details, prepared WAV
@@ -175,8 +176,8 @@ and results record incomplete coverage.
 
 PDF OCR renders one page at a time. OCR sends prepared images, and transcription
 sends bounded recording chunks, through the
-[approved AI Gateway route](analysis.md#external-ai-configuration). The client
-checks access, source eligibility, approval and pinned execution before each
+[configured AI Gateway route](analysis.md#external-ai-configuration). The client
+checks access, source eligibility, external services, and pinned execution before each
 request. The worker repeats those checks before publication.
 
 Primary references:

@@ -1095,6 +1095,8 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         PANDECT_LOCAL_AI=SYNTHETIC_MESSAGE_LOCAL,
     )
     def test_forged_analysis_options_do_not_grant_authorization(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         preview = self.prepare()
         response = self.client.post(
             self.review_url(preview),

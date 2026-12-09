@@ -8,10 +8,11 @@ superusers have no access bypass.
 ## Import workflow
 
 1. Choose the UTF-8 Asset Location CSV, an optional vehicle, and the export
-   timezone. Use the timezone in the export account's profile. The form starts
-   at **America/Toronto**. Starting from a vehicle or filtered Trips preselects
-   the vehicle. Optionally supply a citation and confirm that **Created Time**
-   represents observation time.
+   timezone. Use the timezone in the export account's [miTrail profile
+   preferences](https://info.mitrail.com/en-US/profile-preferences-password-change-740866).
+   The form starts at **America/Toronto**. Starting from a vehicle or filtered
+   Trips preselects the vehicle. Optionally supply a citation and confirm that
+   **Created Time** represents observation time.
 2. **Upload CSV** retains the exact file as a Document and queues review
    preparation. Progress updates automatically with JavaScript. **Refresh
    status** works without JavaScript and **Retry updates** resumes paused
@@ -165,9 +166,10 @@ quoted logical records 64 Ki characters. Each phase has a ten-minute deadline,
 60-second statement timeout and 10-second lock timeout. Split files at these
 limits.
 
-Preparation/publication use the [PostgreSQL worker](background-tasks.md) with
-atomic domain/queue insertion. Publication locks case/import and rechecks edit
-access, integrity, and mappings before committing inserts/completion together.
+Preparation and publication use the [background worker](background-tasks.md).
+The domain write and delivery record commit together. Publication locks the
+case and import, rechecks edit access, integrity, and mappings, and commits the
+new rows and completion together.
 Repeated delivery and matching confirmation cannot duplicate rows or expose
 partial publication. Submitting different vehicle associations or a different
 duplicate choice after a confirmation reports a conflict with the saved choices.
@@ -177,9 +179,8 @@ completed import.
 Keep the worker running; stopped workers leave jobs queued safely. Sanitized
 failures allow three attempts per phase. Fix the cause before retrying; malformed
 rows need a new CSV. Recover running jobs only after confirming the original
-worker stopped; elapsed time is insufficient. Use the [fresh baseline](architecture.md#primary-keys-and-the-initial-schema)
-and matching web/worker revisions: old task paths are incompatible. Commands never
-reset runtime data automatically.
+worker stopped; elapsed time is insufficient. Use matching web and worker
+revisions when [upgrading](operations.md#upgrades-and-hosted-deployment).
 
 Publication queues applicable checks and refreshes [Trips](maps.md) for
 newly retained observations. Trip preparation can queue configured

@@ -11,13 +11,19 @@ repository. Public examples use fictional records and reviewed product images.
 | `/` | Product overview with a worked case, workplace and personal starting points, and three compact evidence examples. |
 | `/investigations/` | Task-based index for the four walkthroughs and nine topic guides. |
 | `/evidence/` | Everyday case work, then the tools, reports, and imports catalogue, with setup requirements and interface examples. |
-| `/trust/` | Case access, originals, retention and approval of external processing. |
+| `/trust/` | Case access, originals, retention, and control of external services. |
 | `/roadmap/` | Planned work and open questions. |
 | `/self-hosting/` | Short operator overview and links to GitHub documentation. **Self-host Pandect** is in the footer. |
 | `/getting-started/` | Your first case, with sample message excerpts and the reopening condition on page 2 of the safety hold notice. Linked from Conversations and Vehicle locations. |
 | `/sharing-records/` | Select records and preview the excerpts a packet recipient will see. Linked from Trust and the Features entry for preparing a copy. |
 | `/examples/safety-hold-notice.pdf` | A fictional three-page safety hold notice. The reader link opens page 2. `?download=1` downloads the same document. |
 | `/examples/bay-4-packet.html` | The Bay 4 excerpts in the same self-contained HTML format recipients open offline. |
+
+Lead Home with a short product explanation, one primary action to open the worked
+example, and a reviewed view of the workspace. Keep the quotation and citation
+beside the illustration. On small screens, put the workspace view after the main
+action. Follow with equally prominent workplace and personal examples, then the
+evidence examples.
 
 `/product/` permanently redirects to the homepage. The legacy `#self-hosting`
 bookmark lands on **Open source on GitHub** and `#self-hosting-heading` lands
@@ -41,8 +47,9 @@ and the bookmarks used in guides and external links.
 ## Topic guides
 
 The example library groups cases by the task a visitor wants to do. Each guide
-has a canonical URL in the XML sitemap and a return link to the library. The
-opening excerpts identify the file, page, row or entry used in the example.
+has a canonical URL in the XML sitemap and a return link to the library. Open
+with a fictional case and readable excerpts identifying the file, page, row,
+or entry. Show how to check the records and what the result leaves open.
 
 | Guide | Public route |
 | --- | --- |
@@ -116,7 +123,9 @@ catalogue tests when capabilities change.
 ## Content boundaries
 
 Describe supported features, optional setup, and planned work clearly. Explain
-when remote processing requires operator setup and case-owner approval.
+which services need operator setup and what they may receive. Show how owners
+can turn off the case's optional external services and how operators can block
+those services across the installation.
 Case Search uses a private Cloudflare index per enabled case. **Search evidence
 across cases** queries eligible cases the investigator can access. Describe
 coverage and link to the original sources. [Cloudflare AI Search](cloudflare-search.md)

@@ -57,7 +57,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
             _, payload = self.reviewed_create()
         rejected = self.client.post(self.create_url, payload)
         self.assertEqual(rejected.status_code, 200)
-        self.assertContains(rejected, "No configured or approved service")
+        self.assertContains(rejected, "No configured service")
         self.assertContains(page, "A service for this analysis is not configured.")
         self.assertEqual(rejected.context["form"]["sources"].value(), [self.source])
         self.assertFalse(AnalysisRun.objects.exists())

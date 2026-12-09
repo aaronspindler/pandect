@@ -278,7 +278,7 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_role("link", name="Add vehicle")).to_have_count(0)
                 page.get_by_role("link", name=title, exact=True).click()
                 expect(
-                    page.get_by_text("You have viewer access to this vehicle record.")
+                    page.get_by_text("Viewer · Read only", exact=True)
                 ).to_be_visible()
                 expect(page.get_by_role("link", name="Edit vehicle")).to_have_count(0)
                 expect(page.get_by_role("link", name="Delete vehicle")).to_have_count(0)

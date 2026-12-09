@@ -314,7 +314,7 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, 'data-max-file-bytes="4096"')
         self.assertContains(
             response,
-            f'href="{self.url("create")}?kind=document">add one file at a time',
+            f'href="{self.url("create")}?kind=document">Upload one file',
         )
         self.assertContains(response, f'href="{self.url("create")}?kind=text"')
         self.assertCountEqual(

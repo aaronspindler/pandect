@@ -15,7 +15,7 @@
   <div class="evidence-intake">
   <section class="form-layout" aria-labelledby="upload-files-heading">
   <h2 id="upload-files-heading" tabindex="-1">Upload files</h2>
-  <p data-bulk-fallback class="notice">Bulk uploads need browser support and JavaScript. You can always <a href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="document" %}">add one file at a time</a>.</p>
+  <p data-bulk-fallback class="notice"><a href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="document" %}">Upload one file</a></p>
   <form method="post" action="{{ intake_url }}" enctype="multipart/form-data" class="form-layout bulk-upload-form" data-bulk-upload data-max-file-bytes="{{ max_file_bytes }}" data-max-batch-files="{{ max_batch_files }}" hidden>
     {% csrf_token %}
     <div class="field bulk-file-picker">
@@ -27,7 +27,7 @@
     <summary>Shared source details <span class="optional">Optional</span></summary>
     <fieldset data-shared-details aria-describedby="shared-details-help">
       <legend class="visually-hidden">Shared source details</legend>
-      <p id="shared-details-help" class="muted">These details apply to pending files unless you edit that field for an individual file. Originals already added stay unchanged.</p>
+      <p id="shared-details-help" class="muted">Shared details apply to pending files unless you edit the field on an individual file.</p>
       {% for field in shared_fields %}
       <div class="field"><label for="{{ field.id_for_label }}">{{ field.label }}</label>{{ field }}{% if field.help_text %}<div class="help-text" id="{{ field.auto_id }}_helptext">{{ field.help_text }}</div>{% endif %}</div>
       {% endfor %}
@@ -42,17 +42,15 @@
   </form>
   </section>
   <div class="evidence-intake-methods">
-  <section class="content-section form-layout evidence-entry-methods" aria-labelledby="add-record-heading">
+  <section class="content-section form-layout" aria-labelledby="add-record-heading">
     <h2 id="add-record-heading" tabindex="-1">Add a record</h2>
-    <p class="muted">Paste text or enter an individual communication or location.</p>
     <nav class="evidence-intake-links" aria-labelledby="add-record-heading">
       <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="text" %}">Add text</a>
       {% for kind,label in manual_kinds %}<a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind=kind %}">{% if kind == "facetime" %}Add FaceTime call{% else %}Add {{ label|lower }}{% endif %}</a>{% endfor %}
     </nav>
   </section>
-  <section class="content-section form-layout evidence-entry-methods" aria-labelledby="import-records-heading">
+  <section class="content-section form-layout" aria-labelledby="import-records-heading">
     <h2 id="import-records-heading" tabindex="-1">Import records</h2>
-    <p class="muted">Choose an export or message screenshots.</p>
     <nav class="evidence-intake-links" aria-labelledby="import-records-heading">
       <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import vehicle locations</a>
       <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params %}">Import message CSV</a>

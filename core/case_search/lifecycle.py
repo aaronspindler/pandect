@@ -16,6 +16,7 @@ from django.db.models import Exists, F, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.models import Case, CaseActivity
 from cases.permissions import get_case_for_verified_user
 from core.models import (
@@ -61,28 +62,52 @@ def enqueue(index, *, run_after=None):
     delivery.enqueue(str(index.pk), str(index.token))
 
 
-def retire(index):
+def retire(index, *, schedule_cleanup):
     index.retired = True
     index.failures = 0
     index.error_code = ""
-    # Keep only the cleanup destination when the owner withdraws consent.
+    # Keep only the cleanup destination when search is disabled or rerouted.
     HostedSearchSource.objects.filter(index=index).delete()
     HostedSearchRefresh.objects.filter(index=index).update(superseded=True)
-    enqueue(index)
+    if schedule_cleanup:
+        enqueue(index)
+    else:
+        index.token = uuid4()
+        index.status = "failed"
+        index.error_code = "search_disabled"
+        index.save()
 
 
 @transaction.atomic
 def case_setting_changed(case):
+    case = Case.objects.select_for_update().get(pk=case.pk)
+    destination = (
+        cloudflare.configured_destination() if external_services_allowed(case) else None
+    )
+    if destination:
+        paused = HostedSearchIndex.objects.select_for_update().filter(
+            case_key=case.pk,
+            retired=True,
+            error_code="search_disabled",
+            account=destination["account"],
+        )
+        for index in paused:
+            index.error_code = ""
+            index.failures = 0
+            enqueue(index)
     live = HostedSearchIndex.objects.select_for_update().filter(
         case_key=case.pk, retired=False
     )
-    approved = (case.external_analysis_approval or {}).get("hosted_search") or {}
     for old in live:
-        if case.external_ai_enabled and approved == {
+        if destination == {
             "account": old.account,
             "namespace": old.namespace,
         }:
-            if old.revision != case.external_ai_revision:
+            if old.error_code == "search_disabled":
+                old.revision = case.external_ai_revision
+                old.failures, old.error_code = 0, ""
+                enqueue(old)
+            elif old.revision != case.external_ai_revision:
                 old.revision = case.external_ai_revision
                 if (
                     old.status == "queued"
@@ -92,19 +117,23 @@ def case_setting_changed(case):
                 else:
                     old.token = uuid4()
                     old.save(update_fields=["revision", "token"])
-            return
-        retire(old)
-    if case.external_ai_enabled:
-        index, created = HostedSearchIndex.objects.get_or_create(
-            case_key=case.pk,
-            revision=case.external_ai_revision,
-            defaults={
-                "account": approved.get("account", ""),
-                "namespace": approved.get("namespace", ""),
-            },
+            return old
+        retire(
+            old,
+            schedule_cleanup=bool(
+                destination and destination["account"] == old.account
+            ),
         )
-        if created:
-            enqueue(index)
+    if not destination:
+        return None
+    if HostedSearchIndex.objects.filter(revision=case.external_ai_revision).exists():
+        case.external_ai_revision = uuid4()
+        case.save(update_fields=["external_ai_revision"])
+    index = HostedSearchIndex.objects.create(
+        case_key=case.pk, revision=case.external_ai_revision, **destination
+    )
+    enqueue(index)
+    return index
 
 
 def active(index):
@@ -654,6 +683,7 @@ def step(index, *, refresh_page=None):
     from .recheck import compare_page, restart
 
     if index.retired:
+        cloudflare.check_external_services(index)
         cloudflare.request(index, "DELETE", missing_ok=True)
         if cloudflare.request(index, "GET", missing_ok=True) is not None:
             raise HostedSearchError("search_cleanup_pending")
@@ -729,7 +759,10 @@ def sync_index(index_id, token):
             progress_changed = True
             index.error_code = getattr(exc, "code", "search_disabled")
             retry_at = getattr(exc, "retry_at", None)
-            if retry_at and not exc.provider_throttled:
+            if index.error_code == "search_disabled":
+                index.status = "failed"
+                index.save()
+            elif retry_at and not exc.provider_throttled:
                 # A peer upload can use up the wait before the batch finishes.
                 enqueue(index, run_after=retry_at)
             else:

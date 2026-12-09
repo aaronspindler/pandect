@@ -4,7 +4,7 @@
   {% if position_map_available %}
   <div data-observation-map-info hidden>
     {% if tile_url %}<p class="help-text">The background map provider receives your IP address, site origin, and viewed map areas.</p>
-    {% else %}<p class="help-text">{{ tile_status }}{% if tile_approval_required and is_owner %} <a href="{{ tile_approval_url }}">Review background map approval</a>.{% endif %}</p>{% endif %}
+    {% else %}<p class="help-text">{{ tile_status }}{% if tile_settings_url and is_owner %} <a href="{{ tile_settings_url }}">Manage external services</a>.{% endif %}</p>{% endif %}
     <p class="muted">Circles are reported positions, squares are selected address estimates, and diamonds are lookup candidates.</p>
     <p role="status" class="sr-only" data-map-status></p>
   </div>

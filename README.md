@@ -14,10 +14,11 @@ evidence in private cases, collaborate, and trace findings to their sources.
 - Invite collaborators with viewer or editor access to each case.
 - Organize people and vehicles, and explore recorded events in a chronology.
 
-Core case work needs no AI credentials or subscription. Case owners can enable
-external AI for [passage search within and across eligible cases](docs/cloudflare-search.md),
+Core case work needs no AI credentials or subscription. Configured external
+services provide [passage search within and across eligible cases](docs/cloudflare-search.md),
 [model analysis](docs/analysis.md#use-external-ai), and
-[cited Evidence chat](docs/analysis.md#evidence-chat).
+[cited Evidence chat](docs/analysis.md#evidence-chat). Case owners can
+[turn external services off](docs/cases.md#external-ai-and-hosted-search).
 
 Pandect is in active development. See the [roadmap](docs/evidence-analysis-roadmap.md)
 for planned features.

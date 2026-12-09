@@ -16,6 +16,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case_for_verified_user
 from core.evidence.queries import scoped_evidence
 from core.usage_budget import CapacityLock, lock_capacity, reserve
@@ -77,7 +78,20 @@ def scan_error_code(scan, *, as_of=None):
 
 def _authorized_person(actor_id, person, *, lock=False):
     case = get_case_for_verified_user(actor_id, person.case_id, edit=True, lock=lock)
-    return get_object_or_404(Person, pk=person.pk, case=case)
+    current = get_object_or_404(Person, pk=person.pk, case=case)
+    current.case = case
+    return current
+
+
+def _require_external_services(case):
+    if not external_services_allowed(case):
+        raise ValidationError("External services are unavailable for this case.")
+
+
+def _scan_permitted(case, revision):
+    return external_services_allowed(case) and revision == str(
+        case.external_ai_revision
+    )
 
 
 def _new_scan(person, actor, username, now):
@@ -106,7 +120,7 @@ def _new_scan(person, actor, username, now):
     scan = person.sherlock_scans.create(
         requested_by=actor, username=username, expires_at=now + QUEUE_LIFETIME
     )
-    process_sherlock_scan.enqueue(str(scan.pk))
+    process_sherlock_scan.enqueue(str(scan.pk), str(person.case.external_ai_revision))
     return scan
 
 
@@ -119,6 +133,7 @@ def _expire_active_scan(person, username, now):
 @transaction.atomic
 def queue_scan(actor, person, username):
     person = _authorized_person(actor.pk, person, lock=True)
+    _require_external_services(person.case)
     username = normalize_username(username)
     now = timezone.now()
     _expire_active_scan(person, username, now)
@@ -131,6 +146,7 @@ def queue_scan(actor, person, username):
 @transaction.atomic
 def retry_scan(actor, scan):
     person = _authorized_person(actor.pk, scan.person, lock=True)
+    _require_external_services(person.case)
     current = person.sherlock_scans.filter(username=scan.username).first()
     if current is None or current.pk != scan.pk or scan_status(current) != "failed":
         raise ValidationError(
@@ -160,7 +176,7 @@ def _finish_scan(scan_id, status, error_code):
 
 
 @transaction.atomic
-def _claim_scan(scan, *, runtime):
+def _claim_scan(scan, revision, *, runtime):
     person = _authorized_person(scan.requested_by_id, scan.person, lock=True)
     current = person.sherlock_scans.select_for_update().filter(pk=scan.pk).first()
     if current is None or current.status != SherlockScanStatus.QUEUED:
@@ -169,6 +185,11 @@ def _claim_scan(scan, *, runtime):
     if current.expires_at <= now:
         _finish_scan(current.pk, SherlockScanStatus.QUEUED, "interrupted")
         return None
+    if not _scan_permitted(person.case, revision):
+        _finish_scan(
+            current.pk, SherlockScanStatus.QUEUED, "external_services_disabled"
+        )
+        return None
     current.status = SherlockScanStatus.RUNNING
     current.started_at = now
     current.expires_at = now + timedelta(seconds=runtime + 60)
@@ -176,20 +197,23 @@ def _claim_scan(scan, *, runtime):
     return current
 
 
-def _still_authorized(scan):
+def _scan_stop_reason(scan, revision):
     try:
         case = get_case_for_verified_user(
             scan.requested_by_id, scan.person.case_id, edit=True
         )
     except PermissionDenied, Http404:
-        return False
-    return SherlockScan.objects.filter(
+        return "access_removed"
+    if not _scan_permitted(case, revision):
+        return "external_services_disabled"
+    running = SherlockScan.objects.filter(
         pk=scan.pk,
         person_id=scan.person_id,
         person__case=case,
         status=SherlockScanStatus.RUNNING,
         expires_at__gt=timezone.now(),
     ).exists()
+    return "" if running else "interrupted"
 
 
 def safe_profile_url(url):
@@ -242,10 +266,14 @@ def _validated_outcomes(version, catalogue, outcomes):
 
 
 @transaction.atomic
-def _publish_scan(scan, version, catalogue, outcomes):
+def _publish_scan(scan, revision, version, catalogue, outcomes):
     person = _authorized_person(scan.requested_by_id, scan.person, lock=True)
     current = person.sherlock_scans.select_for_update().get(pk=scan.pk)
-    if current.status != SherlockScanStatus.RUNNING or scan_status(current) == "failed":
+    if (
+        not _scan_permitted(person.case, revision)
+        or current.status != SherlockScanStatus.RUNNING
+        or scan_status(current) == "failed"
+    ):
         return False
 
     found = {
@@ -297,7 +325,7 @@ def _publish_scan(scan, version, catalogue, outcomes):
     return True
 
 
-def process_scan(scan_id):
+def process_scan(scan_id, revision=None):
     scan = SherlockScan.objects.select_related("person").filter(pk=scan_id).first()
     if scan is None:
         return "unavailable"
@@ -307,30 +335,29 @@ def process_scan(scan_id):
         _finish_scan(scan_id, SherlockScanStatus.QUEUED, "scan_failed")
         return "failed"
     try:
-        scan = _claim_scan(scan, runtime=SHERLOCK_SCAN_TIMEOUT)
+        scan = _claim_scan(scan, revision, runtime=SHERLOCK_SCAN_TIMEOUT)
     except PermissionDenied, Http404:
         _finish_scan(scan_id, SherlockScanStatus.QUEUED, "access_removed")
         return "failed"
     if scan is None:
         return "unavailable"
 
-    try:
-        if not _still_authorized(scan):
-            raise PermissionDenied
-        version, catalogue, outcomes = run_sherlock(
-            scan.username, still_authorized=lambda: _still_authorized(scan)
-        )
-        validated = _validated_outcomes(version, catalogue, outcomes)
-        if _publish_scan(scan, version, catalogue, validated):
-            return "complete"
-        error_code = "interrupted"
-    except PermissionDenied, Http404:
-        error_code = "access_removed"
-    except Exception:
-        if scan_status(scan) == SherlockScanStatus.FAILED:
-            error_code = "interrupted"
+    error_code = _scan_stop_reason(scan, revision)
+    if not error_code:
+        try:
+            version, catalogue, outcomes = run_sherlock(
+                scan.username,
+                still_authorized=lambda: not _scan_stop_reason(scan, revision),
+            )
+            validated = _validated_outcomes(version, catalogue, outcomes)
+            if _publish_scan(scan, revision, version, catalogue, validated):
+                return "complete"
+        except PermissionDenied, Http404:
+            error_code = "access_removed"
+        except Exception:
+            error_code = _scan_stop_reason(scan, revision) or "scan_failed"
         else:
-            error_code = "scan_failed" if _still_authorized(scan) else "access_removed"
+            error_code = _scan_stop_reason(scan, revision) or "interrupted"
     _finish_scan(scan.pk, SherlockScanStatus.RUNNING, error_code)
     return "failed"
 

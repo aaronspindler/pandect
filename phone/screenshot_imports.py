@@ -14,6 +14,7 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case
 from core.analysis.bulk import start_case_analysis
 from core.analysis.errors import AnalysisError
@@ -126,7 +127,11 @@ def start_import(actor, case_id, files, app, submission_id, *, decisions=None):
         execution = snapshot_execution(OPERATION, parameters, case=case)
         grant = case_grant_revision(case, OPERATION, execution)
         if not grant:
-            raise AnalysisError("external_processing_not_approved")
+            raise AnalysisError(
+                "gateway_not_configured"
+                if external_services_allowed(case)
+                else "external_processing_disabled"
+            )
         decisions = decisions or {}
         reused = {}
         matching = []
@@ -186,7 +191,6 @@ def start_import(actor, case_id, files, app, submission_id, *, decisions=None):
             submission_id=submission_id,
             approved_execution=execution,
             external_grant_revision=grant,
-            require_configured_inference=True,
         )
         if added:
             start_run(

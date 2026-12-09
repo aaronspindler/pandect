@@ -8,10 +8,7 @@ class LocationEvidenceFormBase(EvidenceForm):
         if self.instance._state.adding:
             self.fields["submission_id"].required = True
             self.fields["address"].strip = False
-            self.fields["address"].help_text = (
-                "Enter an address or both coordinates. "
-                "These original values are retained."
-            )
+            self.fields["address"].help_text = "Enter an address or both coordinates."
             self.fields[
                 "latitude"
             ].help_text = "Decimal degrees, from -90 to 90 (WGS 84)."
@@ -31,18 +28,10 @@ class LocationEvidenceFormBase(EvidenceForm):
                 self.fields["person"].queryset = self.fields["person"].queryset.filter(
                     case_id=self.instance.case_id
                 )
-                self.fields["person"].help_text = (
-                    "Choose a person in this case. This reports an association, "
-                    "not verified identity or presence."
-                )
             if "vehicle" in self.fields:
                 self.fields["vehicle"].queryset = self.fields[
                     "vehicle"
                 ].queryset.filter(case_id=self.instance.case_id)
-                self.fields["vehicle"].help_text = (
-                    "Choose a vehicle in this case. This reports an association, "
-                    "not verified identity, ownership, or presence."
-                )
 
 
 class LocationEvidenceForm(LocationEvidenceFormBase):

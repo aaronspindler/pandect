@@ -8,7 +8,6 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
-from core.analysis.approval import revoke_case_execution
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.retries import (
     RETRIES_PER_STEP,
@@ -17,7 +16,7 @@ from core.analysis.retries import (
 )
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, revoke_case_execution
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
 from text.models import TextEvidence
@@ -176,7 +175,7 @@ class FailedRetryTests(EvidenceViewTestMixin, TestCase):
         )
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_external_retry_respects_the_approval_at_submission_and_preparation(self):
+    def test_external_retry_respects_the_case_generation_at_preparation(self):
         note = self.text()
         original = self.run_for(
             note,
@@ -191,7 +190,7 @@ class FailedRetryTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
         batch.refresh_from_db()
         self.assertEqual((batch.queued_runs, batch.unavailable_sources), (1, 1))
-        self.assertIn("case owner", batch.preparation_errors[0]["message"])
+        self.assertIn("settings changed", batch.preparation_errors[0]["message"])
         self.assertFalse(AnalysisRun.objects.filter(previous_run=original).exists())
 
         batch, _ = self.request_retries()

@@ -19,7 +19,11 @@ from core.analysis.navigation import (
 from core.analysis.presentation import measurement_formatter
 from core.analysis.projection import is_timing_only
 from core.analysis.ranking import rank_findings, review_context
-from core.analysis.result_views import focused_finding_context, result_view
+from core.analysis.result_views import (
+    METHOD_WARNINGS,
+    focused_finding_context,
+    result_view,
+)
 from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.source_clocks import message_event_time, reported_message_day
 from core.evidence.time_claims import unavailable_time_claim
@@ -241,6 +245,11 @@ def retained_result_context(
         if focused:
             add_candidate_address_checks(case, result, items, source_map)
     groups, template = result_view(run.operation, items, formatter, query=request.GET)
+    result_warnings = [
+        warning
+        for warning in result.data.get("warnings") or ()
+        if warning not in METHOD_WARNINGS
+    ]
     if focused:
         context["finding_citation_origin"] = context.get(
             "citation_reader_url"
@@ -252,7 +261,11 @@ def retained_result_context(
             history=finding_history,
         )
         _add_import_rows(case, items[0], source_map)
-        context.update(focused_finding_context(run.operation, items[0], result.data))
+        context.update(
+            focused_finding_context(
+                run.operation, items[0], result.data, result_warnings
+            )
+        )
     run_query = finding_history | ({"weak": 1} if show_weak else {})
     map_points = (
         geo_presentation.map_points(run.operation, items)
@@ -284,6 +297,7 @@ def retained_result_context(
         "position_plot": len({(p["latitude"], p["longitude"]) for p in map_points}) > 1,
         "position_map_available": any(point["plottable"] for point in map_points),
         "data": result.data,
+        "result_warnings": result_warnings,
         "metrics": measurement_formatter(
             result.data.get("metrics", {}),
             case=case,

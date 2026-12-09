@@ -48,7 +48,9 @@ class SherlockBrowserTests(BrowserTestCase):
             "socialmedia.sherlock_runner.run_sherlock",
             return_value=("0.16.2", "a" * 64, outcomes),
         ):
-            self.assertEqual(process_scan(scan_id), "complete")
+            self.assertEqual(
+                process_scan(scan_id, str(self.case.external_ai_revision)), "complete"
+            )
 
     def test_expiry_refreshes_detail_and_processing_without_a_work_event(self):
         person = Person.objects.create(case=self.case, first_name="Avery Example")

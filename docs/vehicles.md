@@ -17,7 +17,6 @@ all current details and require **Save reviewed changes**; deleted records canno
 be recreated. Case reassignment is unsupported.
 
 The vehicle page shows reported identifiers above location and trip history.
-The caption identifies unverified associations.
 **Record details** holds saved read-only notes, component fields, and timestamps.
 Owner-only **Delete vehicle** is visible below that disclosure and opens the
 separate confirmation.

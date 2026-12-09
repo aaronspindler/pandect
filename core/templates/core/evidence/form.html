@@ -11,7 +11,7 @@
   {% if kind == 'vehicle-location' and not has_vehicles %}<p class="notice">Add a vehicle to this case before recording a vehicle location. <a href="{% url 'vehicle:create' case_id=case.pk %}">Add vehicle</a>.</p>{% endif %}{% endif %}
   {% if duplicates %}<section class="notice form-layout" tabindex="-1" data-error-summary role="alert" aria-labelledby="duplicate-heading">
     <h2 id="duplicate-heading">Matching evidence already exists</h2>
-    <p>Matching original content already exists in this case. Nothing was added. Review the matches, or add a separate record for another source.</p>
+    <p>Review the matches before adding a separate record for another source.</p>
     <ul>{% for match in duplicates.matches %}<li><a class="record-link" href="{{ match.url }}" target="_blank" rel="noopener">{{ match.title }} · {{ match.label }}{% if match.is_archived %} · Archived{% endif %} (opens in a new tab)</a></li>{% endfor %}</ul>
     {% if duplicates.has_more %}<p>Showing the first 10 matches. <a href="{{ duplicates.all_matches_url }}" target="_blank" rel="noopener">Review all matches (opens in a new tab)</a></p>{% endif %}
     {% if is_file %}<p>Select the original file again below to add a duplicate. Your other details are preserved.</p>{% endif %}
@@ -25,7 +25,7 @@
       <summary>Source details <span class="optional">Optional</span></summary>
       <div class="disclosure-body">{% for field in form.additional_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}</div>
     </details>
-    {% if not editing and is_file or not editing and is_call %}<p class="muted">Your browser may require you to select the file again after a validation error. Other entered details are retained.</p>{% endif %}
+    {% if form.errors and not editing and form.file %}<p class="muted">Select your file again if needed.</p>{% endif %}
     <div class="actions form-actions"><button class="button button-primary" type="submit"{% if duplicates %} name="duplicate_confirmation" value="{{ duplicates.confirmation }}"{% endif %}>{% if duplicates %}Add duplicate anyway{% elif conflict %}Save reviewed changes{% elif editing %}Save changes{% elif is_communication %}Save {{ kind_label|lower }}{% elif kind == 'text' %}Save text{% elif is_file %}Upload file{% else %}Save location{% endif %}</button><a data-dialog-cancel class="button button-secondary" href="{{ cancel_url }}">Cancel</a></div>
   </form>
   {% endpartialdef %}
@@ -37,11 +37,6 @@
         {% for value,label in kind_choices %}{% if value != kind %}<a class="record-link" href="{% url 'core:evidence:create' case_id=case.pk %}{% querystring intake_params kind=value %}">{{ label }}</a>{% endif %}{% endfor %}
       </nav>
     </details>
-    {% if is_communication or not is_file and kind != 'text' %}
-    <details class="disclosure"><summary>About {{ kind_label|lower }} evidence</summary>
-      {% if is_communication %}<p class="muted">Sender and recipient must be people in this case. Reported associations do not verify identity. Original communication details are retained.</p>{% if is_call %}<p>You can add more retained transcripts or recordings after saving.</p>{% endif %}{% else %}<p class="muted">The address, coordinates, observation time, and any person or vehicle association are retained as recorded. A reported association does not verify identity, ownership, or presence.</p>{% endif %}
-    </details>
-    {% endif %}
   </div>
   {% endif %}
 </div>

@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
-  <header class="page-header"><div><h1>Prepare evidence packet</h1><p>Choose case evidence. You’ll review what each exhibit discloses before downloading.</p></div></header>
+  <header class="page-header"><div><h1>Prepare evidence packet</h1></div></header>
   {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
   <nav class="actions packet-picker-jumps" aria-label="Packet sections">
     <a class="record-link" href="#pick-sources-heading">Case evidence</a>

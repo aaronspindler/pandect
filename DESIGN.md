@@ -9,10 +9,6 @@ See [screen specifications](docs/interface-design.md) and
 - Give each screen a task, title, and primary action. Keep controls beside their
   material, choose sensible defaults, and ask only for necessary decisions.
   Simplify confusing interactions before adding explanations.
-- Open cases to **Case Tools**, with direct links to **Findings**,
-  **Conversations**, **Trips**, and **Images**. Keep **Evidence** and
-  **Processing** directly available. Processing owns active work, history, and
-  rerun controls.
 - Favor compact navigation, aligned rows, and progressive disclosure. Use strong
   hierarchy and consistent controls. Let evidence, source references, and useful
   actions establish the product's investigative character; decoration must not
@@ -96,27 +92,17 @@ output, decorative network graphs, and generic claims about discovering truth.
   screen a plain-language caption, accessible image description, and full-size
   link. Place source and citation actions beside the illustration. Keep recorded
   facts, missing details and optional external processing clear.
-- Lead Home with a short product explanation, one main action for opening a
-  worked example, and a reviewed view of the workspace. Keep the quoted evidence
-  and its citation readable beside the illustration. Follow the hero with
-  workplace and personal examples of equal prominence, then the evidence
-  examples. On small screens, put the workspace view after the main action.
-- Share the header, footer, heading treatment, and section rhythm across the
-  public pages. Use Features, Examples, and Trust in the header alongside the
-  account link. Link the footer to the task-based example library, practical
-  guides, Trust, Roadmap, the self-hosting page, and the source repository.
-  Open investigation guides with a fictional case and readable source excerpts,
-  then show how to check the records and what the result leaves open.
-- Introduce the regular case workflow before the Features catalogue. Keep its
-  visible outcomes and setup requirements, with native disclosures for detail.
-  Filters and links work without JavaScript. Label planned capabilities and
-  identify optional services and their requirements beside current features.
+- Share the header, footer, heading treatment, and section rhythm across public
+  pages. Keep outcomes and setup requirements visible beside current features.
+  Use native disclosures for detail and keep filters and links usable without
+  JavaScript.
 - Reflow structured illustrations and multi-column content into document order on
   small screens. Keep essential labels and limitations readable at increased
   text sizes. Forced colors replace custom fills and patterns with system colors;
   selection and hierarchy must remain understandable without color.
 
-See the [marketing guide](docs/marketing.md) for public routes and copy requirements.
+See the [marketing guide](docs/marketing.md) for public page layouts, routes,
+and copy requirements.
 
 ## Layout and density
 
@@ -209,11 +195,10 @@ labels such as **AI suggestion** and **Partial coverage**.
 
 ## Evidence reader
 
-- Keep the original and its complete, paginated findings list together. Place a
-  **Findings (count)** jump near the title. Use
-  **Info** for supporting metadata, saved notes, and history; **Edit details** and
-  **Analyze evidence** for everyday actions. Keep secondary actions under **More**.
-  Long originals need keyboard-accessible navigation.
+- Keep the original, source links, and findings easy to reach. Long originals
+  need keyboard-accessible navigation. Follow the
+  [reader specification](docs/interface-design.md#evidence-browsing-and-reading)
+  for action placement and pagination.
 - Give original text stronger desktop emphasis (`1.5rem` at wide sizes, `1rem` on
   narrow screens).
 - Originals are read-only; changes create new evidence. Distinguish declared

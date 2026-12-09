@@ -336,6 +336,10 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         index = self.toggle()
         self.toggle(False)
         index.refresh_from_db()
+        lifecycle.sync_index.call(str(index.pk), str(index.token))
+        request.assert_not_called()
+        self.toggle()
+        index.refresh_from_db()
         request.side_effect = [None, {"id": index.instance}]
         lifecycle.sync_index.call(str(index.pk), str(index.token))
         index.refresh_from_db()
@@ -343,6 +347,26 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.side_effect = [None, None]
         lifecycle.sync_index.call(str(index.pk), str(index.token))
         self.assertFalse(HostedSearchIndex.objects.filter(pk=index.pk).exists())
+
+    @override_settings(PANDECT_AIRGAP=True)
+    @patch.object(cloudflare, "exchange")
+    def test_airgap_blocks_all_search_transport_including_cleanup(self, exchange):
+        index = HostedSearchIndex(
+            case_key=self.case.pk,
+            revision=self.case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
+            retired=True,
+        )
+        for method in ("GET", "POST", "DELETE"):
+            with (
+                self.subTest(method=method),
+                self.assertRaisesMessage(
+                    cloudflare.HostedSearchError, "search_disabled"
+                ),
+            ):
+                cloudflare.request(index, method)
+        exchange.assert_not_called()
 
     def toggle(self, enabled=True, case=None):
         case = case or self.case
@@ -623,10 +647,23 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self, request
     ):
         self.setup_item()
-        self.case.external_analysis_approval["hosted_search"]["namespace"] = "changed"
-        self.case.save()
-        with self.assertRaisesMessage(hosted.HostedSearchError, "search_configuration"):
+        self.case.external_analysis_approval = {}
+        self.case.save(update_fields=["external_analysis_approval"])
+        request.return_value = self.response
+        self.assertEqual(len(hosted.search(self.case, self.users["owner"], "file")), 1)
+        request.reset_mock()
+        with (
+            self.settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG | {"namespace": "changed"}),
+            self.assertRaisesMessage(hosted.HostedSearchError, "search_preparing"),
+        ):
             hosted.search(self.case, self.users["owner"], "file")
+        self.index.refresh_from_db()
+        self.assertTrue(self.index.retired)
+        self.assertTrue(
+            HostedSearchIndex.objects.filter(
+                case_key=self.case.pk, namespace="changed", retired=False
+            ).exists()
+        )
         self.toggle(False)
         self.login("viewer")
         url = reverse("core:search:suggestions", args=(self.case.pk,))
@@ -825,7 +862,6 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             {"q": "café", "type": "text"},
         )
         self.assertContains(response, "1 ranked passage returned.")
-        self.assertContains(response, "Case Search shows up to 30 per search.")
         evidence = reverse("core:evidence:list", args=[self.case.pk])
         self.assertContains(
             response, f'href="{evidence}" data-workspace-link>Browse case evidence'
@@ -930,7 +966,6 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             self.original.title, response.context["groups"][0]["rows"][0]["title"]
         )
         self.assertContains(response, "<mark>notes</mark>")
-        self.assertContains(response, "Up to 4 ranked passages per case.")
         case_search = reverse(
             "core:search:results", args=[self.case.pk], query={"q": "notes"}
         )

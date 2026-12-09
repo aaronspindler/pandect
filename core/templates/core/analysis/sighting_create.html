@@ -33,7 +33,6 @@
   {% if links %}
   <details class="disclosure"{% if context_open %} open{% endif %}>
     <summary>Add supporting or contrary records</summary>
-    <p>Keep context that supports or challenges this proposal. These choices are recorded as investigator selections.</p>
     <div class="analysis-picker">
       <div class="field"><label for="sighting-context-query">Find context by title</label><input type="search" id="sighting-context-query" name="context_query" value="{{ context_query }}" maxlength="200"></div>
       <button class="button button-secondary" type="submit" name="browse_context" value="search">Find records</button>
@@ -64,7 +63,6 @@
 </form>
 <details class="disclosure">
   <summary>Available comparisons</summary>
-  <p>Direct source associations, exact matches between retained plate readings, and retained spatial comparisons can supply candidate connections. Face, object, and image-similarity comparisons are unavailable.</p>
-  <p>The picker checks up to {{ candidate_limit }} candidates per comparison method. Other connections may exist.</p>
+  <p>Compare reported associations, matching plate readings, and saved location comparisons. Up to {{ candidate_limit }} candidates per method.</p>
 </details>
 {% endblock %}

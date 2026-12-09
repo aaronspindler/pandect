@@ -16,7 +16,7 @@
 .case-map-section [data-map-status]:empty,
 .case-map-section [data-trip-status]:empty { display:none; }
 .case-map-section [data-map-status], .case-map-section [data-trip-status],
-.map-approval, .map-interpretation { margin-block:.45rem; }
+.map-service-settings, .map-interpretation { margin-block:.45rem; }
 .map-interpretation { font-size:.875rem; }
 .map-summary { margin-bottom:0; }
 .trip-map-legend p { margin-bottom:.25rem; }

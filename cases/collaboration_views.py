@@ -45,8 +45,8 @@ def _invitation_sent(request, case_id, delivered):
     else:
         messages.error(
             request,
-            "Invitation saved, but the email could not be sent. Check email "
-            "configuration and use Resend invitation to try again.",
+            "Invitation saved without sending email. Check external service "
+            "and email settings, then use Resend invitation to try again.",
         )
     return redirect(_settings_link(case_id, "case-invitations"))
 

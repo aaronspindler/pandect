@@ -1,32 +1,32 @@
-"""Resolve and recheck the case owner's Cloudflare investigation grant."""
+"""Resolve and recheck the case's current Cloudflare investigation route."""
 
+from hashlib import sha256
+
+from cases.external import external_services_allowed
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
-    case_grant_revision,
     inference_configured,
     snapshot_execution,
-    validate_case_execution_grant,
 )
 from core.analysis.gateway import GatewayClient
 
 OPERATION = "evidence_chat"
 
 
+def agent_route_revision(case, agent_url):
+    return sha256(f"{case.external_ai_revision}\n{agent_url}".encode()).hexdigest()
+
+
 def turn_execution(case):
     from .hosted_agent import agent_config
 
-    if not case.external_ai_enabled:
-        raise AnalysisError("external_processing_not_approved")
-    if case.external_analysis_approval.get("agent_url") != agent_config()["url"]:
-        raise AnalysisError("execution_changed")
+    if not external_services_allowed(case):
+        raise AnalysisError("external_processing_disabled")
+    agent_url = agent_config()["url"]
     execution = snapshot_execution(OPERATION, {"backend": "gateway"}, case=case)
-    if execution.get("location") != "external" or execution.get("url"):
+    if execution.get("url") or not inference_configured(execution):
         raise AnalysisError("gateway_not_configured")
-    revision = case_grant_revision(case, OPERATION, execution)
-    validate_case_execution_grant(case, OPERATION, execution, revision)
-    if not inference_configured(execution):
-        raise AnalysisError("gateway_not_configured")
-    return execution, revision
+    return execution, agent_route_revision(case, agent_url)
 
 
 def check_execution(turn, case):

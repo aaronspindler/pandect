@@ -1,9 +1,10 @@
-"""Prepare approved message analysis for retained history and later imports."""
+"""Prepare automatic message analysis for retained history and later imports."""
 
 import json
 from datetime import timedelta
 from uuid import uuid5
 
+from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
 from django.db.models import Exists, F, OuterRef, Q, TextField
@@ -73,7 +74,12 @@ def wake_message_lead_scan(case_id, *, added_message=None, published_import=None
     case = (
         Case.objects.select_for_update(of=("self",))
         .select_related("owner")
-        .filter(pk=case_id, external_ai_enabled=True, owner__is_active=True)
+        .filter(
+            pk=case_id,
+            external_ai_enabled=True,
+            automatic_message_leads_enabled=True,
+            owner__is_active=True,
+        )
         .first()
     )
     if case is None or not (scope := _scope(case)):
@@ -138,6 +144,7 @@ def wake_message_lead_scan(case_id, *, added_message=None, published_import=None
             "access_removed",
             "execution_changed",
             "external_processing_not_approved",
+            "external_processing_disabled",
         }:
             return
         batch.status = CaseAnalysisBatch.Status.QUEUED
@@ -191,7 +198,12 @@ def check_message_lead_progress(batch_id):
         .filter(pk=batch_id, case=case)
         .first()
     )
-    if not batch or not case.owner.is_active or case.owner_id != batch.requested_by_id:
+    if (
+        not batch
+        or not case.automatic_message_leads_enabled
+        or not case.owner.is_active
+        or case.owner_id != batch.requested_by_id
+    ):
         return
     try:
         require_verified_email(case.owner)
@@ -259,7 +271,11 @@ def start_message_lead_case(case_id):
 @task(atomic_dispatch=True)
 def discover_message_lead_cases(after=None):
     """Commit the next page and independent case handoffs with this delivery."""
-    cases = Case.objects.filter(external_ai_enabled=True)
+    if settings.PANDECT_AIRGAP:
+        return
+    cases = Case.objects.filter(
+        external_ai_enabled=True, automatic_message_leads_enabled=True
+    )
     if after:
         cases = cases.filter(pk__gt=after)
     ids = list(cases.order_by("pk").values_list("pk", flat=True)[: CASES_PER_STEP + 1])
@@ -372,7 +388,6 @@ def _queue_focus(batch, case, message):
             approved_execution=batch.scope["executions"][OPERATION],
             prepared=True,
             external_grant_revision=batch.scope["external_grants"][OPERATION],
-            require_configured_inference=True,
         )
     except (AnalysisError, ValidationError, Http404) as error:
         _record_unavailable(
@@ -388,7 +403,11 @@ def _queue_focus(batch, case, message):
 
 def prepare_message_lead_step(batch, case):
     """The caller holds the case and batch locks until cursor and dispatch commit."""
-    if case.owner_id != batch.requested_by_id or _scope(case) != batch.scope:
+    if (
+        not case.automatic_message_leads_enabled
+        or case.owner_id != batch.requested_by_id
+        or _scope(case) != batch.scope
+    ):
         raise AnalysisError("execution_changed")
     rows = list(
         _messages(case, batch.scope, batch)

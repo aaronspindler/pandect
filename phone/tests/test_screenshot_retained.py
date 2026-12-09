@@ -271,7 +271,7 @@ class RetainedScreenshotTests(EvidenceViewTestMixin, TestCase):
         broken.refresh_from_db()
         self.assertEqual(broken.error_code, "source_changed")
 
-    def test_new_preparation_requires_approval_and_revocation_stops_worker(self):
+    def test_disabling_external_services_stops_preparation_and_queued_work(self):
         image = self._image("Needs vision")
         self.assertEqual(self._prepare([image]).status_code, 302)
         run = AnalysisRun.objects.get(case=self.case, operation=OPERATION)
@@ -282,7 +282,5 @@ class RetainedScreenshotTests(EvidenceViewTestMixin, TestCase):
             process_run(run.pk)
         vision.assert_not_called()
         run.refresh_from_db()
-        self.assertIn(
-            run.error_code, {"external_processing_not_approved", "external_ai_disabled"}
-        )
+        self.assertEqual(run.error_code, "external_processing_disabled")
         self.assertEqual(AnalysisRun.objects.filter(case=self.case).count(), 1)

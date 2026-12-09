@@ -1,7 +1,9 @@
+from socket import socketpair
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from weakref import ref
 
+from django.db import connections
 from django.test import SimpleTestCase
 from requests import Request, Response
 from requests.adapters import HTTPAdapter
@@ -29,7 +31,9 @@ class SherlockRunnerTests(SimpleTestCase):
             }
 
         with patch.object(sherlock, "sherlock", side_effect=sherlock_results):
-            version, digest, outcomes = sherlock_runner._scan("synthetic-handle")
+            version, digest, outcomes = sherlock_runner._scan(
+                "synthetic-handle", authorize=Mock()
+            )
 
         self.assertEqual(version, "0.16.2")
         self.assertRegex(digest, r"^[0-9a-f]{64}$")
@@ -103,7 +107,7 @@ class SherlockRunnerTests(SimpleTestCase):
             return {}
 
         with patch.object(sherlock, "sherlock", new=probe):
-            sherlock_runner._scan("synthetic-handle")
+            sherlock_runner._scan("synthetic-handle", authorize=Mock())
 
         self.assertGreater(len(futures), sherlock_runner.SITE_BATCH_SIZE)
         self.assertTrue(all(future() is None for future in futures))
@@ -138,7 +142,7 @@ class SherlockRunnerTests(SimpleTestCase):
         make_socket.assert_not_called()
 
     def test_adapter_rejects_uncatalogued_hosts_and_caps_bodies(self):
-        adapter = sherlock_runner._BoundedAdapter({"example.org"})
+        adapter = sherlock_runner._BoundedAdapter({"example.org"}, Mock())
         with patch.object(HTTPAdapter, "send") as send:
             unknown = Request("GET", "https://uncatalogued.example.com").prepare()
             with self.assertRaises(InvalidURL):
@@ -160,7 +164,7 @@ class SherlockRunnerTests(SimpleTestCase):
         response.raw.close.assert_called_once()
 
     def test_adapter_rejects_compressed_bodies_before_consuming_them(self):
-        adapter = sherlock_runner._BoundedAdapter({"example.org"})
+        adapter = sherlock_runner._BoundedAdapter({"example.org"}, Mock())
         response = Response()
         response.headers["Content-Encoding"] = "gzip"
         response.iter_content = Mock()
@@ -198,7 +202,7 @@ class SherlockRunnerTests(SimpleTestCase):
             package.return_value.joinpath.return_value.read_bytes.return_value = (
                 catalogue
             )
-            _, _, outcomes = sherlock_runner._scan("synthetic-handle")
+            _, _, outcomes = sherlock_runner._scan("synthetic-handle", authorize=Mock())
 
         transport.assert_called_once()
         adapter, request = transport.call_args.args
@@ -229,12 +233,36 @@ class SherlockRunnerTests(SimpleTestCase):
             )
         launch.assert_not_called()
 
+    def test_parent_rechecks_each_probe_and_revocation_blocks_the_transport(self):
+        still_authorized = Mock(side_effect=[True, False])
+        parent, child = socketpair()
+        response = Response()
+        response.raw = Mock()
+        request = Request("HEAD", "https://example.org").prepare()
+        with (
+            parent,
+            child,
+            patch.object(connections, "close_all") as close_connections,
+            patch.object(HTTPAdapter, "send", return_value=response) as transport,
+            sherlock_runner._serve_probe_authorization(parent, still_authorized),
+        ):
+            authorize = sherlock_runner._probe_authorizer(child)
+            adapter = sherlock_runner._BoundedAdapter({"example.org"}, authorize)
+            adapter.send(request)
+            for _ in range(2):
+                with self.assertRaises(sherlock_runner.SherlockScanError):
+                    adapter.send(request)
+
+        self.assertEqual(still_authorized.call_count, 2)
+        transport.assert_called_once()
+        close_connections.assert_called_once()
+
     def test_expiring_scan_preserves_coverage_for_sites_not_reached(self):
         with (
             patch.object(sherlock_runner, "monotonic", side_effect=[0, 300]),
             patch.object(sherlock, "sherlock") as probe,
         ):
-            _, _, outcomes = sherlock_runner._scan("synthetic-handle")
+            _, _, outcomes = sherlock_runner._scan("synthetic-handle", authorize=Mock())
 
         probe.assert_not_called()
         self.assertEqual(len(outcomes), 481)

@@ -36,18 +36,60 @@ def approve_case_execution(case, owner, executions):
 
 
 def external_grant_kwargs(case, operation):
-    """Approve a synthetic test configuration and bind one external execution."""
+    """Bind a configured synthetic execution to the current case generation."""
     from core.analysis.execution import configured_external_executions
 
     executions = configured_external_executions(case)
-    # Message-lead tests approve their distinct disclosure through approve_scopes.
-    executions.pop("message_leads", None)
-    if case.external_analysis_approval.get("executions") != executions:
-        approve_case_execution(case, case.owner, executions)
+    if not case.external_ai_enabled:
+        case.external_ai_enabled = True
+        case.save(update_fields=("external_ai_enabled",))
     return {
         "approved_execution": executions[operation],
-        "external_grant_revision": case.external_analysis_approval["revision"],
+        "external_grant_revision": str(case.external_ai_revision),
     }
+
+
+def approve_scopes(case, owner, scopes):
+    """Seed legacy receipt provenance and workflow preferences in test data."""
+    from django.utils import timezone
+
+    approval = case.external_analysis_approval.copy()
+    timestamp = timezone.now().isoformat()
+    if approval.get("approved_by") != str(owner.pk):
+        approval = {
+            "revision": str(uuid4()),
+            "approved_at": timestamp,
+            "approved_by": str(owner.pk),
+        }
+    grants = list(approval.get("grants", []))
+    for scope in scopes:
+        if any(grant["scope"] == scope for grant in grants):
+            continue
+        grants.append(
+            {
+                "scope": scope,
+                "revision": str(uuid4()),
+                "approved_by": str(owner.pk),
+                "approved_at": timestamp,
+            }
+        )
+    case.external_analysis_approval = approval | {"grants": grants}
+    case.external_ai_enabled = True
+    if any(scope.get("use") == "message_leads" for scope in scopes):
+        case.automatic_message_leads_enabled = True
+    case.save(
+        update_fields=(
+            "external_analysis_approval",
+            "external_ai_enabled",
+            "automatic_message_leads_enabled",
+        )
+    )
+
+
+def revoke_case_execution(case):
+    case.external_ai_enabled = False
+    case.external_ai_revision = uuid4()
+    case.save(update_fields=("external_ai_enabled", "external_ai_revision"))
 
 
 class ByteStorage:

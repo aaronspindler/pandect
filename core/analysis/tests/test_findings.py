@@ -563,12 +563,11 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
                 self.login(role)
                 home = self.client.get(self.index_url())
                 self.assertEqual(home.context["latest_records"], [])
+                self.assertContains(home, "No recent evidence or findings.")
                 if role == "viewer":
                     self.assertNotContains(home, self.url("create"))
-                    self.assertContains(home, "when an owner or editor adds it")
                 else:
                     self.assertContains(home, self.url("create"))
-                    self.assertContains(home, "No recent evidence or findings.")
 
     def test_homepage_method_links_match_chooser_and_open_without_starting_work(self):
         self.login("editor")

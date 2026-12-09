@@ -987,9 +987,7 @@ class GeocoderTests(SimpleTestCase):
             ):
                 self.client_with_response(value).lookup(address="Synthetic place")
 
-    def test_batches_require_consent_and_fresh_authorization_and_cache_repeated_queries(
-        self,
-    ):
+    def test_batches_check_routing_and_access_and_cache_repeated_queries(self):
         client = Mock(name="geocoder")
         client.name = "Synthetic reference"
         client.version = "v1"
@@ -1003,9 +1001,7 @@ class GeocoderTests(SimpleTestCase):
             }
         ]
         authorize = Mock()
-        with self.assertRaisesMessage(
-            GeocodingError, "external_processing_confirmation_required"
-        ):
+        with self.assertRaisesMessage(GeocodingError, "execution_changed"):
             geocode_locations([source(1)], {}, client=client, authorize=authorize)
         with self.assertRaisesMessage(GeocodingError, "current_authorization_required"):
             geocode_locations([source(1)], {"external_processing": True}, client=client)

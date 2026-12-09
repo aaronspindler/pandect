@@ -3,7 +3,7 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ reader_url }}">Back to call evidence</a>
-  <header class="page-header"><div><p class="eyebrow">{{ item.title }}</p><h1>Add transcript or audio</h1><p>Add material or corrections. Earlier originals stay unchanged.</p></div></header>
+  <header class="page-header"><div><p class="eyebrow">{{ item.title }}</p><h1>Add transcript or audio</h1></div></header>
   <p class="muted">Transcript: up to {{ max_text_bytes|filesizeformat }}. Audio: up to {{ max_file_bytes|filesizeformat }}. Supply either or both.</p>
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
     {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}

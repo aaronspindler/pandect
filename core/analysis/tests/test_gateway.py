@@ -15,12 +15,15 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from audio.models import AudioEvidence
-from core.analysis.approval import revoke_case_execution
 from core.analysis.errors import AnalysisError
 from core.analysis.gateway import GatewayClient, gateway_configured
 from core.analysis.http import NoRedirect
 from core.analysis.services import start_run
-from core.analysis.tests.testing import external_grant_kwargs, wav_bytes
+from core.analysis.tests.testing import (
+    external_grant_kwargs,
+    revoke_case_execution,
+    wav_bytes,
+)
 from core.analysis.worker import authorize_run
 from core.models import GatewayRequest, UsageBudget
 from core.tests.testing import EvidenceViewTestMixin
@@ -270,7 +273,7 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
         self.assertGreaterEqual(self.authorize.call_count, 6)
         self.assertTrue(retry.closed)
 
-    def test_revoked_case_approval_stops_rate_limit_retry_before_another_send(self):
+    def test_disabling_external_services_stops_rate_limit_retry(self):
         with (
             patch("core.analysis.gateway.build_opener") as build,
             patch(
@@ -280,7 +283,7 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
         ):
             build.return_value.open.side_effect = error(429)
             with self.assertRaisesMessage(
-                AnalysisError, "external_processing_not_approved"
+                AnalysisError, "external_processing_disabled"
             ):
                 self.client.request("text", {})
         build.return_value.open.assert_called_once()
@@ -425,7 +428,7 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
             build.assert_not_called()
         self.assertEqual(GatewayRequest.objects.get().status, "access_removed")
 
-    def test_revoked_grant_cancels_usage_before_dispatch(self):
+    def test_case_switch_cancels_usage_before_dispatch(self):
         def authorize(**kwargs):
             if not kwargs.get("lock"):
                 revoke_case_execution(self.case)
@@ -434,7 +437,7 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
         self.authorize.side_effect = authorize
         with patch("core.analysis.gateway.build_opener") as build:
             with self.assertRaisesMessage(
-                AnalysisError, "external_processing_not_approved"
+                AnalysisError, "external_processing_disabled"
             ):
                 self.client.request("text", {})
         build.assert_not_called()

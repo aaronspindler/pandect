@@ -174,7 +174,7 @@ class PlateBrowserTests(BrowserTestCase):
                 page.locator("#finding-link-1").click()
                 expect(
                     page.get_by_text(
-                        "This region is below the default filter threshold.",
+                        "Below the default plate filter",
                         exact=False,
                     )
                 ).to_be_visible()
@@ -185,7 +185,7 @@ class PlateBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Hide weak regions", exact=True).click()
                 expect(page.get_by_role("heading", name=plate_text)).to_be_visible()
                 expect(
-                    page.get_by_text("Heuristic score, not a probability.", exact=False)
+                    page.get_by_text("Plate-likeness score", exact=True)
                 ).to_be_visible()
                 expect(source_image).to_be_visible()
                 for width, height in (
@@ -440,9 +440,7 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
             ):
                 self.sign_in(page)
                 page.goto(url)
-                expect(page.locator("#image-preview-caption")).to_have_text(
-                    "Resized preview. Download the original for full detail."
-                )
+                expect(page.locator("#image-preview-caption")).to_have_text("Preview")
                 page.goto(
                     self.url(
                         "core:evidence:detail",

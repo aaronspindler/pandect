@@ -1,36 +1,23 @@
 """Exercise replay, filtering, and summaries with synthetic request activity."""
 
 import os
-import sqlite3
 from datetime import UTC, datetime, timedelta
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase, skipUnless
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 import psycopg
+from django.core.management import call_command
 from django.core.management.base import CommandError
+from django.db import connections
+from django.test import override_settings
 from psycopg import sql
 from psycopg.conninfo import conninfo_to_dict
 
 from request_activity import store
-from request_activity.management.commands.request_activity import (
-    Command,
-    _ingest_batch,
-    _read_heartbeat,
-    _write_heartbeat,
-)
-from request_activity.spool import (
-    acknowledge,
-    encode_event,
-    open_writer,
-    read_batch,
-    read_gap_batch,
-    read_health,
-    write_batch,
-)
 from request_activity.store import (
     Reader,
     StoreUnavailable,
@@ -57,125 +44,105 @@ class RequestStoreTests(TestCase):
         with self.assertRaises(ValueError):
             normalize_fingerprint("v1:ab")
 
-    @patch.dict(
-        os.environ,
-        {"PANDECT_REQUEST_ACTIVITY_READER_DSN": "dbname=example user=reader"},
-    )
-    def test_reader_cannot_use_the_application_database(self):
+    def test_database_selection_defaults_to_django_and_honors_an_explicit_location(
+        self,
+    ):
+        with patch.dict(os.environ, {}, clear=True):
+            db = connections["default"].settings_dict
+            for role in ("READER", "WRITER", "MIGRATION", "DELETION"):
+                self.assertEqual(
+                    conninfo_to_dict(store._connection_info(role))["dbname"], db["NAME"]
+                )
+            os.environ["PANDECT_REQUEST_ACTIVITY_READER_DSN"] = (
+                "dbname=archive user=reader"
+            )
+            with self.assertRaises(StoreUnavailable):
+                store._connection_info("WRITER")
+            os.environ["PANDECT_REQUEST_ACTIVITY_DSN"] = "dbname=archive user=auditor"
+            self.assertEqual(
+                conninfo_to_dict(store._connection_info("WRITER"))["dbname"], "archive"
+            )
+            self.assertEqual(
+                conninfo_to_dict(store._connection_info("READER"))["user"], "reader"
+            )
+            os.environ["PANDECT_REQUEST_ACTIVITY_WRITER_DSN"] = (
+                "dbname=other user=writer"
+            )
+            with self.assertRaises(StoreUnavailable):
+                store._connection_info("WRITER")
+
+    def test_roles_must_select_the_same_server_for_an_audit_database(self):
+        common = "postgresql://auditor@audit.internal/archive"
+        with patch.dict(
+            os.environ, {"PANDECT_REQUEST_ACTIVITY_DSN": common}, clear=True
+        ):
+            for different in (
+                "host=elsewhere.internal",
+                "hostaddr=192.0.2.3",
+                "port=15432",
+                "service=archive",
+                "load_balance_hosts=random",
+            ):
+                with self.subTest(different=different):
+                    os.environ["PANDECT_REQUEST_ACTIVITY_DELETION_DSN"] = (
+                        f"dbname=archive user=deleter host=audit.internal {different}"
+                    )
+                    with self.assertRaises(StoreUnavailable):
+                        store._connection_info("DELETION")
+
+            # Env-supplied host and an explicit default port resolve identically.
+            os.environ["PGHOST"] = "audit.internal"
+            deleter = "dbname=archive user=deleter port=5432"
+            os.environ["PANDECT_REQUEST_ACTIVITY_DELETION_DSN"] = deleter
+            self.assertEqual(store._connection_info("DELETION"), deleter)
+            # A service may define a different host and port for omitted settings.
+            os.environ["PGSERVICE"] = "audit"
+            with self.assertRaises(StoreUnavailable):
+                store._connection_info("DELETION")
+
+    def test_tcp_liveness_defaults_and_explicit_tuning(self):
+        for extra, idle in (("", "10"), (" keepalives_idle=7", "7")):
+            with (
+                self.subTest(extra=extra),
+                patch.dict(
+                    os.environ,
+                    {"PANDECT_REQUEST_ACTIVITY_DSN": f"user=audit dbname=audit{extra}"},
+                    clear=True,
+                ),
+                patch("request_activity.store.psycopg.connect") as connect,
+            ):
+                store._connect("WRITER")
+                params = connect.call_args.kwargs
+                self.assertEqual(params["keepalives"], "1")
+                self.assertEqual(params["keepalives_idle"], idle)
+                self.assertEqual(params["keepalives_interval"], "5")
+                self.assertEqual(params["keepalives_count"], "3")
+                self.assertEqual(params["tcp_user_timeout"], "25000")
+
+    def test_maintenance_requires_writable_primary_and_history_uses_primary(self):
         with (
-            patch.dict(os.environ, {"POSTGRES_DB": "example"}),
-            self.assertRaises(StoreUnavailable),
+            patch.dict(
+                os.environ,
+                {
+                    "PANDECT_REQUEST_ACTIVITY_DSN": "user=a dbname=a",
+                    "PANDECT_REQUEST_ACTIVITY_READER_DSN": (
+                        "user=reader dbname=a target_session_attrs=standby"
+                    ),
+                    "PANDECT_REQUEST_ACTIVITY_WRITER_DSN": (
+                        "user=writer dbname=a target_session_attrs=read-write"
+                    ),
+                },
+                clear=True,
+            ),
+            patch("request_activity.store.psycopg.connect") as connect,
         ):
-            with Reader():
-                self.fail("Reject the Pandect database before connecting.")
-
-    @patch(
-        "request_activity.management.commands.request_activity.read_gap_batch",
-        return_value=[],
-    )
-    @patch("request_activity.management.commands.request_activity.acknowledge")
-    @patch("request_activity.management.commands.request_activity.read_batch")
-    def test_ingest_acknowledges_only_after_commit(
-        self, read_batch, acknowledge, read_gaps
-    ):
-        spool = Path("synthetic-buffer.sqlite3")
-        event = {"event_id": str(uuid4())}
-        read_batch.return_value = [event]
-        writer = Mock()
-        writer.write.side_effect = StoreUnavailable
-        with self.assertRaises(StoreUnavailable):
-            _ingest_batch(spool, writer)
-        acknowledge.assert_not_called()
-
-        writer.write.side_effect = lambda batch: acknowledge.assert_not_called()
-        self.assertEqual(_ingest_batch(spool, writer), 1)
-        acknowledge.assert_called_once_with(str(spool), [event["event_id"]])
-
-    def test_spool_access_requires_a_private_directory(self):
-        with TemporaryDirectory() as temporary_dir:
-            directory = Path(temporary_dir)
-            spool = directory / "spool.sqlite3"
-            event = {"event_id": str(uuid4())}
-            now = datetime.now(UTC)
-            with open_writer(spool) as buffered:
-                write_batch(buffered, [encode_event(event)], now.isoformat(), None)
-
-            self.assertEqual(spool.stat().st_mode & 0o777, 0o600)
-            directory.chmod(0o755)
-            with self.assertRaises(PermissionError):
-                read_batch(spool, limit=10)
-            with self.assertRaises(PermissionError):
-                read_health(spool)
-            with self.assertRaises(PermissionError):
-                acknowledge(spool, [event["event_id"]])
-
-            directory.chmod(0o700)
-            self.assertEqual(read_batch(spool, limit=10), [event])
-            self.assertEqual(read_health(spool)["heartbeat_at"], now)
-            acknowledge(spool, [event["event_id"]])
-            self.assertEqual(read_batch(spool, limit=10), [])
-
-    def test_ingest_heartbeat_requires_a_private_directory(self):
-        with TemporaryDirectory() as temporary_dir:
-            directory = Path(temporary_dir)
-            spool = directory / "spool.sqlite3"
-            _write_heartbeat(spool)
-            heartbeat = _read_heartbeat(spool, "ingest")
-            self.assertIsNotNone(heartbeat)
-
-            directory.chmod(0o755)
-            with self.assertRaises(PermissionError):
-                _write_heartbeat(spool)
-            self.assertIsNone(_read_heartbeat(spool, "ingest"))
-
-            directory.chmod(0o700)
-            self.assertEqual(_read_heartbeat(spool, "ingest"), heartbeat)
-
-    def test_health_tracks_capture_and_ingest_without_expiring_history(self):
-        with TemporaryDirectory() as temporary_dir:
-            spool = Path(temporary_dir) / "spool.sqlite3"
-            now = datetime.now(UTC)
-            with open_writer(spool) as buffered:
-                write_batch(buffered, [], now.isoformat(), None)
-
-            output = StringIO()
-            command = Command(stdout=output)
-            with self.assertRaisesRegex(CommandError, "ingest heartbeat"):
-                command._report_health(spool)
-
-            _write_heartbeat(spool)
-            command._report_health(spool)
-            self.assertIn("buffered records: 0", output.getvalue())
-
-            with open_writer(spool) as buffered:
-                gap = now - timedelta(seconds=1)
-                write_batch(buffered, [], now.isoformat(), gap.isoformat())
-            with self.assertRaisesRegex(CommandError, "capture gap occurred recently"):
-                command._report_health(spool)
-
-    @patch("request_activity.management.commands.request_activity.Writer")
-    @patch("request_activity.management.commands.request_activity._ingest_batch")
-    @patch(
-        "request_activity.management.commands.request_activity._write_heartbeat",
-        side_effect=OSError,
-    )
-    def test_heartbeat_write_failure_does_not_block_ingest(
-        self, heartbeat, ingest, writer
-    ):
-        spool = Path(self.enterContext(TemporaryDirectory())) / "queue.sqlite"
-        ingest.return_value = 1
-        output = StringIO()
-        command = Command(stdout=output, stderr=StringIO())
-        command._ingest(spool, once=True)
-        heartbeat.assert_called_once_with(spool)
-        ingest.assert_called_once_with(spool, writer.return_value)
-        self.assertIn("Ingested 1 buffered request records", output.getvalue())
-        with patch(
-            "request_activity.management.commands.request_activity.check_producers",
-            side_effect=sqlite3.OperationalError("database or disk is full"),
-        ):
-            command._ingest(spool, once=True)
-        self.assertEqual(ingest.call_count, 2)
+            for role in ("DELETION", "WRITER", "MIGRATION", "READER"):
+                with self.subTest(role=role):
+                    store._connect(role)
+                    self.assertEqual(
+                        connect.call_args.kwargs["target_session_attrs"],
+                        "primary" if role == "READER" else "read-write",
+                    )
 
 
 @skipUnless(
@@ -223,7 +190,7 @@ class RequestStorePostgreSQLTests(TestCase):
         with psycopg.connect(TEST_DSN) as connection:
             connection.execute(
                 """TRUNCATE request_activity.events, request_activity.deletions,
-                            request_activity.capture_gaps"""
+                            request_activity.capture_gaps, request_activity.producers"""
             )
 
     @staticmethod
@@ -255,16 +222,9 @@ class RequestStorePostgreSQLTests(TestCase):
         ]
         writer = Writer()
         self.addCleanup(writer.close)
-        writer.verify()
-        with TemporaryDirectory() as temporary_dir:
-            spool = Path(temporary_dir) / "spool.sqlite3"
-            with open_writer(spool) as buffered:
-                write_batch(
-                    buffered, map(encode_event, batch), second.isoformat(), None
-                )
-            writer.write(batch)
-            self.assertEqual(_ingest_batch(spool, writer), len(batch))
-            self.assertEqual(read_batch(spool, limit=10), [])
+        writer.write(batch)
+        writer.close()
+        writer.write(batch)
 
         with Reader() as reader:
             first_page = reader.lookup(fingerprint=original, limit=2)
@@ -307,6 +267,25 @@ class RequestStorePostgreSQLTests(TestCase):
             self.assertEqual(page.rows[0].details, {"path": "/sample"})
             self.assertIsNone(reader.get(uuid4()))
 
+    def test_writer_reconnects_and_finishes_pending_request_after_session_loss(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        event = self.event(datetime.now(UTC))
+        writer.begin([event])
+        with psycopg.connect(TEST_DSN) as db:
+            stopped = db.execute(
+                "SELECT pg_terminate_backend(%s, 2000)",
+                (writer.connection.info.backend_pid,),
+            ).fetchone()[0]
+            self.assertTrue(stopped)
+        with self.assertRaises(StoreUnavailable):
+            writer.write([event])
+        writer.write([event])
+        writer.write([event])
+        with Reader() as reader:
+            self.assertEqual(len(reader.lookup().rows), 1)
+            self.assertEqual(reader.get(event["event_id"]).status, 200)
+
     def test_million_and_first_request_is_searchable_alongside_old_records(self):
         now = datetime.now(UTC)
         old_account = uuid4()
@@ -339,18 +318,43 @@ class RequestStorePostgreSQLTests(TestCase):
         writer = Writer()
         self.addCleanup(writer.close)
         writer.write([legacy])
-        for version in (1, 2):
+        for version in (1, 2, 3):
             with self.subTest(version=version):
                 with psycopg.connect(TEST_DSN) as connection:
-                    connection.execute("""
+                    connection.execute("DROP INDEX request_activity.capture_gaps_last")
+                    connection.execute("DROP INDEX request_activity.deletions_pending")
+                    connection.execute(
+                        "CREATE INDEX deletions_pending ON request_activity.deletions "
+                        "(deleted_at, event_id) WHERE body_pending"
+                    )
+                    connection.execute(
+                        "DROP TRIGGER finalize_capture ON request_activity.events"
+                    )
+                    connection.execute(
+                        "DROP FUNCTION request_activity.require_pending_capture()"
+                    )
+                    connection.execute(
+                        "DROP TABLE request_activity.producers, "
+                        "request_activity.cleanup_position"
+                    )
+                    connection.execute(
+                        "ALTER TABLE request_activity.events DROP COLUMN "
+                        "capture_pending"
+                    )
+                    connection.execute(
+                        "ALTER TABLE request_activity.deletions DROP COLUMN "
+                        "capture_pending"
+                    )
+                    if version < 3:
+                        connection.execute("""
                         ALTER TABLE request_activity.events DROP COLUMN account_id,
                             DROP COLUMN path_preview, DROP COLUMN details,
                             DROP COLUMN body_stored
                         """)
-                    connection.execute(
-                        "DROP TABLE request_activity.deletions, "
-                        "request_activity.capture_gaps"
-                    )
+                        connection.execute(
+                            "DROP TABLE request_activity.deletions, "
+                            "request_activity.capture_gaps"
+                        )
                     if version == 2:
                         connection.execute(
                             "CREATE TABLE request_activity.capacity (n bigint)"
@@ -377,7 +381,6 @@ class RequestStorePostgreSQLTests(TestCase):
                     )
                 initialize_schema()
                 initialize_schema()
-                writer.verify()
                 with Reader() as reader:
                     self.assertEqual(reader.get(legacy["event_id"]).details, {})
                 with psycopg.connect(TEST_DSN) as connection:
@@ -396,16 +399,14 @@ class RequestStorePostgreSQLTests(TestCase):
         }
         event_id = UUID(event["event_id"])
         with TemporaryDirectory() as directory:
-            buffer = Path(directory) / "pending.sqlite"
-            with open_writer(buffer) as db:
-                write_batch(db, [encode_event(event)], when.isoformat(), None)
             writer.write([event])
             with patch(
                 "request_activity.store._cleanup_deleted_body", side_effect=OSError
             ):
                 self.assertTrue(delete_event(event_id))
             self.assertFalse(delete_event(event_id))
-            self.assertEqual(_ingest_batch(buffer, writer), 1)
+            writer.begin([event])
+            writer.write([event])
             with Reader() as reader:
                 self.assertIsNone(reader.get(event_id))
             # A fresh maintenance process has no producer-pinned directory FD.
@@ -413,7 +414,7 @@ class RequestStorePostgreSQLTests(TestCase):
             with patch.dict(
                 os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory}
             ):
-                self.assertEqual(retry_deleted_bodies(), (0, 1, None))
+                self.assertEqual(retry_deleted_bodies(), (0, 1))
                 receipt = Path(directory) / f"{event_id}.deleting"
                 self.assertFalse(receipt.exists())
                 saved = Path(directory) / f"{event_id}.body"
@@ -427,12 +428,17 @@ class RequestStorePostgreSQLTests(TestCase):
                     "request_activity.bodies.erasing_retained_body", side_effect=OSError
                 ):
                     with self.assertRaises(CommandError):
-                        Command(stdout=StringIO())._cleanup(buffer, orphans=True)
+                        call_command(
+                            "request_activity",
+                            "cleanup",
+                            "--orphans",
+                            stdout=StringIO(),
+                        )
                 self.assertFalse(saved.exists())
                 self.assertEqual(receipt.read_bytes(), b"")
-                self.assertEqual(retry_deleted_bodies(), (1, 0, None))
+                self.assertEqual(retry_deleted_bodies(), (1, 0))
                 self.assertFalse(receipt.exists())
-                self.assertEqual(retry_deleted_bodies(), (0, 0, None))
+                self.assertEqual(retry_deleted_bodies(), (0, 0))
 
         # After restoring an older data snapshot, restoring the current deletion
         # ledger and reconciling while offline removes the old record again.
@@ -447,7 +453,7 @@ class RequestStorePostgreSQLTests(TestCase):
         with Reader() as reader:
             self.assertIsNone(reader.get(event_id))
 
-    def test_offline_cleanup_keeps_buffered_and_stored_bodies_and_honors_deletions(
+    def test_offline_cleanup_keeps_started_and_stored_bodies_and_honors_deletions(
         self,
     ):
         writer = Writer()
@@ -461,28 +467,27 @@ class RequestStorePostgreSQLTests(TestCase):
             root = Path(directory)
             bodies = root / "bodies"
             bodies.mkdir(mode=0o700)
-            spool = root / "spool.sqlite"
             with patch.dict(
                 os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(bodies)}
             ):
-                with open_writer(spool) as db:
-                    write_batch(
-                        db, map(encode_event, [queued, erased]), now.isoformat(), None
-                    )
+                writer.begin([queued, erased])
                 writer.write([stored, erased])
                 (bodies / f"{erased['event_id']}.body").write_bytes(b"test")
                 self.assertTrue(delete_event(erased["event_id"]))
                 # A restore can reintroduce the erased body and a stale pending row.
-                # The durable deletion fence wins even before that spool row is acked.
+                # The durable deletion fence wins over a later completion.
                 for event in (stored, queued, erased, abandoned):
                     (bodies / f"{event['event_id']}.body").write_bytes(b"test")
+                    (bodies / f"{event['event_id']}.part").write_bytes(b"staging")
                 (bodies / f"{erased['event_id']}.deleting").touch(mode=0o600)
-                Command(stdout=StringIO())._cleanup(spool, orphans=True)
-                self.assertEqual(
-                    {f.stem for f in bodies.iterdir()},
-                    {stored["event_id"], queued["event_id"]},
+                call_command(
+                    "request_activity", "cleanup", "--orphans", stdout=StringIO()
                 )
-                self.assertEqual(_ingest_batch(spool, writer), 2)
+                self.assertEqual(
+                    {f.name for f in bodies.iterdir()},
+                    {f"{stored['event_id']}.body", f"{queued['event_id']}.body"},
+                )
+                writer.write([queued, erased])
                 with Reader() as reader:
                     self.assertIsNone(reader.get(erased["event_id"]))
                     self.assertIsNotNone(reader.get(queued["event_id"]))
@@ -509,45 +514,191 @@ class RequestStorePostgreSQLTests(TestCase):
                        WHERE event_id = %s FOR UPDATE""",
                     (busy,),
                 )
-                self.assertEqual(retry_deleted_bodies(), (1, 1, None))
+                self.assertEqual(retry_deleted_bodies(), (1, 1))
                 self.assertTrue(blocked.exists())
                 self.assertFalse(ready.exists())
-            self.assertEqual(retry_deleted_bodies(), (1, 0, None))
+            self.assertEqual(retry_deleted_bodies(), (1, 0))
             self.assertFalse(blocked.exists())
 
-    def test_ordinary_cleanup_cannot_replace_a_missing_spool_for_orphan_reconciliation(
+    def test_offline_cleanup_restores_bodyless_history_without_masking_missing_bytes(
         self,
     ):
-        now = datetime.now(UTC)
-        queued = self.event(now) | {
-            "details": {"body": {"state": "complete", "captured_bytes": 4}}
-        }
-        with TemporaryDirectory() as directory:
-            root = Path(directory)
-            bodies = root / "bodies"
-            bodies.mkdir(mode=0o700)
-            spool = root / "requests.sqlite"
-            with open_writer(spool) as db:
-                write_batch(db, [encode_event(queued)], now.isoformat(), None)
+        writer = Writer()
+        self.addCleanup(writer.close)
+        restored = self.event(datetime.now(UTC))
+        writer.write([restored])
+        # The restored event predates an operator deletion from a later ledger.
+        with psycopg.connect(TEST_DSN) as db:
+            db.execute(
+                """INSERT INTO request_activity.deletions (event_id, body_pending)
+                   VALUES (%s, false)""",
+                (restored["event_id"],),
+            )
+
+        def cleanup():
+            call_command("request_activity", "cleanup", "--orphans", stdout=StringIO())
+
+        with TemporaryDirectory() as root, override_settings(BASE_DIR=Path(root)):
+            custom = Path(root, "private-mount")
             with patch.dict(
-                os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(bodies)}
+                os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(custom)}
             ):
-                saved = bodies / f"{queued['event_id']}.body"
-                saved.write_bytes(b"test")
-                offline = spool.rename(root / "offline.sqlite")
-                command = Command(stdout=StringIO())
-                command._cleanup(spool, orphans=False)
-                self.assertFalse(spool.exists())
-                cursor = root / "requests.sqlite.cleanup-position"
-                self.assertEqual(cursor.stat().st_mode & 0o777, 0o600)
                 with self.assertRaises(CommandError):
-                    command._cleanup(spool, orphans=True)
-                self.assertFalse(spool.exists())
-                self.assertEqual(saved.read_bytes(), b"test")
-                offline.rename(spool)
-                command._cleanup(spool, orphans=True)
-                self.assertEqual(saved.read_bytes(), b"test")
-                self.assertEqual(read_batch(spool, 10), [queued])
+                    cleanup()
+                self.assertFalse(custom.exists())
+
+            default = Path(root, "data", "request-bodies")
+
+            def assert_missing_volume():
+                with self.assertRaisesRegex(
+                    CommandError, "Restore the request body volume"
+                ):
+                    cleanup()
+                self.assertFalse(default.exists())
+
+            with patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": ""}):
+                cleanup()
+                self.assertEqual(default.stat().st_mode & 0o777, 0o700)
+                with Reader() as reader:
+                    self.assertIsNone(reader.get(restored["event_id"]))
+
+                default.rmdir()
+                event = self.event(datetime.now(UTC))
+                writer.begin([event])
+                assert_missing_volume()
+                event["details"] = {"body": {"state": "complete", "captured_bytes": 4}}
+                writer.write([event])
+                assert_missing_volume()
+                self.assertTrue(delete_event(event["event_id"]))
+                assert_missing_volume()
+
+    def test_operator_deletion_during_capture_disposes_of_the_late_body_once(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        event = self.event(datetime.now(UTC))
+        event_id = UUID(event["event_id"])
+        with (
+            TemporaryDirectory() as directory,
+            patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory}),
+        ):
+            writer.begin([event])
+            self.assertTrue(delete_event(event_id))
+            body = Path(directory, f"{event_id}.body")
+            body.write_bytes(b"test")
+            event["details"] = {"body": {"state": "complete", "captured_bytes": 4}}
+            writer.write([event])
+            self.assertEqual(retry_deleted_bodies(), (1, 0))
+            self.assertFalse(body.exists())
+            writer.write([event])
+            self.assertEqual(retry_deleted_bodies(), (0, 0))
+            with Reader() as reader:
+                self.assertIsNone(reader.get(event_id))
+
+    def test_pending_deletion_retries_abandoned_staged_or_published_bodies(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        for suffix in (".part", ".body"):
+            with self.subTest(suffix=suffix), TemporaryDirectory() as root:
+                original, replacement = (
+                    Path(root, "original"),
+                    Path(root, "replacement"),
+                )
+                original.mkdir(mode=0o700)
+                replacement.mkdir(mode=0o700)
+                event = self.event(datetime.now(UTC))
+                writer.begin([event])
+                writer.close()
+                private_file = original / (event["event_id"] + suffix)
+                private_file.write_bytes(b"synthetic")
+                with patch.dict(
+                    os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(replacement)}
+                ):
+                    self.assertTrue(delete_event(event["event_id"]))
+                    self.assertEqual(retry_deleted_bodies(), (0, 1))
+                self.assertTrue(private_file.exists())
+                with patch.dict(
+                    os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": str(original)}
+                ):
+                    # Offline scanning must leave this file as proof for the
+                    # deletion ledger, including when only staging survived.
+                    call_command(
+                        "request_activity", "cleanup", "--orphans", stdout=StringIO()
+                    )
+                    self.assertFalse(private_file.exists())
+                    self.assertEqual(retry_deleted_bodies(), (0, 0))
+
+    def test_reused_postgres_pid_cannot_conceal_a_dead_producer(self):
+        writer = Writer()
+        self.addCleanup(writer.close)
+        now = datetime.now(UTC)
+        recent = now - timedelta(seconds=1)
+        with psycopg.connect(TEST_DSN, autocommit=True) as bystander:
+            bystander.execute(
+                """INSERT INTO request_activity.producers
+                   (id, backend_pid, heartbeat_at, queued_count)
+                   VALUES (%s, pg_backend_pid(), %s, 0)""",
+                (uuid4(), recent),
+            )
+            with Reader() as reader:
+                self.assertTrue(reader.health()["stale"])
+                writer.heartbeat(uuid4(), now)
+                self.assertFalse(reader.health()["stale"])
+                self.assertEqual([gap.started_at for gap in reader.gaps()], [recent])
+
+    def test_closed_and_stalled_workers_report_coverage_gaps_independently(self):
+        now = datetime.now(UTC)
+        previous = now - timedelta(seconds=5)
+        stalled = Writer()
+        healthy = Writer()
+        self.addCleanup(stalled.close)
+        self.addCleanup(healthy.close)
+        stalled_id, healthy_id = uuid4(), uuid4()
+        stalled.heartbeat(stalled_id, previous, 2, previous)
+        stalled.close()
+        healthy.heartbeat(healthy_id, now, 1, now)
+        with Reader() as reader:
+            self.assertEqual([gap.started_at for gap in reader.gaps()], [previous])
+            state = reader.health()
+            self.assertFalse(state["stale"])
+            self.assertEqual(state["queued_count"], 1)
+            self.assertEqual(state["queued_oldest_at"], now)
+            old = now - 2 * store.HEARTBEAT_GRACE
+            stalled.heartbeat(stalled_id, old)
+            healthy.heartbeat(healthy_id, now)
+            self.assertTrue(reader.health()["stale"])
+            self.assertIn(old, [g.started_at for g in reader.gaps()])
+            stalled.retire(stalled_id)
+            self.assertFalse(reader.health()["stale"])
+            healthy.retire(healthy_id)
+            self.assertTrue(reader.health()["stale"])
+
+    def test_interrupted_request_is_durable_and_its_finalization_is_idempotent(self):
+        event = self.event(datetime.now(UTC)) | {
+            "status": None,
+            "details": {"path": "/search/", "outcome": "pending"},
+        }
+        writer = Writer()
+        self.addCleanup(writer.close)
+        writer.begin([event])
+        writer.close()
+        with Reader() as reader:
+            self.assertEqual(
+                reader.get(event["event_id"]).details["outcome"], "pending"
+            )
+            self.assertEqual(reader.lookup().rows[0].details["outcome"], "pending")
+            final = event | {
+                "status": 200,
+                "account_id": uuid4(),
+                "details": {"outcome": "complete"},
+            }
+            writer.write([final])
+            writer.begin([event])
+            writer.write([final | {"status": 499}])
+            row = reader.get(event["event_id"])
+            self.assertEqual(
+                (row.status, row.account_id, row.details),
+                (200, final["account_id"], final["details"]),
+            )
 
     def test_cleanup_rotates_past_missing_bodies_and_reports_incomplete_batches(self):
         ids = [uuid4() for _ in range(252)]
@@ -567,23 +718,19 @@ class RequestStorePostgreSQLTests(TestCase):
             patch.dict(os.environ, {"PANDECT_REQUEST_ACTIVITY_BODY_DIR": directory}),
         ):
             root = Path(directory)
-            spool = root / "queue.sqlite"
             first, last = root / f"{ids[1]}.body", root / f"{ids[-1]}.body"
             first.touch(mode=0o600)
             last.touch(mode=0o600)
-            command = Command(stdout=StringIO())
+            output = StringIO()
             with self.assertRaisesRegex(CommandError, "249 body deletions remain"):
-                command._cleanup(spool, orphans=False)
+                call_command("request_activity", "cleanup", stdout=output)
             self.assertFalse(first.exists())
             self.assertTrue(last.exists())
             with self.assertRaisesRegex(CommandError, "1 body deletions remain"):
-                command._cleanup(spool, orphans=False)
+                call_command("request_activity", "cleanup", stdout=output)
             self.assertFalse(last.exists())
-            self.assertFalse(spool.exists())
             self.assertEqual(
-                command.stdout._out.getvalue().count(
-                    "Completed 1 pending body deletions."
-                ),
+                output.getvalue().count("Completed 1 pending body deletions."),
                 2,
             )
 
@@ -592,15 +739,11 @@ class RequestStorePostgreSQLTests(TestCase):
         self.addCleanup(writer.close)
         first = datetime.now(UTC) - timedelta(minutes=20)
         later = first + timedelta(minutes=10)
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "pending.sqlite"
-            for start in (first, later):
-                end = start + timedelta(seconds=3)
-                gap = (start.isoformat(), end.isoformat())
-                with open_writer(path) as db:
-                    write_batch(db, [], end.isoformat(), end.isoformat(), gaps=[gap])
-                writer.write_gaps([gap])
-                _ingest_batch(path, writer)
+        for start in (first, later):
+            gap = (start, start + timedelta(seconds=3))
+            writer.write_gaps([gap])
+            writer.close()
+            writer.write_gaps([gap])
         with Reader() as reader:
             self.assertEqual([g.started_at for g in reader.gaps()], [later, first])
             self.assertEqual([g.started_at for g in reader.gaps(after=later)], [later])
@@ -611,12 +754,7 @@ class RequestStorePostgreSQLTests(TestCase):
         now = datetime.now(UTC)
         later = now + timedelta(seconds=30)
         gap = later.isoformat(), now.isoformat()
-        with TemporaryDirectory() as directory:
-            path = Path(directory) / "pending.sqlite"
-            with open_writer(path) as db:
-                write_batch(db, [], gap[1], gap[1], gaps=[gap])
-            _ingest_batch(path, writer)
-            self.assertEqual(read_gap_batch(path, 10), [])
+        writer.write_gaps([gap])
         with Reader() as reader:
             [record] = reader.gaps()
         self.assertEqual((record.started_at, record.last_at), (now, later))
@@ -635,17 +773,25 @@ class RequestStorePostgreSQLTests(TestCase):
                 self.skipTest("Requires a disposable cluster role with CREATEROLE.")
             privileges = {
                 "WRITER": (
-                    "INSERT ON request_activity.events",
+                    "INSERT, SELECT(event_id, capture_pending), UPDATE(status, route, "
+                    "public_html, account_id, details, body_stored, capture_pending) "
+                    "ON request_activity.events",
+                    "SELECT, INSERT, UPDATE, DELETE ON request_activity.producers",
+                    "UPDATE(capture_pending, body_pending), SELECT(capture_pending) "
+                    "ON request_activity.deletions",
                     "SELECT(event_id) ON request_activity.deletions",
                     "INSERT, UPDATE(last_at), SELECT(started_at,last_at) "
                     "ON request_activity.capture_gaps",
                 ),
                 "READER": (
-                    "SELECT ON request_activity.events, request_activity.capture_gaps",
+                    "SELECT ON request_activity.events, "
+                    "request_activity.capture_gaps, request_activity.producers",
                 ),
                 "DELETION": (
-                    "DELETE, SELECT(event_id,body_stored) ON request_activity.events",
-                    "INSERT, SELECT, UPDATE(body_pending) "
+                    "DELETE, SELECT(event_id,body_stored,capture_pending) ON "
+                    "request_activity.events",
+                    "SELECT, UPDATE ON request_activity.cleanup_position",
+                    "INSERT, SELECT, UPDATE(body_pending,capture_pending) "
                     "ON request_activity.deletions",
                 ),
             }
@@ -672,8 +818,9 @@ class RequestStorePostgreSQLTests(TestCase):
                 with patch("request_activity.store._connect", side_effect=connect_as):
                     writer = Writer()
                     self.addCleanup(writer.close)
-                    writer.verify()
                     event = self.event(datetime.now(UTC))
+                    writer.begin([event])
+                    writer.heartbeat(uuid4(), datetime.now(UTC))
                     writer.write([event])
                     gap = [(event["occurred_at"], event["occurred_at"])]
                     writer.write_gaps(gap)
@@ -687,6 +834,10 @@ class RequestStorePostgreSQLTests(TestCase):
                     with self.assertRaises(psycopg.errors.InsufficientPrivilege):
                         writer.connection.execute(
                             "SELECT details FROM request_activity.events"
+                        )
+                    with self.assertRaises(psycopg.errors.RaiseException):
+                        writer.connection.execute(
+                            "UPDATE request_activity.events SET status=500"
                         )
                     self.assertTrue(delete_event(event["event_id"]))
                     writer.write([event])

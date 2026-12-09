@@ -5,7 +5,6 @@
   <div class="page-header">
     <div>
       <h1>{% if references %}Extracted date references{% else %}Unplaced evidence and time claims{% endif %}</h1>
-      <p class="help-text">{% if references %}Dates quoted in retained sources may describe different events or depend on missing context.{% else %}These sources and interpretations have no established place in event order.{% endif %}</p>
     </div>
   </div>
   {% include 'core/evidence/_chronology_views.html' with active=view_name %}
@@ -27,7 +26,6 @@
   {% endif %}
   <section class="content-section" aria-labelledby="undated-heading">
     <h2 id="undated-heading" tabindex="-1">Originals without a known time of day ({{ originals.paginator.count }})</h2>
-    <p class="help-text">Listed by title. A source may record a calendar date or a collection time while its occurrence time is unknown.</p>
     <ul class="record-list">
       {% for row in originals %}<li class="record-row"><div><a class="record-link" href="{{ row.url }}">{{ row.title }}</a><p>{{ row.label }}</p>
         {% if row.source_date %}

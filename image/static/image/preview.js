@@ -72,7 +72,7 @@ window.PandectPage((signal) => {
       image.hidden = !image.naturalWidth;
       if (controls) controls.hidden = image.hidden;
       caption.textContent = image.naturalWidth
-        ? (figure.dataset.previewCaption || "Resized preview. Download the original for full detail.")
+        ? (figure.dataset.previewCaption || "Preview")
         : "Image preview unavailable. Download the original to inspect it.";
     };
     image.addEventListener("load", update, {signal});

@@ -113,7 +113,9 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(AnalysisRun.objects.exists())
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
-    def test_external_routing_requires_case_selection_and_owner_approval(self):
+    def test_external_routing_respects_case_settings_and_evidence_selection(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
         payload = self.selection(evidence_types=["text"])
         response = self.client.get(self.reprocess_url())
         self.assertNotContains(response, "Choose processing location")
@@ -132,7 +134,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         first.status = CaseAnalysisBatch.Status.COMPLETE
         first.save(update_fields=["status"])
 
-        approval = external_grant_kwargs(self.case, "content_events")
+        configured = external_grant_kwargs(self.case, "content_events")
         next_payload = self.selection("editor", evidence_types=["text"])
         second = self.client.post(self.reprocess_url(), next_payload)
         self.assertEqual(second.status_code, 302)
@@ -144,11 +146,11 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         batch = second_batch
         self.assertEqual(
             batch.scope["executions"]["content_events:gateway"],
-            approval["approved_execution"],
+            configured["approved_execution"],
         )
         self.assertEqual(
             batch.scope["external_grants"]["content_events"],
-            approval["external_grant_revision"],
+            configured["external_grant_revision"],
         )
 
     def test_invalid_selection_is_retained_without_queuing(self):

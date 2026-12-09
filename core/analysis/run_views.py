@@ -552,20 +552,13 @@ def _processing_details(run):
     execution = run.parameters.get("_execution", {})
     if not isinstance(execution, dict):
         execution = {}
-    if execution:
-        label = (
-            "External processing"
-            if execution.get("location") == "external"
-            else "Local processing"
-        )
-    else:
-        label = (
-            "External processing approved"
-            if run.external_processing
-            else "Local processing"
-        )
+    external = (
+        execution.get("location") == "external"
+        if execution
+        else run.external_processing
+    )
     return {
-        "label": label,
+        "label": "External processing" if external else "Local processing",
         "legacy": not execution
         and bool(
             run.external_processing or requires_inference(run.operation, run.parameters)

@@ -6,7 +6,7 @@
   <header class="page-header">
     <div><h1>Sherlock scans</h1><p>{{ person }}</p></div>
   </header>
-  {% if can_edit %}
+  {% if can_edit and external_services_allowed %}
   <form method="post" action="{{ scans_url }}" class="form-layout" novalidate>
     {% csrf_token %}
     {% include 'ui/components/form_errors.html' %}
@@ -18,9 +18,11 @@
     {% else %}
     {% include 'ui/components/form_field.html' with field=form.new_username only %}
     {% endif %}
-    <p class="help-text" id="scan-disclosure">Sherlock sends the username to all supported public sites, including adult sites. A match is a lead to review.</p>
+    <p class="help-text" id="scan-disclosure">Sends the username to all supported public sites, including adult sites.</p>
     <div class="form-actions"><button class="button button-primary" type="submit" aria-describedby="scan-disclosure">Run scan</button></div>
   </form>
+  {% elif can_edit %}
+  <p class="notice">New scans unavailable.{% if is_owner and not case.external_ai_enabled %} <a href="{% url 'cases:case_settings' case.pk %}#ai-processing">Manage external services</a>.{% endif %}</p>
   {% else %}
   <p class="notice">You have viewer access and can open saved scans.</p>
   {% endif %}

@@ -2,8 +2,9 @@
 
 ## Choosing checks
 
-- For documentation alone, verify accuracy against the owning source, check
-  headings and links (including incoming section links), and run `git diff --check`.
+- For documentation alone, verify accuracy against the owning source and check
+  links and headings, including incoming links. Check whitespace with
+  `git diff --check HEAD -- <tracked paths>` and inspect new files too.
 - For application changes, run `make check`. Validate schema changes against
   PostgreSQL. Cover affected case roles, unrelated and revoked users, cross-case
   references, and private file access where relevant. For processing changes,
@@ -15,13 +16,17 @@
 
 ## Local checks
 
-Use the [local configuration](development.md#configuration) with a disposable
-PostgreSQL database. The database role must be able to create and delete
-`test_<POSTGRES_DB>`. Keep investigation and shared hosted databases separate.
+Use a disposable PostgreSQL instance and a validation-only
+[local configuration](development.md#configuration). The example uses a
+separate Compose project and an unused loopback port set in `.env`. Set
+`POSTGRES_HOST=127.0.0.1` for the host commands and clear conflicting shell
+overrides. Confirm the target before running `migrate`: it writes to
+`POSTGRES_DB`. Django tests create and remove `test_<POSTGRES_DB>`, so the
+role needs permission to create databases.
 
 ```sh
 uv sync --locked
-docker compose up -d --wait db
+docker compose -p pandect-validation up -d --wait db
 uv run --locked --env-file .env python manage.py migrate
 uv run --locked --env-file .env make check
 ```
@@ -54,7 +59,8 @@ configuration. It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
 The AAC recording probe uses the isolated transcription parser and WAV encoder.
 The request audit probe sends a signed-in POST and a case event stream through
-Gunicorn, then verifies PostgreSQL ingestion and the superuser body download.
+Gunicorn, replaces the web container, then verifies PostgreSQL history and
+the superuser body download through the replacement.
 The native test jobs also create a separate `test_request_activity` database.
 For equivalent local coverage, point `PANDECT_REQUEST_ACTIVITY_TEST_DSN` at a
 disposable PostgreSQL database with that name and a role allowed to create test
@@ -276,12 +282,12 @@ PR, manual and push runs use separate cancellation groups. A manual run on
 validation decision and checks the triggering attempt before production
 credentials are available. Full runs require both native test and smoke results.
 Earlier CI runs carried smoke results in their native test jobs. Confirmed
-documentation-only changes skip image publication, rollout, and release.
-Tests-only and standalone Cloudflare Worker changes also skip Django rollout
-when the complete trusted range changes only those paths and documentation.
-They still require full CI. Mixed changes, deployment helpers and runtime
-inputs remain release-eligible. The Cloudflare Worker uses its own operator-owned
-route and [validation steps](cloudflare-agent.md#configure-the-private-route).
+documentation-only changes skip image publication, rollout, and release. The
+same applies after full CI when a trusted push changes only a combination of
+recognized documentation, paths in `tests/` directories, and
+`cloudflare/investigator/`. Runtime inputs and deployment helpers remain
+release-eligible. The Worker has its own operator-owned route and
+[validation steps](cloudflare-agent.md#configure-the-private-route).
 
 For a new GitHub branch protection setup, require **CI status** from GitHub
 Actions on `main` after GitHub has registered a successful result for it.
@@ -292,12 +298,12 @@ owner. CD separately verifies the required results of the exact main push.
 
 ## Public release checks
 
-The repository is public. For every contribution or release, review and scan the
-exact source and Git refs intended for publication for credentials, private
-infrastructure details, and investigation material. Review
-retained issues, pull requests, attachments, Actions logs, and artifacts for the
-same material. Confirm that the source license, third-party notices, and private
-reporting instructions cover the release.
+For every contribution or release, review and scan the exact source, Git refs,
+and materials being published for credentials, private infrastructure details,
+and investigation material. Before making a repository public, also review
+retained issues, pull requests, attachments, Actions logs, and artifacts.
+Confirm that the source license, third-party notices, and private reporting
+instructions cover the release.
 Verify CodeQL and the repository's secret scanning and push protection settings
 for the public repository.
 

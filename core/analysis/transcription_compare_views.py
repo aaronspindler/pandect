@@ -325,13 +325,11 @@ def _listen(request, context, source, intervals, maximum, token):
     execution = _execution(case)
     if posted and all([form.is_valid() for form in forms]):
         if execution is None:
-            context["issue"] = "An approved transcription destination is required."
+            context["issue"] = "The external transcription service is unavailable."
         elif token["execution"] != _execution_key(execution):
             context["issue"] = (
-                "The receiving service changed. Confirm the current destination."
+                "The receiving service changed. Review the current destination."
             )
-        elif request.POST.get("confirm_audio") != "1":
-            context["issue"] = "Confirm the audio transfer to run the comparison."
         else:
             targets = [
                 {"start_seconds": start, "end_seconds": end, **form.cleaned_data}

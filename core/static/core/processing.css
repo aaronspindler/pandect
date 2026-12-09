@@ -52,7 +52,6 @@
 .processing-summary-link:focus-visible { z-index: 1; }
 .processing-summary-link:first-child { border-start-start-radius: .6875rem; }
 .processing-summary-link:last-child { border-end-end-radius: .6875rem; }
-.processing-summary-note { margin: .5rem 0 0; }
 
 .processing-activity {
   display: grid;

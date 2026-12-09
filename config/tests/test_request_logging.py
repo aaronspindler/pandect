@@ -3,7 +3,7 @@ import logging
 import re
 from io import StringIO
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from uuid import UUID
 
 from asgiref.sync import async_to_sync
@@ -172,6 +172,7 @@ class RequestLoggingTests(SimpleTestCase):
                 return True
 
             capture = SimpleNamespace(
+                begin=AsyncMock(),
                 key=b"synthetic-testing-key",
                 version=1,
                 now=timezone.now,
