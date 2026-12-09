@@ -10,8 +10,6 @@ from django.test import TransactionTestCase
 from django.utils import timezone
 
 from cases.models import Case
-from people.models import Person
-from socialmedia.models import SocialAccount
 
 
 class InstagramMonitorMigrationTests(TransactionTestCase):
@@ -134,8 +132,12 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
 
             user = get_user_model().objects.create_user(username="synthetic-retirement")
             case = Case.objects.create(owner=user, name="Synthetic pilot retirement")
-            person = Person.objects.create(case=case, first_name="Synthetic")
-            account = SocialAccount.objects.create(
+            # Fixture creation runs against the migration's schema, where
+            # current case-search signal handlers can require newer columns.
+            person = old.get_model("people", "Person").objects.create(
+                case_id=case.pk, first_name="Synthetic"
+            )
+            account = old.get_model("socialmedia", "SocialAccount").objects.create(
                 person=person, platform="Instagram", username="reported.fixture"
             )
             delivery, normal_delivery = uuid4(), uuid4()
@@ -169,12 +171,18 @@ class InstagramMonitorMigrationTests(TransactionTestCase):
                 content_type__app_label="socialmedia", codename="view_socialaccount"
             )
 
-            MigrationExecutor(connection).migrate(after)
+            executor = MigrationExecutor(connection)
+            executor.migrate(after)
+            migrated = executor.loader.project_state(after).apps
             self.assertFalse(pilot_tables & set(connection.introspection.table_names()))
             with connection.cursor() as cursor:
                 cursor.execute("SELECT id FROM django_tasks_database_dbtaskresult")
                 self.assertEqual(cursor.fetchall(), [(normal_delivery,)])
-            self.assertTrue(SocialAccount.objects.filter(pk=account.pk).exists())
+            self.assertTrue(
+                migrated.get_model("socialmedia", "SocialAccount")
+                .objects.filter(pk=account.pk)
+                .exists()
+            )
             self.assertFalse(Permission.objects.filter(pk=permission.pk).exists())
             self.assertTrue(
                 Permission.objects.filter(pk=account_permission.pk).exists()

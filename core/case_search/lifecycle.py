@@ -28,7 +28,7 @@ from core.models import (
 )
 from core.task_delivery import task
 
-from . import cloudflare, material
+from . import cloudflare, material, r2
 from .cloudflare import HostedSearchError
 from .receipt_keys import receipt_signature
 
@@ -66,6 +66,7 @@ def retire(index, *, schedule_cleanup):
     index.retired = True
     index.failures = 0
     index.error_code = ""
+    index.r2_sync = {}
     # Keep only the cleanup destination when search is disabled or rerouted.
     HostedSearchSource.objects.filter(index=index).delete()
     HostedSearchRefresh.objects.filter(index=index).update(superseded=True)
@@ -126,11 +127,19 @@ def case_setting_changed(case):
         )
     if not destination:
         return None
+    try:
+        bucket = r2.configured_source(destination["account"])
+    except HostedSearchError:
+        # An incomplete optional destination must not roll back a local case.
+        return None
     if HostedSearchIndex.objects.filter(revision=case.external_ai_revision).exists():
         case.external_ai_revision = uuid4()
         case.save(update_fields=["external_ai_revision"])
     index = HostedSearchIndex.objects.create(
-        case_key=case.pk, revision=case.external_ai_revision, **destination
+        case_key=case.pk,
+        revision=case.external_ai_revision,
+        r2_bucket=bucket,
+        **destination,
     )
     enqueue(index)
     return index
@@ -684,36 +693,56 @@ def step(index, *, refresh_page=None):
 
     if index.retired:
         cloudflare.check_external_services(index)
-        cloudflare.request(index, "DELETE", missing_ok=True)
-        if cloudflare.request(index, "GET", missing_ok=True) is not None:
-            raise HostedSearchError("search_cleanup_pending")
+        if not index.r2_sync.get("instance_removed"):
+            cloudflare.request(index, "DELETE", missing_ok=True)
+            if cloudflare.request(index, "GET", missing_ok=True) is not None:
+                raise HostedSearchError("search_cleanup_pending")
+            if index.r2_bucket:
+                index.r2_sync = {"instance_removed": True}
+        if index.r2_bucket and not r2.purge(index):
+            index.failures = 0
+            index.error_code = ""
+            enqueue(index)
+            return False
         index.delete()
         return False
     case = active(index)
     checkpoint = getattr(index, "recheck", None)
     rechecking = checkpoint is not None and checkpoint.page is not None
     delay = 0
-    if rechecking and checkpoint.page == 0:
+    if (
+        rechecking
+        and checkpoint.page == 0
+        and (not index.r2_sync.get("batch") or index.status == "failed")
+    ):
         restart(index, checkpoint)
     elif not index.provisioned:
         cloudflare.ensure_instance(index, lambda: active(index))
         index.provisioned = True
+    elif index.r2_bucket:
+        from .r2_reconciliation import advance
+
+        delay = advance(index, case, refresh_page=refresh_page, checkpoint=checkpoint)
     else:
         delay = advance_passages(
             index, case, refresh_page=refresh_page, rechecking=rechecking
         )
-        if delay is None:
-            items = HostedSearchItem.objects.filter(source__index=index)
-            if not rechecking or compare_page(case, index, checkpoint, items):
-                index.error_code = ""
-                if items.filter(exhausted_deletions()).exists():
-                    index.error_code = "search_delete_failed"
-                elif items.filter(status="error").exists():
-                    index.error_code = "search_item_failed"
-                index.status = "failed" if index.error_code else "ready"
-                index.save()
-                return True
-            delay = 0
+    if delay is None:
+        items = HostedSearchItem.objects.filter(source__index=index)
+        if (
+            index.r2_bucket
+            or not rechecking
+            or compare_page(case, index, checkpoint, items)
+        ):
+            index.error_code = ""
+            if items.filter(exhausted_deletions()).exists():
+                index.error_code = "search_delete_failed"
+            elif items.filter(status="error").exists():
+                index.error_code = "search_item_failed"
+            index.status = "failed" if index.error_code else "ready"
+            index.save()
+            return True
+        delay = 0
     had_error = bool(index.error_code)
     index.failures = 0
     index.error_code = ""

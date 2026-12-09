@@ -259,7 +259,7 @@ owner = get_user_model().objects.create_user(
 )
 EmailAddress.objects.create(user=owner, email=owner.email, verified=True, primary=True)
 collaborator = get_user_model().objects.create_user(username="collaborator")
-case = Case.objects.create(owner=owner)
+case = Case.objects.create(owner=owner, external_ai_enabled=False)
 CaseMembership.objects.create(case=case, user=collaborator)
 person = Person.objects.create(case=case, first_name="Synthetic person")
 vehicle = Vehicle.objects.create(case=case, make="Synthetic Motors", license_plate="SYN-001")
@@ -311,31 +311,35 @@ for operation in ("ocr", "plate_ocr"):
     try:
         start_run(owner, case.pk, operation, selected)
     except AnalysisError as error:
-        assert error.code == "external_processing_not_approved", error.code
+        assert error.code == "external_processing_disabled", error.code
     else:
         raise AssertionError(f"{operation} queued on a disabled case")
 metadata, created = start_run(owner, case.pk, "image_metadata", selected)
 assert created and not metadata.external_processing
 
-# Exercise the owner review and receipt with the worker stopped. Roll back this
+# Exercise the owner switch and R2 index receipt with the worker stopped. Roll back this
 # temporary grant and its outbox deliveries before workers resume.
 with override_settings(
-    PANDECT_CLOUDFLARE_SEARCH={"account": "a" * 32, "namespace": "synthetic", "token": ""},
+    PANDECT_CLOUDFLARE_SEARCH={
+        "account": "a" * 32,
+        "namespace": "synthetic",
+        "token": "synthetic-search-token",
+        "r2_bucket": "openpandect",
+        "r2_access_key": "synthetic-s3-access-key",
+        "r2_secret_key": "synthetic-s3-secret-key",
+        "r2_token_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    },
     PANDECT_CLOUDFLARE_AGENT={"url": "https://agent.example.test"},
 ), transaction.atomic():
     form = CaseAISettingsForm(case=case)
     draft = QueryDict(mutable=True)
     draft.update({"action": "enable", "confirmation": form.expected_confirmation})
-    review = change_ai_settings(owner, case.pk, draft)
-    assert review.outcome == "review"
-    draft["action"] = "approve"
-    draft["review_action"] = "enable"
-    draft["review_confirmation"] = review.confirmation
     enabled = change_ai_settings(owner, case.pk, draft)
     assert enabled.outcome == "saved" and enabled.case.external_ai_enabled
     receipt = HostedSearchIndex.objects.get(case_key=case.pk, retired=False)
     assert receipt.revision == enabled.case.external_ai_revision
     assert (receipt.account, receipt.namespace) == ("a" * 32, "synthetic")
+    assert receipt.r2_bucket == "openpandect"
     assert not receipt.provisioned
     draft["action"] = "disable"
     draft["confirmation"] = CaseAISettingsForm(case=enabled.case).expected_confirmation

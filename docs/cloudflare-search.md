@@ -42,9 +42,54 @@ See the [instance API](https://developers.cloudflare.com/ai-search/api/instances
 [search API](https://developers.cloudflare.com/ai-search/api/search/rest-api/)
 and [namespace endpoint settings](https://developers.cloudflare.com/ai-search/configuration/retrieval/public-endpoint/namespace/).
 
+### Use R2 for bulk indexing
+
+To opt in, set these values on web and worker after applying the migration.
+For OpenPandect, use the existing private `openpandect` bucket. Keep `r2.dev`
+and custom bucket endpoints disabled. For synthetic qualification, use an
+isolated AI Search namespace and generate text in disposable cases.
+
+| Setting | Value |
+| --- | --- |
+| `PANDECT_CLOUDFLARE_SEARCH_R2_BUCKET` | `openpandect` for OpenPandect. Leave blank to create built-in upload indexes. |
+| `PANDECT_CLOUDFLARE_SEARCH_R2_ACCESS_KEY_ID` | R2 S3 access key for the selected bucket. |
+| `PANDECT_CLOUDFLARE_SEARCH_R2_SECRET_ACCESS_KEY` | R2 S3 secret for that key. |
+| `PANDECT_CLOUDFLARE_SEARCH_R2_TOKEN_ID` | Registered AI Search service token ID with access to the R2 source. |
+
+Grant the R2 S3 credentials **Object Read & Write** for the selected bucket.
+Give the AI Search API token **Workers R2 Storage Metadata Read** so Pandect
+can check bucket privacy. Keep credentials server-side. The index stores
+derived search passages under `ai-search/<opaque-instance-id>/`, separate from
+the original media keys. Each case has its own private index and source prefix.
+Case membership and the current external services setting continue to govern
+what Pandect sends and returns. AI Search keeps its own indexed copy of passage
+content, so apply retention requirements to both services. See [R2 API
+credentials](https://developers.cloudflare.com/r2/api/tokens/), [AI Search service
+tokens](https://developers.cloudflare.com/ai-search/configuration/indexing/service-api-token/)
+and [R2-backed indexing](https://developers.cloudflare.com/ai-search/configuration/data-source/r2/).
+
+This setting applies to new private case indexes. Existing built-in indexes
+keep serving until explicitly rebuilt with the new source. Run the following
+command from the application environment to migrate one enabled case.
+
+```sh
+python manage.py prepare_case_search --case CASE_UUID --use-r2
+```
+
+This retires the existing index, stages current eligible passages in R2, and
+builds a separate private index. Search coverage returns as the new passages
+are verified. The replacement uses the case's current external services approval.
+
+For a provider qualification, create two disposable cases with generated text
+and distinct prefixes under `ai-search/`. Verify that manual sync works while
+scheduled scans are paused. Add enough passages to span multiple worker pages,
+check that search returns the correct case and exact citation, then archive
+all passages in one case. Wait for that case's R2 prefix and index inventory
+to empty, and verify that the other case and its search results remain intact.
+
 ## Instance defaults
 
-New instances use private built-in uploads. Hybrid retrieval combines native
+New instances use the configured private source. Hybrid retrieval combines native
 Qwen3 Embedding 0.6B with Porter keyword matching using reciprocal rank
 fusion. Receipts split into 256-token chunks with 10% overlap. The keyword
 index matches all terms (AND), and the minimum vector similarity is 0.4.
@@ -101,11 +146,21 @@ exclude these messages. A trip uses its saved interval. Pandect keeps locators,
 hashes and delivery state to verify the match and reopen the exact original
 passage, attachment, record or finding.
 
-Each case can upload four receipts at once, with privacy and external service policy checked
-per upload. The worker can check 50 recent item statuses, up to ten exact
-receipt filenames, and up to two additional items individually. Increasing
+With built-in storage, each case can upload four receipts at once, with privacy
+and external service policy checked per upload. The worker can check 50 recent
+item statuses, up to ten exact receipt filenames, and up to two additional
+items individually. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
+
+With R2, Pandect writes staged objects and removes obsolete objects with
+bounded batches of exact keys. It then requests a Cloudflare source sync and
+verifies the changed receipts. Small batches use exact item lookups. Bulk
+batches can use a paged inventory when that takes fewer requests. Pandect
+reports coverage or removal after it
+verifies the AI Search inventory. Scheduled scans are paused so Pandect requests
+each sync after checking current case permissions.
+See [AI Search sync jobs](https://developers.cloudflare.com/ai-search/configuration/indexing/syncing/).
 
 Web and workers share a PostgreSQL request budget of 3.5 requests per second
 per Cloudflare account, with a burst of 24. HTTP 429 shares a cooldown using
@@ -137,8 +192,10 @@ ordinary indexing is underway. The worker compares the current eligible case
 records with the items in this case’s private Cloudflare instance. It restores
 missing passages and removes obsolete copies. When the local receipt is missing,
 Pandect removes a remote copy only after verifying its filename signature for
-this instance. Before removal it reads the item by ID and checks the saved
-filename. An unsigned file without a local receipt requires operator review.
+this instance. With built-in storage, it reads the item by ID and checks the
+saved filename before removal. With R2, it checks keys within the case's exact
+source prefix and confirms the index inventory after sync. An unsigned file
+without a local receipt requires operator review.
 The panel shows progress and the time of the last verified full recheck.
 Later case changes queue their own updates.
 
@@ -157,6 +214,8 @@ until those failures are resolved.
 Deploy the migration and use the same Pandect version for web and workers
 before resuming deliveries. An interrupted deletion from an earlier release
 restarts inventory verification if its checkpoint lacks the exact filename.
+Before rolling back to a version that predates R2-backed search, retire and
+verify cleanup of active R2-backed case indexes with an R2-aware worker.
 After signed uploads exist, rolling back to code that only recognizes unsigned
 filenames requires a compatible private index or a rebuild from retained case
 evidence before resuming search and indexing.
@@ -182,14 +241,19 @@ record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
 
-During a full recheck, the worker can remove up to four obsolete passages
-concurrently within the shared Cloudflare request budget. If a deletion times
-out and Cloudflare marks the passage for removal, the worker checks the item
+During a full recheck of a built-in index, the worker can remove up to four
+obsolete passages concurrently within the shared Cloudflare request budget.
+If a deletion times out and Cloudflare marks the passage for removal, the worker checks the item
 by ID on its next attempt. It waits while removal is pending and clears the
 local receipt when Cloudflare confirms the item is gone. If
 cleanup still needs attention after the retries, the Processing panel reports
 it. Owners and editors can select **Resume indexing** to retry pending cleanup
 and failed passages from the saved indexing position.
+
+For an R2 batch that failed while waiting for index verification, **Resume
+indexing** starts a recheck and restages passages from current eligible
+records. The recheck confirms the source and index inventories before
+reporting completion.
 
 Search and upload usage records contain transferred byte counts and status.
 A lost worker delivery retains its cursor and token. Inspect and recover a
@@ -224,16 +288,18 @@ Pandect retires the index and retains a cleanup receipt without source text.
 Re-enabling creates a separate instance and resumes eligible cleanup for the
 original account. A delayed deletion cannot remove the replacement. Whole-case
 deletion retains the same receipt. Cleanup can be performed for a deleted case
-while the installation is online. A 404 confirms absence. For an interrupted
-or failed cleanup, run:
+while the installation is online. A 404 confirms index absence. For R2, the
+worker also verifies that the retired instance's source prefix is empty. For an
+interrupted or failed cleanup, run:
 
 ```sh
 python manage.py prepare_case_search --cleanup --case CASE_UUID
 ```
 
 Omit `--case` to resume all pending private instance deletions, including deleted cases.
-Retain credentials for the original account until cleanup succeeds. If the installation
-has moved accounts, run cleanup with credentials configured for the original account.
+Retain credentials for the original account and R2 source until cleanup
+succeeds. If the installation has moved accounts, run cleanup with credentials
+configured for the original account and bucket.
 Search receipts and delivery records are part of the PostgreSQL backup. Restore the current
 case settings before resuming workers. Use the case recovery command to reconcile current
 originals after a restore.

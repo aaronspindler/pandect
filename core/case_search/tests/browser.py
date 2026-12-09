@@ -15,13 +15,17 @@ class CaseSearchBrowserTests(BrowserTestCase):
 
     def test_search_status_and_filters(self):
         self.owner = self.make_user("search-owner")
-        case = Case.objects.create(owner=self.owner, name="Harbour records")
+        case = Case.objects.create(
+            owner=self.owner, name="Harbour records", external_ai_enabled=False
+        )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
                 page.goto(self.url("core:search:results", case_id=case.pk))
                 expect(
-                    page.get_by_text("External AI is disabled for this case.")
+                    page.get_by_text(
+                        "External services are off for this case or installation."
+                    )
                 ).to_be_visible()
                 evidence = page.get_by_role("link", name="Browse case evidence")
                 expect(evidence).to_be_visible()

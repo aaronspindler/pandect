@@ -10,13 +10,14 @@ from http.client import HTTPException
 from threading import BoundedSemaphore, Thread
 from time import monotonic
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener
 from uuid import uuid4
 
 from django.conf import settings
 from django.db import transaction
 from django.utils import timezone
+from django.utils.dateparse import parse_datetime
 
 from cases.external import external_services_allowed
 from cases.models import Case
@@ -38,7 +39,7 @@ def _request_operation(method, path, *, namespace, collection):
         return "search_query"
     if method == "POST" and path == "/items":
         return "search_index"
-    action = {"GET": "read", "POST": "create", "DELETE": "delete"}.get(
+    action = {"GET": "read", "POST": "create", "PUT": "update", "DELETE": "delete"}.get(
         method, "request"
     )
     if namespace:
@@ -47,13 +48,15 @@ def _request_operation(method, path, *, namespace, collection):
         resource = "instances"
     elif path.startswith("/items"):
         resource = "items"
+    elif path.startswith("/jobs"):
+        resource = "sync"
     else:
         resource = "index"
     return f"{action}_{resource}"
 
 
 def instance_settings(keyword_match_mode):
-    """Creation settings for an upload-only index of Pandect text receipts."""
+    """Creation settings for a private index of Pandect text receipts."""
     return {
         "public_endpoint_params": {"enabled": False},
         "embedding_model": "@cf/qwen/qwen3-embedding-0.6b",
@@ -226,7 +229,7 @@ def request(
             return reply.get("result")
         except HostedSearchError as exc:
             outcome = exc.code
-            if exc.retry_at is not None:
+            if exc.provider_throttled and exc.retry_at is not None:
                 exc.retry_at = budget.throttle(exc.retry_at)
             raise
         finally:
@@ -334,12 +337,14 @@ def _exchange(req, missing_ok, allow_conflict, deadline):
                 check_deadline(deadline)
     except HTTPError as exc:
         retry_after = exc.headers.get("Retry-After") if exc.headers else None
+        job_delay = _sync_cooldown(req, exc, retry_after)
         exc.close()
         if exc.code == 429:
             raise HostedSearchError(
                 "search_rate_limit",
-                retry_at=rate_limit.retry_deadline(retry_after, timezone.now()),
-                provider_throttled=True,
+                retry_at=job_delay
+                or rate_limit.retry_deadline(retry_after, timezone.now()),
+                provider_throttled=job_delay is None,
             ) from None
         if missing_ok and exc.code == 404:
             return None, 0
@@ -362,6 +367,27 @@ def _exchange(req, missing_ok, allow_conflict, deadline):
     if req.get_method() == "GET" and value.get("result") is None:
         raise HostedSearchError("search_response_invalid")
     return value, len(raw)
+
+
+def _sync_cooldown(req, response, retry_after):
+    if (
+        response.code != 429
+        or response.fp is None
+        or req.get_method() != "POST"
+        or not req.full_url.endswith("/jobs")
+    ):
+        return None
+    try:
+        payload = json.loads(response.read(4096))
+    except ValueError, OSError, HTTPException, RecursionError:
+        return None
+    errors = payload.get("errors") if isinstance(payload, dict) else None
+    if isinstance(errors, list) and any(
+        isinstance(error, dict) and error.get("code") == 7020 for error in errors
+    ):
+        now = timezone.now()
+        return rate_limit.retry_deadline(retry_after or "30", now)
+    return None
 
 
 def inventory_page(index, page):
@@ -408,7 +434,7 @@ def private_namespace(index, *, _budget=None, deadline=None):
         raise HostedSearchError("search_instance_private")
 
 
-def private_instance(index, instance):
+def private_instance(index, instance, *, require_paused=True):
     if (
         not isinstance(instance, dict)
         or instance.get("id") != index.instance
@@ -416,6 +442,36 @@ def private_instance(index, instance):
         or instance["public_endpoint_params"].get("enabled") is not False
     ):
         raise HostedSearchError("search_instance_private")
+    if index.r2_bucket:
+        from . import r2
+
+        source_params = instance.get("source_params")
+        if (
+            instance.get("namespace") != index.namespace
+            or instance.get("type") != "r2"
+            or instance.get("source") != index.r2_bucket
+            or not isinstance(source_params, dict)
+            or source_params.get("prefix") != r2.prefix(index)
+            or source_params.get("r2_jurisdiction") not in (None, "default")
+            or source_params.get("include_items") not in (None, [])
+            or source_params.get("exclude_items") not in (None, [])
+            or (require_paused and instance.get("paused") is not True)
+        ):
+            raise HostedSearchError("search_instance_private")
+
+
+def r2_instance_source(index):
+    from . import r2
+
+    service_token = settings.PANDECT_CLOUDFLARE_SEARCH.get("r2_token_id")
+    if not service_token:
+        raise HostedSearchError("search_configuration")
+    return {
+        "type": "r2",
+        "source": index.r2_bucket,
+        "source_params": {"prefix": r2.prefix(index)},
+        "token_id": service_token,
+    }
 
 
 def ensure_instance(index, authorize):
@@ -433,12 +489,143 @@ def ensure_instance(index, authorize):
             payload={
                 "id": index.instance,
                 **instance_settings(index.keyword_match_mode),
+                **(r2_instance_source(index) if index.r2_bucket else {}),
             },
         )
-        if instance is None:
+        if instance is None or index.r2_bucket:
+            authorize()
+            instance = request(index, "GET")
+    if index.r2_bucket:
+        private_instance(index, instance, require_paused=False)
+        if instance.get("paused") is not True:
+            # The creation API does not expose the pause flag. Disable scheduled
+            # scans before this instance can receive any source objects.
+            authorize()
+            request(index, "PUT", payload={"paused": True})
             authorize()
             instance = request(index, "GET")
     private_instance(index, instance)
+
+
+def assert_r2_route(index, authorize=None):
+    if not index.r2_bucket:
+        raise HostedSearchError("search_configuration")
+    if authorize is None:
+        authorize = partial(check_external_services, index)
+    authorize()
+    private_namespace(index)
+    authorize()
+    private_instance(index, request(index, "GET"))
+
+
+def source_id(index):
+    return f"r2:{index.r2_bucket}" if index.r2_bucket else "builtin"
+
+
+def r2_item(index, filename):
+    """Confirm one indexed object by its exact source and case-scoped R2 key."""
+    from . import r2
+
+    if not index.r2_bucket:
+        raise HostedSearchError("search_configuration")
+    source, key = source_id(index), r2.key(index, filename)
+    query = urlencode({"source": source, "key": key})
+    reply = request(index, "GET", f"/items?{query}", include_result_info=True)
+    if not isinstance(reply, dict) or reply.get("success") is not True:
+        raise HostedSearchError("search_response_invalid")
+    rows, info = reply.get("result"), reply.get("result_info")
+    if (
+        not isinstance(rows, list)
+        or len(rows) > 1
+        or not isinstance(info, dict)
+        or any(type(info.get(k)) is not int for k in ("page", "count", "total_count"))
+        or info["page"] != 1
+        or info["count"] != len(rows)
+        or info["total_count"] != len(rows)
+    ):
+        raise HostedSearchError("search_response_invalid")
+    if not rows:
+        return None
+    row = rows[0]
+    if (
+        not isinstance(row, dict)
+        or row.get("source_id") != source
+        or row.get("key") != key
+        or not isinstance(row.get("id"), str)
+    ):
+        raise HostedSearchError("search_response_invalid")
+    item_path(row["id"])
+    return row
+
+
+def receipt_filename(index, remote_key):
+    if not isinstance(remote_key, str):
+        return None
+    if index.r2_bucket:
+        from . import r2
+
+        prefix = r2.prefix(index)
+        if not remote_key.startswith(prefix):
+            return None
+        remote_key = remote_key.removeprefix(prefix)
+    if not remote_key or "/" in remote_key:
+        return None
+    return remote_key
+
+
+def start_sync(index, batch_id, authorize):
+    """Start a source job or recover the acknowledgment for this committed batch."""
+    assert_r2_route(index, authorize)
+    description = f"pandect:{batch_id}"
+    authorize()
+    jobs = request(index, "GET", "/jobs?per_page=50")
+    if not isinstance(jobs, list) or any(not isinstance(job, dict) for job in jobs):
+        raise HostedSearchError("search_response_invalid")
+    job = next(
+        (
+            job
+            for job in jobs
+            if job.get("source") == "user" and job.get("description") == description
+        ),
+        None,
+    )
+    if job is None:
+        authorize()
+        job = request(index, "POST", "/jobs", payload={"description": description})
+    if not isinstance(job, dict) or job.get("source") != "user":
+        raise HostedSearchError("search_response_invalid")
+    job_id = job.get("id")
+    job_path(job_id)
+    return job_id
+
+
+def sync_ended(index, job_id, authorize):
+    authorize()
+    job = request(index, "GET", job_path(job_id))
+    if (
+        not isinstance(job, dict)
+        or job.get("id") != job_id
+        or job.get("source") != "user"
+    ):
+        raise HostedSearchError("search_response_invalid")
+    ended = job.get("ended_at")
+    if ended is None:
+        return False
+    try:
+        parsed = parse_datetime(ended) if isinstance(ended, str) else None
+    except ValueError:
+        parsed = None
+    if parsed is None or timezone.is_naive(parsed):
+        raise HostedSearchError("search_response_invalid")
+    # A job can end with individual indexing failures. Inventory must still
+    # establish which source objects are indexed and which have been removed.
+    return True
+
+
+def job_path(job_id):
+    if not isinstance(job_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", job_id):
+        raise HostedSearchError("search_response_invalid")
+    return "/jobs/" + quote(job_id, safe="")
 
 
 def item_path(remote_id):

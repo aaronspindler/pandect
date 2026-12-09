@@ -64,7 +64,7 @@ any omission. Redaction can change the retained length.
 Complete and partial bodies with retained bytes are available as private binary
 downloads. A download reports a storage error if the saved file length differs
 from the retained byte count. The collector streams opaque bodies and multipart
-file parts. The 4 MiB in-memory processing limit applies to JSON bodies,
+file parts. The 16 MiB in-memory processing limit applies to JSON bodies,
 URL-encoded forms and individual multipart fields. Incomplete forms, malformed
 multipart, ambiguous JSON or unsupported encodings can be withheld. JSON
 redaction preserves the original bytes of unrelated values, including the exact

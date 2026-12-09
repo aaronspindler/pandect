@@ -5,6 +5,7 @@ import os
 import tempfile
 import threading
 import time
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import quote
@@ -574,6 +575,42 @@ class BodyStorageTests(SimpleTestCase):
         capture.feed(b"ordinary")
         self.assertEqual(self.finish(capture)["state"], "complete")
         self.assertEqual(self.read(), b"ordinary")
+
+    def test_structured_body_and_field_size_limits(self):
+        limit = 16 * 1024 * 1024
+        for content_type, prefix, suffix, reason in (
+            ("application/json", b'{"note":"', b'"}', "structured_body_too_large"),
+            (
+                "application/x-www-form-urlencoded",
+                b"note=",
+                b"",
+                "structured_body_too_large",
+            ),
+            (
+                "multipart/form-data; boundary=b",
+                b'--b\r\nContent-Disposition: form-data; name="note"\r\n\r\n',
+                b"\r\n--b--\r\n",
+                "field_too_large",
+            ),
+        ):
+            with self.subTest(content_type=content_type):
+                value_size = limit
+                if not content_type.startswith("multipart/form-data"):
+                    value_size -= len(prefix) + len(suffix)
+                value = b"a" * value_size
+                retained = BytesIO()
+                output = bodies._BodyOutput(self.make(content_type), retained.write)
+                output.feed(prefix)
+                output.feed(value)
+                output.feed(suffix)
+                output.finish(True)
+                self.assertEqual(retained.getvalue(), prefix + value + suffix)
+
+                output = bodies._BodyOutput(self.make(content_type), retained.write)
+                output.feed(prefix)
+                output.feed(value)
+                with self.assertRaisesMessage(UnsafeBody, reason):
+                    output.feed(b"a" + suffix)
 
     def test_ambiguous_form_encoding_withholds_original(self):
         for charset in ("", "; charset=utf-16"):

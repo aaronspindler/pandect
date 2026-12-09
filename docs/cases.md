@@ -132,6 +132,8 @@ Case owners can change the setting under **Case settings → External services**
 That section shows configured destinations and what they may receive. Use
 **Models by task** to choose AI models and reasoning effort. When Cloudflare AI
 Search is configured, Pandect prepares one private index per enabled case.
+For [R2-backed search](cloudflare-search.md#use-r2-for-bulk-indexing), the
+destinations list also shows where the derived passages are staged.
 See [indexed material](cloudflare-search.md) and
 [Evidence chat context](cloudflare-agent.md#investigation-and-recovery).
 

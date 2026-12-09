@@ -18,6 +18,9 @@ from core.analysis.execution import (
     configured_map_tiles,
     transfer_scope,
 )
+from core.case_search import r2
+from core.case_search.cloudflare import HostedSearchError, configured_destination
+from core.models import HostedSearchIndex
 
 from . import transfer
 from .analysis_settings import change_ai_settings
@@ -39,6 +42,23 @@ def _configured_destinations(case):
         if scope and scope not in scopes:
             scopes.append(scope)
     return [scope_description(scope) for scope in scopes]
+
+
+def _search_bucket(case):
+    destination = configured_destination()
+    if not destination:
+        return ""
+    active_bucket = (
+        HostedSearchIndex.objects.filter(case_key=case.pk, retired=False, **destination)
+        .values_list("r2_bucket", flat=True)
+        .first()
+    )
+    if active_bucket is not None:
+        return active_bucket
+    try:
+        return r2.configured_source(destination["account"])
+    except HostedSearchError:
+        return ""
 
 
 @product_login_required
@@ -122,6 +142,7 @@ def _render_case_settings(
             settings.PANDECT_CLOUDFLARE_SEARCH.get("token")
             and settings.PANDECT_CLOUDFLARE_SEARCH.get("account")
         ),
+        hosted_search_bucket=_search_bucket(case),
         evidence_chat_endpoint=settings.PANDECT_CLOUDFLARE_AGENT.get("url"),
     )
 

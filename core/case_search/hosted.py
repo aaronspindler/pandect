@@ -106,7 +106,8 @@ def hits(
         **destination,
     ).first()
     if index is None or index.error_code == "search_disabled":
-        case_setting_changed(case)
+        if case_setting_changed(case) is None:
+            raise HostedSearchError("search_configuration")
         raise HostedSearchError("search_preparing")
     authorize(case, index)
     if (
@@ -167,7 +168,8 @@ def hits(
     for hit in reply["chunks"][:50]:
         if not isinstance(hit, dict) or not isinstance(hit.get("item"), dict):
             continue
-        key, text = hit["item"].get("key"), hit.get("text")
+        key = cloudflare.receipt_filename(index, hit["item"].get("key"))
+        text = hit.get("text")
         if not isinstance(key, str) or not isinstance(text, str) or not text.strip():
             continue
         if match := RECEIPT_FILENAME.fullmatch(key):
@@ -239,6 +241,10 @@ def hits(
             if len(results) >= limit:
                 break
     authorize(get_case_for_verified_user(actor.pk, case.pk), index)
+    if not HostedSearchIndex.objects.filter(
+        pk=index.pk, retired=False, revision=index.revision
+    ).exists():
+        raise HostedSearchError("search_preparing")
     if deadline is not None:
         cloudflare.check_deadline(deadline)
     return results

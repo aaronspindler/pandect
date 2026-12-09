@@ -27,6 +27,9 @@
         <div class="ai-destination">
           <h3>Cloudflare AI Search</h3>
           <p>Private case index for eligible evidence passages, source descriptions, findings, reports, and case records. Legacy notes on people, vehicles, and places of interest can be indexed. Dated notes on Important items stay in Pandect.</p>
+          {% if hosted_search_bucket %}
+            <p class="muted">Search passages are staged under <code>ai-search/</code> in the private Cloudflare R2 bucket <strong>{{ hosted_search_bucket }}</strong>.</p>
+          {% endif %}
         </div>
       {% endif %}
       {% if evidence_chat_endpoint %}

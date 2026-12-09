@@ -18,6 +18,7 @@ from core.models import (
 )
 from core.task_delivery import TaskDelivery, TaskStatus
 
+from . import r2
 from .cloudflare import configured_destination
 from .hosted import NOTICES, authorize
 from .lifecycle import (
@@ -28,6 +29,7 @@ from .lifecycle import (
     exhausted_deletions,
     insert_sources,
     reset_delete_retries,
+    retire,
     sync_index,
 )
 from .material import rows, source_count, surfaces
@@ -299,6 +301,13 @@ def resume_case_search(case, actor):
     if not index or not external_services_allowed(case):
         return False
     authorize(case, index)
+    if index.r2_bucket and index.r2_sync.get("batch"):
+        from .recheck import restart
+
+        checkpoint, _ = HostedSearchRecheck.objects.get_or_create(index=index)
+        restart(index, checkpoint)
+        enqueue(index)
+        return True
     items = HostedSearchItem.objects.filter(source__index=index)
     errors = items.filter(status="error")
     errors.filter(remote_id="").update(status="recover", attempt_started_at=None)
@@ -316,7 +325,9 @@ def resume_case_search(case, actor):
 
 
 @transaction.atomic
-def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
+def prepare_case_search(
+    case, actor, *, retry=False, interrupted_token=None, use_r2=False
+):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
     if not external_services_allowed(case):
@@ -337,6 +348,22 @@ def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
     if not index:
         return not interrupted_token and case_setting_changed(case) is not None
     authorize(case, index)
+    if use_r2:
+        if case.owner_id != actor.pk:
+            return False
+        bucket = r2.configured_source(index.account)
+        if not bucket or bucket == index.r2_bucket:
+            return False
+        retire(index, schedule_cleanup=True)
+        replacement = HostedSearchIndex.objects.create(
+            case_key=case.pk,
+            revision=case.external_ai_revision,
+            keyword_match_mode=index.keyword_match_mode,
+            r2_bucket=bucket,
+            **destination,
+        )
+        enqueue(replacement)
+        return True
     if interrupted_token is not None and (
         index.token != interrupted_token or index.status != "queued"
     ):

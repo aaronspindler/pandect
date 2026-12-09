@@ -265,12 +265,16 @@ def plan_refresh(index_id, token):
     if refresh is None:
         return None
     index = refresh.index
+    # R2 batches include derivative removals. While a provider sync is being
+    # verified, defer the next refresh until the worker can apply its page.
+    if index.r2_sync.get("batch"):
+        return None
     if (
-        due_deletions(
+        not index.r2_bucket
+        and due_deletions(
             HostedSearchItem.objects.filter(source__index=index), timezone.now()
         ).exists()
-        or sources_with_receipts(index).filter(dirty=True).exists()
-    ):
+    ) or sources_with_receipts(index).filter(dirty=True).exists():
         return None
     return _refresh_page(refresh, active(index))
 

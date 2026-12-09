@@ -9,9 +9,12 @@ class HostedSearchIndex(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
     # A deletion receipt has to outlive the case. It contains no source data.
     case_key = models.UUIDField(db_index=True)
-    revision = models.UUIDField(unique=True)
+    revision = models.UUIDField()
     account = models.CharField(max_length=32)
     namespace = models.CharField(max_length=64)
+    r2_bucket = models.CharField(max_length=63, blank=True, db_default="")
+    # A paused R2-backed index advances only through these durable sync checkpoints.
+    r2_sync = models.JSONField(default=dict, blank=True, db_default={})
     # Existing rows and inserts from older processes keep their request override.
     keyword_match_mode = models.CharField(
         max_length=3, default="and", db_default="or", editable=False
@@ -58,6 +61,7 @@ class HostedSearchRecheck(models.Model):
         max_length=128, blank=True, default="", db_default=""
     )
     repair_item = models.UUIDField(null=True)
+    r2_cursor = models.TextField(blank=True, db_default="")
     rechecked_at = models.DateTimeField(null=True)
 
     def __str__(self):
@@ -156,6 +160,7 @@ class HostedSearchItem(models.Model):
     checked_at = models.DateTimeField(null=True)
     delete_failures = models.PositiveSmallIntegerField(default=0, db_default=0)
     delete_retry_at = models.DateTimeField(null=True)
+    r2_removed = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         constraints = [

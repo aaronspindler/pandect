@@ -29,6 +29,14 @@ def restart(index, checkpoint):
     HostedSearchSource.objects.filter(index=index).update(dirty=True, offset=0)
     index.provisioned = False
     index.phase, index.cursor, index.failures, index.error_code = 0, None, 0, ""
+    if index.r2_bucket:
+        # Re-stage the desired objects and resubmit on the same immutable keys.
+        # Preserve completed receipts as readable until their new write is staged.
+        items.filter(status="poll").update(status="recover")
+        items.filter(status="delete").update(r2_removed=False)
+        index.r2_sync = {}
+        checkpoint.r2_cursor = ""
+        checkpoint.save(update_fields=["r2_cursor"])
     restart_inventory(checkpoint)
 
 
