@@ -15,7 +15,8 @@ For automatic message leads, the saved comparison set determines which runs
 replace earlier results. Checks with no visible findings leave room for other
 results in the preview.
 Unavailable sources, weak plate readings and timing-only findings are excluded.
-Open **Findings** for the catalogue or **Processing** for results and run history.
+**Review top findings** opens the catalogue sorted by value. **Findings**
+opens its default order. **Processing** shows results and run history.
 For saved possible trips, use [Trips and the investigation map](maps.md).
 
 Findings surface source-backed observations and comparisons that warrant review.
@@ -159,6 +160,13 @@ a population-wide question, **Prepare a full review** restores the question with
 the wider scope selected. Check the scope and destination before choosing **Send**.
 Queued and failed checks leave Chat available.
 
+**Retry question** resumes the most recent failed turn when the thread is
+idle, the original requester remains eligible and the execution settings and
+scope still match. **Ask again** prepares an editable follow-up using the saved
+question, including any explicit review prefix. Review the current destination
+and select **Send** to start a new turn. Processing keeps superseded failures
+in **History** and counts only current stopped conversations under **Failed**.
+
 Case members can read published replies and open their sources while external processing
 is disabled. Changed or archived sources can withhold a reply. Updating a dated
 answer creates a linked turn with a fresh cutoff. An investigator can approve a
@@ -213,7 +221,10 @@ waits.
 **Processing** separates **Needs review**, **Waiting**, **Processing**, **Finished**
 and **Failed**. Finished work includes partial checks, unsupported inputs and
 preparation that queued further work. **Recently prepared work** lists these
-batches. A selected analysis shows its method and whether saved runs used
+batches. **History** loads the paginated records on demand. Private Instagram
+drafts, work in progress, failed publications and links to recently published
+threads are visible in Processing to the requesting editor. A selected
+analysis shows its method and whether saved runs used
 local or external processing. Open a batch for its checks
 and preparation, including follow-ups.
 **Retry eligible failed checks** queues eligible failures. **Acknowledge missing
@@ -229,7 +240,10 @@ with the same execution settings and approvals can have one active request.
 Earlier results remain in
 history. For a method that needs a selection or interpretation, open **Analyze
 evidence** in Case Tools or Processing. Choose **All analysis methods** in Case
-Tools to filter the catalogue by evidence type.
+Tools to filter the catalogue by evidence type. The chooser checks configured
+routes without reading every source. Methods with a local variant remain
+available when external services are off. Unavailable methods are grouped
+by reason. Submission rechecks the selected sources and destination.
 
 The source picker shows 25 sources per page and keeps selections during
 search and paging. It includes exact extractions and call additions. Assign a

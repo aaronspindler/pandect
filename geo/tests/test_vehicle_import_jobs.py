@@ -1,16 +1,20 @@
 import io
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import transaction
+from django.db import connections, transaction
 from django.test import SimpleTestCase, TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from cases.deletion import CaseDeletionBlocked, delete_case_record
 from cases.transfer_graph import capture, insert
+from core.attempts import worker_attempt
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
@@ -125,13 +129,75 @@ class VehicleImportJobBoundaryTests(EvidenceViewTestMixin, TestCase):
             self.assertContains(response, "linked to a retained location import")
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
 
+    def test_live_claim_blocks_recovery_even_after_a_long_pause(self):
+        batch = self.batch(prepare=False)
+        token = str(batch.job_token)
+        VehicleLocationImport.objects.filter(pk=batch.pk).update(
+            status="running", progress_at=timezone.now().replace(year=2001)
+        )
+        claimed, release = Event(), Event()
+
+        def hold_claim():
+            try:
+                with worker_attempt(token):
+                    claimed.set()
+                    release.wait(timeout=10)
+            finally:
+                connections.close_all()
+
+        def retry():
+            return retry_import(
+                self.users["editor"], self.case.pk, batch.pk, expected_attempt=token
+            )
+
+        with ThreadPoolExecutor(1) as executor:
+            live = executor.submit(hold_claim)
+            try:
+                self.assertTrue(claimed.wait(timeout=5))
+                with self.assertRaisesMessage(ValidationError, "still active"):
+                    retry()
+            finally:
+                release.set()
+            live.result()
+        replacement = retry()
+        self.assertNotEqual(str(replacement.job_token), token)
+        self.assertEqual(replacement.attempts, 2)
+        with self.assertRaisesMessage(ValidationError, "changed"):
+            retry()
+        self.assertEqual(process_import(batch.pk, token), "queued")
+        self.assertEqual(self.run_job(replacement), "review")
+        self.assertEqual(replacement.rows.count(), 1)
+
+    def test_abandoned_final_claim_closes_without_another_delivery(self):
+        batch = self.batch(prepare=False)
+        VehicleLocationImport.objects.filter(pk=batch.pk).update(
+            status="running", progress_at=timezone.now(), attempts=3
+        )
+        self.login("owner")
+        url = reverse("geo:vehicle_import_review", args=(self.case.pk, batch.pk))
+        response = self.client.get(url)
+        self.assertContains(response, "Last progress")
+        self.assertContains(response, "Check final attempt")
+        self.assertContains(response, f'value="{batch.job_token}"')
+        self.assertContains(response, 'name="csrfmiddlewaretoken"')
+        self.assertNotContains(response, "worker_stopped")
+        response = self.client.post(
+            url,
+            {"action": "retry", "expected_attempt": str(batch.job_token)},
+            follow=True,
+        )
+        self.assertContains(response, "The final attempt was interrupted")
+        self.assertNotContains(response, "queued for another attempt")
+        batch.refresh_from_db()
+        self.assertEqual((batch.status, batch.attempts), ("failed", 3))
+
     def test_retry_with_missing_target_reopens_review_with_remaining_attempts(self):
         batch = self.batch()
         self.queue_completion(batch)
         for attempt, status in enumerate(("failed", "running"), start=2):
             old_token = batch.job_token
             saved = VehicleLocationImport.objects.filter(pk=batch.pk)
-            saved.update(status=status)
+            saved.update(status=status, progress_at=timezone.now())
             with self.assertRaises(CaseDeletionBlocked):
                 delete_case_record(self.vehicle, self.case.pk)
             # Simulate a mapping left by an earlier release.
@@ -140,7 +206,7 @@ class VehicleImportJobBoundaryTests(EvidenceViewTestMixin, TestCase):
                 self.users["editor"],
                 self.case.pk,
                 batch.pk,
-                worker_stopped=status == "running",
+                expected_attempt=str(old_token),
             )
             self.assertEqual(batch.status, "review")
             self.assertEqual(batch.error_code, "vehicle_unavailable")

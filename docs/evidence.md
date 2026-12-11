@@ -35,8 +35,10 @@ The full original, saved title and import attribution remain available.
 ### Evidence packets
 
 Owners and editors can open **Evidence → Prepare evidence packet** to choose up
-to 12 active records across searches and pages. **Case evidence** shows
-available sources. Choose **Add selected sources** before paging or changing
+to 12 active records across searches and pages. **Important originals only**
+limits the picker to active evidence marked Important. You can also open that
+view from **Important items**. Notes, generated replies and findings stay out
+of the selection. The picker does not fill in excerpts for you. Choose **Add selected sources** before paging or changing
 filters. Checking a box alone leaves the choice on the current page.
 **Selected sources** shows what you have collected and
 lets you remove sources. **Clear filters** keeps those selections.
@@ -55,11 +57,14 @@ excerpt or interpretation.
 
 Pandect does not save the packet as case evidence or send it to an external
 service. The three steps are selection, exhibit preparation and final review.
-Use **Edit packet** to revise the draft from the preview. Returning to the
-source picker discards exhibit edits. With JavaScript, leaving a modified
-draft prompts a warning. Download rechecks your access
-and the availability of every selected source. If a source disappears,
-the editor keeps the submitted drafts for the remaining active sources.
+Use **Edit packet** to revise a preview. From the editor, **Change sources**
+keeps the title and edits for unchanged exhibits while you filter, add or
+remove sources. **Return to exhibits** resumes the draft. Removing a source
+discards its exhibit. Drafts travel in form submissions and leaving the workflow
+can lose your changes. With JavaScript, leaving a modified draft prompts a
+warning. Download rechecks access and each selected source version. A changed,
+archived or unavailable source requires a fresh selection and preview. The
+editor keeps submitted drafts for the remaining unchanged sources.
 Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
@@ -74,6 +79,9 @@ locations, [call history CSVs](#call-history-csv-import),
 [HTML conversations and attachments](analysis-communications.md#message-html-imports),
 [Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
 [message screenshots](analysis-communications.md#message-screenshot-imports).
+On a retained document, **More** suggests message imports for CSV and HTML
+filenames. For unusual filenames, expand **Other imports** and explicitly
+choose the format.
 Message imports retain the originals and let investigators confirm participants
 before publishing ready messages. Instagram import stages its sources privately
 and creates evidence on confirmation. Cancel or expiry clears its staging.
@@ -115,8 +123,9 @@ fallbacks](interface-design.md#evidence-creation-and-batch-uploads).
 
 **Search evidence content** uses up to 50 ranked active passages to narrow
 the collection. Archived records are excluded from keyword matches.
-A matching transcript or finding can link to its passage. Clear the keyword
-query to browse when hosted search is unavailable. Structured **Filters** for
+A matching transcript or finding can link to its passage. When hosted search is
+unavailable, a keyword link opens the collection with a notice and no keyword
+restriction. **Clear keywords and keep filters** retains other choices. **Filters** for
 type, related person, and active or archived state still work. Related person
 matches explicit same-case links to person locations and communication parties.
 Reader navigation retains filters and the collection paginates at 25. See
@@ -244,16 +253,31 @@ spaces, parentheses, hyphens, and periods, and treats a ten-digit North American
 number as equivalent with or without `1` or `+1`. Section placement follows the
 available phone match even after you save a choice. If a person edit moves a
 group while your review is open, your choice still applies to its original
-identifier. Review the suggestions and save choices before moving to another
-page. You can leave a participant unlinked or make an exception in **Source rows**.
+identifier. The counts cover the entire file, including ambiguous numbers and
+identifiers you deliberately left unlinked. **Save choices** saves the current
+page. **Apply remaining unique matches** saves this page and accepts the other
+unique suggestions across all pages. Both preserve saved corrections, deliberate
+blanks and exceptions made in **Source rows**. If an accepted suggestion stops
+matching a unique case number, Pandect returns it for review before publication.
 
 The review flags possible repeats in distinct exports from the same source.
 Inspect both sides, then keep or skip the flagged rows with individual
 exceptions. Both originals and the skipped rows remain available for review. Rows
 with ambiguous or nonexistent times stay in review with the original clock and
-reason while ready calls publish. **Publish calls** covers eligible rows across
-all pages, using the saved person and overlap choices. The result lists
-published, skipped and held totals.
+reason while ready calls publish. **Publish calls** saves the page and shows
+how many calls have a linked or unlinked participant across the whole file,
+after row exceptions and overlap choices. Unsaved suggestions on other pages
+stay unlinked. Check the source line, skipped and held counts, then choose
+**Confirm publication**. The result lists published, skipped and held totals.
+
+If progress stops, open **Check interrupted processing**. **Check and retry
+import** checks the current attempt and leaves active work running. After the
+last attempt, **Check final attempt** marks interrupted work as failed. Ask
+the operator to check any pre-upgrade attempt with an uncertain status.
+
+**Call patterns** shows total and median known durations in hours, minutes and
+seconds, including fractional seconds. **About this report** and **Record
+details** retain raw seconds. Unknown and zero durations are counted separately.
 
 Each published call appears in **Evidence** and **Chronology** and links to its
 source row. Calls can appear with either or both people unlinked. Evidence
@@ -275,8 +299,11 @@ The list groups imported Instagram threads under
 See [Instagram message imports](analysis-communications.md#instagram-message-imports)
 to start a review or supply missing files for a saved thread.
 
-The person-pair view groups direct messages in either direction, with 25 pairs
-per page. Open a pair for the chronological transcript,
+**Person pairs · All channels** groups active direct messages in either
+direction, with 25 pairs per page. Counts and latest times include Instagram
+alongside other channels. When exact copies or confirmed matches share a
+timeline row, the reader shows both the number of active records and the
+grouped row count. Open a pair for the chronological transcript,
 50 messages per page, with unknown times last. Longer messages show excerpts
 with a link to the full original. As you scroll toward earlier or later messages,
 the reader starts loading the next page before you reach the edge. You can also
@@ -323,6 +350,11 @@ Use **Jump to date** above the two panes to choose a displayed date from either
 conversation. **Go** moves each pane to its first message that day. If only one
 conversation has a message that day, the other keeps its place. Scrolling either
 pane resumes time matching from that position.
+
+On narrow screens, **Find in chat** and **Jump to date** open their fields
+on demand. Press Escape to close an unused field. Active searches, selected
+dates and validation errors stay open. Without JavaScript both forms remain
+available.
 
 **Search messages** finds literal text in active message bodies across pages,
 ignoring case and counting each matching timeline row once. It works with

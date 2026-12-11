@@ -101,17 +101,17 @@ class CallHistoryBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Review call history")
                 ).to_be_visible()
                 automatic = page.get_by_role(
-                    "region", name="Automatic person matches", exact=True
+                    "region", name="Unique phone matches", exact=True
                 )
                 unmatched = page.get_by_role(
                     "region",
-                    name="Identifiers without an automatic match",
+                    name="Other identifiers",
                     exact=True,
                 )
                 expect(automatic.or_(unmatched).get_by_role("heading")).to_have_text(
                     [
-                        "Automatic person matches",
-                        "Identifiers without an automatic match",
+                        "Unique phone matches",
+                        "Other identifiers",
                     ]
                 )
                 expect(unmatched.get_by_role("link")).to_have_text(
@@ -151,6 +151,7 @@ class CallHistoryBrowserTests(BrowserTestCase):
                 publish.focus()
                 expect(publish).to_be_focused()
                 publish.press("Enter")
+                page.get_by_role("button", name="Confirm publication").press("Enter")
                 expect(
                     page.get_by_role("heading", name="Publishing calls", exact=True)
                 ).to_be_visible()

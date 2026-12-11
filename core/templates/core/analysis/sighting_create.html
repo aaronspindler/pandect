@@ -33,10 +33,15 @@
   {% if links %}
   <details class="disclosure"{% if context_open %} open{% endif %}>
     <summary>Add supporting or contrary records</summary>
+    {% if search_permitted %}
+    {% include "ui/components/search_scope.html" %}
     <div class="analysis-picker">
-      <div class="field"><label for="sighting-context-query">Find context by title</label><input type="search" id="sighting-context-query" name="context_query" value="{{ context_query }}" maxlength="200"></div>
+      <div class="field"><label for="sighting-context-query">Search case evidence</label><input type="search" id="sighting-context-query" name="context_query" value="{{ context_query }}" maxlength="200"></div>
       <button class="button button-secondary" type="submit" name="browse_context" value="search">Find records</button>
     </div>
+    {% endif %}
+    {% if context_query %}<button class="button button-secondary" type="submit" name="browse_context" value="clear">Clear search</button>{% endif %}
+    {% if search_notice %}<p>Showing records without keyword filtering.</p>{% endif %}
     {% for record in context_records %}
     <fieldset>
       <legend>{{ record.title }}</legend>
@@ -47,7 +52,7 @@
         <label><input type="radio" name="context_{{ record.token }}" value="contrary"{% if record.role == 'contrary' %} checked{% endif %}> Contrary</label>
       </div>
     </fieldset>
-    {% empty %}<p>No records match this title.</p>{% endfor %}
+    {% empty %}<p>No records to show.</p>{% endfor %}
     {% if context_page.has_other_pages %}
     <nav class="pagination" aria-label="Context record pages">
       {% if context_page.has_previous %}<button class="button button-secondary" type="submit" name="browse_context" value="{{ context_page.previous_page_number }}">Previous records</button>{% endif %}

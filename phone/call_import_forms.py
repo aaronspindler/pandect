@@ -110,14 +110,28 @@ class CallHistorySelectionForm(forms.Form):
                     if identifier not in group_people
                     else None
                 )
+                pending = identifier not in group_people and not suggestion
+                group["pending"] = pending
+                empty = (
+                    [
+                        ("", "No selection yet"),
+                        ("unlinked", "Leave participant unlinked"),
+                    ]
+                    if pending
+                    else [("", "Leave participant unlinked")]
+                )
                 self.fields[group["field_name"]] = forms.ChoiceField(
                     label=f"Person for {identifier}",
-                    choices=[("", "Leave participant unlinked"), *person_choices],
+                    choices=[*empty, *person_choices],
                     required=False,
                     initial=group_people.get(identifier, suggestion) or "",
-                    help_text="Suggested from a case person's phone number."
-                    if suggestion
-                    else "",
+                    help_text=(
+                        "Suggested from a case person's phone number."
+                        if suggestion
+                        else "Multiple people have this number."
+                        if pending and group["ambiguous"]
+                        else ""
+                    ),
                 )
         if view == "overlaps" and rows:
             bulk_overlap = {None: "", True: "keep", False: "skip"}[
@@ -165,9 +179,12 @@ class CallHistorySelectionForm(forms.Form):
         data = self.cleaned_data
         parameters = {
             "group_people": {
-                group["identifier"]: data[name] or None
+                group["identifier"]: None
+                if data[name] == "unlinked"
+                else data[name] or None
                 for group in self.groups
                 if (name := group["field_name"]) in self.data
+                and (data[name] or not group["pending"])
             },
             "row_people": {
                 str(row.number): data[name] or None

@@ -1,0 +1,11 @@
+{% for reason,choices in unavailable_groups %}
+<details class="disclosure">
+  <summary>Unavailable methods ({{ choices|length }}) · {{ reason }}</summary>
+  {% if reason.needs_operator %}<p>Ask the operator about service availability.</p>
+  {% elif is_owner %}<a class="record-link" href="{% url 'cases:case_settings' case.pk %}#ai-processing">Open Case settings</a>
+  {% else %}<p>Ask the case owner to review Case settings.</p>{% endif %}
+  <div class="case-tools-links">
+    {% for choice in choices %}<a id="open-method-{{ choice.key }}" href="{{ choice.url }}">{{ choice.label }}</a>{% endfor %}
+  </div>
+</details>
+{% endfor %}

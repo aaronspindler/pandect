@@ -838,6 +838,30 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         lifecycle.prepare_window(self.case, src)
         self.assertEqual(HostedSearchItem.objects.filter(source=src).count(), 1)
 
+    def test_offline_search_routes_keep_case_browsing_without_hosted_inputs(self):
+        self.toggle()
+        self.login("viewer")
+        for options in ({"PANDECT_AIRGAP": True}, {"PANDECT_CLOUDFLARE_SEARCH": {}}):
+            with (
+                self.subTest(options=options),
+                self.settings(**options),
+                patch("core.case_search.views.result_rows") as lookup,
+            ):
+                directory = self.client.get(reverse("cases:case_list"))
+                self.assertContains(directory, 'id="case-query"')
+                self.assertNotContains(directory, "Search evidence across cases")
+                across = self.client.get(
+                    reverse("cases:search_evidence"), {"q": "dock"}
+                )
+                self.assertNotContains(across, 'id="all-case-query"')
+                self.assertContains(across, "Browse all cases")
+                single = self.client.get(
+                    reverse("core:search:results", args=[self.case.pk]), {"q": "dock"}
+                )
+                self.assertNotContains(single, 'id="case-search-query"')
+                self.assertContains(single, "Browse case evidence")
+                lookup.assert_not_called()
+
     def test_case_search_validation_links_to_the_query_input(self):
         self.login("viewer")
         response = self.client.get(

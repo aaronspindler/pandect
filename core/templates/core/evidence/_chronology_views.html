@@ -1,7 +1,7 @@
 {% url 'core:evidence:chronology' case.pk as chronology %}
 <nav class="section-nav" aria-label="Chronology views">
-  <a data-workspace-link {% if active == 'day' %}aria-current="page" href=""{% else %}href="{{ chronology }}?view=day{% if show_utc %}&amp;clock=utc{% endif %}"{% endif %}>Daily timeline</a>
-  <a data-workspace-link {% if active == 'recorded' %}aria-current="page" href=""{% else %}href="{{ chronology }}{% querystring view=None day=None page=None originals_page=None %}"{% endif %}>Recorded chronology</a>
+  <a data-workspace-link {% if active == 'day' %}aria-current="page" href=""{% else %}href="{{ chronology }}?view=day{% if single_day %}&amp;day={{ single_day|date:"Y-m-d" }}{% endif %}{% if show_utc %}&amp;clock=utc{% endif %}"{% endif %}>Daily timeline</a>
+  <a data-workspace-link {% if active == 'recorded' %}aria-current="page" href=""{% elif recorded_url %}data-recorded-link href="{{ recorded_url }}"{% else %}href="{{ chronology }}{% querystring view=None day=None page=None originals_page=None %}"{% endif %}>Recorded chronology</a>
   <a data-workspace-link {% if active == 'unplaced' %}aria-current="page" href=""{% else %}href="{{ chronology }}{% querystring view='unplaced' day=None page=None originals_page=None category=None vehicle=None start=None end=None clock=None %}"{% endif %}>Unplaced evidence and time claims</a>
   <a data-workspace-link {% if active == 'references' %}aria-current="page" href=""{% else %}href="{{ chronology }}{% querystring view='references' day=None page=None originals_page=None category=None vehicle=None start=None end=None clock=None %}"{% endif %}>Extracted date references</a>
 </nav>

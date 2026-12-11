@@ -101,13 +101,14 @@
             {% endfor %}
           </div>
           {% if invitation_history %}
-            <details class="disclosure">
-              <summary>Invitation history ({{ invitation_history|length }})</summary>
+            <details class="disclosure" id="invitation-history"{% if request.GET.invitations_page %} open{% endif %}>
+              <summary>Invitation history ({{ invitation_history.paginator.count }})</summary>
               <div class="disclosure-body record-list">
                 {% for invitation in invitation_history %}
                   <div class="record-row"><div><strong>{{ invitation.email }}</strong><p class="muted">{{ invitation.get_role_display }} · {{ invitation.status }}</p></div></div>
                 {% endfor %}
               </div>
+              {% include 'ui/components/pagination.html' with page=invitation_history parameter='invitations_page' label='Invitation history pages' query=request.GET anchor='invitation-history' only %}
             </details>
           {% endif %}
         </section>

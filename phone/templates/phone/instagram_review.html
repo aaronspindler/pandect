@@ -12,14 +12,40 @@
     {% if state == 'complete' and review.thread_id %}<a class="button button-primary" href="{% url 'phone:instagram_thread' case.pk review.thread_id %}">Open conversation</a>{% endif %}
   </header>
   {% if error %}<div class="error-summary" tabindex="-1" data-error-summary role="alert"><p>{{ error }}</p></div>{% endif %}
+  {% if snapshot.sources %}
+    <p>{{ snapshot.message_count }} message{{ snapshot.message_count|pluralize }} in the source. {% if snapshot.is_group %}Group conversation.{% endif %}
+      {% if attachment_page.paginator.count %}<a class="record-link" href="#instagram-attachments">{{ missing_count }} of {{ attachment_page.paginator.count }} attachment{{ attachment_page.paginator.count|pluralize }} missing</a> · {% endif %}
+      {% if participants and not snapshot.errors %}<a class="record-link" href="#instagram-participants">Match {{ participants|length }} reported name{{ participants|pluralize }}</a> · {% endif %}
+      <a class="record-link" href="#instagram-sources-heading">{{ snapshot.sources|length }} source page{{ snapshot.sources|pluralize }}</a>
+    </p>
+    {% if snapshot.errors %}<ul class="import-results" role="alert">{% for problem in snapshot.errors %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+    {% if snapshot.issues %}<ul class="import-results">{% for issue in snapshot.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
+  {% endif %}
   {% if show_external_notice %}
     <p class="help-text">After import, configured checks may send photos, messages, reported times and participant references to models through Cloudflare AI Gateway. Cloudflare AI Search can index eligible passages when configured.</p>
   {% endif %}
   {% if state == 'draft' %}
     <p>Confirm before <time datetime="{{ review.expires_at|date:'c' }}">{{ review.expires_at|date:'j M Y, H:i:s T' }}</time>. Canceling or letting the review expire clears its staged files.</p>
+    {% if snapshot.manifest and not snapshot.errors %}
+    <form id="instagram-participants" action="{{ confirm_url }}" method="post" class="form-layout" data-unsaved-form>
+      {% csrf_token %}
+      <input type="hidden" name="manifest" value="{{ snapshot.manifest }}">
+      {% if participants %}<p>Match reported names to people in this case. You can create a person during import or leave a name unresolved. Messages without confirmed participants remain in the original JSON.</p>{% endif %}
+      {% for label, form in participants.items %}
+      <fieldset class="form-layout" data-instagram-participant>
+        <legend>{{ label }}</legend>
+        {% include 'ui/components/form_errors.html' with form=form only %}
+        {% include 'ui/components/form_field.html' with field=form.person only %}
+        <div data-instagram-new-person>{% include 'ui/components/form_field.html' with field=form.new_name only %}</div>
+      </fieldset>
+      {% endfor %}
+      {% if missing_count %}<p>Missing attachments will be reported when the conversation is imported.</p>{% endif %}
+      <div class="actions"><button class="button button-primary" type="submit">Import reviewed messages</button></div>
+    </form>
+    {% endif %}
     <section class="form-layout" aria-labelledby="instagram-sources-heading">
       <h2 id="instagram-sources-heading">Conversation files</h2>
-      {% if snapshot.sources %}<ul class="import-results">{% for path in snapshot.sources %}<li>{{ path }}</li>{% endfor %}</ul>{% endif %}
+      {% if snapshot.sources %}<details class="disclosure"><summary>Source paths</summary><ul class="import-results">{% for path in snapshot.sources %}<li>{{ path }}</li>{% endfor %}</ul></details>{% endif %}
       {% if not review.thread_id %}<form action="{{ source_url }}" method="post" enctype="multipart/form-data" class="form-layout">
         {% csrf_token %}
         <div class="field">
@@ -29,9 +55,6 @@
         </div>
         <div class="actions"><button class="button button-secondary" type="submit">Stage JSON page</button></div>
       </form>{% endif %}
-      {% if snapshot.errors %}<ul class="import-results" role="alert">{% for problem in snapshot.errors %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
-      {% if snapshot.issues %}<ul class="import-results">{% for issue in snapshot.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
-      {% if snapshot.sources %}<p>{{ snapshot.message_count }} message{{ snapshot.message_count|pluralize }} in the source. {% if snapshot.is_group %}Group conversation.{% endif %}</p>{% endif %}
     </section>
     {% if attachment_page.paginator.count %}
     <section class="form-layout" id="instagram-attachments" aria-labelledby="instagram-attachments-heading">
@@ -74,23 +97,6 @@
         </nav>{% endif %}
       </details>
     </section>
-    {% endif %}
-    {% if snapshot.manifest and not snapshot.errors %}
-    <form action="{{ confirm_url }}" method="post" class="form-layout" data-unsaved-form>
-      {% csrf_token %}
-      <input type="hidden" name="manifest" value="{{ snapshot.manifest }}">
-      {% if participants %}<p>Match reported names to people in this case. You can create a person during import or leave a name unresolved. Messages without confirmed participants remain in the original JSON.</p>{% endif %}
-      {% for label, form in participants.items %}
-      <fieldset class="form-layout" data-instagram-participant>
-        <legend>{{ label }}</legend>
-        {% include 'ui/components/form_errors.html' with form=form only %}
-        {% include 'ui/components/form_field.html' with field=form.person only %}
-        <div data-instagram-new-person>{% include 'ui/components/form_field.html' with field=form.new_name only %}</div>
-      </fieldset>
-      {% endfor %}
-      {% if missing_count %}<p>Missing attachments will be reported when the conversation is imported.</p>{% endif %}
-      <div class="actions"><button class="button button-primary" type="submit">Import reviewed messages</button></div>
-    </form>
     {% endif %}
     <form id="cancel-review" action="{{ cancel_url }}" method="post" class="actions">
       {% csrf_token %}<button class="button button-secondary" type="submit">Cancel and clear staged files</button>

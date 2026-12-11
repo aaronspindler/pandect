@@ -215,9 +215,9 @@ def vehicle_import_review(request, case_id, import_id):
                     request.user,
                     case.pk,
                     batch.pk,
-                    worker_stopped=request.POST.get("worker_stopped") == "on",
+                    expected_attempt=request.POST.get("expected_attempt"),
                 )
-                if retried.status == "review":
+                if retried.status in {"review", "failed"}:
                     return redirect(review_url)
                 messages.success(
                     request,

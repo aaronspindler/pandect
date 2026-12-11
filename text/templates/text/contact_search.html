@@ -69,11 +69,11 @@
             {% include 'ui/components/form_field.html' with field=form.rule_out only %}
           </details>
           <p class="help-text">Ranking needs at least 30 usable words and 12 distinct words.</p>
-          <button type="submit" class="button button-primary" name="action" value="analyze">Search case writers</button>
+          <button type="submit" class="button button-primary" name="action" value="analyze">Find similar writers and save report</button>
         </form>
       {% else %}<p>No active original messages from this contact are available in this selection.</p>{% endif %}
     </section>
   {% endif %}
-  <p class="help-text">Have writing outside the case? <a href="{% url 'people:case_writing_search' case.pk %}">Compare a pasted sample</a>.</p>
+  <p class="help-text">Have writing outside the case? <a href="{% url 'people:case_writing_search' case.pk %}">Paste a sample for a saved report</a> or <a href="{% url 'people:writing_match' case.pk %}">run a quick comparison without saving</a>.</p>
 </div>
 {% endblock %}

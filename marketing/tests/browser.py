@@ -212,10 +212,10 @@ class MarketingBrowserTests(StaticLiveServerTestCase):
         for scope, label, target in (
             ("banner", "Features", "/evidence/"),
             ("banner", "Examples", "/investigations/"),
-            ("banner", "Trust", "/trust/"),
+            ("banner", "Your first case", "/getting-started/"),
             ("banner", "Sign in", reverse("account_login")),
             ("contentinfo", "Roadmap", "/roadmap/"),
-            ("contentinfo", "Trust", "/trust/"),
+            ("contentinfo", "Data and access", "/trust/"),
             ("contentinfo", "Self-host Pandect", "/self-hosting/"),
             ("main", "See a worked example", "/investigations/communications/"),
         ):

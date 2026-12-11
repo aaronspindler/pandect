@@ -113,7 +113,10 @@ a retained trip whose current generation has changed leads back to Trips.
 Cases lacking trips offer **Prepare trips** to owners and editors. JavaScript
 submits this idempotent POST automatically for eligible users and shows when the
 request is pending. If the request cannot be confirmed, **Prepare trips** is
-available to retry. Follow the link to **Processing** for status and recovery.
+available to retry. Follow the link to **Processing** for the last progress
+time and recovery. **Check and retry** leaves a live attempt running. See
+[interrupted imports and trips](background-tasks.md#interrupted-imports-and-trips)
+for older jobs and final attempts.
 GET never enqueues work.
 
 The summary links to the first and last observations in the saved trip. Map

@@ -766,9 +766,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 )
                 home = reverse("core:analysis:index", args=(self.case.pk,))
                 page.goto(self.live_server_url + home)
-                page.get_by_role("main").get_by_role(
-                    "link", name="Trips", exact=True
-                ).press("Enter")
+                page.get_by_role("link", name="Trips", exact=True).press("Enter")
                 expect(page.locator("[data-case-map]")).to_have_attribute(
                     "data-trip-complete", "true"
                 )

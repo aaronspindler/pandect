@@ -18,6 +18,7 @@ from audio.models import AudioEvidence
 from cases.models import CaseMembership
 from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
+from core.case_search.tests.fixtures import indexed
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
 
@@ -467,6 +468,7 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
 
     @override_settings(PANDECT_MAX_BATCH_FILES=4, PANDECT_MAX_FILE_BYTES=128)
     def test_bulk_files_shared_details_append_pause_and_validation(self):
+        self.enterContext(indexed(self.case, []))
         originals = [
             {"name": "report.txt", "mimeType": "text/plain", "buffer": b"Report bytes"},
             {"name": "photo.png", "mimeType": "image/png", "buffer": b"Image bytes"},

@@ -5,7 +5,9 @@ from functools import partial
 
 from django.conf import settings
 from django.contrib import messages
+from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
@@ -117,7 +119,7 @@ def _render_case_settings(
     ai_settings_form=None,
     reporting_timezone_form=None,
 ):
-    invitations = list(case.invitations.all())
+    pending = Q(accepted_at__isnull=True, revoked_at__isnull=True)
     return render_case(
         request,
         "cases/settings.html",
@@ -133,8 +135,10 @@ def _render_case_settings(
         latest_details=latest_details,
         can_export_case=transfer.enabled(),
         memberships=case.memberships.select_related("user").order_by("user__username"),
-        pending_invitations=[item for item in invitations if item.is_pending],
-        invitation_history=[item for item in invitations if not item.is_pending],
+        pending_invitations=case.invitations.filter(pending),
+        invitation_history=Paginator(case.invitations.exclude(pending), 25).get_page(
+            request.GET.get("invitations_page")
+        ),
         airgap=settings.PANDECT_AIRGAP,
         remote_media=settings.PANDECT_MEDIA_BACKEND == "r2",
         external_destinations=_configured_destinations(case),

@@ -145,6 +145,9 @@ class SherlockBrowserTests(BrowserTestCase):
                 self.sign_in(page)
                 page.goto(self.url("people:detail", **args))
                 self.capture(page, engine, "person-source-desktop")
+                page.get_by_role("region", name="Social accounts").locator(
+                    "summary"
+                ).press("Enter")
                 page.get_by_role("link", name="Sherlock scans").press("Enter")
                 self.capture(page, engine, "scan-start-desktop")
                 page.get_by_label("Username", exact=True).fill(username)

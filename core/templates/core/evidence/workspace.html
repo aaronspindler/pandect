@@ -30,7 +30,7 @@
         {% if selected_kind == 'image' and request.GET.view == 'gallery' %}<input type="hidden" name="view" value="gallery">{% endif %}
         {% if checksum %}<input type="hidden" name="checksum" value="{{ checksum }}">{% endif %}
         <div class="evidence-search-row">
-          {% include 'ui/components/compact_collection_query.html' with input_id='evidence-query' label='Search evidence content' query=query submit_label='Submit evidence search' only %}
+          {% if search_permitted %}{% include 'ui/components/compact_collection_query.html' with input_id='evidence-query' label='Search evidence content' query=query submit_label='Submit evidence search' only %}{% endif %}
           <details class="evidence-filters" data-disclosure{% if selected_kind and request.GET.view != 'gallery' or selected_person or state != 'active' %} open{% endif %}>
             <summary class="button button-secondary" aria-label="Filters{% if selected_kind or selected_person or state != 'active' %}, applied{% endif %}" title="Filters" data-tooltip="Filters">{% include 'ui/components/icon.html' with name='filter' %}<span>Filters{% if selected_kind or selected_person or state != 'active' %} · On{% endif %}</span></summary>
             <div class="evidence-filter-panel">
@@ -58,7 +58,8 @@
       {% include "core/evidence/search_scope.html" %}
       {% if search_notice %}
         {% include "ui/components/search_notice.html" %}
-      {% elif rows %}
+      {% endif %}
+      {% if rows %}
       <table class="evidence-table" role="table" aria-label="Evidence">
         <thead role="rowgroup">
           <tr role="row">
@@ -74,7 +75,8 @@
       </table>
       {% else %}
       <div class="empty-state compact-empty">
-        {% if query %}<h2>No matching evidence in the ranked results</h2><p>Try different keywords or broaden the filters.</p>
+        {% if search_notice %}<h2>No evidence for these filters</h2>
+        {% elif query %}<h2>No matching evidence in the ranked results</h2><p>Try different keywords or broaden the filters.</p>
         {% elif checksum or selected_kind or selected_person %}<h2>No matching evidence</h2><p>Try another search or clear your filters.</p><a href="{% url 'core:evidence:list' case_id=case.pk %}">Clear filters</a>
         {% elif state == 'archived' %}<h2>No archived evidence</h2>
         {% else %}<h2>No evidence yet</h2>{% if can_edit %}<p>Add files, text, communications, or locations.</p>{% endif %}{% endif %}
@@ -83,7 +85,7 @@
     </div>
     <nav data-collection-pagination class="evidence-pagination" aria-label="Evidence pages">
       {% if pagination.previous %}<a class="button button-secondary icon-button" href="{{ pagination.previous }}" aria-label="Previous page" data-tooltip="Previous page" title="Previous page">{% include 'ui/components/icon.html' with name='chevron-left' %}</a>{% else %}<span class="pagination-placeholder"></span>{% endif %}
-      <span aria-live="polite">{% if search_notice %}Search unavailable{% elif page_obj.paginator.count %}{{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}{% else %}0 records{% endif %}</span>
+      <span aria-live="polite">{% if page_obj.paginator.count %}{{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}{% else %}0 records{% endif %}</span>
       {% if pagination.next %}<a class="button button-secondary icon-button" href="{{ pagination.next }}" aria-label="Next page" data-tooltip="Next page" title="Next page">{% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% else %}<span class="pagination-placeholder"></span>{% endif %}
     </nav>
     {% endpartialdef %}

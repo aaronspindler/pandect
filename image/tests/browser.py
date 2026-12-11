@@ -71,7 +71,7 @@ class PlateBrowserTests(BrowserTestCase):
                     page.get_by_role("status").filter(has_text=re.compile(r"^Partial$"))
                 ).to_be_visible()
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
-                page.locator("#open-tool-images").click()
+                page.get_by_role("link", name="Images", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="Images", exact=True)
                 ).to_be_visible()
@@ -296,7 +296,7 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                 page.set_viewport_size({"width": 320, "height": 844})
                 self.sign_in(page)
                 page.goto(self.url("cases:case_detail", case_id=self.case.pk))
-                page.locator("#open-tool-images").click()
+                page.get_by_role("link", name="Images", exact=True).click()
                 expect(page).to_have_url(gallery)
                 page.get_by_text("Search and filters", exact=True).click()
                 page.get_by_label("State", exact=True).select_option("archived")

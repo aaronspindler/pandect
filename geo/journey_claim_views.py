@@ -16,6 +16,7 @@ from core.analysis.errors import AnalysisError, error_message
 from core.analysis.form_base import _source_choice_page
 from core.analysis.navigation import current_comparison_origin, evidence_return_url
 from core.analysis.readiness import source_readiness
+from core.evidence.types import LOCATION_KINDS
 from geo.analysis.deterministic.journey_claims import (
     claimed_subjects,
     validate_comparison,
@@ -57,6 +58,8 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
     from core.case_search.discovery import discover
 
     results = discover(case, actor, query)
+    if results.notice:
+        query = ""
     page_options = {
         "selected": raw,
         "extractions_by_kind": COMPARISON_EXTRACTIONS,
@@ -115,7 +118,7 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
         "derived": derived,
         "cursor": cursor,
         "back": backwards,
-        "query": query,
+        "query": data.get(role + "_query", "")[:200],
         "reset": reset,
         "unavailable": unavailable,
     }
@@ -322,6 +325,10 @@ def create(request, case, *, chooser_query=None, result_query=None):
             "claims": [],
             "submission_id": str(uuid4()),
         }
+        # Only seed the first visit. A later empty POST means the user cleared it.
+        if request.method == "GET" and (source := (chooser_query or {}).get("source")):
+            role = "movement" if source.partition(":")[0] in LOCATION_KINDS else "claim"
+            state["picked"][role] = [source]
     # New drafts keep the validated origin. Older drafts use the current
     # chooser context and can still complete with no originating record.
     state.setdefault("chooser_query", chooser_query or {})

@@ -1,0 +1,13 @@
+{% if progress_at %}
+  <details class="disclosure">
+    <summary>Check interrupted processing</summary>
+    <p>Active work will continue. {% if can_retry %}Only an interrupted import will be retried.{% else %}This is the final attempt. If interrupted, it will be marked as failed.{% endif %}</p>
+    <form method="post" class="form-layout">
+      {% csrf_token %}
+      <input type="hidden" name="expected_attempt" value="{{ attempt }}">
+      <button class="button button-secondary" type="submit" name="action" value="retry">{% if can_retry %}Check and retry import{% else %}Check final attempt{% endif %}</button>
+    </form>
+  </details>
+{% else %}
+  <p>If this earlier attempt has stopped progressing, ask an operator to review it.</p>
+{% endif %}

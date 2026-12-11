@@ -20,7 +20,7 @@
   {% if contact_search or full_writing %}{% if can_edit and contact_search_url %}<a class="button button-secondary" href="{{ contact_search_url }}">Edit search</a>{% endif %}{% endif %}
   {% if writing_profile and can_edit %}
     <div class="actions">
-      <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Compare a writing sample</a>
+      <a class="button button-primary" href="{% url 'people:writing_match' case.pk %}{% if writing_person %}?person={{ writing_person.pk }}{% endif %}">Quick comparison</a>
       {% if writing_compare_url %}<a class="button button-secondary" href="{{ writing_compare_url }}">Compare writing over time</a>{% endif %}
     </div>
   {% endif %}

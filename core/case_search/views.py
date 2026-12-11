@@ -14,7 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from cases.permissions import accessible_cases, case_context, get_case
+from cases.permissions import case_context, get_case, searchable_cases
 from config.access import product_login_required
 from core.evidence.citation_navigation import citation_link
 
@@ -149,6 +149,13 @@ def results(request, case_id):
         "index": search_index_status(case, count_passages=False),
         "result_limit": CASE_RESULT_LIMIT,
     }
+    if not context["search_permitted"]:
+        context["notice"] = NOTICES[
+            "search_disabled"
+            if context["index"]["status"] == "disabled"
+            else "search_configuration"
+        ]
+        return render(request, "core/case_search/results.html", context)
     valid = form.is_valid()
     limited = False
     if valid:
@@ -217,11 +224,7 @@ def all_cases(request):
         )
     groups = []
     limited = False
-    enabled = (
-        accessible_cases(request.user)
-        .filter(external_ai_enabled=True)
-        .order_by("name", "pk")
-    )
+    enabled = searchable_cases(request.user).order_by("name", "pk")
     page = Paginator(enabled, 8).get_page(request.GET.get("page"))
     if query:
         deadline = monotonic() + CROSS_CASE_SEARCH_SECONDS
@@ -250,10 +253,8 @@ def all_cases(request):
                 )
         # Membership might have changed during another case's request.
         current = set(
-            accessible_cases(request.user)
-            .filter(
-                external_ai_enabled=True, pk__in=[group["case"].pk for group in groups]
-            )
+            searchable_cases(request.user)
+            .filter(pk__in=[group["case"].pk for group in groups])
             .values_list("pk", "external_ai_revision")
         )
         groups = [

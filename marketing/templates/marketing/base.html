@@ -34,7 +34,7 @@
     <nav aria-label="Main navigation">
       <a href="{% url 'marketing:evidence' %}"{% if page_copy.id == 'features' %} aria-current="page"{% endif %}>Features</a>
       <a href="{% url 'marketing:investigations' %}"{% if page_copy.id == 'examples' %} aria-current="page"{% elif example_detail %} aria-current="location"{% endif %}>Examples</a>
-      <a href="{% url 'marketing:trust' %}"{% if page_copy.id == 'trust' %} aria-current="page"{% endif %}>Trust</a>
+      <a href="{% url 'marketing:first_case' %}"{% if page_copy.id == 'first-case' %} aria-current="page"{% endif %}>Your first case</a>
       {% if user.is_authenticated %}
         <a class="account-link" href="{% url 'cases:case_list' %}">Open workspace</a>
       {% else %}
@@ -58,7 +58,7 @@
       <div>
         <h2>About Pandect</h2>
         <ul>
-          <li><a href="{% url 'marketing:trust' %}"{% if page_copy.id == 'trust' %} aria-current="page"{% endif %}>Trust</a></li>
+          <li><a href="{% url 'marketing:trust' %}"{% if page_copy.id == 'trust' %} aria-current="page"{% endif %}>Data and access</a></li>
           <li><a href="{% url 'marketing:roadmap' %}"{% if page_copy.id == 'roadmap' %} aria-current="page"{% endif %}>Roadmap</a></li>
           <li><a href="{% url 'marketing:self_hosting' %}"{% if page_copy.id == 'self-hosting' %} aria-current="page"{% endif %}>Self-host Pandect</a></li>
           <li><a id="self-hosting" href="https://github.com/aaronspindler/pandect">Open source on GitHub <span aria-hidden="true">↗</span></a></li>

@@ -8,19 +8,19 @@
   <header class="page-header"><div><h1>{% if thread %}Supply Instagram attachments{% else %}Import Instagram messages{% endif %}</h1></div></header>
   {% if drafts %}
   <section aria-labelledby="instagram-drafts">
-    <h2 id="instagram-drafts">Your open reviews ({{ drafts|length }})</h2>
-    <p class="muted">Resume before expiry. Canceling a review clears its staged files.</p>
+    <h2 id="instagram-drafts">Your open reviews ({{ drafts.paginator.count }})</h2>
     <ul class="record-list">
       {% for draft in drafts %}
       <li class="record-row">
         <div>
-          <a class="record-link" href="{{ draft.review_url }}">Resume {{ draft.thread.title|default:draft.source_title|default:"review" }} · {{ draft.created_at|date:'j M, H:i:s T' }}</a>
-          <p class="muted">{% if draft.thread_id %}Attachment review · {% endif %}{% if draft.staged %}{{ draft.staged }} file{{ draft.staged|pluralize }} staged{% else %}Awaiting files{% endif %} · Expires <time datetime="{{ draft.expires_at|date:'c' }}">{{ draft.expires_at|date:'j M Y, H:i T' }}</time></p>
+          <a class="record-link" href="{{ draft.review_url }}">{% if draft.state == "draft" %}Resume{% elif draft.state == "failed" or draft.interrupted %}Publication failed · Review{% else %}Publishing{% endif %} {{ draft.thread.title|default:draft.source_title|default:"review" }} · {{ draft.created_at|date:'j M, H:i:s T' }}</a>
+          <p class="muted">{% if draft.thread_id %}Attachment review · {% endif %}{% if draft.staged %}{{ draft.staged }} file{{ draft.staged|pluralize }} staged{% else %}Awaiting files{% endif %}{% if draft.state != "queued" or draft.interrupted %} · Expires <time datetime="{{ draft.expires_at|date:'c' }}">{{ draft.expires_at|date:'j M Y, H:i T' }}</time>{% endif %}</p>
         </div>
-        <a class="record-link" href="{{ draft.review_url }}#cancel-review">Cancel review<span class="visually-hidden"> from {{ draft.created_at|date:'j M, H:i:s T' }}</span></a>
+        {% if draft.state == "draft" %}<a class="record-link" href="{{ draft.review_url }}#cancel-review">Cancel review<span class="visually-hidden"> from {{ draft.created_at|date:'j M, H:i:s T' }}</span></a>{% endif %}
       </li>
       {% endfor %}
     </ul>
+    {% include 'ui/components/pagination.html' with page=drafts label='Instagram review pages' parameter='reviews' query=request.GET anchor='instagram-drafts' only %}
   </section>
   {% endif %}
   {% if thread %}
@@ -52,5 +52,16 @@
       <a class="button button-secondary" href="{{ back_url }}">Cancel</a>
     </div>
   </form>
+  {% if completed %}
+  <section aria-labelledby="completed-imports">
+    <h2 id="completed-imports">Completed imports</h2>
+    <ul class="record-list">
+      {% for review in completed %}
+        <li class="record-row"><a class="record-link" href="{% url 'phone:instagram_thread' case.pk review.thread_id %}">{{ review.thread.title }} · Started {{ review.created_at|date:'j M Y, H:i T' }}</a></li>
+      {% endfor %}
+    </ul>
+    {% include 'ui/components/pagination.html' with page=completed label='Completed import pages' parameter='completed' query=request.GET anchor='completed-imports' only %}
+  </section>
+  {% endif %}
 </div>
 {% endblock %}

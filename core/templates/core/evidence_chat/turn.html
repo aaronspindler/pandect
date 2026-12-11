@@ -19,14 +19,19 @@
       {% if row.origin_reply %}<p><a href="{{ row.origin_reply }}">Original reply and approved check</a></p>{% endif %}
       {% if row.error %}
         <p class="chat-answer"><strong>Needs attention</strong><br>{{ row.error }}</p>
-        {% if can_edit and single %}
-          {% if route_token %}
+        {% if can_edit and not active_turn %}
+          {% if single and can_retry %}
           <form class="chat-retry" method="post" action="{% url 'core:chat:retry' case.pk thread.pk row.turn.pk %}">
             {% csrf_token %}<input type="hidden" name="route" value="{{ route_token }}">
             {% include 'core/evidence_chat/transfer.html' %}
             <button class="button button-primary" type="submit">Retry question</button>
           </form>
-          {% elif unavailable and unavailable != row.error %}<p>{{ unavailable }}</p>{% endif %}
+          {% elif route_token %}
+            {% if single and restart_reason and restart_reason != row.error %}<p>{{ restart_reason }}</p>{% endif %}
+            {% if single or not forloop.last or page_obj.has_next %}
+              <a class="record-link" href="{% url 'core:chat:detail' case.pk thread.pk %}?again={{ row.turn.pk }}&amp;page={% firstof turn_page page_obj.number %}#id_question">Ask again</a>
+            {% endif %}
+          {% elif single and unavailable and unavailable != row.error %}<p>{{ unavailable }}</p>{% endif %}
         {% endif %}
       {% elif row.withheld %}
         <p class="chat-answer">{{ row.withheld }}</p>
@@ -34,7 +39,7 @@
         {% if row.answer.clarification %}
           <p><strong>Clarification requested</strong></p><p class="chat-answer">{{ row.answer.clarification }}</p>
           {% if can_edit and route_token and not active_turn and row.turn.plan.stop_reason == 'review_intent_required' %}
-          <a class="record-link" href="{% url 'core:chat:detail' case.pk thread.pk %}?wider={{ row.turn.pk }}&amp;page={{ turn_page|default:page_obj.number }}#id_question">Prepare a full review</a>
+          <a class="record-link" href="{% url 'core:chat:detail' case.pk thread.pk %}?wider={{ row.turn.pk }}&amp;page={% firstof turn_page page_obj.number %}#id_question">Prepare a full review</a>
           {% endif %}
         {% else %}
           {% if row.answer.summary %}<p class="chat-answer chat-answer-summary">{{ row.answer.summary }}</p>{% endif %}

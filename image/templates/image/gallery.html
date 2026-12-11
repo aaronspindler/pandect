@@ -20,7 +20,7 @@
     <input type="hidden" name="type" value="image"><input type="hidden" name="view" value="gallery">
     {% if checksum %}<input type="hidden" name="checksum" value="{{ checksum }}">{% endif %}
     {% if selected_person %}<input type="hidden" name="person" value="{{ selected_person.pk }}">{% endif %}
-    <div class="field">{% include 'ui/components/collection_query_field.html' with input_id='image-search' label='Search images' query=query only %}</div>
+    {% if search_permitted %}<div class="field">{% include 'ui/components/collection_query_field.html' with input_id='image-search' label='Search images' query=query only %}</div>{% endif %}
     <div class="field"><label for="image-state">State</label><select id="image-state" name="state"><option value="active"{% if state == 'active' %} selected{% endif %}>Active</option><option value="archived"{% if state == 'archived' %} selected{% endif %}>Archived</option><option value="all"{% if state == 'all' %} selected{% endif %}>All images</option></select></div>
     {% include 'ui/components/filter_actions.html' with submit_label='Apply filters' clear_url='?type=image&amp;view=gallery' query=query other_filters=other_filters only %}
   </form>
@@ -31,7 +31,8 @@
 {% include "core/evidence/search_scope.html" %}
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
-{% elif rows %}
+{% endif %}
+{% if rows %}
 <p class="result-count">{{ page_obj.paginator.count }} image{{ page_obj.paginator.count|pluralize }}</p>
 <ul class="image-gallery" aria-label="Case images">
   {% for row in rows %}
@@ -42,7 +43,7 @@
   {% endfor %}
 </ul>
 {% include 'ui/components/pagination.html' with page=page_obj label='Image pages' item_label='images' query=pagination_query only %}
-{% elif query or other_filters %}
+{% elif query and not search_notice or other_filters %}
   {% include 'ui/components/empty_state.html' with heading='No matching images' message='Try another search or clear your filters.' only %}
 {% elif can_edit %}
   {% include 'ui/components/empty_state.html' with heading='No images yet' message='Add a photograph or another image to this case.' only %}

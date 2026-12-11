@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import case_role, get_case
+from core.attempts import verify_interruption
 from core.evidence.queries import scoped_evidence
 from geo.trip_models import (
     VehicleTrip,
@@ -193,7 +194,6 @@ def prepare_case_trips(
     *,
     vehicle_ids=None,
     retry=False,
-    worker_stopped=False,
     expected_recovery=None,
     recheck_generation=None,
 ):
@@ -231,29 +231,39 @@ def prepare_case_trips(
                 _queue_geocoding(actor, latest, recheck=True)
             generations.append(latest)
             continue
+        recovery = latest.recovery if latest else None
         if expected_recovery is not None:
-            recovery = latest.recovery if latest else None
             if not recovery or recovery["snapshot"] != expected_recovery:
                 raise ValidationError(
                     "Trip preparation changed. "
                     "Review the current status before retrying."
                 )
         if latest and latest.status in ("queued", "running", "complete"):
+            if retry and recovery and recovery["status"] == "running":
+                if expected_recovery is None:
+                    raise ValidationError("Review the current attempt in Processing.")
+                verify_interruption(latest.token, latest.progress_at)
+                if recovery["final"]:
+                    latest.token = uuid4()
+                    if latest.status == "running":
+                        latest.status = "failed"
+                        latest.finished_at = timezone.now()
+                        latest.error_code = "interrupted"
+                    else:
+                        latest.geocode_status = "failed"
+                        latest.geocode_error_code = "interrupted"
+                    latest.save()
+                    generations.append(latest)
+                    continue
             if latest.status in ("queued", "running") and retry:
-                if latest.status == "running" and not worker_stopped:
-                    raise ValidationError(
-                        "Confirm the original worker has stopped before recovering "
-                        "running trip processing."
-                    )
                 latest.status = "superseded"
+                latest.token = uuid4()
                 latest.finished_at = timezone.now()
-                latest.save(update_fields=("status", "finished_at"))
+                latest.save(update_fields=("status", "finished_at", "token"))
                 generations.append(_enqueue(actor, state, previous=latest))
             else:
                 if latest.status == "complete":
-                    _queue_geocoding(
-                        actor, latest, retry=retry, worker_stopped=worker_stopped
-                    )
+                    _queue_geocoding(actor, latest, retry=retry)
                 generations.append(latest)
             continue
         if latest and latest.status == "failed" and not retry:
@@ -269,14 +279,17 @@ def prepare_case_trips(
     return generations
 
 
-def _queue_geocoding(
-    actor, generation, *, retry=False, worker_stopped=False, recheck=False
-):
+def _queue_geocoding(actor, generation, *, retry=False, recheck=False):
     from geo.address_assessments import assessment_configuration
     from geo.map_geocoding import local_geocoder_ready
 
     if not local_geocoder_ready():
-        generation.geocode_status = "disabled"
+        if retry and generation.geocode_status in {"running", "queued"}:
+            generation.token = uuid4()
+            generation.geocode_status = "disabled"
+            generation.save(update_fields=("geocode_status", "token"))
+        elif generation.geocode_status == "pending":
+            generation.geocode_status = "disabled"
         return
     assessment_version = assessment_configuration()
     status = generation.geocode_status
@@ -291,10 +304,6 @@ def _queue_geocoding(
         status in ("queued", "running", "failed") and not retry
     ):
         return
-    if status == "running" and not worker_stopped:
-        raise ValidationError(
-            "Confirm the old worker stopped before recovering address preparation."
-        )
     if generation.geocode_attempts >= VehicleTripGeneration.MAX_ATTEMPTS:
         raise ValidationError("Address preparation reached its three-attempt limit.")
     generation.geocode_attempts += 1

@@ -150,6 +150,34 @@ class CallHistoryJobTests(EvidenceViewTestMixin, TestCase):
         batch.refresh_from_db()
         return result
 
+    def test_interrupted_attempt_is_fenced_and_a_lost_final_attempt_is_closed(self):
+        batch = self.upload()
+        token = str(batch.attempt_id)
+        saved = CallHistoryImport.objects.filter(pk=batch.pk)
+        saved.update(is_running=True, progress_at=datetime.now(UTC))
+        actor = self.users["owner"]
+        with self.assertRaisesMessage(ValidationError, "changed"):
+            retry_call_history(
+                actor, self.case.pk, batch.pk, expected_attempt=str(uuid4())
+            )
+        retry = retry_call_history(
+            actor, self.case.pk, batch.pk, expected_attempt=token
+        )
+        self.assertFalse(retry.is_running)
+        self.assertNotEqual(token, str(retry.attempt_id))
+        self.assertEqual(process_call_history.call(str(batch.pk), token), "preparing")
+        self.assertEqual(retry.rows.count(), 0)
+        saved.update(attempts=3, is_running=True, progress_at=datetime.now(UTC))
+        final = retry_call_history(
+            actor, self.case.pk, batch.pk, expected_attempt=str(retry.attempt_id)
+        )
+        self.assertEqual(
+            (final.is_running, final.status, final.error),
+            (False, "prepare_failed", "interrupted"),
+        )
+        self.assertEqual(final.attempts, 3)
+        self.assertFalse(final.rows.exists())
+
     def test_first_step_retains_exact_upload_and_reuses_only_matching_retry(self):
         actor = self.users["editor"]
         submission = uuid4()

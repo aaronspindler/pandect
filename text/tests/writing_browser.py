@@ -192,7 +192,9 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_label("People to leave out").select_option(
                     str(ruled_out.pk)
                 )
-                page.get_by_role("button", name="Search case writers").press("Enter")
+                page.get_by_role(
+                    "button", name="Find similar writers and save report"
+                ).press("Enter")
                 expect(
                     page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
                 ).to_be_visible()
@@ -399,7 +401,9 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 page.get_by_label("Paste writing").fill(sample)
                 self.check_layout(page, engine, "case-wide-writing-paste")
-                page.get_by_role("button", name="Search case writers").press("Enter")
+                page.get_by_role(
+                    "button", name="Find similar writers and save report"
+                ).press("Enter")
                 run = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
                 self.db(process_run, run)
                 self.assertEqual(
@@ -656,7 +660,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page)
                 page.goto(url)
-                page.get_by_role("link", name="Compare a writing sample").press("Enter")
+                page.get_by_role("link", name="Quick comparison").press("Enter")
                 subset = page.get_by_text("Choose specific senders", exact=True)
                 subset.press("Enter")
                 page.get_by_label("People to compare").select_option(

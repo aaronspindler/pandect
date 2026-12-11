@@ -333,6 +333,7 @@ class CallHistoryImport(models.Model):
     attempt_id = models.UUIDField(default=uuid4, editable=False)
     attempts = models.PositiveSmallIntegerField(default=1)
     is_running = models.BooleanField(default=False)
+    progress_at = models.DateTimeField(null=True, editable=False)
     selection = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

@@ -510,7 +510,14 @@
   padding:.5rem;
 }
 
-.evidence-more-panel>a,.evidence-more-panel form>button {
+.evidence-more-panel>details>summary {
+  padding:.625rem .75rem;
+  min-height:44px;
+  cursor:pointer;
+  font-size:.875rem;
+}
+
+.evidence-more-panel a,.evidence-more-panel form>button {
   display:flex;
   align-items:center;
   gap:.75rem;
@@ -526,7 +533,7 @@
   text-decoration:none;
 }
 
-.evidence-more-panel>a:hover,.evidence-more-panel form>button:hover {
+.evidence-more-panel a:hover,.evidence-more-panel form>button:hover {
   background:var(--background);
 }
 

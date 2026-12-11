@@ -683,6 +683,23 @@ class CaseInterfaceTests(TestCase):
                 response,
                 self.url("invitation_resend", self.case.pk, invitations[state].pk),
             )
+        for i in range(25):
+            CaseInvitation.objects.create(
+                case=self.case,
+                email=f"history{i}@example.com",
+                invited_by=self.owner,
+                token_digest=hashlib.sha256(str(i).encode()).hexdigest(),
+                expires_at=now,
+                revoked_at=now,
+            )
+        response = self.client.get(self.url("case_settings"))
+        self.assertContains(response, "Invitation history (27)")
+        self.assertContains(response, "?invitations_page=2#invitation-history")
+        self.assertNotContains(response, "accepted@example.com")
+        second = self.client.get(self.url("case_settings"), {"invitations_page": 2})
+        self.assertContains(second, 'id="invitation-history" open')
+        self.assertContains(second, "accepted@example.com")
+        self.assertContains(second, "pending@example.com")
 
     def test_empty_posts_show_required_errors_without_mutating_records(self):
         invitation, _ = self.invite()

@@ -120,6 +120,30 @@ class PrivateR2Storage(S3Storage):
         )
         return response
 
+    @sensitive_variables("self", "name", "metadata")
+    def object_version(self, name):
+        """Check the current private object before reusing verified playback."""
+        key = self._normalize_name(clean_name(name))
+        try:
+            metadata = self.connection.meta.client.head_object(
+                Bucket=self.bucket_name, Key=key
+            )
+        except BotoCoreError, ClientError:
+            logger.warning("event=storage_failed backend=r2 operation=head")
+            raise OSError("Could not check private media in R2.") from None
+        tag = metadata.get("ETag")
+        modified = metadata.get("LastModified")
+        if not tag or tag.startswith("W/") or not modified:
+            return None
+        return (
+            self.endpoint_url,
+            self.bucket_name,
+            tag,
+            modified,
+            metadata.get("ContentLength"),
+            metadata.get("VersionId"),
+        )
+
     def _open(self, name, mode="rb"):
         if mode not in {"r", "rb"}:
             raise ValueError("Use storage.save() to store new media.")

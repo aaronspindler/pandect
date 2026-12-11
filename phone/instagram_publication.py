@@ -20,7 +20,10 @@ from core.analysis.bulk import start_case_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.reprocessing import analysis_scope
 from core.case_search.indexing import add_sources
-from core.evidence.capacity import check_media_capacity
+from core.evidence.capacity import (
+    check_media_disk_capacity,
+    check_retained_media_capacity,
+)
 from core.storage import case_storage_key, open_private_file, verify_file_contents
 from core.task_delivery import TaskStatus, task
 from document.models import DocumentEvidence
@@ -33,6 +36,7 @@ from phone.instagram_imports import (
     _discard_review,
     publication_interrupted,
     read_page,
+    review_files,
     review_snapshot,
 )
 from phone.instagram_parser import (
@@ -103,13 +107,14 @@ def _plan_storage(case_id, review_id):
     if not review or review.state != ReviewState.QUEUED:
         return
     get_case_for_verified_user(review.requested_by_id, case_id, edit=True)
-    candidates = list(review.files.filter(ready=True, permanent_key=""))
+    candidates = list(review_files(review).filter(ready=True, permanent_key=""))
     for item in candidates:
         model = _retained_model(item)
         item.permanent_key = (
             f"evidence/cases/{review.case_id}/{model._meta.model_name}/{uuid4().hex}"
         )
     InstagramStagedFile.objects.bulk_update(candidates, ["permanent_key"])
+    return review
 
 
 def _storage_record(review, item):
@@ -132,9 +137,27 @@ def _storage_record(review, item):
     )
 
 
-def _retain_file(review, item):
+@transaction.atomic
+def _copy_private_file(review, item):
+    # Expiry, deletion and duplicate attempts must not race a private write.
+    # Lock only the staging row and never take a case lock in this transaction.
+    if (
+        not review_files(review, lock=True)
+        .filter(pk=item.pk, ready=True, permanent_key=item.permanent_key)
+        .exists()
+    ):
+        raise InstagramImportError("The staged selection changed. Start a new review.")
+    # Check after acquiring the file lock, including when it waited on a
+    # replacement delivery. A review lock here would invert publication order.
+    if not InstagramReview.objects.filter(
+        pk=review.pk,
+        case_id=review.case_id,
+        requested_by_id=review.requested_by_id,
+        state=ReviewState.QUEUED,
+        delivery_id=review.delivery_id,
+    ).exists():
+        raise InstagramImportError("This import attempt is no longer current.")
     record = _storage_record(review, item)
-    check_media_capacity(record, DEFAULT_DB_ALIAS)
     storage = record.file.storage
     with TemporaryFile() as spool:
         digest, size = hashlib.sha256(), 0
@@ -152,18 +175,33 @@ def _retain_file(review, item):
         if storage.exists(item.permanent_key):
             try:
                 verify_file_contents(record, review.case_id)
-            except AnalysisError:
+            except AnalysisError as error:
+                if error.code != "source_changed":
+                    raise InstagramImportError(
+                        "The private copy could not be verified. Retry publication."
+                    ) from error
                 storage.delete(item.permanent_key)
-        if not storage.exists(item.permanent_key):
-            spool.seek(0)
-            saved_name = storage.save(
-                item.permanent_key, File(spool, name=_filename(item))
+            else:
+                return
+        check_media_disk_capacity(record)
+        spool.seek(0)
+        saved_name = storage.save(item.permanent_key, File(spool, name=_filename(item)))
+        if saved_name != item.permanent_key:
+            storage.delete(saved_name)
+            raise InstagramImportError(
+                "An original could not be saved. Retry publication."
             )
-            if saved_name != item.permanent_key:
-                storage.delete(saved_name)
-                raise InstagramImportError(
-                    "An original could not be saved. Retry publication."
-                )
+        try:
+            verify_file_contents(record, review.case_id)
+        except AnalysisError as error:
+            raise InstagramImportError(
+                "The private copy could not be verified."
+            ) from error
+
+
+def _retain_file(review, item):
+    record = _storage_record(review, item)
+    check_retained_media_capacity(record, DEFAULT_DB_ALIAS)
     type(record).objects.bulk_create([record])
     # The staging row tracks an unfinished copy until the evidence transaction commits.
     item.permanent_key = ""
@@ -171,9 +209,8 @@ def _retain_file(review, item):
     return record
 
 
-def _select_sources(review, files):
+def _retained_sources(review):
     retained = {}
-    pages = []
     for entry in review.retained_sources:
         source = (
             InstagramSource.objects.filter(
@@ -193,20 +230,25 @@ def _select_sources(review, files):
                 "A retained source page changed or was archived."
             )
         retained[source.path] = source
-        pages.append(
-            read_page(
-                review.case_id,
-                source.document,
-                path=source.path,
-                digest=entry["sha256"],
-            )
+    return retained
+
+
+def _select_sources(review, files):
+    pages = [
+        read_page(
+            review.case_id,
+            source.document,
+            path=source.path,
+            digest=source.document.sha256,
         )
+        for source in _retained_sources(review).values()
+    ]
     for item in files.values():
         if item.kind == FileKind.SOURCE:
             pages.append(
                 read_page(review.case_id, item, path=item.path, digest=item.sha256)
             )
-    return validate_instagram_pages(pages), retained
+    return validate_instagram_pages(pages)
 
 
 def _existing_contexts(review):
@@ -495,28 +537,57 @@ def _new_message(review, page, source, row, people, recipient, group_source):
     return message, context
 
 
-@transaction.atomic
-def _publish(case_id, review_id):
-    if not Case.objects.select_for_update().filter(pk=case_id).exists():
-        return
-    review = _locked_review(case_id, review_id)
-    if not review or review.state != ReviewState.QUEUED:
-        return
-    get_case_for_verified_user(review.requested_by_id, case_id, edit=True)
-    snapshot = review_snapshot(review)
+def _review_inputs(review, *, lock=False):
+    files = review_files(review, lock=lock)
+    snapshot = review_snapshot(review, files=files)
     if (
         not snapshot["manifest"]
         or snapshot["manifest"] != review.confirmation.get("manifest")
         or review.confirmation.get("parser") != PARSER_VERSION
     ):
         raise InstagramImportError("The confirmed source selection changed.")
-    files = {
-        item.path: item
-        for item in review.files.filter(
-            case_id=case_id, uploaded_by_id=review.requested_by_id, ready=True
+    return snapshot, {item.path: item for item in files}
+
+
+def _file_revision(files):
+    return {
+        path: (
+            item.pk,
+            item.kind,
+            item.sha256,
+            item.byte_size,
+            item.file.name,
+            item.permanent_key,
         )
+        for path, item in files.items()
     }
-    pages, sources = _select_sources(review, files)
+
+
+@transaction.atomic
+def _publish(prepared, pages, revision):
+    case_id = prepared.case_id
+    if not Case.objects.select_for_update().filter(pk=case_id).exists():
+        return
+    review = _locked_review(case_id, prepared.pk)
+    if (
+        not review
+        or review.state != ReviewState.QUEUED
+        or review.delivery_id != prepared.delivery_id
+    ):
+        return
+    get_case_for_verified_user(review.requested_by_id, case_id, edit=True)
+    snapshot, files = _review_inputs(review, lock=True)
+    if (
+        review.requested_by_id != prepared.requested_by_id
+        or review.thread_id != prepared.thread_id
+        or review.confirmation != prepared.confirmation
+        or review.retained_sources != prepared.retained_sources
+        or revision != _file_revision(files)
+    ):
+        raise InstagramImportError(
+            "The confirmed selection changed. Start a new review."
+        )
+    sources = _retained_sources(review)
     thread = review.thread or InstagramThread.objects.create(
         case=review.case,
         title=pages[0].title or "Instagram conversation",
@@ -552,9 +623,16 @@ def _publish(case_id, review_id):
 
 @task(log_target=("InstagramReview", "review_id"))
 def publish_review(case_id, review_id):
+    prepared = None
     try:
-        _plan_storage(case_id, review_id)
-        return _publish(case_id, review_id)
+        prepared = _plan_storage(case_id, review_id)
+        if not prepared:
+            return
+        _, files = _review_inputs(prepared)
+        pages = _select_sources(prepared, files)
+        for item in files.values():
+            _copy_private_file(prepared, item)
+        return _publish(prepared, pages, _file_revision(files))
     except (
         InstagramImportError,
         ValidationError,
@@ -574,7 +652,11 @@ def publish_review(case_id, review_id):
             if not Case.objects.select_for_update().filter(pk=case_id).exists():
                 return
             review = _locked_review(case_id, review_id)
-            if review and review.state == ReviewState.QUEUED:
+            if (
+                review
+                and review.state == ReviewState.QUEUED
+                and (not prepared or prepared.delivery_id == review.delivery_id)
+            ):
                 if review.expires_at <= timezone.now():
                     _discard_review(review, ReviewState.EXPIRED)
                 else:

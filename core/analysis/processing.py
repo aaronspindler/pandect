@@ -35,7 +35,7 @@ from core.analysis.navigation import (
 from core.analysis.operations import OPERATION_GROUPS, OPERATIONS
 from core.analysis.reprocessing import MODE_LABELS
 from core.analysis.retries import failed_checks, latest_failed_retry
-from core.case_search.indexing import search_index_status
+from core.case_search.indexing import search_index_state, search_index_status
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS, KINDS
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch, ChatTurn
@@ -48,7 +48,8 @@ from phone.daily_conversations import (
     daily_configuration,
     daily_enabled,
 )
-from phone.models import CallHistoryImport
+from phone.instagram_imports import investigator_reviews
+from phone.models import CallHistoryImport, InstagramReview
 from phone.screenshot_imports import pending_screenshot_reviews
 from socialmedia.models import SherlockScan
 from socialmedia.sherlock_jobs import (
@@ -72,6 +73,7 @@ IMPORTS_AWAITING_ACTION = ("pending", "review")
 ACTIVE_TRIPS = Q(status__in=ACTIVE_RUNS) | Q(
     status="complete", geocode_status__in=ACTIVE_RUNS
 )
+FAILED_TRIPS = Q(status="failed") | Q(status="complete", geocode_status="failed")
 PROCESSED_RUNS = (
     AnalysisRun.Status.COMPLETE,
     AnalysisRun.Status.PARTIAL,
@@ -131,6 +133,100 @@ def _message_reviews(case, all_runs, *, can_edit):
             | Q(pk__in=pending_screenshot_reviews(case))
         )
     return ready_messages
+
+
+def current_failed_batches(all_batches):
+    newer_batches = all_batches.filter(
+        Q(created_at__gt=OuterRef("created_at"))
+        | Q(created_at=OuterRef("created_at"), pk__lt=OuterRef("pk"))
+    ).filter(
+        Q(scope=OuterRef("scope"))
+        | Q(
+            Q(scope__type="reprocess"),
+            scope__type=OuterRef("scope__type"),
+            scope__kinds=OuterRef("scope__kinds"),
+        )
+        & (
+            Q(scope__mode=OuterRef("scope__mode"))
+            | Q(scope__analysis_version=OuterRef("scope__analysis_version"))
+        )
+        | Q(
+            scope__type__in=("messages", "vehicle"),
+            scope__type=OuterRef("scope__type"),
+            scope__id=OuterRef("scope__id"),
+        )
+        | Q(
+            Q(scope__type="instance_summaries"),
+            scope__type=OuterRef("scope__type"),
+            scope__people=OuterRef("scope__people"),
+            scope__instances=OuterRef("scope__instances"),
+        )
+        | Q(
+            scope__type__in=("failed_retries", "message_leads"),
+            scope__type__exact=OuterRef("scope__type"),
+        )
+    )
+    return all_batches.filter(status="failed").filter(~Exists(newer_batches))
+
+
+def current_failed_runs(runs):
+    return runs.filter(status="failed", failure_acknowledged_at__isnull=True).filter(
+        ~Exists(runs.filter(previous_run=OuterRef("pk")))
+    )
+
+
+def later_chat_turns(case):
+    return ChatTurn.objects.filter(
+        case=case, chat_id=OuterRef("chat_id"), ordinal__gt=OuterRef("ordinal")
+    )
+
+
+def has_failed_work(case):
+    """Link editors to current failures even when no check can be retried in bulk."""
+    return (
+        type(case)
+        .objects.filter(
+            Exists(current_failed_runs(AnalysisRun.objects.filter(case=case)))
+            | Exists(
+                current_failed_batches(CaseAnalysisBatch.objects.filter(case=case))
+            )
+            | Exists(
+                ChatTurn.objects.filter(
+                    case=case, chat__case=case, status="failed"
+                ).filter(~Exists(later_chat_turns(case)))
+            )
+            | Exists(
+                case_imports(case).filter(status="failed", document__is_archived=False)
+            )
+            | Exists(
+                case_call_imports(case).filter(
+                    status__in=FAILED_CALL_IMPORTS, document__is_archived=False
+                )
+            )
+            | Exists(
+                case_trip_generations(case).filter(
+                    FAILED_TRIPS, pk__in=latest_generations(case).values("pk")
+                )
+            )
+            | Exists(current_address_assessments(case).filter(outcome="failed"))
+            | Exists(
+                case_daily_reports(case).filter(
+                    current=True,
+                    configuration=daily_configuration(case),
+                    status="failed",
+                )
+            )
+            | Exists(
+                SherlockScan.objects.filter(
+                    Q(status="failed") | expired_scans(timezone.now()),
+                    person__case=case,
+                )
+            ),
+            pk=case.pk,
+        )
+        .exists()
+        or search_index_state(case)[1] == "failed"
+    )
 
 
 def has_pending_reviews(case):
@@ -231,26 +327,8 @@ def _label_selected_batches(case, batches):
             item.route_label = "Check details unavailable"
 
 
-def _processing_summary(
-    run_counts,
-    batches,
-    imports,
-    call_import_counts,
-    trips,
-    index_status,
-    *,
-    message_review_count,
-    vehicle_review_count,
-    address_review_count=0,
-    address_pending_count=0,
-    current_failure_count=0,
-):
-    """Bucket each saved work record at its current processing stage."""
-    counts = run_counts.copy()
-    counts.update(_status_counts(batches))
-    counts.update(_status_counts(imports))
-    counts.update(call_import_counts)
-    counts["queued"] += address_pending_count
+def _trip_counts(trips):
+    counts = Counter()
     trip_counts = (
         trips.values_list("status", "geocode_status")
         .annotate(count=Count("*"))
@@ -260,6 +338,25 @@ def _processing_summary(
         if status == "complete" and geocode_status in (*ACTIVE_RUNS, "failed"):
             status = geocode_status
         counts[status] += count
+    return counts
+
+
+def _processing_summary(
+    counts,
+    call_import_counts,
+    index_status,
+    *,
+    message_review_count,
+    vehicle_review_count,
+    instagram_review_count=0,
+    address_review_count=0,
+    address_pending_count=0,
+    current_failure_count=0,
+):
+    """Bucket each saved work record at its current processing stage."""
+    counts = counts.copy()
+    counts.update(call_import_counts)
+    counts["queued"] += address_pending_count
     counts["complete" if index_status == "ready" else index_status] += 1
     return {
         "review": {
@@ -267,6 +364,7 @@ def _processing_summary(
             "anchor": "review-heading",
             "count": message_review_count
             + vehicle_review_count
+            + instagram_review_count
             + call_import_counts["review"]
             + address_review_count,
         },
@@ -297,7 +395,9 @@ def _processing_summary(
     }
 
 
-def _work_pages(request, *, runs, reports, imports, calls, trips, scans, pending):
+def _work_pages(
+    request, *, runs, reports, imports, calls, trips, scans, pending, totals
+):
     status = "queued" if pending else "running"
     pages = {
         "checks": (
@@ -331,13 +431,17 @@ def _work_pages(request, *, runs, reports, imports, calls, trips, scans, pending
             ProcessingPage.QUEUED_SCANS if pending else ProcessingPage.RUNNING_SCANS,
         ),
     }
-    return {
-        key: {
-            "page": Paginator(rows, 10).get_page(request.GET.get(parameter)),
+    work = {}
+    for key, (rows, parameter) in pages.items():
+        paginator = Paginator(rows, 10)
+        # Reuse the status totals from the overview instead of counting every
+        # queue twice more (waiting and running) on each live update.
+        paginator.count = totals[key].get(status, 0)
+        work[key] = {
+            "page": paginator.get_page(request.GET.get(parameter)),
             "parameter": parameter,
         }
-        for key, (rows, parameter) in pages.items()
-    }
+    return work
 
 
 @product_login_required
@@ -386,7 +490,34 @@ def index(request, case_id):
         outcome = request.GET.get("outcome")
     completed_only = outcome == "completed"
     failed_only = outcome == "failed"
-    followups = case_runs.filter(previous_run=OuterRef("pk"))
+    show_history = bool(
+        batch
+        or filters
+        or completed_only
+        or failed_only
+        or request.GET.get("reviews") == "messages"
+        or request.GET.get("imports") == "review"
+        or request.GET.get("history") == "1"
+        or any(
+            key in request.GET
+            for key in (
+                ProcessingPage.CHECKS,
+                ProcessingPage.DAILY,
+                ProcessingPage.BATCHES,
+                ProcessingPage.IMPORTS,
+                ProcessingPage.CALL_IMPORTS,
+                ProcessingPage.TRIPS,
+                ProcessingPage.SCANS,
+                ProcessingPage.CHAT_FAILURES,
+            )
+        )
+    )
+
+    def history_page(rows, parameter, size=10):
+        if not show_history:
+            return ()
+        return Paginator(rows, size).get_page(request.GET.get(parameter))
+
     ready_messages = _message_reviews(case, all_runs, can_edit=context["can_edit"])
     completed_checks = all_runs.filter(status__in=PROCESSED_RUNS).exclude(
         pk__in=ready_messages.values("pk")
@@ -400,7 +531,7 @@ def index(request, case_id):
         runs = runs.filter(status="failed")
     elif not batch and not filters:
         runs = runs.exclude(pk__in=ready_messages.values("pk"))
-    page = Paginator(runs, 25).get_page(request.GET.get(ProcessingPage.CHECKS))
+    page = history_page(runs, ProcessingPage.CHECKS, 25)
     message_reviews = list(ready_messages[:6]) if not showing_message_reviews else []
     message_review_count = ready_messages.count()
     completed_runs = list(
@@ -437,9 +568,7 @@ def index(request, case_id):
         history_reports = completed_reports
     elif failed_only:
         history_reports = history_reports.filter(status="failed")
-    daily_history = Paginator(history_reports, 10).get_page(
-        request.GET.get(ProcessingPage.DAILY)
-    )
+    daily_history = history_page(history_reports, ProcessingPage.DAILY)
     all_batches = CaseAnalysisBatch.objects.filter(case=case).defer(
         "preparation_errors"
     )
@@ -452,43 +581,11 @@ def index(request, case_id):
         history_batches = completed_batches
     elif failed_only:
         history_batches = history_batches.filter(status="failed")
-    batches = Paginator(history_batches, 10).get_page(
-        request.GET.get(ProcessingPage.BATCHES)
-    )
-    newer_batches = all_batches.filter(
-        Q(created_at__gt=OuterRef("created_at"))
-        | Q(created_at=OuterRef("created_at"), pk__lt=OuterRef("pk"))
-    ).filter(
-        Q(scope=OuterRef("scope"))
-        | Q(
-            Q(scope__type="reprocess"),
-            scope__type=OuterRef("scope__type"),
-            scope__kinds=OuterRef("scope__kinds"),
-        )
-        & (
-            Q(scope__mode=OuterRef("scope__mode"))
-            | Q(scope__analysis_version=OuterRef("scope__analysis_version"))
-        )
-        | Q(
-            scope__type__in=("messages", "vehicle"),
-            scope__type=OuterRef("scope__type"),
-            scope__id=OuterRef("scope__id"),
-        )
-        | Q(
-            Q(scope__type="instance_summaries"),
-            scope__type=OuterRef("scope__type"),
-            scope__people=OuterRef("scope__people"),
-            scope__instances=OuterRef("scope__instances"),
-        )
-        | Q(
-            scope__type__in=("failed_retries", "message_leads"),
-            scope__type__exact=OuterRef("scope__type"),
-        )
-    )
+    batches = history_page(history_batches, ProcessingPage.BATCHES)
     failed_batches = _failure_preview(
-        all_batches.filter(status="failed")
-        .filter(~Exists(newer_batches))
-        .only("scope", "created_at", "status", "processed_sources", "queued_runs")
+        current_failed_batches(all_batches).only(
+            "scope", "created_at", "status", "processed_sources", "queued_runs"
+        )
     )
     recent_completed_batches = list(completed_batches[:COMPLETED_PREVIEW_LIMIT])
     _label_selected_batches(
@@ -526,9 +623,7 @@ def index(request, case_id):
         history_imports = completed_imports
     elif failed_only:
         history_imports = history_imports.filter(status="failed")
-    import_history = Paginator(history_imports, 25).get_page(
-        request.GET.get(ProcessingPage.IMPORTS)
-    )
+    import_history = history_page(history_imports, ProcessingPage.IMPORTS, 25)
     call_imports = (
         case_call_imports(case)
         .select_related("document")
@@ -567,9 +662,7 @@ def index(request, case_id):
         history_calls = completed_calls
     elif failed_only:
         history_calls = history_calls.filter(status__in=FAILED_CALL_IMPORTS)
-    call_import_history = Paginator(history_calls, 25).get_page(
-        request.GET.get(ProcessingPage.CALL_IMPORTS)
-    )
+    call_import_history = history_page(history_calls, ProcessingPage.CALL_IMPORTS, 25)
     current_trip = Q(pk__in=latest_generations(case).values("pk"))
     trip_generations = (
         case_trip_generations(case)
@@ -577,29 +670,20 @@ def index(request, case_id):
         .defer("cursor", "carry", "metrics")
         .annotate(is_latest=current_trip)
     )
-    trip_failed = Q(status="failed") | Q(status="complete", geocode_status="failed")
     history_trips = trip_generations.exclude(ACTIVE_TRIPS)
-    completed_trips = history_trips.filter(status="complete").exclude(trip_failed)
+    completed_trips = history_trips.filter(status="complete").exclude(FAILED_TRIPS)
     if completed_only:
         history_trips = completed_trips
     elif failed_only:
-        history_trips = history_trips.filter(trip_failed)
-    trip_history = Paginator(history_trips, 10).get_page(
-        request.GET.get(ProcessingPage.TRIPS)
-    )
-    failed_trips = _failure_preview(trip_generations.filter(trip_failed, current_trip))
+        history_trips = history_trips.filter(FAILED_TRIPS)
+    trip_history = history_page(history_trips, ProcessingPage.TRIPS)
+    failed_trips = _failure_preview(trip_generations.filter(FAILED_TRIPS, current_trip))
     search_index = search_index_status(case)
     search_pending = search_index["status"] == "queued"
     run_counts, analysis_run_counts = _run_counts(case_runs)
     has_failed_runs = run_counts[AnalysisRun.Status.FAILED] > 0
     failed_runs = (
-        _failure_preview(
-            all_runs.filter(
-                status="failed", failure_acknowledged_at__isnull=True
-            ).filter(~Exists(followups))
-        )
-        if has_failed_runs
-        else []
+        _failure_preview(current_failed_runs(all_runs)) if has_failed_runs else []
     )
     can_retry_failed = (
         has_failed_runs and context["can_edit"] and failed_checks(case).exists()
@@ -619,6 +703,32 @@ def index(request, case_id):
         .only("id", "chat_id", "question", "status", "total", "reviewed", "mode")
     )
     chat_counts = _status_counts(chat_turns)
+    failed_chat = chat_turns.filter(status="failed")
+    current_chat_failures = (
+        _failure_preview(failed_chat.filter(~Exists(later_chat_turns(case))))
+        if chat_counts.get("failed")
+        else []
+    )
+    instagram = (
+        investigator_reviews(case, request.user).annotate(
+            stage=Case(
+                When(state="queued", interrupted=True, then=Value("failed")),
+                default=F("state"),
+            )
+        )
+        if context["can_edit"]
+        else InstagramReview.objects.none()
+    )
+    private_counts = (
+        Counter(_status_counts(instagram, "stage"))
+        if context["can_edit"]
+        else Counter()
+    )
+    instagram_work = {
+        stage: instagram.filter(stage=stage)[:5]
+        for stage in ("draft", "queued", "failed", "complete")
+        if private_counts[stage]
+    }
     scan_as_of = timezone.now()
     scans = (
         SherlockScan.objects.filter(person__case=case)
@@ -640,6 +750,10 @@ def index(request, case_id):
             .values_list("expires_at", flat=True)
             .first()
         )
+    refresh_ms = scan_refresh_ms(scan_deadline) if scan_deadline else None
+    # Delivery state can change without advancing the case's work revision.
+    if private_counts["queued"]:
+        refresh_ms = min(refresh_ms or 30_000, 30_000)
     completed_scans = scans.filter(effective_status="complete")
     failed_scans = scans.filter(effective_status="failed")
     scan_history = scans.exclude(effective_status__in=ACTIVE_RUNS)
@@ -647,6 +761,8 @@ def index(request, case_id):
         scan_history = completed_scans
     elif failed_only:
         scan_history = failed_scans
+    import_counts = _status_counts(imports)
+    trip_counts = _trip_counts(trip_generations)
     active_work = {}
     for state in ("pending", "processing"):
         pending = state == "pending"
@@ -659,9 +775,21 @@ def index(request, case_id):
             trips=trip_generations,
             scans=scans,
             pending=pending,
+            totals={
+                "checks": run_counts,
+                "daily": daily_counts,
+                "imports": import_counts,
+                "calls": call_import_counts,
+                "trips": trip_counts,
+                "sherlock": scan_counts,
+            },
         )
         chat_status = "queued" if pending else "running"
-        work["chat"] = list(chat_turns.filter(status=chat_status)[:10])
+        work["chat"] = (
+            list(chat_turns.filter(status=chat_status)[:10])
+            if chat_counts.get(chat_status)
+            else []
+        )
         work["more_chat"] = chat_counts.get(chat_status, 0) > 10
         work["present"] = bool(work["chat"]) or any(
             work[group]["page"].paginator.count
@@ -712,14 +840,19 @@ def index(request, case_id):
     )
     address_pending_count = address_counts["queued"]
     summary = _processing_summary(
-        run_counts + Counter(chat_counts) + daily_counts + Counter(scan_counts),
-        all_batches,
-        imports,
+        run_counts
+        + Counter(chat_counts)
+        + daily_counts
+        + Counter(scan_counts)
+        + private_counts
+        + Counter(_status_counts(all_batches))
+        + Counter(import_counts)
+        + trip_counts,
         call_import_counts,
-        trip_generations,
         search_index["status"],
         message_review_count=message_review_count,
         vehicle_review_count=vehicle_review_count,
+        instagram_review_count=private_counts["draft"],
         address_review_count=address_reviews.paginator.count,
         address_pending_count=address_pending_count,
         current_failure_count=(
@@ -732,11 +865,12 @@ def index(request, case_id):
                     failed_imports,
                     failed_trips,
                     failed_call_imports,
+                    current_chat_failures,
                 )
                 if rows
             )
             + address_failures.paginator.count
-            + chat_counts.get("failed", 0)
+            + private_counts["failed"]
             + scan_counts.get("failed", 0)
             + int(search_index["status"] == "failed")
         ),
@@ -754,6 +888,8 @@ def index(request, case_id):
             "analysis_run_counts": analysis_run_counts,
             "analysis_run_total": sum(row["count"] for row in analysis_run_counts),
             "page_obj": page,
+            "waiting_count": summary["waiting"]["count"],
+            "running_count": summary["processing"]["count"],
             "pending_work": active_work["pending"],
             "pending_reviews": summary["review"]["count"],
             "address_reviews": address_reviews,
@@ -771,17 +907,21 @@ def index(request, case_id):
             "completed_trips": completed_trips[:COMPLETED_PREVIEW_LIMIT],
             "completed_scans": completed_scans[:COMPLETED_PREVIEW_LIMIT],
             "failed_scans": failed_scans[:NEEDS_ATTENTION_LIMIT],
-            "scan_refresh_ms": scan_refresh_ms(scan_deadline)
-            if scan_deadline
-            else None,
-            "scan_history": Paginator(scan_history, 10).get_page(
-                request.GET.get(ProcessingPage.SCANS)
-            ),
+            "refresh_ms": refresh_ms,
+            "scan_history": history_page(scan_history, ProcessingPage.SCANS),
             "completed_chat": chat_turns.filter(status="complete")[
                 :COMPLETED_PREVIEW_LIMIT
             ],
-            "failed_chat": chat_turns.filter(status="failed")[:NEEDS_ATTENTION_LIMIT],
-            "more_failed_chat": chat_counts.get("failed", 0) > NEEDS_ATTENTION_LIMIT,
+            "failed_chat": current_chat_failures[:NEEDS_ATTENTION_LIMIT],
+            "more_failed_chat": len(current_chat_failures) > NEEDS_ATTENTION_LIMIT,
+            "chat_failure_history": history_page(
+                failed_chat, ProcessingPage.CHAT_FAILURES
+            )
+            if not completed_only and chat_counts.get("failed")
+            else (),
+            "instagram": instagram_work,
+            "partial_count": run_counts["partial"],
+            "unsupported_count": run_counts["unsupported"],
             "message_reviews": message_reviews[:5],
             "more_message_reviews": len(message_reviews) > 5,
             "showing_message_reviews": showing_message_reviews,
@@ -803,6 +943,7 @@ def index(request, case_id):
             "live_pending": bool(
                 run_counts["queued"]
                 or run_counts["running"]
+                or private_counts["queued"]
                 or any(
                     chat_counts.get(s) or daily_counts.get(s) or scan_counts.get(s)
                     for s in ACTIVE_RUNS
@@ -852,21 +993,13 @@ def index(request, case_id):
             if batch
             else [],
             "history_filters": filters,
-            "show_history": bool(
-                batch
-                or showing_message_reviews
-                or filters
-                or request.GET.get(ProcessingPage.CHECKS)
-                or request.GET.get("history") == "1"
-                or completed_only
-                or failed_only
-            ),
+            "show_history": show_history,
             "completed_only": completed_only,
             "failed_only": failed_only,
             "history_suffix": query_suffix(
                 ({"reviews": "messages"} if showing_message_reviews else filters)
                 | ({"outcome": outcome} if completed_only or failed_only else {})
-                | ({"history_page": page.number} if page.number > 1 else {})
+                | ({"history_page": page.number} if page and page.number > 1 else {})
                 | ({"batch": batch.pk} if batch else {})
                 | (
                     {"return_evidence": request.GET["return_evidence"]}

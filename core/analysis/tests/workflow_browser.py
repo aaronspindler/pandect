@@ -424,7 +424,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 self.capture_layouts(page, engine, "case-tools")
                 browse = page.get_by_role("main").get_by_role(
-                    "link", name="Findings", exact=True
+                    "link", name="Review top findings", exact=True
                 )
                 browse.focus()
                 expect(browse).to_be_focused()
@@ -461,11 +461,12 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 method = page.get_by_role("combobox", name="Method", exact=True)
                 filters = page.locator("form summary").filter(has_text="Filters")
                 page.set_viewport_size({"width": 390, "height": 844})
-                expect(method).to_be_hidden()
-                filters.press("Enter")
+                expect(toolbar.get_by_label("Sort by")).to_have_value("value")
                 expect(method).to_be_visible()
                 filters.press("Enter")
                 expect(method).to_be_hidden()
+                filters.press("Enter")
+                expect(method).to_be_visible()
                 page.set_viewport_size({"width": 1440, "height": 900})
                 next_control = (
                     "Alt+Tab"
@@ -603,9 +604,11 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     self.url("core:analysis:processing", case_id=self.case.pk)
                     + f"?batch={self.batch.pk}"
                 )
-                expect(
-                    page.get_by_role("heading", name="Processing", level=2, exact=True)
-                ).to_be_visible()
+                expect(page.locator("#in-progress-heading")).to_be_hidden()
+                page.get_by_role("navigation", name="Processing overview").get_by_role(
+                    "link", name="Processing 0"
+                ).click()
+                expect(page.locator("#in-progress-heading")).to_be_visible()
                 expect(
                     page.locator(
                         "section[aria-labelledby='in-progress-heading'] "
@@ -776,9 +779,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
-                page.get_by_role("main").get_by_role(
-                    "link", name="Chronology", exact=True
-                ).press("Enter")
+                page.get_by_role("link", name="Chronology", exact=True).press("Enter")
                 expect(
                     page.get_by_role("heading", name="Daily timeline", exact=True)
                 ).to_be_visible()
@@ -838,8 +839,8 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "Enter"
                 )
                 expect(
-                    page.get_by_text("Filter chronology", exact=True)
-                ).to_be_visible()
+                    page.locator("summary").filter(has_text="Filter chronology")
+                ).to_contain_text("2026-11-16")
 
     def test_daily_timeline_scrolls_between_days_and_opens_the_exact_date(self):
         for day in (16, 20):
@@ -878,6 +879,17 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(page).to_have_url(re.compile(r"day=2026-11-16"))
                 expect(page).to_have_url(re.compile(r"clock=utc"))
                 self.capture(page, engine, "daily-timeline-scrolled")
+                target = f"{url}?start=2026-11-16&end=2026-11-16&clock=utc"
+                expect(
+                    page.get_by_role("link", name="Recorded chronology")
+                ).to_have_attribute("href", target)
+                earlier_day.get_by_role(
+                    "link", name="Recorded events for 16 November 2026"
+                ).click()
+                expect(page).to_have_url(target)
+                page.get_by_role("link", name="Daily timeline").click()
+                expect(date).to_have_value("2026-11-16")
+                expect(page).to_have_url(re.compile(r"clock=utc"))
 
                 page.goto(f"{url}?view=day&day=2026-11-20&clock=utc")
                 date.focus()
@@ -1100,6 +1112,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     page.goto(
                         self.url("core:analysis:processing", case_id=self.case.pk)
                     )
+                    page.get_by_role("link", name="History", exact=True).press("Enter")
                     section = page.locator("#batch-history")
                     section.locator("summary").press("Enter")
                     section.get_by_role("link", name="Next", exact=True).press("Enter")
@@ -1234,6 +1247,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page, self.viewer)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
+                page.get_by_role("link", name="History", exact=True).press("Enter")
                 counts = page.locator("#processing-analysis-runs")
                 expect(counts.get_by_text("21 saved runs", exact=True)).to_be_visible()
                 expect(counts.locator("dt:visible")).to_have_count(0)

@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+from core.attempts import worker_attempt
 from core.evidence.queries import scoped_evidence
 from geo.analysis.deterministic.trips import CHUNK_SIZE, Segmenter, _snapshot
 from geo.models import active_mitrail_gps_links
@@ -130,21 +131,27 @@ def _claim(generation_id, token, *, geocode=False):
         )
         if generation is None or str(generation.token) != str(token):
             return None
+        generation.progress_at = timezone.now()
         if geocode:
             if generation.status != "complete" or generation.geocode_status != "queued":
                 return None
             generation.geocode_status = "running"
-            generation.save(update_fields=("geocode_status",))
+            generation.save(update_fields=("geocode_status", "progress_at"))
         else:
             if generation.status != "queued":
                 return None
             generation.status = "running"
             generation.started_at = generation.started_at or timezone.now()
-            generation.save(update_fields=("status", "started_at"))
+            generation.save(update_fields=("status", "started_at", "progress_at"))
         return generation
 
 
 def process_trips(generation_id, token):
+    with worker_attempt(token):
+        return _process_trips(generation_id, token)
+
+
+def _process_trips(generation_id, token):
     generation = _claim(generation_id, token)
     if generation is None:
         return "unavailable"
@@ -198,6 +205,7 @@ def process_trips(generation_id, token):
                 from geo.tasks import process_vehicle_trips
 
                 process_vehicle_trips.enqueue(str(current.pk), str(current.token))
+            current.progress_at = timezone.now()
             current.save()
             if complete:
                 from core.case_search.indexing import refresh_vehicle_trips
@@ -224,6 +232,11 @@ def process_trips(generation_id, token):
 
 
 def prepare_addresses(generation_id, token):
+    with worker_attempt(token):
+        return _prepare_addresses(generation_id, token)
+
+
+def _prepare_addresses(generation_id, token):
     """Prepare bounded existing geocode runs; trip publication never waits for them."""
     generation = _claim(generation_id, token, geocode=True)
     if generation is None:
@@ -351,7 +364,15 @@ def prepare_addresses(generation_id, token):
                 from geo.tasks import prepare_trip_addresses
 
                 prepare_trip_addresses.enqueue(str(current.pk), str(current.token))
-            current.save(update_fields=("geocode_cursor", "geocode_status", "token"))
+            current.progress_at = timezone.now()
+            current.save(
+                update_fields=(
+                    "geocode_cursor",
+                    "geocode_status",
+                    "token",
+                    "progress_at",
+                )
+            )
             return current.geocode_status
     except SupersededTrip:
         status, code = "superseded", ""

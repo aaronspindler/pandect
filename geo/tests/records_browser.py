@@ -149,9 +149,7 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Case Tools", exact=True)
                 ).to_be_visible()
-                page.get_by_role("region", name="Case records").get_by_role(
-                    "link", name="Vehicles", exact=True
-                ).click()
+                page.get_by_role("link", name="Vehicles", exact=True).click()
                 expect(
                     page.get_by_role("navigation", name="Investigation").get_by_role(
                         "link", name="Case Tools", exact=True

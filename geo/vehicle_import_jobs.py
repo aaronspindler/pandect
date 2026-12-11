@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+from core.attempts import verify_interruption, worker_attempt
 from core.storage import file_integrity, retain_uploaded_originals, staged_file_upload
 from document.models import DocumentEvidence
 from geo.models import (
@@ -32,9 +33,10 @@ from vehicle.models import Vehicle
 CHUNK_SIZE = 500
 MAX_JOB_SECONDS = 600
 ERROR_MESSAGES = {
+    "interrupted": "The final attempt was interrupted.",
     "processing_failed": (
         "Processing stopped. No observations were imported. "
-        "Retry after checking the worker."
+        "Review the source and try again."
     ),
     "source_unavailable": (
         "The retained CSV could not be read. Restore its original file and retry."
@@ -163,6 +165,7 @@ def _enqueue(batch, actor):
     batch.attempts += 1
     batch.processed_rows = 0
     batch.started_at = None
+    batch.progress_at = None
     batch.finished_at = None
     batch.error_code = ""
     batch.save()
@@ -234,14 +237,25 @@ def enqueue_completion(
 
 
 @transaction.atomic
-def retry_import(actor, case_id, import_id, worker_stopped=False):
+def retry_import(actor, case_id, import_id, *, expected_attempt=None):
     _, batch = _locked_batch(actor, case_id, import_id)
     if batch.completed_at:
         return batch
-    if batch.status == "running" and not worker_stopped:
-        raise ValidationError(
-            "Confirm the original worker has stopped before recovering running work."
-        )
+    if not has_verified_email(actor):
+        raise PermissionDenied("Verify your email before processing.")
+    if (batch.status == "running" or expected_attempt) and str(
+        batch.job_token
+    ) != expected_attempt:
+        raise ValidationError("This import changed. Review its current status.")
+    if batch.status == "running":
+        verify_interruption(batch.job_token, batch.progress_at)
+        if batch.attempts >= 3:
+            batch.job_token = uuid4()
+            batch.status = "failed"
+            batch.error_code = "interrupted"
+            batch.finished_at = timezone.now()
+            batch.save()
+            return batch
     if batch.status not in {"failed", "running"}:
         raise ValidationError("Only failed or abandoned running work can be retried.")
     if batch.phase == "publish":
@@ -362,12 +376,14 @@ def _stage_chunk(batch, rows, groups, counts, seen, started):
         VehicleLocationImportRow.objects.bulk_create(staged, batch_size=CHUNK_SIZE)
         current.groups = groups
         current.processed_rows += len(staged)
+        current.progress_at = timezone.now()
         current.invalid_count = counts["invalid_count"]
         current.duplicate_count = counts["duplicate_count"]
         current.save(
             update_fields=(
                 "groups",
                 "processed_rows",
+                "progress_at",
                 "invalid_count",
                 "duplicate_count",
             )
@@ -508,6 +524,11 @@ def _publish(batch, started):
 
 
 def process_import(import_id, job_token):
+    with worker_attempt(job_token):
+        return _process_import(import_id, job_token)
+
+
+def _process_import(import_id, job_token):
     """Claim once; old deliveries and completed confirmation retries are harmless."""
     with transaction.atomic():
         batch = (
@@ -523,7 +544,7 @@ def process_import(import_id, job_token):
         batch.status = "running"
         batch.started_at = timezone.now()
         VehicleLocationImport.objects.filter(pk=batch.pk).update(
-            status="running", started_at=batch.started_at
+            status="running", started_at=batch.started_at, progress_at=batch.started_at
         )
     started = time.monotonic()
     try:

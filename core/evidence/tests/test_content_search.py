@@ -41,11 +41,16 @@ class RetainedContentSearchTests(EvidenceViewTestMixin, TestCase):
                 self.assertContains(response, "&lt;script&gt;unsafe&lt;/script&gt;")
                 self.assertIn("no-store", response["Cache-Control"])
 
-    def test_disabled_case_has_no_sql_fallback_even_for_an_exact_original(self):
+    def test_disabled_case_keeps_structural_filters_without_searching_content(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
-        self.text()
+        item = self.text()
         self.login("viewer")
-        response = self.client.get(self.url("list"), {"q": "Original café"})
-        self.assertEqual(response.context["rows"], [])
+        response = self.client.get(
+            self.url("list"), {"q": "Unmatched keyword", "type": "text"}
+        )
+        self.assertEqual([row["id"] for row in response.context["rows"]], [item.pk])
+        self.assertNotContains(response, 'id="evidence-query"')
+        self.assertNotContains(response, 'id="case-search-query"')
+        self.assertContains(response, 'href="?type=text"')
         self.assertIn("External services are off", response.context["search_notice"])

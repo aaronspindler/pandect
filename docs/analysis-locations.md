@@ -46,7 +46,9 @@ requests only when you open the picker and external services are available.
 
 ## Compare plans with locations
 
-Open **Case Tools → Analyze evidence → Compare plans with locations**. Select
+Open **Case Tools → Analyze evidence → Compare plans with locations**.
+Starting from an eligible evidence record checks that exact source on the
+first visit. You can clear the checkbox or choose different sources. Select
 at least one quoted passage from a message, captured text, supplied transcript
 or exact retained extraction, OCR or transcription. A saved claim suggestion
 can supply the quote with its AI attribution. Select at least one observation,

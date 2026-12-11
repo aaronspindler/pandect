@@ -236,6 +236,10 @@ def chat(request, case_id, chat_id=None):
     if request.method == "GET" and context.get("route_token") and not active_turn:
         for row in rows:
             turn = row["turn"]
+            if request.GET.get("again") == str(turn.pk) and row.get("error"):
+                # Explicit review scope is already part of the saved question.
+                form.initial.update(question=turn.question)
+                break
             if (
                 request.GET.get("wider") == str(turn.pk)
                 and row.get("answer", {}).get("clarification")
@@ -345,9 +349,24 @@ def reply(request, case_id, chat_id, turn_id):
             context["gaps_page"] = services.gap_page(
                 turn, request.GET.get("gaps_page", 1)
             )
-    if context["can_edit"] and (
-        turn.status == ChatTurn.Status.FAILED or row.get("newer_material")
-    ):
+    if context["can_edit"] and turn.status == ChatTurn.Status.FAILED:
+        context.update(_route_context(case))
+        context["active_turn"] = turn.chat.turns.filter(
+            case=case, status__in=(ChatTurn.Status.QUEUED, ChatTurn.Status.RUNNING)
+        ).exists()
+        context["pending"] = context["active_turn"]
+        if context["route_token"] and not context["active_turn"]:
+            try:
+                services.validate_retry(case, turn, context["selected_route"])
+            except (AnalysisError, ValidationError) as exc:
+                context["restart_reason"] = (
+                    error_message(exc.code)
+                    if isinstance(exc, AnalysisError)
+                    else " ".join(exc.messages)
+                )
+            else:
+                context["can_retry"] = True
+    elif context["can_edit"] and row.get("newer_material"):
         context.update(_route_context(case, turn=turn))
     return render_live(request, "core/evidence_chat/reply.html", context)
 

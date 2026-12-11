@@ -91,7 +91,9 @@
   // The browser enforces a document's original CSP for its whole lifetime.
   // Maps, uploads, and specialist controllers explicitly request document visits.
   function acceptPage(page) {
-    return page.body.dataset.workspaceCase === caseId && !needsDocument(page) && page.getElementById("main-content");
+    return page.body.dataset.workspaceCase === caseId && !needsDocument(page) &&
+      page.getElementById("main-content") &&
+      !!page.getElementById("case-search") === !!document.getElementById("case-search");
   }
   function applyPage(page, url, {restore, preserve, keepList}) {
     const oldMain = document.getElementById("main-content");

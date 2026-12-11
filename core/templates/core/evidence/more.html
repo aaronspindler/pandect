@@ -4,9 +4,21 @@
   <div class="evidence-more-panel">
     {% if can_edit %}
     {% if not item.is_archived and important_marked %}{% include 'core/important/reader_actions.html' with important_menu=True %}{% endif %}
-    {% if kind == 'document' and not item.is_archived %}<a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}?document={{ item.pk }}">Import message CSV</a>{% endif %}
-    {% if kind == 'document' and not item.is_archived %}<a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}?document={{ item.pk }}">Import message HTML</a>{% endif %}
-    {% if kind == 'document' and call_history_csv and not item.is_archived %}<a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}?document={{ item.pk }}">Import call history CSV</a>{% endif %}
+    {% if kind == 'document' and not item.is_archived %}
+      {% partialdef csv %}<a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}?document={{ item.pk }}">Import message CSV</a>{% endpartialdef %}
+      {% partialdef html %}<a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}?document={{ item.pk }}">Import message HTML</a>{% endpartialdef %}
+      {% if call_history_csv %}
+        {% partial csv %}
+        <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}?document={{ item.pk }}">Import call history CSV</a>
+      {% elif message_html %}
+        {% partial html %}
+      {% endif %}
+      <details>
+        <summary>Other imports</summary>
+        {% if not call_history_csv %}{% partial csv %}{% endif %}
+        {% if not message_html %}{% partial html %}{% endif %}
+      </details>
+    {% endif %}
     {% partialdef checks inline %}
     <div id="evidence-rerun" data-live-region data-live-poll="false">
     {% if can_edit and not item.is_archived and findings_page and not analysis_pending and not analysis_form.errors %}<form data-collection-context method="post" action="{% url 'core:analysis:process_evidence' case.pk kind item.pk %}{{ list_suffix }}#evidence-analysis-error">{% csrf_token %}{{ analysis_form.submission_id }}{% processing_notice case kind rerun=True %}<button type="submit">{% if has_evidence_analysis %}Run checks again{% else %}Run checks{% endif %}</button></form>{% endif %}

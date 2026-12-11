@@ -60,7 +60,7 @@ def connections(request, case_id):
         case, {key: value for key, value in filters.items() if key != "q"}
     ).exclude(match_kind="")
     results = discover(case, request.user, filters.get("q"), kind="finding")
-    if filters.get("q"):
+    if filters.get("q") and not results.notice:
         findings = findings.filter(pk__in=results.findings)
     if filters.get("identifier_type"):
         findings = findings.filter(match_kind=filters["identifier_type"])

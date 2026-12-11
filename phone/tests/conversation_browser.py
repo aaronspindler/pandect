@@ -952,15 +952,16 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(go).to_be_focused()
 
     def test_case_shell_stays_mounted_between_conversations_and_chronology(self):
+        from core.case_search.tests.fixtures import indexed
+
+        self.enterContext(indexed(self.case, []))
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.evaluate("window.rail = document.querySelector('.app-navigation')")
                 page.evaluate("window.search = document.getElementById('case-search')")
-                page.get_by_role("main").get_by_role(
-                    "link", name="Conversations", exact=True
-                ).click()
+                page.get_by_role("link", name="Conversations", exact=True).click()
                 page.locator(f'a[href="{self.reader_path}"]').click()
                 panel = page.locator("[data-message-panel]")
                 page.locator("[data-message-select]").first.click()
@@ -968,9 +969,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 page.go_back()
                 expect(panel).to_be_hidden()
                 page.get_by_role("link", name="Case Tools", exact=True).click()
-                page.get_by_role("main").get_by_role(
-                    "link", name="Chronology", exact=True
-                ).click()
+                page.get_by_role("link", name="Chronology", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="Daily timeline")
                 ).to_be_visible()
@@ -1055,9 +1054,7 @@ class ConversationBrowserTests(BrowserTestCase):
             ):
                 self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
-                page.get_by_role("main").get_by_role(
-                    "link", name="Conversations", exact=True
-                ).click()
+                page.get_by_role("link", name="Conversations", exact=True).click()
                 expect(
                     page.get_by_role("heading", name="Conversations", exact=True)
                 ).to_be_visible()
@@ -1657,7 +1654,9 @@ class ConversationBrowserTests(BrowserTestCase):
                         page.goto(self.live_server_url + path)
                         self.capture(page, engine, f"{tab}-date-picker-desktop")
                         page.set_viewport_size({"width": 390, "height": 844})
+                        page.get_by_role("button", name="Jump to date").press("Enter")
                         field = page.get_by_label("Jump to date")
+                        expect(field).to_be_focused()
                         expect(field.locator("option")).to_have_text(
                             ["Choose a date", "10 Nov 2026", "11 Nov 2026"]
                         )
@@ -1803,6 +1802,8 @@ class ConversationBrowserTests(BrowserTestCase):
                         page.emulate_media(color_scheme="light", forced_colors="none")
 
                     page.goto(url)
+                    if javascript:
+                        page.get_by_role("button", name="Find in chat").press("Enter")
                     search.fill("north gate at dusk")
                     search.press("Enter")
                     expect(second_row).to_be_in_viewport()
@@ -1853,6 +1854,19 @@ class ConversationBrowserTests(BrowserTestCase):
                     page.goto(self.live_server_url + self.reader_path)
                     search = page.get_by_label("Search messages", exact=True)
                     reader = page.get_by_role("region", name="Messages", exact=True)
+                    if javascript:
+                        expect(search).to_be_hidden()
+                        expect(
+                            reader.locator(".conversation-message").first
+                        ).to_be_in_viewport()
+                        self.capture(page, engine, "compact-mobile-transcript")
+                        find = page.get_by_role("button", name="Find in chat")
+                        find.press("Enter")
+                        expect(search).to_be_focused()
+                        search.press("Escape")
+                        expect(find).to_be_focused()
+                        find.press("Enter")
+                        expect(search).to_be_focused()
                     for index in matching_bodies:
                         expect(
                             reader.locator(f"#message-{messages[index].pk}")
