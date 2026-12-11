@@ -26,7 +26,7 @@ class ConversationDeletion(models.Model):
     # targets use a retained thread that can span several independent originals.
     first_id = models.UUIDField()
     second_id = models.UUIDField(null=True)
-    target_kind = models.CharField(max_length=16, blank=True, default="")
+    target_kind = models.CharField(max_length=16, blank=True, default="", db_default="")
     label = models.TextField()
     status = models.CharField(max_length=10, choices=Status, default=Status.PREPARING)
     delivery = models.ForeignKey(

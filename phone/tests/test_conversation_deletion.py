@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from django.contrib.admin.models import DELETION, LogEntry
 from django.contrib.auth import get_user_model
+from django.db.migrations.loader import MigrationLoader
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -58,6 +59,20 @@ class ConversationDeletionTests(EvidenceTestMixin, TestCase):
     def setUp(self):
         super().setUp()
         self.client.force_login(self.operator)
+
+    def test_previous_web_schema_can_create_review(self):
+        old_state = MigrationLoader(None).project_state(
+            [("phone", "0029_merge_message_matches_and_conversation_deletion")]
+        )
+        previous_deletion = old_state.apps.get_model("phone", "ConversationDeletion")
+        review = previous_deletion.objects.create(
+            case_id=self.case.pk,
+            actor_id=self.operator.pk,
+            anchor_id=uuid4(),
+            first_id=self.correspondent.pk,
+            expires_at=timezone.now(),
+        )
+        self.assertEqual(ConversationDeletion.objects.get(pk=review.pk).target_kind, "")
 
     @staticmethod
     def deletion_url(message):
