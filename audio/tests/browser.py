@@ -1,5 +1,6 @@
 """Browser journeys for authorized recording playback and transcription review."""
 
+import re
 from time import monotonic
 from unittest.mock import patch
 from urllib.parse import urljoin
@@ -213,10 +214,14 @@ class TranscriptionComparisonBrowserTests(BrowserTestCase):
                 page.locator('textarea[name="review-1-reference"]').fill(
                     "Recovered synthetic phrase"
                 )
-                page.get_by_label("Send these excerpts to the destination above").press(
-                    "Space"
+                start_comparison = page.get_by_role("button", name="Start comparison")
+                expect(start_comparison).to_have_accessible_description(
+                    re.compile(
+                        r"Cloudflare AI Gateway .*whisper-large-v3-turbo.*"
+                        r"prepared excerpts.*listening reference stays in the case"
+                    )
                 )
-                page.get_by_role("button", name="Start comparison").press("Enter")
+                start_comparison.press("Enter")
                 comparison = self.db(
                     lambda: (
                         AnalysisRun.objects.filter(previous_run=self.parent)

@@ -1152,6 +1152,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "case-collection-access-recovery")
 
     def test_typing_reports_disabled_search_and_clearing_restores_the_collection(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        disabled_message = "External services are off"
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page, self.viewer)
@@ -1163,9 +1166,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 query = page.get_by_role("searchbox", name="Filter evidence")
                 query.fill("meeting")
                 notice = results.locator("[data-search-notice]")
-                expect(notice).to_contain_text("enable external AI in Case settings")
+                expect(notice).to_contain_text(disabled_message)
                 expect(
-                    page.get_by_role("status").filter(has_text="enable external AI")
+                    page.get_by_role("status").filter(has_text=disabled_message)
                 ).to_have_count(1)
                 expect(
                     page.get_by_role("heading", name="No matching evidence")

@@ -328,9 +328,7 @@ class ContextBrowserTests(BrowserTestCase):
                 expect(
                     finding.get_by_text("Synthetic printed pickup 07:30", exact=True)
                 ).to_be_visible()
-                expect(finding).to_contain_text(
-                    "Compare candidate text with the original"
-                )
+                expect(finding).to_contain_text("Image · candidate text")
                 preview = finding.locator("svg image")
                 expect(preview).to_have_count(1)
                 preview_url = urljoin(page.url, preview.get_attribute("href"))
