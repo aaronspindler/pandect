@@ -324,10 +324,13 @@ with override_settings(
         "account": "a" * 32,
         "namespace": "synthetic",
         "token": "synthetic-search-token",
-        "r2_bucket": "openpandect",
-        "r2_access_key": "synthetic-s3-access-key",
-        "r2_secret_key": "synthetic-s3-secret-key",
         "r2_token_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+    },
+    PANDECT_R2={
+        "account_id": "a" * 32,
+        "bucket_name": "openpandect",
+        "access_key": "synthetic-s3-access-key",
+        "secret_key": "synthetic-s3-secret-key",
     },
     PANDECT_CLOUDFLARE_AGENT={"url": "https://agent.example.test"},
 ), transaction.atomic():

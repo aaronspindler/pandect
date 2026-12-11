@@ -25,6 +25,7 @@ from phone.conversation_deletion import (
     conversation_label,
     get_conversation_deletion,
     get_conversation_deletion_target,
+    instagram_deletion_thread,
     start_conversation_deletion,
 )
 from phone.conversation_instances import instance_url
@@ -250,12 +251,14 @@ class TextMessageEvidenceAdmin(EvidenceAdmin):
             job = start_conversation_deletion(request.user, message_id)
             return self._conversation_deletion_redirect(request, job.pk)
         message = get_conversation_deletion_target(request.user, message_id)
+        instagram_thread = instagram_deletion_thread(message)
         return self._conversation_deletion_page(
             request,
             case=message.case,
-            label=conversation_label(message),
+            label=conversation_label(message, instagram_thread=instagram_thread),
             anchor_id=message.pk,
             is_group=message.recipient_id is None,
+            is_instagram=instagram_thread is not None,
         )
 
     @method_decorator(require_http_methods(["GET", "POST"]))
@@ -290,6 +293,7 @@ class TextMessageEvidenceAdmin(EvidenceAdmin):
             label=job.label,
             anchor_id=anchor_id,
             is_group=job.second_id is None,
+            is_instagram=job.target_kind == "instagram",
         )
 
     def _conversation_deletion_redirect(self, request, deletion_id):

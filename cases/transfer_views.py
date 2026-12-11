@@ -47,6 +47,7 @@ INVENTORY_LABELS = {
     "records": "Total records",
     "files": "Files",
     "phone.messageimportfile": "Files used only by unfinished message imports",
+    "phone.instagramstagedfile": "Files staged for Instagram reviews",
 }
 SUMMARY_ORDER = (
     "active_evidence",

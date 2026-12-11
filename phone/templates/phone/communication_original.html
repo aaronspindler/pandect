@@ -5,7 +5,7 @@
   <dl class="metadata-grid">
     <div><dt>Sender</dt><dd>{% if item.sender_id %}<a href="{% url 'people:detail' case_id=case.pk person_id=item.sender_id %}">{{ item.sender }}</a>{% if call_import_row %} <span class="muted">(investigator link)</span>{% endif %}{% else %}{{ reported_sender }}{% endif %}</dd></div>
     {% if not is_call and item.group_source_id %}
-    <div><dt>Destination</dt><dd>Group chat{% if group_chat_label %} · {{ group_chat_label }}{% endif %} · <a href="{% url 'core:evidence:detail' case_id=case.pk kind='document' evidence_id=item.group_source_id %}">{% if communication_context.parser_version == 'imessage-html-v1' %}View retained HTML{% else %}View retained CSV{% endif %}</a></dd></div>
+    <div><dt>Destination</dt><dd>Group chat{% if instagram_thread_title %} · {{ instagram_thread_title }}{% elif group_chat_label %} · {{ group_chat_label }}{% endif %} · <a href="{% url 'core:evidence:detail' case_id=case.pk kind='document' evidence_id=item.group_source_id %}">{% if instagram_source_url %}View retained JSON{% elif communication_context.parser_version == 'imessage-html-v1' %}View retained HTML{% else %}View retained CSV{% endif %}</a></dd></div>
     {% else %}
     <div><dt>Recipient</dt><dd>{% if item.recipient_id %}<a href="{% url 'people:detail' case_id=case.pk person_id=item.recipient_id %}">{{ item.recipient }}</a>{% if call_import_row %} <span class="muted">(investigator link)</span>{% endif %}{% else %}{{ reported_recipient }}{% endif %}</dd></div>
     {% endif %}
@@ -21,6 +21,7 @@
   {% if not is_call %}
   <div class="section-header"><h3>{% if item.voice_note_id %}Voice note{% else %}Original message{% endif %}</h3>{% if conversation_url %}<a data-workspace-link class="record-link" href="{{ conversation_url }}">View in conversation</a>{% endif %}</div>
   {% if item.voice_note_id %}{% include 'phone/voice_note_original.html' with message=item %}{% else %}<div class="original-text">{% if request.GET.passage %}{{ item.body|highlight_passage:request.GET.passage }}{% else %}{{ item.body }}{% endif %}</div>{% endif %}
+  {% if instagram_source_url %}<p>{% if communication_context.source_context.display_text_repaired %}Display text corrected for encoding. {% endif %}<a class="record-link" href="{{ instagram_source_url }}">View original JSON object</a></p>{% endif %}
   {% endif %}
   {% include 'phone/message_images.html' with message=item %}
 </section>

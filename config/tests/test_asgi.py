@@ -35,6 +35,7 @@ from core.evidence.uploads import TRANSFER_MULTIPART_OVERHEAD
 from core.evidence_chat.hosted_agent import MAX_BODY, SALT
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from phone.models import InstagramReview
 from request_activity import bodies
 from request_activity.capture import RequestCapture
 
@@ -250,6 +251,32 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         )
         self.assertEqual(sent[0]["status"], 413)
         self.assertFalse(received)
+
+    def test_instagram_upload_rejects_other_investigators_and_expiry_before_body(self):
+        draft = InstagramReview.objects.create(
+            case=self.case,
+            requested_by=self.users["owner"],
+            expires_at=timezone.now() + timedelta(hours=1),
+        )
+        expired = InstagramReview.objects.create(
+            case=self.case,
+            requested_by=self.users["owner"],
+            expires_at=timezone.now() - timedelta(seconds=1),
+        )
+        for kind in ("source", "media"):
+            with self.subTest(kind=kind):
+                current_route = reverse(
+                    f"phone:instagram_upload_{kind}", args=[self.case.pk, draft.pk]
+                )
+                sent, received = self.request(current_route, role="editor")
+                self.assertEqual(sent[0]["status"], 404)
+                self.assertFalse(received)
+                expired_route = reverse(
+                    f"phone:instagram_upload_{kind}", args=[self.case.pk, expired.pk]
+                )
+                sent, received = self.request(expired_route, role="owner")
+                self.assertEqual(sent[0]["status"], 409)
+                self.assertFalse(received)
 
     @override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=4096)
     def test_case_transfer_upload_checks_attempt_before_reading_body(self):

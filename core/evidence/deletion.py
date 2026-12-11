@@ -72,6 +72,9 @@ from phone.models import (
     ConversationSession,
     ConversationSessionMember,
     DailyConversationReport,
+    InstagramReview,
+    InstagramSource,
+    InstagramThread,
     MessageImageAttachment,
     ScreenshotMessageContext,
     ScreenshotMessageSource,
@@ -105,6 +108,10 @@ INVENTORY_LABELS = {
     "communicationcontext": "Imported message source context",
     "messageimageattachment": "Imported message attachment link",
     "messageimportfile": "Staged conversation attachment",
+    "instagramthread": "Imported Instagram conversation",
+    "instagramsource": "Instagram export page membership",
+    "instagramreview": "Instagram import review",
+    "instagramstagedfile": "Staged Instagram file",
     "screenshotimportreview": "Screenshot import review",
     "screenshotmessagecontext": "Screenshot message context",
     "screenshotmessagesource": "Screenshot message region",
@@ -878,6 +885,27 @@ def _inventory(plan, byte_limit, *, conversation_pair):
                 collector.collect(objects, fail_on_restricted=False)
         if kind == "document":
             collect_query(removed_contexts)
+            removed_pages = InstagramSource.objects.filter(document__in=items)
+            # A supplement reviews the thread's whole source set. Rebuild that
+            # review after removing any page, without dropping sibling pages.
+            collect_query(
+                InstagramReview.objects.filter(
+                    thread_id__in=removed_pages.values("thread_id"),
+                    state__in=(
+                        InstagramReview.State.DRAFT,
+                        InstagramReview.State.QUEUED,
+                        InstagramReview.State.FAILED,
+                    ),
+                )
+            )
+            remaining_pages = InstagramSource.objects.filter(
+                thread_id=OuterRef("pk")
+            ).exclude(document__in=items)
+            collect_query(
+                InstagramThread.objects.filter(
+                    ~Exists(remaining_pages), pk__in=removed_pages.values("thread_id")
+                )
+            )
         if kind == "image":
             collect_query(ScreenshotMessageSource.objects.filter(image__in=items))
         if batches:

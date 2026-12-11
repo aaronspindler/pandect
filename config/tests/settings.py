@@ -37,6 +37,7 @@ PANDECT_AI_GATEWAY = PANDECT_AI_GATEWAY | {
 }
 
 PANDECT_MEDIA_BACKEND = "filesystem"
+PANDECT_R2 = {}
 STORAGES = {
     "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
     "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},

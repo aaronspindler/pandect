@@ -6,6 +6,8 @@ from phone import (
     conversation_views,
     imessage_html_batch,
     imessage_views,
+    instagram_intake_views,
+    instagram_thread_views,
     instance_summary_views,
     instance_views,
     screenshot_retained,
@@ -24,6 +26,56 @@ urlpatterns = [
     ),
     path(
         "conversations/", conversation_views.conversation_list, name="conversation_list"
+    ),
+    path(
+        "instagram/new/", instagram_intake_views.instagram_start, name="instagram_start"
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/",
+        instagram_intake_views.instagram_review,
+        name="instagram_review",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/manifest/",
+        instagram_intake_views.instagram_manifest,
+        name="instagram_manifest",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/source/",
+        instagram_intake_views.instagram_upload,
+        {"kind": "source"},
+        name="instagram_upload_source",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/media/",
+        instagram_intake_views.instagram_upload,
+        {"kind": "media"},
+        name="instagram_upload_media",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/confirm/",
+        instagram_intake_views.instagram_confirm,
+        name="instagram_confirm",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/cancel/",
+        instagram_intake_views.instagram_cancel,
+        name="instagram_cancel",
+    ),
+    path(
+        "instagram/reviews/<uuid:review_id>/retry/",
+        instagram_intake_views.instagram_retry,
+        name="instagram_retry",
+    ),
+    path(
+        "conversations/instagram/<uuid:thread_id>/",
+        instagram_thread_views.instagram_thread,
+        name="instagram_thread",
+    ),
+    path(
+        "conversations/instagram/<uuid:thread_id>/sources/<uuid:source_id>/messages/<int:source_row>/",
+        instagram_thread_views.instagram_source,
+        name="instagram_source",
     ),
     path(
         "conversations/<uuid:first_person_id>/<uuid:second_person_id>/find-similar-writers/",

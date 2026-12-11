@@ -1,0 +1,18 @@
+{% extends 'ui/base.html' %}
+{% block title %}Instagram message source · {{ case.name }}{% endblock %}
+{% block content %}
+<header class="page-header">
+  <div><h1>Instagram message source</h1><p>{{ source.path }}</p></div>
+  <div class="actions">
+    <a class="button button-secondary" href="{{ thread_url }}">Back to conversation</a>
+    <a class="button button-secondary" href="{% url 'core:evidence:download' case.pk 'document' source.document_id %}">Download original JSON</a>
+  </div>
+</header>
+<dl class="metadata-grid">
+  <div><dt>JSON pointer</dt><dd><code>{{ pointer }}</code></dd></div>
+  <div><dt>Original SHA-256</dt><dd class="wrap-anywhere"><code>{{ checksum }}</code></dd></div>
+</dl>
+<section aria-label="Original JSON object">
+  <pre class="original-text">{{ object_text }}</pre>
+</section>
+{% endblock %}

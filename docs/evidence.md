@@ -61,10 +61,12 @@ or imports. **Upload files** accepts documents, images, and audio together.
 location, Text message, Phone call, and FaceTime. **Import records** offers vehicle
 locations, [call history CSVs](#call-history-csv-import),
 [message CSVs](analysis-communications.md#message-csv-imports),
-[HTML conversations and attachments](analysis-communications.md#message-html-imports), and
+[HTML conversations and attachments](analysis-communications.md#message-html-imports),
+[Instagram messages and attachments](analysis-communications.md#instagram-message-imports), and
 [message screenshots](analysis-communications.md#message-screenshot-imports).
 Message imports retain the originals and let investigators confirm participants
-before publishing ready messages.
+before publishing ready messages. Instagram import stages its sources privately
+and creates evidence on confirmation. Cancel or expiry clears its staging.
 New evidence queues built-in checks and eligible checks using the
 [case's selected AI backend](cases.md#external-ai-and-hosted-search) after publication. Follow
 progress in **Processing**.
@@ -240,15 +242,21 @@ Pair-based analysis requires two linked people.
 
 ### Reading conversations
 
-**Case Tools → Conversations** groups direct messages by reported pair in either
-direction, with 25 pairs per page. Open a pair for the chronological transcript,
+**Case Tools → Conversations** lists each imported Instagram thread under
+**Instagram**, with links to its original JSON pages and attached evidence. Open
+**JSON source** on a message to verify the original object and its page checksum.
+See [Instagram message imports](analysis-communications.md#instagram-message-imports)
+to start a review or supply missing files for a saved thread.
+
+The person-pair view groups direct messages in either direction, with 25 pairs
+per page. Open a pair for the chronological transcript,
 50 messages per page, with unknown times last. Longer messages show excerpts
 with a link to the full original. As you scroll toward earlier or later messages,
 the reader starts loading the next page before you reach the edge. You can also
 use the earlier and later links without JavaScript or after a loading failure.
 If the active messages change, reload the conversation before loading more.
-Open imported group messages from the import result or **Evidence**. **Info**
-shows the retained CSV, source row and sender details.
+Open CSV and HTML group messages from the import result or **Evidence**. **Info**
+shows the retained export, source row and sender details.
 
 In a conversation between two people, owners and editors can choose **Add voice
 note**. Select the reported sender and recipient, enter the sent time if known,

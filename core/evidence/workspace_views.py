@@ -263,6 +263,10 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["attachment_message_sources"] = message_attachment_sources(
             case, kind, item, request.GET.get("message_source_page")
         )
+    if kind == "document":
+        from phone.instagram_navigation import instagram_document_source
+
+        context["instagram_document_source"] = instagram_document_source(case, item.pk)
     if kind == "audio":
         from phone.message_images import voice_note_source
 

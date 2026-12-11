@@ -25,7 +25,9 @@
   {% if job.notice %}<p role="alert">{{ job.notice }}</p>{% endif %}
 
   {% if not job or job.status == "review" %}
-    {% if is_group %}
+    {% if is_instagram %}
+      <p>Deletion includes all messages from this imported Instagram thread, including archived messages and messages across its source pages.</p>
+    {% elif is_group %}
       <p>Deletion includes all group messages from this export, including archived messages.</p>
     {% else %}
       <p>Deletion includes all messages between these two people in this case, in both directions and including archived messages.</p>

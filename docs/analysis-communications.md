@@ -574,8 +574,9 @@ without two-person reduction or inference-boundary bypass.
 ## Message CSV imports
 
 Pandect imports direct and group conversations from the iMessage and WhatsApp
-CSV profiles below. To import HTML conversations and their attachments, use
-[Message HTML imports](#message-html-imports).
+CSV profiles below. See [Message HTML imports](#message-html-imports) for
+iMessage HTML and [Instagram message imports](#instagram-message-imports) for
+Instagram JSON exports.
 
 Choose **Import message CSV** from Conversations, Add evidence, or a retained
 document's **More** menu. **Cancel** returns to that entry point, including the
@@ -757,6 +758,48 @@ first retained time. When the displayed source differs, the message details
 show its time alongside the transcript time. Repeated IDs and ambiguous
 candidates remain separate.
 The two-second allowance applies only across HTML and iMazing CSV.
+
+## Instagram message imports
+
+Owners and editors can choose **Import Instagram messages** in Conversations
+or Add evidence. Choose the extracted export or one conversation folder, then
+choose the conversations to review. Keep the original folder structure. Pandect
+recognizes numbered `message_N.json` pages with Instagram thread metadata and
+uploads only selected pages and their referenced photos and videos. Without
+JavaScript, choose **Review files individually**, stage the numbered pages of one
+conversation, and supply each attachment using its displayed path.
+
+Review the reported names and associate them with people in the case. The
+review identifies page numbering gaps, unresolved senders, and unavailable or
+unsupported attachments. A gap describes the selected pages. Check the original
+export when judging coverage. The result reports what was published and omitted.
+An unresolved message remains in the JSON source. A message with available media
+can be published without text. Missing timestamps remain unknown.
+
+JSON and media stay in private staging until you confirm. The review and its
+completion result belong to the case and the account that started it. Retry an
+interrupted upload within the same review. Canceling an unconfirmed review or
+letting it expire after 24 hours clears the staged files. Start a fresh review
+and upload the files again. On installations with [Request activity](request-activity.md)
+enabled, request body copies follow that feature’s own retention policy.
+
+Each review accepts up to 64 numbered pages, 16 MiB per page and 64 MiB total,
+with up to 50,000 messages and 25,000 attachment references. Each attachment can
+be up to 1 GiB. Staging allows up to 16 GiB per review, subject to shared
+capacity and [retained evidence limits](evidence.md#creating-and-editing-records).
+
+After confirmation, open the imported thread under **Conversations → Instagram**.
+Each thread has its own entry. **JSON source** opens the exact original object
+with its JSON pointer and page checksum. The full original JSON download keeps
+the text as exported, including encoding errors repaired for transcript display.
+Photos are retained as image evidence, including recognized JPEGs without a filename
+extension. Open a video’s Document evidence to download the original. Shared
+links stay as source metadata. To add missing attachments after publication,
+open the thread and choose **Supply missing files** to review its retained pages
+and attach files to the same source occurrences. Restore any archived source
+pages before starting that review. To move a case with an Instagram thread,
+use a receiving Pandect installation that supports Instagram imports. The
+encrypted case package includes the thread and its exact source links.
 
 ## Message screenshot imports
 

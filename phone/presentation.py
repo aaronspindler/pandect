@@ -10,6 +10,12 @@ from django.utils.formats import date_format
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS
 from phone.conversations import conversation_url
+from phone.instagram_navigation import (
+    instagram_document_source,
+    instagram_source_url,
+    instagram_thread_url,
+)
+from phone.instagram_parser import PARSER_VERSION
 from phone.message_csv import imported_message_time
 from phone.message_images import attach_message_attachments
 from phone.models import CommunicationContext
@@ -157,6 +163,16 @@ def reader_context(
         imported = imported or sources.filter(primary_message=item).first()
         context["communication_context"] = imported
         if imported:
+            if imported.parser_version == PARSER_VERSION:
+                source = instagram_document_source(case, imported.source_document_id)
+                if source:
+                    context["conversation_url"] = instagram_thread_url(
+                        case, source.thread_id, message_id=item.pk
+                    )
+                    context["instagram_source_url"] = instagram_source_url(
+                        case, source, imported.source_row
+                    )
+                    context["instagram_thread_title"] = source.thread.title
             source_time = imported_message_time(imported)
             if source_time and source_time != item.occurred_at:
                 context["different_export_time"] = source_time

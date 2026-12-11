@@ -5,6 +5,7 @@ import logging
 import re
 from concurrent.futures import Future
 from contextlib import nullcontext
+from datetime import UTC, timedelta
 from functools import partial
 from http.client import HTTPException
 from threading import BoundedSemaphore, Thread
@@ -434,7 +435,7 @@ def private_namespace(index, *, _budget=None, deadline=None):
         raise HostedSearchError("search_instance_private")
 
 
-def private_instance(index, instance, *, require_paused=True):
+def private_instance(index, instance):
     if (
         not isinstance(instance, dict)
         or instance.get("id") != index.instance
@@ -451,11 +452,10 @@ def private_instance(index, instance, *, require_paused=True):
             or instance.get("type") != "r2"
             or instance.get("source") != index.r2_bucket
             or not isinstance(source_params, dict)
-            or source_params.get("prefix") != r2.prefix(index)
+            or source_params.get("prefix") not in (None, "", r2.prefix(index))
             or source_params.get("r2_jurisdiction") not in (None, "default")
-            or source_params.get("include_items") not in (None, [])
+            or source_params.get("include_items") != [r2.prefix(index) + "**"]
             or source_params.get("exclude_items") not in (None, [])
-            or (require_paused and instance.get("paused") is not True)
         ):
             raise HostedSearchError("search_instance_private")
 
@@ -463,14 +463,13 @@ def private_instance(index, instance, *, require_paused=True):
 def r2_instance_source(index):
     from . import r2
 
-    service_token = settings.PANDECT_CLOUDFLARE_SEARCH.get("r2_token_id")
-    if not service_token:
+    if not index.r2_bucket or r2.configured_source(index.account) != index.r2_bucket:
         raise HostedSearchError("search_configuration")
     return {
         "type": "r2",
         "source": index.r2_bucket,
-        "source_params": {"prefix": r2.prefix(index)},
-        "token_id": service_token,
+        "source_params": {"include_items": [r2.prefix(index) + "**"]},
+        "token_id": settings.PANDECT_CLOUDFLARE_SEARCH["r2_token_id"],
     }
 
 
@@ -495,19 +494,23 @@ def ensure_instance(index, authorize):
         if instance is None or index.r2_bucket:
             authorize()
             instance = request(index, "GET")
-    if index.r2_bucket:
-        private_instance(index, instance, require_paused=False)
-        if instance.get("paused") is not True:
-            # The creation API does not expose the pause flag. Disable scheduled
-            # scans before this instance can receive any source objects.
-            authorize()
-            request(index, "PUT", payload={"paused": True})
-            authorize()
-            instance = request(index, "GET")
     private_instance(index, instance)
+    if index.r2_bucket:
+        pause_r2_instance(index, instance, authorize)
 
 
-def assert_r2_route(index, authorize=None):
+def pause_r2_instance(index, instance, authorize):
+    if instance.get("paused") is not True:
+        authorize()
+        request(index, "PUT", payload={"paused": True})
+        authorize()
+        instance = request(index, "GET")
+        private_instance(index, instance)
+        if instance.get("paused") is not True:
+            raise HostedSearchError("search_unavailable")
+
+
+def assert_r2_route(index, authorize=None, *, pause=False):
     if not index.r2_bucket:
         raise HostedSearchError("search_configuration")
     if authorize is None:
@@ -515,7 +518,10 @@ def assert_r2_route(index, authorize=None):
     authorize()
     private_namespace(index)
     authorize()
-    private_instance(index, request(index, "GET"))
+    instance = request(index, "GET")
+    private_instance(index, instance)
+    if pause:
+        pause_r2_instance(index, instance, authorize)
 
 
 def source_id(index):
@@ -589,37 +595,58 @@ def start_sync(index, batch_id, authorize):
         ),
         None,
     )
+
+    def defer_for_active_job(active_job):
+        job_path(active_job.get("id"))
+        raise HostedSearchError(
+            "search_rate_limit", retry_at=timezone.now() + timedelta(seconds=30)
+        )
+
     if job is None:
+        for other in jobs:
+            if other.get("ended_at") is None:
+                defer_for_active_job(other)
         authorize()
         job = request(index, "POST", "/jobs", payload={"description": description})
-    if not isinstance(job, dict) or job.get("source") != "user":
+    if not isinstance(job, dict):
+        raise HostedSearchError("search_response_invalid")
+    if job.get("source") != "user" or job.get("description") != description:
+        # Cloudflare can acknowledge POST with the already-running job.
+        if job.get("source") in ("schedule", "user") and job.get("ended_at") is None:
+            defer_for_active_job(job)
         raise HostedSearchError("search_response_invalid")
     job_id = job.get("id")
     job_path(job_id)
     return job_id
 
 
-def sync_ended(index, job_id, authorize):
+def job_timestamp(value):
+    try:
+        parsed = parse_datetime(value) if isinstance(value, str) else None
+    except ValueError, OverflowError:
+        return None
+    # The Jobs API can return UTC datetimes without an offset.
+    if parsed is not None and timezone.is_naive(parsed):
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def sync_status(index, job_id, batch_id, authorize):
     authorize()
     job = request(index, "GET", job_path(job_id))
     if (
         not isinstance(job, dict)
         or job.get("id") != job_id
         or job.get("source") != "user"
+        or job.get("description") != f"pandect:{batch_id}"
     ):
         raise HostedSearchError("search_response_invalid")
     ended = job.get("ended_at")
-    if ended is None:
-        return False
-    try:
-        parsed = parse_datetime(ended) if isinstance(ended, str) else None
-    except ValueError:
-        parsed = None
-    if parsed is None or timezone.is_naive(parsed):
+    if ended is not None and job_timestamp(ended) is None:
         raise HostedSearchError("search_response_invalid")
     # A job can end with individual indexing failures. Inventory must still
     # establish which source objects are indexed and which have been removed.
-    return True
+    return ended is not None, job_timestamp(job.get("last_seen_at"))
 
 
 def job_path(job_id):

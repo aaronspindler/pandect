@@ -24,7 +24,8 @@ class MediaSettingsTests(SimpleTestCase):
 
     def test_filesystem_default_and_staticfiles_are_independent_of_r2(self):
         default = self.load_settings()["STORAGES"]
-        hosted = self.load_settings(**R2_ENV)["STORAGES"]
+        hosted_settings = self.load_settings(**R2_ENV)
+        hosted = hosted_settings["STORAGES"]
         self.assertEqual(
             default["default"],
             {"BACKEND": "django.core.files.storage.FileSystemStorage"},
@@ -42,6 +43,15 @@ class MediaSettingsTests(SimpleTestCase):
                 },
             },
         )
+        self.assertEqual(hosted["default"]["OPTIONS"], hosted_settings["PANDECT_R2"])
+
+    def test_shared_r2_settings_are_available_with_filesystem_media(self):
+        local = self.load_settings(**(R2_ENV | {"PANDECT_MEDIA_BACKEND": "filesystem"}))
+        self.assertEqual(
+            local["STORAGES"]["default"],
+            {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        )
+        self.assertEqual(local["PANDECT_R2"]["bucket_name"], "openpandect")
 
     def test_unsupported_backend_fails_at_startup(self):
         with self.assertRaisesMessage(ImproperlyConfigured, "PANDECT_MEDIA_BACKEND"):

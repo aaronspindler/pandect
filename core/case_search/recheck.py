@@ -16,7 +16,23 @@ def restart_inventory(checkpoint):
     checkpoint.save(update_fields=["page", "repair_item"])
 
 
+def has_unsent_r2_changes(index):
+    state = index.r2_sync
+    return bool(
+        index.r2_bucket
+        and state.get("staged_at")
+        and not (state.get("job") or state.get("source_retry_at"))
+    )
+
+
 def restart(index, checkpoint):
+    if has_unsent_r2_changes(index):
+        # The reserved changes may already be in R2. Seal and confirm this
+        # source sync before the full recheck discards its staging budget.
+        index.failures, index.error_code = 0, ""
+        checkpoint.page = 0
+        checkpoint.save(update_fields=["page"])
+        return
     items = HostedSearchItem.objects.filter(source__index=index)
     # An interrupted upload may have reached the provider before its receipt committed.
     items.filter(status="queued").update(status="recover")

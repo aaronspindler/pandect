@@ -389,20 +389,27 @@ have already started. The application cannot recall data previously sent.
 
 ## Private Cloudflare R2 media storage
 
-Cloudflare R2 is an optional Django media backend. Keep the bucket private with
-its `r2.dev` URL disabled and no public bucket domain. Create a Cloudflare R2
+Pandect uses one private R2 bucket and shared S3 credentials for original media
+stored in R2 and [R2-backed case search](cloudflare-search.md#use-r2-for-bulk-indexing).
+Media uses the `evidence/` prefix and search passages use case index prefixes
+under `ai-search/`. Keep the bucket private with its `r2.dev` URL disabled and
+no public bucket domain. Create a Cloudflare R2
 [account API token](https://developers.cloudflare.com/r2/api/tokens/) with
-**Object Read & Write** on the media bucket only. Set these values in both web
+**Object Read & Write** scoped to the shared bucket. Set these values in both web
 and worker. In Dokploy, the Applications can reference shared values from the
 Project Environment using `${{project.VARIABLE_NAME}}`.
 
 | Variable | Value |
 | --- | --- |
-| `PANDECT_MEDIA_BACKEND` | `r2` on both applications after the storage cutover. Defaults to `filesystem`. |
+| `PANDECT_MEDIA_BACKEND` | Backend for original media. Defaults to `filesystem`. Select `r2` on both applications after the media cutover. |
 | `PANDECT_R2_ACCOUNT_ID` | Cloudflare account ID for the bucket's default S3 jurisdiction. |
 | `PANDECT_R2_BUCKET` | Private bucket name, such as `openpandect`. |
 | `PANDECT_R2_ACCESS_KEY_ID` | R2 S3 Access Key ID. |
 | `PANDECT_R2_SECRET_ACCESS_KEY` | R2 S3 Secret Access Key. |
+
+The media backend can stay on `filesystem` while R2-backed case search uses the
+shared bucket. Enable that source through the
+[AI Search service token setting](cloudflare-search.md#use-r2-for-bulk-indexing).
 
 Pandect uses the account's HTTPS R2 S3 endpoint. It creates short-lived signed
 GET URLs for server-side reads and continues checking case access on every

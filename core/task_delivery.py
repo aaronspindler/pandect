@@ -29,6 +29,7 @@ TASK_MODULES = {
     "phone.call_history_jobs",
     "phone.conversation_deletion",
     "phone.daily_tasks",
+    "phone.instagram_publication",
     "phone.message_import_files",
     "phone.message_lead_jobs",
     "socialmedia.tasks",

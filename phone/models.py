@@ -35,6 +35,10 @@ from phone.grouping_models import (
     ConversationSessionMember as ConversationSessionMember,
 )
 from phone.grouping_models import DailyConversationReport as DailyConversationReport
+from phone.instagram_models import InstagramReview as InstagramReview
+from phone.instagram_models import InstagramSource as InstagramSource
+from phone.instagram_models import InstagramStagedFile as InstagramStagedFile
+from phone.instagram_models import InstagramThread as InstagramThread
 from phone.message_group_models import (
     ConversationMessageGroup as ConversationMessageGroup,
 )

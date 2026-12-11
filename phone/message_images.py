@@ -5,6 +5,8 @@ from django.db.models import F, Q
 
 from core.evidence.queries import scoped_evidence
 from phone.conversations import message_url
+from phone.instagram_navigation import instagram_thread_url
+from phone.instagram_parser import PARSER_VERSION
 from phone.models import MessageImageAttachment
 
 
@@ -18,16 +20,18 @@ def _occurrences(case):
     )
 
 
-def attach_message_attachments(case, messages):
+def attach_message_attachments(case, messages, *, context_ids=None):
     by_id = {message.pk: message for message in messages}
     recording_ids = {message.voice_note_id for message in by_id.values()} - {None}
     recordings = scoped_evidence(case, "audio").in_bulk(recording_ids)
     for message in by_id.values():
         message.imported_attachments = []
         message.voice_recording = recordings.get(message.voice_note_id)
+    selected = _occurrences(case)
+    if context_ids is not None:
+        selected = selected.filter(context_id__in=context_ids)
     occurrences = (
-        _occurrences(case)
-        .filter(
+        selected.filter(
             Q(image__is_archived=False)
             | Q(audio__is_archived=False)
             | Q(document__is_archived=False),
@@ -36,6 +40,7 @@ def attach_message_attachments(case, messages):
         .select_related("image", "audio", "document", "context")
         .only(
             "context__message_id",
+            "context__parser_version",
             "kind",
             "part",
             "image__original_filename",
@@ -45,9 +50,9 @@ def attach_message_attachments(case, messages):
         .order_by("context__created_at", "context_id", "part", "pk")
     )
     for occurrence in occurrences:
-        occurrence.show_thumbnail = (
-            occurrence.evidence_kind == "image"
-            and occurrence.evidence.original_filename.lower().endswith(
+        occurrence.show_thumbnail = occurrence.evidence_kind == "image" and (
+            occurrence.context.parser_version == PARSER_VERSION
+            or occurrence.evidence.original_filename.lower().endswith(
                 (".png", ".jpg", ".jpeg")
             )
         )
@@ -71,11 +76,14 @@ def message_attachment_sources(case, kind, evidence, page):
     occurrences = (
         _occurrences(case)
         .filter(**{kind: evidence})
-        .select_related("context__message", "context__source_document")
+        .select_related(
+            "context__message", "context__source_document__instagram_source__thread"
+        )
         .only(
             "part",
             "context__source_row",
             "context__source_document__title",
+            "context__source_document__instagram_source__thread__case_id",
             "context__message__sender_id",
             "context__message__recipient_id",
             "context__message__title",
@@ -85,5 +93,11 @@ def message_attachment_sources(case, kind, evidence, page):
     )
     sources = Paginator(occurrences, 25).get_page(page)
     for source in sources:
-        source.url = message_url(case, source.context.message)
+        instagram = getattr(source.context.source_document, "instagram_source", None)
+        if instagram and instagram.thread.case_id == case.pk:
+            source.url = instagram_thread_url(
+                case, instagram.thread_id, message_id=source.context.message_id
+            )
+        else:
+            source.url = message_url(case, source.context.message)
     return sources

@@ -1,0 +1,8 @@
+<dl class="metadata-grid">
+  <div><dt>Messages imported</dt><dd>{{ result.published }}</dd></div>
+  <div><dt>Messages already retained</dt><dd>{{ result.reused }}</dd></div>
+  <div><dt>Messages omitted</dt><dd>{{ result.omitted }}</dd></div>
+  <div><dt>Attachments imported</dt><dd>{{ result.attachments }}</dd></div>
+  <div><dt>Attachments missing</dt><dd>{{ result.missing }}</dd></div>
+</dl>
+{% if result.issues %}<details class="disclosure" open><summary>Notes about coverage</summary><ul class="import-results">{% for issue in result.issues %}<li>{{ issue }}</li>{% endfor %}</ul></details>{% endif %}

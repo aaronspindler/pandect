@@ -138,6 +138,10 @@ class AdminInspectionTests(TestCase):
             "phone.ConversationPairRevision",  # Conversation processing marker
             "phone.ConversationSessionMember",  # Paginated session reader
             "phone.DailyConversationReport",  # Case conversation breakdown
+            "phone.InstagramReview",  # Case import review and publication receipt
+            "phone.InstagramSource",  # Exact JSON source in the case transcript
+            "phone.InstagramStagedFile",  # Private files in the import review
+            "phone.InstagramThread",  # Case Conversations and transcript
             "phone.MessageImageAttachment",  # Message reader and case image gallery
             "phone.MessageImportFile",  # Private files in the HTML import review
             "phone.ScreenshotImportReview",  # Case screenshot review

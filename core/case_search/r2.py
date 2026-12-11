@@ -12,6 +12,8 @@ from django.conf import settings
 from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
+from config.r2 import valid_storage_options
+
 from . import cloudflare, rate_limit
 from .cloudflare import HostedSearchError
 from .receipt_keys import RECEIPT_FILENAME
@@ -20,28 +22,22 @@ BATCH_LIMIT = 1_000
 
 
 def configured_source(account):
-    config = settings.PANDECT_CLOUDFLARE_SEARCH
-    bucket = config.get("r2_bucket", "")
-    if not bucket:
+    search = settings.PANDECT_CLOUDFLARE_SEARCH
+    service_token = search.get("r2_token_id", "")
+    if not service_token:
         return ""
+    storage = settings.PANDECT_R2
     if (
-        account != config.get("account")
-        or not re.fullmatch(r"[0-9a-fA-F]{32}", account)
-        or not re.fullmatch(r"[a-z0-9][a-z0-9-]{1,61}[a-z0-9]", bucket)
+        not valid_storage_options(storage)
+        or account != storage["account_id"]
+        or account != search.get("account")
         or not re.fullmatch(
             r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
-            config.get("r2_token_id", ""),
-        )
-        or any(
-            not value or any(character.isspace() for character in value)
-            for value in (
-                config.get("r2_access_key", ""),
-                config.get("r2_secret_key", ""),
-            )
+            service_token,
         )
     ):
         raise HostedSearchError("search_configuration")
-    return bucket
+    return storage["bucket_name"]
 
 
 def prefix(index):
@@ -85,21 +81,34 @@ def _s3(account, access_key, secret_key):
 
 
 def _client(index):
-    config = settings.PANDECT_CLOUDFLARE_SEARCH
-    return _s3(index.account, config["r2_access_key"], config["r2_secret_key"])
+    storage = settings.PANDECT_R2
+    return _s3(index.account, storage["access_key"], storage["secret_key"])
 
 
 @sensitive_variables("kwargs")
-def _call(index, operation, **kwargs):
+def _call(index, operation, *, missing_ok=False, **kwargs):
     bucket = _bucket(index)
     cloudflare.check_external_services(index)
     try:
         result = getattr(_client(index), operation)(Bucket=bucket, **kwargs)
-    except BotoCoreError, ClientError, OSError:
+    except ClientError as exc:
+        if (
+            missing_ok
+            and exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404
+        ):
+            return None
+        raise HostedSearchError("search_unavailable") from None
+    except BotoCoreError, OSError:
         raise HostedSearchError("search_unavailable") from None
     if not isinstance(result, dict):
         raise HostedSearchError("search_response_invalid")
     return result
+
+
+def object_missing(index, filename):
+    return (
+        _call(index, "head_object", Key=key(index, filename), missing_ok=True) is None
+    )
 
 
 @sensitive_variables("headers", "token")

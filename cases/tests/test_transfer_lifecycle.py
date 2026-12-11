@@ -28,6 +28,15 @@ from cases.transfer_storage import exclusive_writer, original_path, workspace
 from cases.transfer_tasks import dispose_transfer, run_case_transfer
 from core.models import AnalysisRun
 from document.models import DocumentEvidence
+from people.models import Person
+from phone.instagram_parser import PARSER_VERSION
+from phone.models import (
+    CommunicationContext,
+    InstagramSource,
+    InstagramThread,
+    MessageImageAttachment,
+    TextMessageEvidence,
+)
 from text.models import TextEvidence
 
 Status = CaseTransfer.Status
@@ -174,6 +183,55 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             title="Retained text",
             body="Synthetic interview — second line.\n" * 128,
         )
+        instagram_bytes = b'{"messages":[{"content":"Synthetic Instagram message"}]}'
+        instagram = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Instagram page",
+            file=SimpleUploadedFile("message_1.json", instagram_bytes),
+        )
+        thread = InstagramThread.objects.create(
+            case=self.source, title="Instagram thread", thread_path="inbox/synthetic"
+        )
+        page = InstagramSource.objects.create(
+            thread=thread, document=instagram, page_number=1, path="message_1.json"
+        )
+        sender = Person.objects.create(case=self.source, first_name="Synthetic sender")
+        message = TextMessageEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Instagram message",
+            body="Synthetic Instagram message",
+            sender=sender,
+            group_source=instagram,
+        )
+        source = CommunicationContext.objects.create(
+            case=self.source,
+            message=message,
+            source_document=instagram,
+            source_sha256=instagram.sha256,
+            source_row=1,
+            source_start=0,
+            source_end=1,
+            parser_version=PARSER_VERSION,
+            timezone="UTC",
+            raw_sender="Synthetic sender",
+            source_context={"json_pointer": "/messages/0"},
+        )
+        video_bytes = b"Synthetic Instagram video original."
+        video = DocumentEvidence.objects.create(
+            case=self.source,
+            uploaded_by=self.source_editor,
+            title="Instagram video",
+            file=SimpleUploadedFile("video.mp4", video_bytes),
+        )
+        MessageImageAttachment.objects.create(
+            context=source,
+            kind="video",
+            document=video,
+            path="videos/video.mp4",
+            part=1,
+        )
         with patch("cases.transfer_graph.MAX_MANIFEST", 1024):
             export, code, ciphertext = self._export()
 
@@ -212,6 +270,16 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self.assertEqual(document.sha256, self.document.sha256)
         with document.file.open("rb") as original:
             self.assertEqual(original.read(), ORIGINAL)
+        restored_page = InstagramSource.objects.get(pk=page.pk, thread=thread.pk)
+        self.assertEqual(restored_page.document.sha256, instagram.sha256)
+        with restored_page.document.file.open("rb") as original:
+            self.assertEqual(original.read(), instagram_bytes)
+        restored_source = CommunicationContext.objects.get(pk=source.pk)
+        self.assertEqual(restored_source.source_context["json_pointer"], "/messages/0")
+        with restored_source.image_attachments.get().document.file.open(
+            "rb"
+        ) as original:
+            self.assertEqual(original.read(), video_bytes)
 
     def test_encrypted_round_trip_with_wrong_key_and_idempotent_retry(self):
         _export, code, ciphertext = self._export()

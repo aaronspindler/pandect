@@ -55,6 +55,7 @@
       <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import vehicle locations</a>
       <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params %}">Import message CSV</a>
       <a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}{% querystring intake_params %}">Import message HTML</a>
+      <a class="record-link" href="{% url 'phone:instagram_start' case_id=case.pk %}{% querystring intake_params %}">Import Instagram messages</a>
       <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}{% querystring intake_params %}">Import message screenshots</a>
       <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import call history CSV</a>
     </nav>

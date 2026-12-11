@@ -1,0 +1,45 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}{{ thread.title }} · {{ case.name }}{% endblock %}
+{% block extra_head %}<link rel="stylesheet" href="{% static 'phone/conversations.css' %}">{% endblock %}
+{% block body_class %}conversation-page{% endblock %}
+{% block content %}
+<header class="page-header conversation-header">
+  <div><h1>{{ thread.title }}</h1><p class="secondary">Instagram conversation · Imported {{ thread.created_at|date:'j M Y, H:i T' }}</p></div>
+  <div class="actions">
+    <a class="button button-secondary" href="{% url 'phone:conversation_list' case.pk %}">Conversations</a>
+    {% if can_edit and sources %}<a class="button button-secondary" href="{% url 'phone:instagram_start' case.pk %}?thread={{ thread.pk }}">Supply missing files</a>{% endif %}
+  </div>
+</header>
+{% if sources %}
+<details class="disclosure">
+  <summary>Retained export pages</summary>
+  <ul>
+    {% for source in sources %}
+    <li><a href="{% url 'core:evidence:detail' case.pk 'document' source.document_id %}">{{ source.path }}</a>{% if source.document.is_archived %} · Archived{% endif %}</li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}
+{% if page_obj.object_list %}
+<p class="result-count secondary">{{ page_obj.paginator.count }} message{{ page_obj.paginator.count|pluralize }}</p>
+{% for entry in page_obj %}
+{% with message=entry.message source=entry.source_document.instagram_source %}
+<article class="description-section" id="message-{{ message.pk }}" aria-labelledby="message-heading-{{ message.pk }}">
+  <h2 id="message-heading-{{ message.pk }}">{{ message.sender }}</h2>
+  <p class="secondary">{% if message.occurred_at %}<time datetime="{{ message.occurred_at|date:'c' }}">{{ message.occurred_at|date:'j M Y, H:i:s T' }}</time>{% else %}Time not recorded{% endif %}</p>
+  {% if entry.message_preview %}<div class="original-text">{{ entry.message_preview|truncatechars:1200 }}</div>{% endif %}
+  {% if entry.display_text_repaired == 'true' %}<p class="secondary">Display text corrected for encoding. The original wording is in the JSON source.</p>{% endif %}
+  {% include 'phone/message_images.html' with message=message %}
+  <div class="actions">
+    <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text-message' message.pk %}">Message evidence</a>
+    <a class="record-link" href="{% url 'phone:instagram_source' case.pk thread.pk source.pk entry.source_row %}">JSON source · Page {{ source.page_number }}, message {{ entry.source_row }}</a>
+  </div>
+</article>
+{% endwith %}
+{% endfor %}
+{% include 'ui/components/pagination.html' with page=page_obj label='Instagram messages pages' only %}
+{% else %}
+<section class="empty-state"><h2>No active messages</h2></section>
+{% endif %}
+{% endblock %}

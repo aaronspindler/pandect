@@ -44,10 +44,12 @@ from phone.daily_conversations import daily_messages, daily_overview
 from phone.daily_tasks import retry_daily_analysis
 from phone.forms import ConversationDayForm, ConversationSearchForm
 from phone.grouped_transcript import GroupedTranscript, transcript_revision
+from phone.instagram_navigation import instagram_contexts
 from phone.instance_views import conversation_instances
 from phone.message_csv import imported_message_time
 from phone.message_groups import remove_message_group_match
 from phone.message_images import attach_message_attachments
+from phone.models import InstagramThread
 from phone.screenshot_presentation import attach_screenshot_provenance
 from phone.transcript import (
     preceding_transcript_messages,
@@ -137,9 +139,17 @@ def _attach_transcript_sources(
 @require_safe
 def conversation_list(request, case_id):
     case = get_case(request.user, case_id)
+    threads = (
+        InstagramThread.objects.filter(case=case, sources__document__case=case)
+        .distinct()
+        .order_by("-created_at", "pk")
+    )
+    instagram_page = Paginator(threads, 25).get_page(request.GET.get("instagram_page"))
+    direct = active_pair_messages(case)
+    if instagram_page.paginator.count:
+        direct = direct.exclude(pk__in=instagram_contexts(case).values("message_id"))
     pairs = (
-        active_pair_messages(case)
-        .order_by()
+        direct.order_by()
         .annotate(first_id=F("first_person"), second_id=F("second_person"))
         .values("first_id", "second_id")
         .annotate(message_count=Count("pk"), last_recorded_at=Max("occurred_at"))
@@ -169,7 +179,11 @@ def conversation_list(request, case_id):
         request,
         "phone/conversation_list.html",
         case_context(case, request.user)
-        | {"page_obj": page, "nav_section": "analysis"},
+        | {
+            "page_obj": page,
+            "instagram_page": instagram_page,
+            "nav_section": "analysis",
+        },
     )
 
 

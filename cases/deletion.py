@@ -122,6 +122,8 @@ CASE_PATHS = {
         "message__case_id",
         "source_document__case_id",
     ),
+    "phone.instagramsource": ("thread__case_id", "document__case_id"),
+    "phone.instagramstagedfile": ("case_id", "review__case_id"),
     "phone.messageimageattachment": (
         "context__case_id",
         "context__source_document__case_id",

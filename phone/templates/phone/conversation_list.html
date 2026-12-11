@@ -11,10 +11,30 @@
     <a class="button button-primary" href="{% url 'core:evidence:create' case.pk %}?kind=text-message">Add text message</a>
     <a class="button button-secondary" href="{% url 'phone:imessage_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message CSV</a>
     <a class="button button-secondary" href="{% url 'phone:imessage_html_upload' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import message HTML</a>
+    <a class="button button-secondary" href="{% url 'phone:instagram_start' case.pk %}?from=conversations{% if page_obj.number > 1 %}&amp;list_page={{ page_obj.number }}{% endif %}">Import Instagram messages</a>
   </div>
   {% endif %}
 </header>
+{% if instagram_page.object_list %}
+<section aria-labelledby="instagram-conversations-heading">
+  <h2 id="instagram-conversations-heading">Instagram</h2>
+  <div class="record-list">
+    {% for thread in instagram_page %}
+    <a class="collection-row" href="{% url 'phone:instagram_thread' case.pk thread.pk %}">
+      {% include 'ui/components/icon.html' with name='message' %}
+      <span class="collection-row-content">
+        <strong class="collection-row-title">{{ thread.title }}</strong>
+        <span class="collection-row-meta">Imported <time datetime="{{ thread.created_at|date:'c' }}">{{ thread.created_at|date:'j M Y, H:i T' }}</time></span>
+      </span>
+      {% include 'ui/components/icon.html' with name='chevron-right' %}
+    </a>
+    {% endfor %}
+  </div>
+  {% include 'ui/components/pagination.html' with page=instagram_page label='Instagram conversations pages' parameter='instagram_page' query=request.GET anchor='instagram-conversations-heading' only %}
+</section>
+{% endif %}
 {% if page_obj.object_list %}
+{% if instagram_page.object_list %}<h2>Person pairs</h2>{% endif %}
 <p class="result-count secondary">{{ page_obj.paginator.count }} conversation{{ page_obj.paginator.count|pluralize }}</p>
 <section data-conversation-scroll data-scroll-label="conversations" aria-label="Conversations in {{ case }}">
   {% include 'phone/conversation_paging.html' with direction='previous' %}
@@ -32,7 +52,7 @@
 </div>
   {% include 'phone/conversation_paging.html' with direction='next' %}
 </section>
-{% else %}
+{% elif not instagram_page.object_list %}
 <section class="empty-state">
   <h2>No conversations yet</h2>
   {% if not can_edit %}<p class="secondary">An owner or editor can add messages.</p>{% endif %}

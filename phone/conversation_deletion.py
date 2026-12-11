@@ -18,7 +18,8 @@ from cases.permissions import accessible_cases, get_case
 from core.evidence import deletion
 from core.task_delivery import task
 from phone.conversations import reported_pair
-from phone.models import ConversationDeletion, TextMessageEvidence
+from phone.instagram_navigation import instagram_contexts
+from phone.models import ConversationDeletion, InstagramThread, TextMessageEvidence
 
 Status = ConversationDeletion.Status
 REVIEW_LIFETIME = timedelta(days=1)
@@ -56,7 +57,20 @@ def get_conversation_deletion_target(actor, message_id, *, lock=False):
     )[1]
 
 
-def conversation_label(message):
+def instagram_deletion_thread(message):
+    source_documents = (
+        instagram_contexts(message.case)
+        .filter(message=message)
+        .values("source_document_id")
+    )
+    return InstagramThread.objects.filter(
+        case_id=message.case_id, sources__document_id__in=source_documents
+    ).first()
+
+
+def conversation_label(message, *, instagram_thread=None):
+    if instagram_thread is not None:
+        return instagram_thread.title
     if message.group_source_id:
         return message.group_source.title
     return " ↔ ".join(
@@ -94,13 +108,21 @@ def _lock_job(actor, job_id, case_id):
 @transaction.atomic
 def start_conversation_deletion(actor, message_id):
     message = get_conversation_deletion_target(actor, message_id, lock=True)
-    if message.group_source_id:
+    instagram_thread = instagram_deletion_thread(message)
+    target_kind = "instagram" if instagram_thread is not None else ""
+    if instagram_thread is not None:
+        first_id, second_id = instagram_thread.pk, None
+    elif message.group_source_id:
         first_id, second_id = message.group_source_id, None
     else:
         first_id, second_id = sorted((message.sender_id, message.recipient_id))
     expires_at = timezone.now() + REVIEW_LIFETIME
     reviews = _active_reviews().filter(
-        actor=actor, case_id=message.case_id, first_id=first_id, second_id=second_id
+        actor=actor,
+        case_id=message.case_id,
+        first_id=first_id,
+        second_id=second_id,
+        target_kind=target_kind,
     )
     for job in (
         reviews.filter(status__in=(Status.PREPARING, Status.REVIEW, Status.DELETING))
@@ -117,7 +139,8 @@ def start_conversation_deletion(actor, message_id):
         anchor_id=message.pk,
         first_id=first_id,
         second_id=second_id,
-        label=conversation_label(message),
+        target_kind=target_kind,
+        label=conversation_label(message, instagram_thread=instagram_thread),
         expires_at=expires_at,
     )
     _enqueue(job)
@@ -145,7 +168,13 @@ def _enqueue(job):
 
 def _plan(case, job):
     messages = TextMessageEvidence.objects.filter(case=case).order_by("pk")
-    if job.second_id is None:
+    if job.target_kind == "instagram":
+        pair = None
+        members = instagram_contexts(case).filter(
+            source_document__instagram_source__thread_id=job.first_id
+        )
+        messages = messages.filter(pk__in=members.values("message_id"))
+    elif job.second_id is None:
         pair = None
         messages = messages.filter(group_source_id=job.first_id)
     else:

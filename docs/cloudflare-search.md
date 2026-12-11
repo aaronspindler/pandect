@@ -44,29 +44,30 @@ and [namespace endpoint settings](https://developers.cloudflare.com/ai-search/co
 
 ### Use R2 for bulk indexing
 
-To opt in, set these values on web and worker after applying the migration.
-For OpenPandect, use the existing private `openpandect` bucket. Keep `r2.dev`
-and custom bucket endpoints disabled. For synthetic qualification, use an
-isolated AI Search namespace and generate text in disposable cases.
+AI Search uses the installation's [shared private R2 bucket and S3
+credentials](operations.md#private-cloudflare-r2-media-storage). Use the
+existing `openpandect` bucket for OpenPandect. The shared R2 account must
+match the configured AI Search account. Keep `r2.dev` and custom bucket
+endpoints disabled.
 
-| Setting | Value |
-| --- | --- |
-| `PANDECT_CLOUDFLARE_SEARCH_R2_BUCKET` | `openpandect` for OpenPandect. Leave blank to create built-in upload indexes. |
-| `PANDECT_CLOUDFLARE_SEARCH_R2_ACCESS_KEY_ID` | R2 S3 access key for the selected bucket. |
-| `PANDECT_CLOUDFLARE_SEARCH_R2_SECRET_ACCESS_KEY` | R2 S3 secret for that key. |
-| `PANDECT_CLOUDFLARE_SEARCH_R2_TOKEN_ID` | Registered AI Search service token ID with access to the R2 source. |
+After applying the migration, set `PANDECT_CLOUDFLARE_SEARCH_R2_TOKEN_ID` on
+web and worker to the ID of a registered [AI Search service
+token](https://developers.cloudflare.com/ai-search/configuration/indexing/service-api-token/)
+with access to the shared bucket. Cloudflare uses this token to read the R2
+source. Leave its ID blank to create built-in upload indexes. Give the AI
+Search API token **Workers R2 Storage Metadata Read** so Pandect can check
+bucket privacy.
 
-Grant the R2 S3 credentials **Object Read & Write** for the selected bucket.
-Give the AI Search API token **Workers R2 Storage Metadata Read** so Pandect
-can check bucket privacy. Keep credentials server-side. The index stores
-derived search passages under `ai-search/<opaque-instance-id>/`, separate from
-the original media keys. Each case has its own private index and source prefix.
-Case membership and the current external services setting continue to govern
-what Pandect sends and returns. AI Search keeps its own indexed copy of passage
-content, so apply retention requirements to both services. See [R2 API
-credentials](https://developers.cloudflare.com/r2/api/tokens/), [AI Search service
-tokens](https://developers.cloudflare.com/ai-search/configuration/indexing/service-api-token/)
-and [R2-backed indexing](https://developers.cloudflare.com/ai-search/configuration/data-source/r2/).
+Pandect stores derived search passages under `ai-search/<opaque-instance-id>/`,
+separate from the original media keys. Each private case index must report
+exactly one R2 path filter in `source_params.include_items`, with the value
+`ai-search/<opaque-instance-id>/**`. A source prefix alone allowed sibling
+objects into the AI Search inventory during live testing. Pandect rejects
+missing, expanded, or conflicting filters before staging, syncing, or
+querying. Case membership and the current external services setting continue
+to govern what Pandect sends and returns. AI Search keeps its own indexed
+copy of passage content, so apply retention requirements to both services.
+See [Cloudflare path filtering](https://developers.cloudflare.com/ai-search/configuration/indexing/path-filtering/).
 
 This setting applies to new private case indexes. Existing built-in indexes
 keep serving until explicitly rebuilt with the new source. Run the following
@@ -80,12 +81,18 @@ This retires the existing index, stages current eligible passages in R2, and
 builds a separate private index. Search coverage returns as the new passages
 are verified. The replacement uses the case's current external services approval.
 
-For a provider qualification, create two disposable cases with generated text
-and distinct prefixes under `ai-search/`. Verify that manual sync works while
-scheduled scans are paused. Add enough passages to span multiple worker pages,
-check that search returns the correct case and exact citation, then archive
-all passages in one case. Wait for that case's R2 prefix and index inventory
-to empty, and verify that the other case and its search results remain intact.
+For an existing prefix-only R2 index, use the owner's External AI withdrawal
+and reapproval workflow to retire it and build a fresh index. A filter update
+on the existing instance cannot establish which objects were already indexed.
+
+Before migrating a case, qualify the provider in an isolated AI Search
+namespace using two disposable cases with generated text and distinct
+prefixes under `ai-search/`. Add enough passages to span multiple worker
+pages. Verify exact inventory keys and search results at Cloudflare as well
+as Pandect's citations and case authorization. For hybrid indexes, also query
+with vector-only retrieval using paraphrases of known passages. Archive all
+passages in one case and verify that its R2 prefix, index inventory, and
+search results empty while the other case and its search results remain intact.
 
 ## Instance defaults
 
@@ -153,13 +160,28 @@ items individually. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
 
-With R2, Pandect writes staged objects and removes obsolete objects with
-bounded batches of exact keys. It then requests a Cloudflare source sync and
-verifies the changed receipts. Small batches use exact item lookups. Bulk
-batches can use a paged inventory when that takes fewer requests. Pandect
-reports coverage or removal after it
-verifies the AI Search inventory. Scheduled scans are paused so Pandect requests
-each sync after checking current case permissions.
+With R2, Pandect stages up to 16 exact object changes per Cloudflare source
+sync. It saves the selected keys before changing R2 so an interrupted
+delivery replays the same selection. Smaller syncs limit changes sent to
+Vectorize. Pandect checks small deltas by exact key and can page through the
+inventory for a full recheck. Pandect may cancel its own source job after
+eight minutes without a job heartbeat or a verified upload, or after one
+hour of job runtime. It rechecks the job ID, batch description, and latest
+activity before cancelling. If Cloudflare is running a different job, Pandect
+waits for it to finish.
+When a finished job reports `vectorize_rate_limited`, misses an upload, or
+retains an item whose R2 object is gone, Pandect requests one fresh source
+sync for that batch after a cooldown. It can retry an exact item for other
+transient indexing errors and delete residual items whose R2 objects are
+verified absent. A repair pass spends a retry only when it submits work or
+schedules a source sync. The staged keys, retry budget, and batch deadline
+carry over to the replacement job. Pandect verifies receipts and inventory
+before reporting coverage or removal.
+Pandect checks current case permissions before requesting a sync. It checks
+that indexing is paused before staging and reapplies the pause after verifying
+a batch because Cloudflare can resume indexing when a manual job starts.
+During that interval the provider may still read passages already staged in
+R2, including if the local worker is interrupted or case approval is withdrawn.
 See [AI Search sync jobs](https://developers.cloudflare.com/ai-search/configuration/indexing/syncing/).
 
 Web and workers share a PostgreSQL request budget of 3.5 requests per second

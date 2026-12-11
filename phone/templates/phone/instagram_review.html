@@ -1,0 +1,113 @@
+{% extends 'ui/base.html' %}
+{% load l10n static %}
+{% block title %}Review Instagram messages · {{ case.name }}{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/instagram_intake.js' %}" defer></script>{% endblock %}
+{% block content %}
+{% partialdef live inline %}
+<div class="page-content" id="instagram-review" data-live-region data-live-poll="{% if state == 'queued' %}true{% else %}false{% endif %}">
+  <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
+  <header class="page-header">
+    <div><h1>{% if state == 'complete' %}Instagram import complete{% else %}Review Instagram messages{% endif %}</h1>
+    {% if snapshot.title %}<p>{{ snapshot.title }}</p>{% endif %}</div>
+    {% if state == 'complete' and review.thread_id %}<a class="button button-primary" href="{% url 'phone:instagram_thread' case.pk review.thread_id %}">Open conversation</a>{% endif %}
+  </header>
+  {% if error %}<div class="error-summary" tabindex="-1" data-error-summary role="alert"><p>{{ error }}</p></div>{% endif %}
+  {% if state == 'draft' %}
+    <p>Confirm before <time datetime="{{ review.expires_at|date:'c' }}">{{ review.expires_at|date:'j M Y, H:i:s T' }}</time>. Canceling or letting the review expire clears its staged files.</p>
+    <section class="form-layout" aria-labelledby="instagram-sources-heading">
+      <h2 id="instagram-sources-heading">Conversation files</h2>
+      {% if snapshot.sources %}<ul class="import-results">{% for path in snapshot.sources %}<li>{{ path }}</li>{% endfor %}</ul>{% endif %}
+      {% if not review.thread_id %}<form action="{{ source_url }}" method="post" enctype="multipart/form-data" class="form-layout">
+        {% csrf_token %}
+        <div class="field">
+          <label for="instagram-source">Message JSON page</label>
+          <input id="instagram-source" name="file" type="file" accept=".json,application/json" aria-describedby="instagram-source-help" required>
+          <p class="help-text" id="instagram-source-help">Choose one numbered message JSON file from this conversation. Repeat for each page. Each page may be up to {{ source_limit|filesizeformat }}.</p>
+        </div>
+        <div class="actions"><button class="button button-secondary" type="submit">Stage JSON page</button></div>
+      </form>{% endif %}
+      {% if snapshot.errors %}<ul class="import-results" role="alert">{% for problem in snapshot.errors %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
+      {% if snapshot.issues %}<ul class="import-results">{% for issue in snapshot.issues %}<li>{{ issue }}</li>{% endfor %}</ul>{% endif %}
+      {% if snapshot.sources %}<p>{{ snapshot.message_count }} message{{ snapshot.message_count|pluralize }} in the source. {% if snapshot.is_group %}Group conversation.{% endif %}</p>{% endif %}
+    </section>
+    {% if attachment_page.paginator.count %}
+    <section class="form-layout" id="instagram-attachments" aria-labelledby="instagram-attachments-heading">
+      <h2 id="instagram-attachments-heading">Referenced attachments</h2>
+      <p>{{ attachment_page.paginator.count }} referenced file{{ attachment_page.paginator.count|pluralize }} · {{ missing_count }} missing. Up to {{ media_limit|filesizeformat }} per file.</p>
+      {% if missing_count %}
+      <div class="form-layout" data-instagram-folder-media data-manifest-url="{{ manifest_url }}" data-media-url="{{ media_url }}" data-review-url="{{ review_url }}" data-source-limit="{{ source_limit|unlocalize }}" hidden>
+        {% csrf_token %}
+        <div class="field">
+          <label for="instagram-media-folder">Conversation folder</label>
+          <input id="instagram-media-folder" type="file" webkitdirectory aria-describedby="instagram-media-help">
+          <p class="help-text" id="instagram-media-help">Choose the folder containing this conversation’s JSON pages and attachment subfolders.</p>
+        </div>
+        <div class="actions"><button class="button button-secondary" type="button" data-instagram-attach disabled>Upload matching attachments</button></div>
+        <p role="status" data-instagram-status></p>
+        <ul class="import-results" data-instagram-errors hidden></ul>
+      </div>
+      {% endif %}
+      <details class="disclosure"{% if request.GET.attachments_page %} open{% endif %}>
+        <summary>Review files individually</summary>
+        <ul class="import-results">
+          {% for attachment in attachment_page %}
+          <li class="form-layout">
+            <strong>{{ attachment.path }}</strong>
+            {% if attachment.received %}<p>Staged for review</p>{% else %}
+            <form action="{{ media_url }}" method="post" enctype="multipart/form-data" class="form-layout">
+              {% csrf_token %}
+              <input type="hidden" name="path" value="{{ attachment.path }}">
+              <div class="field"><label for="instagram-attachment-{{ forloop.counter }}">File for {{ attachment.path }}</label><input id="instagram-attachment-{{ forloop.counter }}" name="file" type="file" required></div>
+              <div class="actions"><button class="button button-secondary" type="submit">Stage this attachment</button></div>
+            </form>
+            {% endif %}
+          </li>
+          {% endfor %}
+        </ul>
+        {% if attachment_page.has_other_pages %}<nav class="pagination" aria-label="Attachment pages">
+          {% if attachment_page.has_previous %}<a class="button button-secondary" href="{% querystring attachments_page=attachment_page.previous_page_number %}#instagram-attachments">Previous attachments</a>{% endif %}
+          <span>Page {{ attachment_page.number }} of {{ attachment_page.paginator.num_pages }}</span>
+          {% if attachment_page.has_next %}<a class="button button-secondary" href="{% querystring attachments_page=attachment_page.next_page_number %}#instagram-attachments">Next attachments</a>{% endif %}
+        </nav>{% endif %}
+      </details>
+    </section>
+    {% endif %}
+    {% if snapshot.manifest and not snapshot.errors %}
+    <form action="{{ confirm_url }}" method="post" class="form-layout" data-unsaved-form>
+      {% csrf_token %}
+      <input type="hidden" name="manifest" value="{{ snapshot.manifest }}">
+      {% if participants %}<p>Match reported names to people in this case. You can create a person during import or leave a name unresolved. Messages without confirmed participants remain in the original JSON.</p>{% endif %}
+      {% for label, form in participants.items %}
+      <fieldset class="form-layout" data-instagram-participant>
+        <legend>{{ label }}</legend>
+        {% include 'ui/components/form_errors.html' with form=form only %}
+        {% include 'ui/components/form_field.html' with field=form.person only %}
+        <div data-instagram-new-person>{% include 'ui/components/form_field.html' with field=form.new_name only %}</div>
+      </fieldset>
+      {% endfor %}
+      {% if missing_count %}<p>Missing attachments will be reported when the conversation is imported.</p>{% endif %}
+      <div class="actions"><button class="button button-primary" type="submit">Import reviewed messages</button></div>
+    </form>
+    {% endif %}
+    <form action="{{ cancel_url }}" method="post" class="actions">
+      {% csrf_token %}<button class="button button-secondary" type="submit">Cancel and clear staged files</button>
+    </form>
+  {% elif state == 'queued' %}
+    <p role="status">Importing the reviewed conversation and its original files.</p>
+    {% include 'ui/components/live_updates.html' %}
+  {% elif state == 'complete' %}
+    {% if review.result %}{% include 'phone/instagram_result.html' with result=review.result only %}{% endif %}
+  {% elif state == 'failed' %}
+    <p class="notice" role="alert">{{ review.result.error|default:"The conversation import has not finished." }}</p>
+    {% if can_retry %}
+    <form method="post" action="{{ retry_url }}" class="actions">
+      {% csrf_token %}<button class="button button-primary" type="submit">Retry import</button>
+    </form>
+    {% else %}<a class="button button-primary" href="{{ start_url }}">Start a fresh review</a>{% endif %}
+  {% else %}
+    <p class="notice">This review {% if state == 'expired' %}expired{% else %}was canceled{% endif %}. Start a fresh review to upload the files again.</p>
+    <a class="button button-primary" href="{{ start_url }}">Start a fresh review</a>
+  {% endif %}
+</div>
+{% endpartialdef %}
+{% endblock %}

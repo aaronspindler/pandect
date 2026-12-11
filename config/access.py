@@ -27,10 +27,12 @@ from accounts.verification import has_verified_email
 from cases.permissions import get_case
 from core.evidence.uploads import (
     CASE_FILE_FORMS,
+    INSTAGRAM_UPLOAD_ROUTES,
     TRANSFER_MULTIPART_OVERHEAD,
     TRANSFER_UPLOAD_CHUNK,
     TRANSFER_UPLOAD_ROUTES,
     admin_accepts_file,
+    instagram_upload_open,
     request_file_limit,
     transfer_chunk_headers,
 )
@@ -175,11 +177,20 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             in {"application/x-www-form-urlencoded", "multipart/form-data"}
         )
         if case_upload or (private and "case_id" in view_kwargs):
-            get_case(
+            case = get_case(
                 request.user,
                 view_kwargs["case_id"],
                 edit=case_upload or large_text_form,
             )
+            if (
+                case_upload
+                and match.view_name in INSTAGRAM_UPLOAD_ROUTES
+                and not instagram_upload_open(request.user, case, match)
+            ):
+                error = "This Instagram review has closed. Start a fresh upload."
+                if wants_json(request):
+                    return JsonResponse({"error": error}, status=409)
+                return HttpResponse(error, status=409, content_type="text/plain")
         if case_upload:
             allow_files = True
 

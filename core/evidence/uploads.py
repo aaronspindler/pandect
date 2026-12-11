@@ -5,11 +5,15 @@ from uuid import UUID
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, TooManyFilesSent
 from django.core.files.uploadhandler import FileUploadHandler, SkipFile, StopUpload
+from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
 
 SCREENSHOT_UPLOAD = "phone:screenshot_upload"
+INSTAGRAM_SOURCE_UPLOAD = "phone:instagram_upload_source"
+INSTAGRAM_MEDIA_UPLOAD = "phone:instagram_upload_media"
+INSTAGRAM_UPLOAD_ROUTES = {INSTAGRAM_SOURCE_UPLOAD, INSTAGRAM_MEDIA_UPLOAD}
 TRANSFER_UPLOAD = "cases:transfer_upload"
 TRANSFER_UPLOAD_CHUNK = "cases:transfer_upload_chunk"
 TRANSFER_UPLOAD_ROUTES = {TRANSFER_UPLOAD, TRANSFER_UPLOAD_CHUNK}
@@ -25,6 +29,8 @@ CASE_FILE_FORMS = {
     "phone:imessage_upload",
     "phone:imessage_html_upload",
     "phone:imessage_image_upload",
+    INSTAGRAM_SOURCE_UPLOAD,
+    INSTAGRAM_MEDIA_UPLOAD,
     SCREENSHOT_UPLOAD,
 }
 
@@ -73,6 +79,10 @@ def file_limit(match):
         return transfer_chunk_limit()
     if match.view_name == SCREENSHOT_UPLOAD:
         return screenshot_file_limit()
+    if match.view_name == INSTAGRAM_SOURCE_UPLOAD:
+        from phone.instagram_imports import SOURCE_LIMIT
+
+        return min(settings.PANDECT_MAX_FILE_BYTES, SOURCE_LIMIT)
     if match.view_name == "geo:vehicle_import_upload":
         from geo.vehicle_imports import MAX_BYTES
 
@@ -94,6 +104,13 @@ def request_file_limit(match):
         if match.view_name == SCREENSHOT_UPLOAD
         else file_limit(match)
     )
+
+
+def instagram_upload_open(user, case, match):
+    from phone.instagram_imports import get_review
+
+    review = get_review(case, user, match.kwargs["review_id"])
+    return review.state == "draft" and review.expires_at > timezone.now()
 
 
 def admin_accepts_file(request):
@@ -149,7 +166,11 @@ class LimitedUploadHandler(FileUploadHandler):
                 or not has_verified_email(user)
             ):
                 raise PermissionDenied
-            get_case(user, match.kwargs["case_id"], edit=True)
+            case = get_case(user, match.kwargs["case_id"], edit=True)
+            if match.view_name in INSTAGRAM_UPLOAD_ROUTES and not instagram_upload_open(
+                user, case, match
+            ):
+                raise PermissionDenied("This Instagram review has closed.")
 
         self.file_count += 1
         max_files = (

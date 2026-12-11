@@ -689,7 +689,7 @@ def advance_passages(index, case, *, refresh_page=None, rechecking=False):
 
 
 def step(index, *, refresh_page=None):
-    from .recheck import compare_page, restart
+    from .recheck import compare_page, has_unsent_r2_changes, restart
 
     if index.retired:
         cloudflare.check_external_services(index)
@@ -714,6 +714,7 @@ def step(index, *, refresh_page=None):
         rechecking
         and checkpoint.page == 0
         and (not index.r2_sync.get("batch") or index.status == "failed")
+        and not has_unsent_r2_changes(index)
     ):
         restart(index, checkpoint)
     elif not index.provisioned:

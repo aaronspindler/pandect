@@ -38,6 +38,7 @@ BROWSER_GROUP_2 = \
 	audio.tests.browser \
 	audio.tests.review_browser \
 	phone.tests.imessage_browser \
+	phone.tests.instagram_browser \
 	phone.tests.screenshot_browser \
 	phone.tests.screenshot_transcript_browser \
 	phone.tests.call_history_browser \

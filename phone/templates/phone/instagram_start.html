@@ -1,0 +1,39 @@
+{% extends 'ui/base.html' %}
+{% load static %}
+{% block title %}Import Instagram messages · {{ case.name }}{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/instagram_intake.js' %}" defer></script>{% endblock %}
+{% block content %}
+<div class="page-content">
+  <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
+  <header class="page-header"><div><h1>{% if thread %}Supply Instagram attachments{% else %}Import Instagram messages{% endif %}</h1></div></header>
+  {% if thread %}
+  <p>Start a fresh review of the retained Instagram messages to supply missing attachments.</p>
+  {% else %}
+  <p>Use an extracted Instagram export folder. Pandect uploads only the conversations you choose and their referenced files. Case evidence is created when you confirm each review.</p>
+  <section class="form-layout" data-instagram-folder-start hidden aria-labelledby="instagram-folder-heading">
+    <h2 id="instagram-folder-heading">Choose conversations from a folder</h2>
+    <div class="field">
+      <label for="instagram-folder">Extracted export or conversation folder</label>
+      <input id="instagram-folder" type="file" webkitdirectory>
+    </div>
+    <fieldset class="form-layout" data-instagram-choices hidden>
+      <legend>Conversations to review</legend>
+      <div class="form-layout" data-instagram-options></div>
+    </fieldset>
+    <div class="actions"><button class="button button-primary" type="button" data-instagram-prepare disabled>Prepare selected conversations</button></div>
+    <p role="status" data-instagram-status></p>
+    <ul class="import-results" data-instagram-errors hidden></ul>
+    <ul class="import-results" data-instagram-reviews hidden></ul>
+  </section>
+  {% endif %}
+  <form method="post" class="form-layout" data-instagram-start>
+    {% csrf_token %}{{ form.submission_id }}{{ form.thread }}
+    {% include 'ui/components/form_errors.html' with form=form %}
+    {% if not thread %}<p>You can also select one conversation’s JSON pages and attachments individually.</p>{% endif %}
+    <div class="actions">
+      <button class="button {% if thread %}button-primary{% else %}button-secondary{% endif %}" type="submit">{% if thread %}Prepare attachment review{% else %}Review files individually{% endif %}</button>
+      <a class="button button-secondary" href="{{ back_url }}">Cancel</a>
+    </div>
+  </form>
+</div>
+{% endblock %}

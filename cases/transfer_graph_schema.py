@@ -176,6 +176,8 @@ FIELDS = {
         "native_message_id native_id_unique native_thread_id reply_to_id "
         "participants account_identifiers attachments source_context created_at"
     ),
+    "phone.instagramthread": "id case_id title thread_path created_at",
+    "phone.instagramsource": "id thread_id document_id page_number path",
     "phone.messageimageattachment": (
         "id context_id image_id audio_id document_id part path kind"
     ),
@@ -309,5 +311,7 @@ OMIT = {
     "core.hostedsearchsource",
     "core.pendingfiledeletion",
     "phone.conversationdeletion",
+    "phone.instagramreview",
+    "phone.instagramstagedfile",
     "phone.messageimportfile",
 }

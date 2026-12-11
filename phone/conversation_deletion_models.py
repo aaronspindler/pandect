@@ -22,9 +22,11 @@ class ConversationDeletion(models.Model):
     case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     anchor_id = models.UUIDField()
-    # A direct conversation has an ordered pair. A group has one export ID.
+    # The legacy targets use a person pair or one source document. Instagram
+    # targets use a retained thread that can span several independent originals.
     first_id = models.UUIDField()
     second_id = models.UUIDField(null=True)
+    target_kind = models.CharField(max_length=16, blank=True, default="")
     label = models.TextField()
     status = models.CharField(max_length=10, choices=Status, default=Status.PREPARING)
     delivery = models.ForeignKey(

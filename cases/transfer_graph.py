@@ -29,6 +29,11 @@ from core.evidence.types import KINDS
 from core.models import AnalysisFinding, AnalysisReportIndex, FileEvidence
 from core.parser_contract import valid_region
 from core.storage import case_storage_key
+from phone.instagram_parser import (
+    PARSER_VERSION,
+    InstagramImportError,
+    instagram_page_path,
+)
 from phone.models import CallHistoryRow, CallPersonLink
 from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
 
@@ -50,6 +55,8 @@ MESSAGE_ATTACHMENT = "phone.messageimageattachment"
 MESSAGE_GROUP = "phone.conversationmessagegroup"
 MESSAGE_MEMBERSHIP = "phone.conversationmessagemembership"
 MESSAGE_MEDIA_FIELDS = {"audio_id", "document_id"}
+INSTAGRAM_SOURCE = "phone.instagramsource"
+INSTAGRAM_THREAD = "phone.instagramthread"
 TEXT_MESSAGE = "phone.textmessageevidence"
 WRITTEN_ATTRIBUTION = "text.writtenattribution"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
@@ -114,6 +121,7 @@ OMISSIONS = (
     "phone.conversationgrouping",
     "phone.screenshotimportreview",
     "phone.messageimportfile",
+    "phone.instagramstagedfile",
     "phone.dailyconversationreport",
     "geo.vehiclelocationimport",
     "geo.vehicletripgeneration",
@@ -150,6 +158,8 @@ def _scope(label, case_id):
 
 def _retained(label, case_id, *, as_of=None):
     query = _scope(label, case_id)
+    if label == INSTAGRAM_THREAD:
+        return query.filter(sources__isnull=False).distinct()
     if label == PAIR:
         return query.filter(pk__in=_retained(DAILY, case_id).values("pair_id"))
     if label == SHERLOCK_SCAN:
@@ -906,7 +916,13 @@ def _validated(graph):
         records.validation_keys()
         if disk
         and not (
-            CALL_EVIDENCE | {MESSAGE_GROUP, TEXT_MESSAGE, "phone.communicationcontext"}
+            CALL_EVIDENCE
+            | {
+                MESSAGE_GROUP,
+                TEXT_MESSAGE,
+                "phone.communicationcontext",
+                INSTAGRAM_SOURCE,
+            }
         ).isdisjoint(records)
         else nullcontext({})
     )
@@ -998,11 +1014,35 @@ def _domain(instances, relationships):
         raise GraphError("A conversation pair is out of order.")
 
     has_message_matches = bool(instances[MESSAGE_GROUP])
+    for source in instances[INSTAGRAM_SOURCE].values():
+        try:
+            path = instagram_page_path(source.path)
+            source.clean()
+        except InstagramImportError, ValidationError:
+            raise GraphError("Invalid retained Instagram source page.") from None
+        key = b"instagram-source" + source.document_id.bytes
+        if (
+            path.rsplit("/", 1)[-1] != f"message_{source.page_number}.json"
+            or key in relationships
+        ):
+            raise GraphError("Invalid retained Instagram source page.")
+        relationships[key] = b""
+        relationships[b"instagram-thread" + source.thread_id.bytes] = b""
+    for thread in instances[INSTAGRAM_THREAD].values():
+        if b"instagram-thread" + thread.pk.bytes not in relationships:
+            raise GraphError("The Instagram conversation's source pages are missing.")
     for item in instances["phone.communicationcontext"].values():
         if item.source_sha256 != item.source_document.sha256:
             raise GraphError(
                 "Message provenance no longer matches the original export."
             )
+        if item.parser_version == PARSER_VERSION and (
+            b"instagram-source" + item.source_document_id.bytes not in relationships
+            or not isinstance(item.source_context, dict)
+            or item.source_context.get("json_pointer")
+            != f"/messages/{item.source_row - 1}"
+        ):
+            raise GraphError("An Instagram message's exact source is missing.")
         relationships.setdefault(
             _group_source_key(item.message_id, item.source_document_id), b""
         )
