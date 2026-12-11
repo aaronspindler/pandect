@@ -87,13 +87,13 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_label("Description", exact=True)).to_have_count(0)
                 self.capture(page, engine, "case-create")
                 page.get_by_role("button", name="Create case", exact=True).click()
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
                 case = self.db(Case.objects.get, name=name, owner=self.owner)
                 expect(page).to_have_url(
                     self.url("core:analysis:index", case_id=case.pk)
                 )
-                expect(
-                    page.get_by_role("heading", name="Case Tools", exact=True)
-                ).to_be_visible()
                 expect(page.locator(".case-context")).to_have_text("Case " + name)
 
                 page.goto(self.url("people:create", case_id=case.pk))

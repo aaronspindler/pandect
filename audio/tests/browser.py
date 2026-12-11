@@ -222,6 +222,9 @@ class TranscriptionComparisonBrowserTests(BrowserTestCase):
                     )
                 )
                 start_comparison.press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Queued", exact=True)
+                ).to_be_visible()
                 comparison = self.db(
                     lambda: (
                         AnalysisRun.objects.filter(previous_run=self.parent)
