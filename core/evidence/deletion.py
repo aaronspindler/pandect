@@ -282,6 +282,7 @@ def _record_rows(model, objects, using):
             "title",
             "is_archived",
             "file",
+            "permanent_key",
             "original_filename",
             "sha256",
             "audio_sha256",
@@ -883,14 +884,17 @@ def _inventory(plan, byte_limit, *, conversation_pair):
         for objects in roots.values():
             if objects:
                 collector.collect(objects, fail_on_restricted=False)
-        if kind == "document":
-            collect_query(removed_contexts)
-            removed_pages = InstagramSource.objects.filter(document__in=items)
-            # A supplement reviews the thread's whole source set. Rebuild that
-            # review after removing any page, without dropping sibling pages.
+        if kind == "document" or message_ids:
+            # A pending supplement would otherwise republish a deleted message
+            # as a missing row from a surviving source page.
+            affected = Q(document__communication_contexts__message_id__in=message_ids)
+            if kind == "document":
+                affected |= Q(document__in=items)
             collect_query(
                 InstagramReview.objects.filter(
-                    thread_id__in=removed_pages.values("thread_id"),
+                    thread_id__in=InstagramSource.objects.filter(affected).values(
+                        "thread_id"
+                    ),
                     state__in=(
                         InstagramReview.State.DRAFT,
                         InstagramReview.State.QUEUED,
@@ -898,6 +902,9 @@ def _inventory(plan, byte_limit, *, conversation_pair):
                     ),
                 )
             )
+        if kind == "document":
+            collect_query(removed_contexts)
+            removed_pages = InstagramSource.objects.filter(document__in=items)
             remaining_pages = InstagramSource.objects.filter(
                 thread_id=OuterRef("pk")
             ).exclude(document__in=items)
@@ -1051,17 +1058,25 @@ def _inventory(plan, byte_limit, *, conversation_pair):
             }
             add_entry(entry)
             plan.counts["records"] += 1
-            if row.get("file"):
-                if not case_storage_key(
-                    row["file"], item.case_id, model_name=model._meta.model_name
-                ):
+            for field_name, storage_model in (
+                ("file", model._meta.model_name),
+                ("permanent_key", None),
+            ):
+                key = row.get(field_name)
+                if not key:
+                    continue
+                if not case_storage_key(key, item.case_id, model_name=storage_model):
                     plan.blocker = CASE_CONFLICT
                     plan.entries.clear()
                     return plan
-                private_files.append(row["file"])
-                file_name = row.get("original_filename") or (
-                    "Generated " + row.get("kind", "file").replace("_", " ")
-                )
+                if field_name == "permanent_key":
+                    private_files.append(f"{row['id']}:{key}")
+                    file_name = "Reserved Instagram publication copy, if present"
+                else:
+                    private_files.append(key)
+                    file_name = row.get("original_filename") or (
+                        "Generated " + row.get("kind", "file").replace("_", " ")
+                    )
                 add_entry(
                     {
                         "action": "Delete file",

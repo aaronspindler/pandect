@@ -1,8 +1,8 @@
 # Compare two writing samples
 
-In **Case Tools → Analysis methods → Compare two writing samples**, choose two
+In **Case Tools → Analyze evidence → Compare two writing samples**, choose two
 nonoverlapping groups of original Text or text messages. Assign every selection
-to A or B. Each side accepts one to eight documents, up to 6,000 Unicode
+to **First writing sample** or **Second writing sample**. Each side accepts one to eight documents, up to 6,000 Unicode
 characters per original. An owner or editor can queue the comparison. Current
 case members can reopen the result in Processing, follow the cited examples, and
 download the complete JSON. The worker verifies the selected source versions.

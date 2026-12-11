@@ -90,6 +90,8 @@ def authorize_turn(turn, windows=(), *, lock=False, metadata=False, review=False
             max(1, len(window.text)),
             include_archived=turn.include_archived,
             review=review,
+            through=turn.started_at,
+            approved_run=turn.plan.get("saved_extraction"),
         )
         if current is None or current["text"] != window.text:
             raise AnalysisError("source_changed")

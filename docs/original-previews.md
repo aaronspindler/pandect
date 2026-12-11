@@ -13,7 +13,8 @@ original and storage before relying on a downloaded copy.
 Open **Images** from the case sidebar or **Case Tools** to browse the private
 image gallery. Photos and stickers imported from conversation HTML appear here
 as image evidence. Their readers link to the messages that carried them.
-Select a title or thumbnail to inspect the image. **Back to images** keeps the
+Select a title or thumbnail to inspect the image. The Evidence reader offers
+the same zoom, pan and fit controls as the gallery reader. **Back to images** keeps the
 gallery filters, page, and selected thumbnail. The parser supports
 JPEG and single-frame PNG up to 16 MiB and 50 million pixels, including 48 MP
 iPhone RAW exports saved as JPEG within those limits. For multi-picture JPEGs
@@ -94,12 +95,17 @@ Use **Play skipped section** to hear the interval. Explicit seeks and citations
 take priority over automatic skipping. A faint sound may fall below the
 measurement threshold, so leave skipping off when listening for low-level detail.
 
-Timeline preparation runs through the local audio metadata check. An owner or
-editor can prepare a missing timeline for an eligible recording from the reader.
-Matching queued work is reused, and older saved measurements stay available.
-Native playback and timed transcript links are available for supported, intact
-recordings that exceed the timeline preparation limits. The reader flags
-changed or missing originals.
+An owner or editor can choose **Prepare recording timeline** to queue a local
+waveform and signal-marker check. It streams the verified original through the
+isolated parser, including supported recordings that exceed the size or duration
+limits of the full audio metadata check. Matching queued work is reused, and
+older saved measurements stay available. The waveform covers the whole recording
+and the saved marker lists have a fixed maximum size. The reader flags changed
+or missing originals. Returning to the recording restores the saved waveform
+with quiet skipping off. Preparing a timeline alone does not establish readiness
+for full audio inspection. The analysis picker checks the stored byte size.
+When a saved timeline includes decoded measurements, the picker also flags
+recordings that exceed the full inspection duration or decoded size limit.
 
 ### Playback and recording formats
 
@@ -116,8 +122,8 @@ The response streams the requested bytes from that same verified file. Hosted
 R2 reads spool the original to temporary storage for verification and seeking,
 with up to four active recording spools per web process.
 
-The audio metadata check accepts at most 16 MiB of original data and decoded PCM
-and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)
+The full audio metadata check accepts at most 16 MiB of original data and decoded
+PCM and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)
 has its own size and duration limits. Both decode in the isolated parser and
 retain the original-byte checksum and source timeline. Each transcription run
 decodes a selected recording once and sends authorized chunks of at most 30

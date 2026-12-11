@@ -18,7 +18,7 @@ from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
-from core.models import AnalysisRun
+from core.models import AnalysisResult, AnalysisRun
 from core.parsers import MAX_BYTES
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
@@ -233,6 +233,8 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(detail, "Image metadata")
         self.assertContains(detail, "Archived image")
         self.assertContains(detail, "Field Camera &lt;Test Model&gt;")
+        self.assertContains(detail, "Modification time")
+        self.assertNotContains(detail, "Capture time")
         self.assertContains(detail, "Time zone missing")
         self.assertContains(detail, "Resized preview")
         self.assertNotContains(detail, "Other Camera")
@@ -242,6 +244,15 @@ class ImagePreviewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(detail.context["nav_section"], "images")
         self.assertEqual(self.client.get(url).context["nav_section"], "evidence")
 
+        # Simulate a version 3 result which called the modification time a capture.
+        result = AnalysisResult.objects.get(run=run)
+        values = result.data["items"][0]["values"]
+        values["Capture time raw"] = values.pop("Modification time raw")
+        values["Capture time candidate"] = "2026-11-12T12:34:56"
+        AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
+        legacy = self.client.get(url, params)
+        self.assertContains(legacy, "Legacy EXIF time")
+        self.assertNotContains(legacy, "Capture time")
         inputs = run.inputs
         inputs[0]["sha256"] = "0" * 64
         AnalysisRun.objects.filter(pk=run.pk).update(inputs=inputs)

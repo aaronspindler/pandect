@@ -163,6 +163,7 @@ class FullWritingViewTests(EvidenceViewTestMixin, TestCase):
                 url,
                 {
                     "person": person.pk,
+                    "scope": "passage",
                     "excerpt": excerpt,
                     "source_version": source.version,
                     "confirmed": "on" if confirmed else "",
@@ -182,6 +183,49 @@ class FullWritingViewTests(EvidenceViewTestMixin, TestCase):
         original = TextEvidence.objects.get(pk=self.letter.pk)
         self.assertEqual(original.body, self.letter.body)
         self.assertEqual(original.sha256, self.letter.sha256)
+
+    def test_attribution_requires_deliberate_current_replacement(self):
+        url = self._attribution_url(self.letter)
+        source = get_writing_source(self.case, "text", self.letter.pk)
+        data = {"person": self.person.pk, "source_version": source.version}
+        self.assertEqual(
+            self.client.post(url, data | {"scope": "passage"}).status_code, 400
+        )
+        self.assertEqual(
+            self.client.post(
+                url, data | {"scope": "entire", "confirmed": "on"}
+            ).status_code,
+            302,
+        )
+        change = self.client.get(url + "?q=letters&page=2")
+        self.assertIn("q=letters&page=2#source-", change.context["source_list_url"])
+        edit = change.context["attributions"][0]["change_url"]
+        data.update(scope="entire", person=self.other_writer.pk)
+        self.assertContains(
+            self.client.post(url, data), "Change attribution", status_code=409
+        )
+        editing = self.client.get(edit)
+        self.assertNotContains(editing, 'name="scope"')
+        self.assertNotContains(editing, 'name="excerpt"')
+        self.assertFalse(editing.context["form"]["confirmed"].value())
+        revision = editing.context["form"]["replace_revision"].value()
+        data.pop("scope")
+        data.update(replace_revision=revision)
+        self.assertEqual(self.client.post(edit, data).status_code, 302)
+        self.assertContains(
+            self.client.post(edit, data | {"person": self.person.pk}),
+            "Change attribution",
+            status_code=409,
+        )
+        replacement = WrittenAttribution.objects.get()
+        self.assertEqual(replacement.person, self.other_writer)
+        self.assertFalse(replacement.confirmed)
+        self.login("owner")
+        blocked = self.client.get(
+            reverse("people:delete", args=[self.case.pk, self.other_writer.pk])
+        )
+        self.assertContains(blocked, "Retained writing attributions")
+        self.assertNotContains(blocked, "Permanently delete person")
 
     def test_reference_management_checks_case_and_role(self):
         self.assertEqual(

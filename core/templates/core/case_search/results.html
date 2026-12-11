@@ -7,6 +7,7 @@
   <h1>Case search</h1>
   <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}" data-workspace-link>Browse case evidence</a>
 </header>
+<p class="muted">Cloudflare AI Search returns up to 30 ranked passages from indexed case material. Archived originals are excluded.</p>
 {% include 'ui/components/form_errors.html' with form=search_form %}
 {% if search_form.q.errors %}<div id="case-query-errors">{{ search_form.q.errors }}</div>{% endif %}
 {% if notice %}<div class="notice case-search-notice" role="status"><p>{{ notice }}</p><a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a></div>

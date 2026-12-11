@@ -16,6 +16,7 @@ from document.models import DocumentEvidence
 from people.models import Person
 from text.analysis.written_communication import (
     assign_writing,
+    attribution_revision,
     get_writing_source,
     iter_written_reference_snapshots,
     reopen_written_reference,
@@ -138,11 +139,17 @@ class WrittenCommunicationTests(EvidenceViewTestMixin, TestCase):
             self.assignment(source, 0, 20, actor=self.users["outsider"])
         with self.assertRaises(ValidationError):
             self.assignment(source, 0, 20, person_id=another_case_person.pk)
-        self.assignment(source, 0, 20)
+        assignment = self.assignment(source, 0, 20)
         with self.assertRaises(ValidationError):
             self.assignment(source, 10, 30)
         (saved,) = iter_written_reference_snapshots(self.case)
-        self.assignment(source, 0, 20, confirmed=True)
+        self.assignment(
+            source,
+            0,
+            20,
+            confirmed=True,
+            replace_revision=attribution_revision(assignment),
+        )
         with self.assertRaises(AnalysisError):
             reopen_written_reference(self.case, saved)
         self.assertEqual(

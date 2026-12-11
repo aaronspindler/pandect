@@ -1,10 +1,10 @@
 """Read case-scoped, retained audio review data on the original clock."""
 
+import json
 import math
 import re
 from uuid import UUID
 
-from django.conf import settings
 from django.db.models import Exists, OuterRef
 from django.urls import reverse
 from django.utils import formats, timezone
@@ -18,7 +18,7 @@ from core.analysis.published import successful_results
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 from core.evidence.navigation import collection_params
 from core.models import AnalysisFindingSource, AnalysisRun
-from core.parser_contract import MAX_AUDIO_SECONDS, MAX_BYTES, MAX_TRANSCRIPTION_SECONDS
+from core.parser_contract import MAX_TRANSCRIPTION_SECONDS
 from ui.navigation import AUDIO_INTERVAL_PATTERN, PAGE_PATTERN, call_attachment_url
 
 MAX_VERSIONS = 20
@@ -174,7 +174,7 @@ def saved_timeline(case, runs, snapshot, checksum):
     return None
 
 
-def _timeline_context(case, snapshot, checksum, duration, params, editor, supported):
+def _timeline_context(case, snapshot, checksum, duration, params, editor):
     if duration is None:
         return {}
     runs = timeline_runs(case, snapshot)
@@ -182,19 +182,15 @@ def _timeline_context(case, snapshot, checksum, duration, params, editor, suppor
         if not math.isclose(timeline["duration_seconds"], duration, abs_tol=0.005):
             return {"timeline_message": "Saved measurements have a different duration."}
         return {"timeline": timeline, "timeline_message": ""}
-    if not supported:
-        message = "This recording exceeds the timeline preparation limits."
-        return {"timeline_message": message}
-    latest = runs.first()
-    pending = latest and latest.status in {
-        AnalysisRun.Status.QUEUED,
-        AnalysisRun.Status.RUNNING,
-    }
+    active = runs.filter(
+        status__in=(AnalysisRun.Status.QUEUED, AnalysisRun.Status.RUNNING)
+    ).first()
+    latest = active or runs.filter(parameters__timeline_only=True).first()
     context = {
         "timeline_message": _status(latest, "audio timeline")
         or "A playback timeline has not been prepared for this recording.",
     }
-    if editor and not pending:
+    if editor and active is None:
         query = _reader_query(params)
         query.update(audio_reader_params(params))
         if attachment_id := snapshot.get("attachment_id"):
@@ -462,7 +458,6 @@ def recording_review(
     params,
     editor=False,
     duration=None,
-    recording=None,
     source_ok=True,
 ):
     """Display exact saved recording data without queueing work from a reader GET."""
@@ -491,15 +486,6 @@ def recording_review(
             )
         return url
 
-    record = attachment if attachment is not None else item
-    timeline_supported = recording is None or (
-        record.byte_size <= min(MAX_BYTES, settings.PANDECT_ANALYSIS_MAX_BYTES)
-        and duration <= MAX_AUDIO_SECONDS
-        and recording["frames"]
-        * recording["channels"]
-        * recording["sample_width_bytes"]
-        <= MAX_BYTES
-    )
     context |= _timeline_context(
         case,
         snapshot,
@@ -507,10 +493,11 @@ def recording_review(
         duration,
         params,
         editor and not item.is_archived,
-        timeline_supported,
     )
     timeline = context.get("timeline")
     if timeline:
+        # Workspace navigation strips scripts, including JSON script elements.
+        context["timeline_json"] = json.dumps(timeline)
         markers = [
             *timeline["markers"],
             *(

@@ -10,6 +10,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 
+from core.analysis.approval import transfer_details
 from core.analysis.manual import selected_analysis_variants
 from core.analysis.operations import OPERATIONS, get_operation
 from core.analysis.readiness import configuration_readiness, source_readiness
@@ -430,8 +431,11 @@ class BaseAnalysisForm(forms.Form):
         self.fields = {
             name: field for name, field in self.fields.items() if name in active_fields
         }
-        self.processing_unavailable = not any(
-            selected_analysis_variants(case, operation, {})
+        routes = [route for _, route in selected_analysis_variants(case, operation, {})]
+        self.processing_unavailable = not routes
+        self.transfers = transfer_details(routes)
+        self.includes_local = any(
+            route is None or route["location"] == "local" for route in routes
         )
         self.configuration_readiness = (
             configuration_readiness(operation, case=case)
@@ -472,6 +476,10 @@ class BaseAnalysisForm(forms.Form):
         ]
         choices = [*self.source_page, *self.retained_sources]
         self.fields["sources"].choices = choices
+        available = dict(choices)
+        self.unavailable_sources = [
+            token for token in dict.fromkeys(selected) if token not in available
+        ]
         self.readiness = source_readiness(case, operation, choices)
         if evidence is not None and choices:
             self.initial["sources"] = [choices[0][0]]

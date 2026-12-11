@@ -87,7 +87,13 @@ def prepare_timeline(request, case_id, kind, evidence_id):
         messages.info(request, "Audio timeline preparation is already queued.")
     else:
         try:
-            start_run(request.user, case.pk, "audio_metadata", [selection])
+            start_run(
+                request.user,
+                case.pk,
+                "audio_metadata",
+                [selection],
+                parameters={"timeline_only": True},
+            )
         except AnalysisError as error:
             messages.error(request, error_message(error.code))
         except ValidationError:

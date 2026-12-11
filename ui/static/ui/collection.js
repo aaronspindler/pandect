@@ -123,7 +123,11 @@ window.PandectPage((signal) => {
         results.toggleAttribute("data-collection-empty", empty);
         form.hidden = empty && !form.contains(document.activeElement);
       }
-      if (summary) summary.replaceChildren(...freshSummary.childNodes);
+      if (summary) {
+        const focused = summary.contains(document.activeElement);
+        summary.replaceChildren(...freshSummary.childNodes);
+        if (focused) summary.querySelector("summary")?.focus({preventScroll:true});
+      }
       if (pagination) pagination.replaceChildren(...freshPagination.childNodes);
       if (fromTyping || destination) {
         results.scrollTop = 0;

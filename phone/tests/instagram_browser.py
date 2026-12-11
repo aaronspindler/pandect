@@ -5,6 +5,7 @@ import re
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from uuid import UUID
 
@@ -159,6 +160,7 @@ class InstagramImportBrowserTests(BrowserTestCase):
 
                 self.sign_in(page)
                 page.goto(self.url("phone:conversation_list", case_id=self.case.pk))
+                page.get_by_text("Import messages", exact=True).click()
                 page.get_by_role("link", name="Import Instagram messages").click()
                 page.get_by_label(
                     "Extracted export or conversation folder"
@@ -212,18 +214,24 @@ class InstagramImportBrowserTests(BrowserTestCase):
                         "Case person"
                     ).select_option(str(person.pk))
                 page.get_by_role("button", name="Import reviewed messages").click()
-                expect(
-                    page.get_by_text(
-                        "Importing the reviewed conversation and its original files."
-                    )
-                ).to_be_visible()
-                delivery = self.db(
-                    lambda review_id=review_id: (
-                        InstagramReview.objects.get(pk=review_id).delivery_id
-                    )
+                importing = page.get_by_text(
+                    "Importing the reviewed conversation and its original files."
                 )
-                self.db(execute_delivery, delivery)
-                page.reload()
+                expect(importing).to_be_visible()
+                review = self.db(InstagramReview.objects.get, pk=review_id)
+                with patch(
+                    "phone.instagram_publication._select_sources", side_effect=OSError
+                ):
+                    self.db(execute_delivery, review.delivery_id)
+                retry = page.get_by_role("button", name="Retry import")
+                expect(retry).to_be_visible(timeout=15000)
+                retry.click()
+                expect(importing).to_be_visible()
+                review = self.db(InstagramReview.objects.get, pk=review_id)
+                self.db(execute_delivery, review.delivery_id)
+                expect(
+                    page.get_by_role("link", name="Open conversation")
+                ).to_be_visible(timeout=15000)
                 page.get_by_role("link", name="Open conversation").click()
                 expect(page.get_by_role("heading", name=title)).to_be_visible()
                 page.get_by_role("link", name="JSON source · Page 2, message 1").click()

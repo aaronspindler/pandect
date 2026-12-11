@@ -15,6 +15,7 @@ from django.db.models import (
     TextField,
     Value,
     When,
+    Window,
 )
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import Cast, Coalesce
@@ -104,6 +105,64 @@ def case_trip_generations(case):
     )
 
 
+def _message_reviews(case, all_runs, *, can_edit):
+    followups = AnalysisRun.objects.filter(case=case, previous_run=OuterRef("pk"))
+    active_documents = (
+        scoped_evidence(case, "document")
+        .filter(is_archived=False)
+        .annotate(document_key=Cast("pk", TextField()))
+        .values("document_key")
+    )
+    ready_messages = (
+        all_runs.filter(
+            operation="imessage_import",
+            method_version=OPERATIONS["imessage_import"].version,
+            parameters__contains={"phase": "preview"},
+            status__in=("complete", "partial"),
+            result__case=case,
+            result__data__metrics__ready_rows__gt=0,
+        )
+        .alias(document_key=KeyTextTransform.from_lookup("inputs__0__evidence_id"))
+        .filter(~Exists(followups), document_key__in=active_documents)
+    )
+    if can_edit:
+        ready_messages = all_runs.filter(
+            Q(pk__in=ready_messages.values("pk"))
+            | Q(pk__in=pending_screenshot_reviews(case))
+        )
+    return ready_messages
+
+
+def has_pending_reviews(case):
+    """Show the same review destinations on Case Tools and Processing."""
+    messages = _message_reviews(
+        case, AnalysisRun.objects.filter(case=case), can_edit=True
+    )
+    return (
+        type(case)
+        .objects.filter(
+            Exists(messages)
+            | Exists(
+                case_imports(case).filter(
+                    status__in=IMPORTS_AWAITING_ACTION, document__is_archived=False
+                )
+            )
+            | Exists(
+                case_call_imports(case).filter(
+                    status=CallHistoryImport.Status.REVIEW, document__is_archived=False
+                )
+            )
+            | Exists(
+                current_address_assessments(case).filter(
+                    outcome__in=("flagged", "unmapped"), reviewed_at__isnull=True
+                )
+            ),
+            pk=case.pk,
+        )
+        .exists()
+    )
+
+
 def _run_counts(case_runs):
     counts = (
         case_runs.values_list("operation", "status")
@@ -130,6 +189,48 @@ def _status_counts(work, field="status"):
     return dict(work.values_list(field).annotate(count=Count("*")).order_by())
 
 
+def _failure_preview(queryset):
+    """Count only the actionable attempts represented in this section."""
+    return list(
+        queryset.annotate(current_count=Window(Count("*")))[: NEEDS_ATTENTION_LIMIT + 1]
+    )
+
+
+def _label_selected_batches(case, batches):
+    """Use saved runs, including mixed local and external checks, for old batches."""
+    selected = [
+        item
+        for item in batches
+        if item and item.scope.get("type") == "selected_analysis"
+    ]
+    if not selected:
+        return
+    routes = {}
+    for batch_id, external in (
+        AnalysisRun.objects.filter(
+            case=case,
+            batch_id__in={item.pk for item in selected},
+            previous_run__isnull=True,
+        )
+        .values_list("batch_id", "external_processing")
+        .order_by()
+        .distinct()
+    ):
+        routes.setdefault(batch_id, set()).add(external)
+    for item in selected:
+        spec = OPERATIONS.get(item.scope.get("operation"))
+        item.method_label = spec.label if spec else "Selected analysis"
+        locations = routes.get(item.pk)
+        if locations == {True, False}:
+            item.route_label = "Local and external checks"
+        elif locations == {True}:
+            item.route_label = "External checks"
+        elif locations == {False}:
+            item.route_label = "Local or private checks"
+        else:
+            item.route_label = "Check details unavailable"
+
+
 def _processing_summary(
     run_counts,
     batches,
@@ -142,7 +243,7 @@ def _processing_summary(
     vehicle_review_count,
     address_review_count=0,
     address_pending_count=0,
-    address_failure_count=0,
+    current_failure_count=0,
 ):
     """Bucket each saved work record at its current processing stage."""
     counts = run_counts.copy()
@@ -150,7 +251,6 @@ def _processing_summary(
     counts.update(_status_counts(imports))
     counts.update(call_import_counts)
     counts["queued"] += address_pending_count
-    counts["failed"] += address_failure_count
     trip_counts = (
         trips.values_list("status", "geocode_status")
         .annotate(count=Count("*"))
@@ -161,36 +261,40 @@ def _processing_summary(
             status = geocode_status
         counts[status] += count
     counts["complete" if index_status == "ready" else index_status] += 1
-    return [
-        {
-            "label": "Pending",
-            "anchor": "pending-heading",
-            "count": counts["queued"]
-            + message_review_count
+    return {
+        "review": {
+            "label": "Needs review",
+            "anchor": "review-heading",
+            "count": message_review_count
             + vehicle_review_count
             + call_import_counts["review"]
             + address_review_count,
         },
-        {
+        "waiting": {
+            "label": "Waiting",
+            "anchor": "pending-heading",
+            "count": counts["queued"],
+        },
+        "processing": {
             "label": "Processing",
             "anchor": "in-progress-heading",
             "count": counts["running"],
             "tone": "active",
         },
-        {
-            "label": "Completed",
+        "completed": {
+            "label": "Finished",
             "anchor": "completed-heading",
             "count": sum(counts[status] for status in PROCESSED_RUNS)
             - message_review_count,
-            "tone": "success",
         },
-        {
+        "failed": {
             "label": "Failed",
             "anchor": "needs-attention-heading",
-            "count": counts["failed"],
+            "count": current_failure_count,
+            "has_history": bool(counts["failed"]),
             "tone": "error",
         },
-    ]
+    }
 
 
 def _work_pages(request, *, runs, reports, imports, calls, trips, scans, pending):
@@ -283,29 +387,7 @@ def index(request, case_id):
     completed_only = outcome == "completed"
     failed_only = outcome == "failed"
     followups = case_runs.filter(previous_run=OuterRef("pk"))
-    active_documents = (
-        scoped_evidence(case, "document")
-        .filter(is_archived=False)
-        .annotate(document_key=Cast("pk", TextField()))
-        .values("document_key")
-    )
-    ready_messages = (
-        all_runs.filter(
-            operation="imessage_import",
-            method_version=OPERATIONS["imessage_import"].version,
-            parameters__contains={"phase": "preview"},
-            status__in=("complete", "partial"),
-            result__case=case,
-            result__data__metrics__ready_rows__gt=0,
-        )
-        .alias(document_key=KeyTextTransform.from_lookup("inputs__0__evidence_id"))
-        .filter(~Exists(followups), document_key__in=active_documents)
-    )
-    if context["can_edit"]:
-        ready_messages = all_runs.filter(
-            Q(pk__in=ready_messages.values("pk"))
-            | Q(pk__in=pending_screenshot_reviews(case))
-        )
+    ready_messages = _message_reviews(case, all_runs, can_edit=context["can_edit"])
     completed_checks = all_runs.filter(status__in=PROCESSED_RUNS).exclude(
         pk__in=ready_messages.values("pk")
     )
@@ -344,10 +426,8 @@ def index(request, case_id):
     daily_counts = Counter(_status_counts(finished_reports))
     daily_counts.update(_status_counts(active_reports))
     daily_counts["queued"] += daily_counts.pop("pending", 0)
-    failed_daily = list(
-        current_reports.filter(status="failed").order_by("-updated_at", "pk")[
-            : NEEDS_ATTENTION_LIMIT + 1
-        ]
+    failed_daily = _failure_preview(
+        current_reports.filter(status="failed").order_by("-updated_at", "pk")
     )
     completed_reports = finished_reports.filter(status__in=PROCESSED_RUNS).order_by(
         "-updated_at", "pk"
@@ -405,13 +485,15 @@ def index(request, case_id):
             scope__type__exact=OuterRef("scope__type"),
         )
     )
-    failed_batches = list(
+    failed_batches = _failure_preview(
         all_batches.filter(status="failed")
         .filter(~Exists(newer_batches))
-        .exclude(pk=batch.pk if batch else None)
-        .only("scope", "created_at", "status", "processed_sources", "queued_runs")[
-            : NEEDS_ATTENTION_LIMIT + 1
-        ]
+        .only("scope", "created_at", "status", "processed_sources", "queued_runs")
+    )
+    recent_completed_batches = list(completed_batches[:COMPLETED_PREVIEW_LIMIT])
+    _label_selected_batches(
+        case,
+        [batch, *active_batches, *batches, *failed_batches, *recent_completed_batches],
     )
     imports = case_imports(case).select_related("document")
     imports = imports.only(
@@ -430,10 +512,8 @@ def index(request, case_id):
     )
     imports_awaiting_action = imports.filter(actionable_import)
     import_reviews = list(imports_awaiting_action[:6])
-    failed_imports = list(
-        imports.filter(status="failed", document__is_archived=False)[
-            : NEEDS_ATTENTION_LIMIT + 1
-        ]
+    failed_imports = _failure_preview(
+        imports.filter(status="failed", document__is_archived=False)
     )
     showing_import_reviews = request.GET.get("imports") == "review"
     history_imports = (
@@ -466,10 +546,8 @@ def index(request, case_id):
         status=CallHistoryImport.Status.REVIEW,
         document__is_archived=False,
     )
-    failed_call_imports = list(
-        call_imports.filter(
-            status__in=FAILED_CALL_IMPORTS, document__is_archived=False
-        )[: NEEDS_ATTENTION_LIMIT + 1]
+    failed_call_imports = _failure_preview(
+        call_imports.filter(status__in=FAILED_CALL_IMPORTS, document__is_archived=False)
     )
     call_import_counts = call_imports.aggregate(
         queued=Count("pk", filter=Q(status__in=ACTIVE_CALL_IMPORTS, is_running=False)),
@@ -509,18 +587,16 @@ def index(request, case_id):
     trip_history = Paginator(history_trips, 10).get_page(
         request.GET.get(ProcessingPage.TRIPS)
     )
-    failed_trips = list(
-        trip_generations.filter(trip_failed, current_trip)[: NEEDS_ATTENTION_LIMIT + 1]
-    )
+    failed_trips = _failure_preview(trip_generations.filter(trip_failed, current_trip))
     search_index = search_index_status(case)
     search_pending = search_index["status"] == "queued"
     run_counts, analysis_run_counts = _run_counts(case_runs)
     has_failed_runs = run_counts[AnalysisRun.Status.FAILED] > 0
     failed_runs = (
-        list(
+        _failure_preview(
             all_runs.filter(
                 status="failed", failure_acknowledged_at__isnull=True
-            ).filter(~Exists(followups))[:NEEDS_ATTENTION_LIMIT]
+            ).filter(~Exists(followups))
         )
         if has_failed_runs
         else []
@@ -646,7 +722,24 @@ def index(request, case_id):
         vehicle_review_count=vehicle_review_count,
         address_review_count=address_reviews.paginator.count,
         address_pending_count=address_pending_count,
-        address_failure_count=address_failures.paginator.count,
+        current_failure_count=(
+            sum(
+                rows[0].current_count
+                for rows in (
+                    failed_runs,
+                    failed_daily,
+                    failed_batches,
+                    failed_imports,
+                    failed_trips,
+                    failed_call_imports,
+                )
+                if rows
+            )
+            + address_failures.paginator.count
+            + chat_counts.get("failed", 0)
+            + scan_counts.get("failed", 0)
+            + int(search_index["status"] == "failed")
+        ),
     )
     return render_live(
         request,
@@ -654,19 +747,15 @@ def index(request, case_id):
         context
         | {
             "nav_section": "processing",
-            "processing_summary": summary,
-            "completed_count": summary[2]["count"],
-            "failed_count": summary[3]["count"],
+            "processing_summary": list(summary.values()),
+            "completed_count": summary["completed"]["count"],
+            "failed_count": summary["failed"]["count"],
+            "failure_history": summary["failed"]["has_history"],
             "analysis_run_counts": analysis_run_counts,
             "analysis_run_total": sum(row["count"] for row in analysis_run_counts),
             "page_obj": page,
             "pending_work": active_work["pending"],
-            "pending_reviews": bool(
-                message_review_count
-                or vehicle_review_count
-                or call_import_counts["review"]
-                or address_reviews.paginator.count
-            ),
+            "pending_reviews": summary["review"]["count"],
             "address_reviews": address_reviews,
             "address_failures": address_failures,
             "address_pending_count": address_pending_count,
@@ -676,7 +765,7 @@ def index(request, case_id):
             "more_failed_daily": len(failed_daily) > NEEDS_ATTENTION_LIMIT,
             "completed_runs": completed_runs,
             "completed_reports": recent_completed_reports,
-            "completed_batches": completed_batches[:COMPLETED_PREVIEW_LIMIT],
+            "completed_batches": recent_completed_batches,
             "completed_imports": completed_imports[:COMPLETED_PREVIEW_LIMIT],
             "completed_calls": completed_calls[:COMPLETED_PREVIEW_LIMIT],
             "completed_trips": completed_trips[:COMPLETED_PREVIEW_LIMIT],
@@ -700,7 +789,7 @@ def index(request, case_id):
             "more_import_reviews": len(import_reviews) > 5,
             "showing_import_reviews": showing_import_reviews,
             "failed_checks": bool(failed_runs or can_retry_failed),
-            "failed_runs": failed_runs,
+            "failed_runs": failed_runs[:NEEDS_ATTENTION_LIMIT],
             "retry_submission": retry_submission,
             "retry_after": retry_after,
             "failed_batches": failed_batches[:NEEDS_ATTENTION_LIMIT],

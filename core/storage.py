@@ -12,7 +12,7 @@ from stat import S_ISREG
 from uuid import uuid4
 
 from django.core.exceptions import ValidationError
-from django.core.files.storage import default_storage
+from django.core.files.storage import FileSystemStorage, default_storage
 from django.core.files.uploadedfile import UploadedFile
 from django.db import transaction
 from django.utils import timezone
@@ -112,6 +112,25 @@ def private_file(record, case_id):
     ):
         raise FileNotFoundError("The retained file is unavailable.")
     return record.file
+
+
+def original_exists(original, *, strict=False):
+    """Keep inconclusive storage probes distinct from confirmed missing files."""
+    storage, name = original.storage, original.name
+    try:
+        if storage.exists(name):
+            return True
+        if strict and isinstance(storage, FileSystemStorage):
+            # FileSystemStorage.exists uses lexists, which also returns False
+            # for permission and I/O errors. Confirm absence with a real stat.
+            storage.size(name)
+            return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        if strict:
+            raise
+    return False
 
 
 def open_private_file(record, case_id):

@@ -179,9 +179,10 @@ def _image(content, *, prepare=False, orient=False, max_side=PREVIEW_MAX_SIDE):
         if len(json.dumps(raw, ensure_ascii=False).encode()) > MAX_METADATA_BYTES:
             raise ParserFailure("image_metadata_limit")
         result["gps_candidate"] = _gps(gps) if gps else None
-        original_date = exif_fields.get(36867)
-        date = original_date or exif.get(306)
-        offset = exif_fields.get(36881) if original_date else exif_fields.get(36880)
+        date = exif_fields.get(36867)  # DateTimeOriginal
+        offset = exif_fields.get(36881)  # OffsetTimeOriginal
+        result["modification_time_raw"] = str(exif.get(306) or "") or None
+        result["modification_offset_raw"] = str(exif_fields.get(36880) or "") or None
         result["capture_time_raw"] = str(date) if date else None
         result["capture_offset_raw"] = str(offset) if offset else None
         if date:

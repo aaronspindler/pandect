@@ -8,3 +8,6 @@
   {% endfor %}
 </ul>
 {% endif %}
+{% if message.archived_attachment_count %}
+<p class="muted">{{ message.archived_attachment_count }} archived attachment{{ message.archived_attachment_count|pluralize }} · <a class="record-link" href="{% url 'core:evidence:list' case.pk %}?state=archived">Browse archived evidence</a></p>
+{% endif %}

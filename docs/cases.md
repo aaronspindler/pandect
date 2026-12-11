@@ -34,7 +34,9 @@ On an [installation with case transfer enabled](operations.md#case-transfer),
 the verified owner opens **Case settings → Export case**. Review the inventory
 and any unfinished work that will stay on the source, then choose **Prepare
 export**. Save the recovery code separately from the encrypted `.pandect`
-package. Pandect shows the code once. If you lose it, prepare another export.
+package. Pandect shows the code once. Use **Copy recovery code** where
+available and check for confirmation, or select and copy the code manually.
+If you lose it, prepare another export.
 Download the package from the export status page when it is ready. The source
 case and unsubmitted work remain available.
 
@@ -86,16 +88,17 @@ download remain usable until you dispose of them.
 ### Important items
 
 Owners and editors can **Mark important** beside Findings on active evidence,
-on a finding, or on a whole Evidence chat reply. **Case Tools → Important**
+on a finding, or on a whole Evidence chat reply. **Case Tools → Important items**
 lists the marks, newest first. Open the exact source or **Notes**, then use
-**Back to Important** to return to its page. Sighting proposals retain their
+**Back to Important items** to return to its page. Sighting proposals retain their
 label and show their current review outcome.
 
 Every case member can read dated notes and see their authors. Owners and editors
 can add entries while the item is marked. **Remove from Important** (under
 **More** on evidence) hides the item but keeps notes at the source. Mark it
 again to restore the list entry. Evidence marks and notes round trips retain
-the collection's search, filters and page. Evidence chat excludes these dated
+the collection's search, filters and page, as well as the reader's document
+page or cited passage. Save a draft note before leaving. Evidence chat excludes these dated
 Important notes from retrieval and model prompts.
 
 Archiving retains marks and notes for restoration, while Important hides the
@@ -106,20 +109,27 @@ deletion removes all case marks and notes.
 
 ## Case settings
 
-**Case settings** opens with **Conversation reporting**, where owners can set
-the reporting timezone and automatic daily analysis. Edit the case name in
-**Case details**, which has its own save action. If a name edit conflicts with
-a newer save, the form retains the draft and shows the latest saved name for
-**Save reviewed changes**. The section links also take owners to **Case access**
-for collaborators and invitations, **External services**, and **Case data**. Role
+**Case settings** opens with **Case details**, where owners can edit the
+case name. **Case access** follows with collaborators and invitations.
+If a name edit conflicts with a newer save, the form retains the draft and
+shows the latest saved name for
+**Save reviewed changes**. The section links also take owners to **External
+services**, **Conversation reporting**, **Models by task** and **Case data**. Role
 and invitation forms return to the relevant part of **Case access**.
 
 **Case data** offers **Export case** when case transfer is available. **Delete
 case** opens a named confirmation listing affected records, including archived
-evidence. Larger deletions continue in the background after confirmation.
+evidence, linked social accounts and points of interest, chats and Important
+item notes. Counts for unfinished Instagram imports and staged files appear
+without exposing draft contents. Pandect rechecks the reviewed inventory at
+confirmation. If they have changed, review the updated inventory and confirm
+again. Larger deletions continue in the background. The worker rechecks
+the same inventory before removal. If it changed or an older request lacks
+a review signature, Pandect stops deletion and restores access for a new review.
 **All cases** links the owner to the deletion status while the worker processes
-it. Case access is suspended during that time. If processing fails before it
-commits, the case and its records remain.
+it. Case access is suspended during that time. If processing stops before it
+commits, the case and its records remain. After 45 minutes the owner can
+review the current inventory and choose **Retry deletion** on the status page.
 There is no in-app undo after deletion completes. User accounts remain. See
 [operations](operations.md) and [evidence](evidence.md) for storage and backup
 limits.
@@ -152,8 +162,8 @@ execution settings.
 
 ## Conversation reporting timezone
 
-The case owner can select a named timezone in **Conversation reporting** at
-the top of **Case settings**. It defines the day boundaries for every investigator
+The case owner can select a named timezone in **Case settings → Conversation
+reporting**. It defines the day boundaries for every investigator
 using **Daily breakdown**. Counts use UTC until the owner chooses a timezone.
 
 To analyze existing and future one-to-one conversations, the owner can enable
@@ -185,7 +195,9 @@ action; valid links retain allauth's password form and confirmation behavior.
 Times and date/time fields default to the device's IANA timezone, detected by
 JavaScript and stored in the `pandect_timezone` cookie. **Account → Timezone**
 saves an account preference across devices, including without JavaScript.
-**Automatic** resumes device detection; pages use UTC until a timezone is known.
+**Automatic** resumes device detection. Pages use UTC until a timezone is known.
+With JavaScript, search the zone list or choose the device zone and check the
+preview before saving. The account setting affects only your display and forms.
 Labels reflect the date's daylight-saving offset. Ambiguous/nonexistent local
 form times require review.
 
@@ -208,7 +220,8 @@ Invite mail uses shared owner, case, recipient, and installation limits, with a
 one-minute resend cooldown. A limited action keeps the pending link and access
 role. Mail failure keeps an actionable pending invitation. Check SMTP before
 resending.
-Pending/failed invitations remain visible; accepted/revoked records appear under
+Sent invitations show that acceptance is still outstanding. Delivery failures
+and expired links remain visible. Accepted and revoked records appear under
 **Invitation history**. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
 Unavailable invitations explain the needed recovery. Email-management and account-
 switching actions appear for an invited-email mismatch. Signing in with another

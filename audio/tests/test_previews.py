@@ -1,5 +1,6 @@
 """Original recording access, format validation, and byte-range seeking."""
 
+from struct import pack
 from unittest.mock import patch
 
 from allauth.account.models import EmailAddress
@@ -11,9 +12,12 @@ from audio.models import AudioEvidence
 from audio.previews import inspect_recording
 from audio.tests.testing import m4a_bytes
 from cases.models import CaseMembership
+from core.analysis.readiness import source_readiness
 from core.analysis.services import start_run
 from core.analysis.tests.testing import wav_bytes
+from core.analysis.worker import process_run
 from core.evidence.citation_navigation import citation_link
+from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 
@@ -86,20 +90,29 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.getvalue(), original)
 
-    def test_recordings_above_the_old_playback_limits_still_seek(self):
+    def test_large_and_long_recordings_seek_and_prepare_timelines(self):
         self.login("owner")
+        rate = 8000
+        long_wav = wav_bytes(seconds=1801, rate=rate)
+        late_peak = pack("<h", 8192) * (rate // 2)
+        long_wav = long_wav[: -len(late_peak)] + late_peak
         for filename, original, duration in (
-            ("long.wav", wav_bytes(seconds=1801), 1801),
+            ("long.wav", long_wav, 1801),
             ("stereo.m4a", m4a_bytes(seconds=90, channels=2, rate=48000), 90),
+            ("short.wav", wav_bytes(seconds=3), 3),
         ):
             with self.subTest(filename=filename):
                 item = self.recording(original, filename=filename)
                 url = self.play_url(item)
-                reader = self.client.get(self.url("detail", item, kind="audio"))
+                detail = self.url("detail", item, kind="audio")
+                action = self.url("audio_timeline", item, kind="audio")
+                reader = self.client.get(detail)
                 self.assertContains(reader, url)
                 self.assertContains(reader, f'data-duration="{duration}.0"')
-                self.assertContains(reader, "exceeds the timeline preparation limits")
-                self.assertNotContains(reader, "Prepare recording timeline")
+                self.assertContains(reader, f'action="{action}"')
+                self.assertNotContains(
+                    reader, "exceeds the timeline preparation limits"
+                )
                 response = self.client.get(url, HTTP_RANGE="bytes=-32")
                 self.assertEqual(response.status_code, 206)
                 self.assertEqual(response.getvalue(), original[-32:])
@@ -107,6 +120,42 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(
                     response["Content-Range"], f"bytes {size - 32}-{size - 1}/{size}"
                 )
+                self.assertEqual(self.client.post(action).status_code, 302)
+                run = AnalysisRun.objects.get(
+                    case=self.case,
+                    operation="audio_metadata",
+                    inputs__contains=[{"evidence_id": str(item.pk)}],
+                )
+                process_run(str(run.pk))
+                run.refresh_from_db()
+                self.assertEqual(
+                    run.status, AnalysisRun.Status.COMPLETE, run.error_code
+                )
+                metadata = run.result.data["items"][0]
+                self.assertEqual(metadata["values"]["Audio-byte SHA-256"], item.sha256)
+                timeline = metadata["timeline"]
+                self.assertEqual(timeline["duration_seconds"], duration)
+                reader = self.client.get(detail)
+                self.assertContains(
+                    reader, f"&quot;duration_seconds&quot;: {duration}.0"
+                )
+                self.assertNotContains(reader, f'action="{action}"')
+                key = f"audio:{item.pk}"
+                state = source_readiness(
+                    self.case, "audio_metadata", [(key, item.title)]
+                )[key]
+                self.assertEqual(state["blocking"], filename != "short.wav")
+                self.assertEqual(
+                    state["label"],
+                    {
+                        "long.wav": "Exceeds full audio inspection size limit",
+                        "stereo.m4a": "Exceeds full audio decoding limits",
+                        "short.wav": "Not yet inspected",
+                    }[filename],
+                )
+                if filename == "long.wav":
+                    self.assertEqual(timeline["waveform"][-1], 0.25)
+                    self.assertContains(reader, 'data-audio-start="1800.5"')
 
     def test_m4a_playback_and_ranges_preserve_original_bytes_and_access(self):
         original = m4a_bytes(channels=2, rate=44100)

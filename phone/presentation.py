@@ -8,6 +8,7 @@ from django.utils import timezone
 from django.utils.formats import date_format
 
 from core.evidence.queries import scoped_evidence
+from core.evidence.source_clocks import attach_message_dates
 from core.evidence.types import CALL_KINDS
 from phone.conversations import conversation_url
 from phone.instagram_navigation import (
@@ -55,24 +56,27 @@ def message_destination(message):
     return str(message.recipient)
 
 
-def message_evidence_label(body, sender, occurred_at, *, voice_note=False):
-    timestamp = (
-        date_format(timezone.localtime(occurred_at), "d M Y, H:i:s T")
-        if occurred_at
-        else "Time not recorded"
-    )
-    return f"{message_excerpt(body, voice_note=voice_note)} · {sender} · {timestamp}"
+def _message_label(message, body):
+    timestamp = "Time not recorded"
+    if message.date_only:
+        if message.recorded_day:
+            timestamp = date_format(message.recorded_day, "d M Y") + " · Date only"
+    elif message.occurred_at:
+        timestamp = date_format(
+            timezone.localtime(message.occurred_at), "d M Y, H:i:s T"
+        )
+    excerpt = message_excerpt(body, voice_note=message.voice_note_id is not None)
+    return f"{excerpt} · {message.sender} · {timestamp}"
+
+
+def message_evidence_label(case, message):
+    attach_message_dates(case, [message])
+    return _message_label(message, message.body)
 
 
 def message_labels(case, message_ids):
-    return {
-        message.pk: message_evidence_label(
-            message.label_body,
-            message.sender,
-            message.occurred_at,
-            voice_note=message.voice_note_id is not None,
-        )
-        for message in scoped_evidence(case, "text-message")
+    messages = (
+        scoped_evidence(case, "text-message")
         .filter(pk__in=message_ids)
         .select_related("sender")
         .only(
@@ -84,6 +88,10 @@ def message_labels(case, message_ids):
             "sender__phone_number",
         )
         .annotate(label_body=Substr("body", 1, 81))
+    )
+    attach_message_dates(case, messages)
+    return {
+        message.pk: _message_label(message, message.label_body) for message in messages
     }
 
 
@@ -137,12 +145,7 @@ def reader_context(
     if kind == "text-message":
         attach_screenshot_provenance(case, [item])
         attach_message_attachments(case, [item])
-        context["display_title"] = message_evidence_label(
-            item.body,
-            item.sender,
-            item.occurred_at,
-            voice_note=item.voice_note_id is not None,
-        )
+        context["display_title"] = message_evidence_label(case, item)
         if item.recipient_id and not item.is_archived:
             context["conversation_url"] = conversation_url(
                 case, item, list_page=conversation_list_page
@@ -174,7 +177,7 @@ def reader_context(
                     )
                     context["instagram_thread_title"] = source.thread.title
             source_time = imported_message_time(imported)
-            if source_time and source_time != item.occurred_at:
+            if not item.date_only and source_time and source_time != item.occurred_at:
                 context["different_export_time"] = source_time
             source_cards = sources.only(
                 "source_document__title", "source_document__is_archived", "source_row"

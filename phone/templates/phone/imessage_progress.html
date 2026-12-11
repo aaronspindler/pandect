@@ -3,6 +3,7 @@
 <div class="page-content" id="message-import" data-live-region{% if run.status == 'queued' or run.status == 'running' %} data-live-poll="true"{% else %} data-live-poll="false" data-live-outcome="{% partial import_outcome %}"{% endif %}>
   {% if html_batch_url %}<a class="back-link" href="{{ html_batch_url }}">Back to HTML conversations</a>
   {% elif processing_back_url %}<a class="back-link" href="{{ processing_back_url }}">Back to Processing</a>
+  {% elif back_url %}<a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   {% else %}<a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>{% endif %}
   {% if run.status == 'queued' or run.status == 'running' %}
     {% include 'phone/imessage_preparation.html' with run=run final=final standalone=True only %}

@@ -23,10 +23,20 @@ superusers have no access bypass.
    governs display. Confirm a vehicle for each Asset/Serial Number pair. The
    upload choice preselects each pair. **Add a vehicle** preserves your review
    choices. Apply the new vehicle to the relevant pairs when you return.
+   Paging through the preview also keeps the unfinished mappings and
+   duplicate choice. Confirm publication separately after review.
 4. Review possible duplicates and confirm **Import locations**. Select **Keep
    the possible duplicates as separate observations** to retain matches. The
    default skips matches. Publication commits all retained observations and
    completion together. Failure retains the CSV without adding observations.
+
+**Review possible duplicates** narrows the preview to flagged rows. Open the
+first matching retained observation to check its vehicle. **Inspect earlier row**
+opens the original row in the current CSV, even across pages. A matching row
+does not establish the same event.
+**Back to vehicle** and **Back to vehicles** preserve the originating record or
+list filters through review and publication. **Back to Add evidence** restores
+the original collection filters and page even after paging through the CSV.
 
 Use **Rows to correct** to inspect invalid rows at their original row numbers.
 Upload a corrected CSV to proceed. Reconfirming a completed import returns
@@ -36,7 +46,10 @@ with the same submission ID reopens review without duplicating the file.
 Any owner/editor can finish a collaborator's review. Observations attribute the
 confirmer separately from the source uploader. Workers recheck edit access and
 verified email during preparation/publication. A verified owner/editor can retry
-if the original requester loses access/verification.
+if the original requester loses access or verification. If a different person
+retries publication, or a selected vehicle is missing, Pandect reopens the
+review. Check the associations and duplicate choices and confirm again. The
+publication attempt count carries over when the review reopens.
 
 Use **Back to Trips** from an upload or review opened from Trips to return to
 the vehicle and date you were viewing. Completion shows imported and skipped
@@ -142,7 +155,8 @@ Existing v1 and v2 imports keep their original 12-hour timestamp rule. V2 and v3
 accept `-` in Speed as unavailable and retain the cell. If an older import rejects
 a format now supported by v3, start a new import with the same CSV.
 
-Archiving retains links; observations protect individual vehicle deletion.
+Archiving retains links. Observations, upload choices and reviewed CSV
+assignments block individual vehicle deletion, even if all rows were skipped.
 Superusers with case access may confirm source-document deletion from Evidence
 Details. Its inventory covers CSV, batch, staged/imported rows, dependent analysis,
 and files; changed inventories require review again. People/vehicles remain.

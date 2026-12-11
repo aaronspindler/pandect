@@ -20,6 +20,7 @@ from core.evidence.navigation import import_intake_url
 from core.models import AnalysisRun
 from document.models import DocumentEvidence
 from phone.imessage_imports import preview_source
+from phone.import_navigation import import_back, import_origin
 from phone.message_import_files import (
     attachment_manifest_sha256,
     image_review_expired,
@@ -50,14 +51,14 @@ def html_batch_submission(actor, values, position):
     return {"id": str(batch_id), "uploader": str(actor.pk), "index": index}
 
 
-def html_batch_url(case_id, preview):
+def html_batch_url(case_id, preview, *, query=None):
     batch = preview.parameters.get("html_batch")
     if not batch:
         return ""
     token = signing.Signer(salt=_BATCH_SALT).sign_object(
         [str(case_id), batch["id"], batch["uploader"]]
     )
-    return reverse("phone:imessage_html_batch", args=(case_id, token))
+    return reverse("phone:imessage_html_batch", args=(case_id, token), query=query)
 
 
 def html_manifest_url(case_id, run_id):
@@ -131,6 +132,7 @@ def imessage_html_batch(request, case_id, token):
     for run in _import_runs(case, previews):
         final_runs.setdefault(run.parameters["preview_run_id"], run)
     reviews = []
+    origin = import_origin(request)
     for preview in previews:
         selection = preview.inputs[0]
         document = documents.get(UUID(selection["evidence_id"]))
@@ -152,7 +154,7 @@ def imessage_html_batch(request, case_id, token):
             {
                 "name": document.original_filename if document else "Conversation HTML",
                 "review_url": reverse(
-                    "phone:imessage_review", args=(case.pk, preview.pk)
+                    "phone:imessage_review", args=(case.pk, preview.pk), query=origin
                 ),
                 "manifest_url": html_manifest_url(case.pk, preview.pk),
                 "status": status,
@@ -165,6 +167,7 @@ def imessage_html_batch(request, case_id, token):
         | {
             "nav_section": "evidence",
             "back_url": import_intake_url(request, case.pk),
+            **import_back(request, case.pk),
             "batch_reviews": reviews,
             "batch_pending": any(
                 review["status"] in {"preparing", "importing"} for review in reviews

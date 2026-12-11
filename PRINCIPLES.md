@@ -3,45 +3,32 @@
 These principles guide every Pandect change, feature, interface, and design.
 Apply them when planning, implementing, and reviewing work.
 
-1. **Keep it simple.** Choose the simplest correct solution that meets the actual
-   need. Favor clear workflows, readable code, and understandable behavior.
+1. **Prioritize investigative value.** Every feature should help investigators
+   discover information, connect evidence, answer questions, or reach conclusions
+   more efficiently.
 
-2. **Be user friendly.** Design around the investigator’s task and next useful
-   action. Use plain language, thoughtful defaults, accessible controls, and
-   helpful recovery when something goes wrong.
+2. **Keep it simple.** Choose the simplest correct solution. Avoid unnecessary
+   abstractions, dependencies, configuration, and infrastructure.
 
-3. **Make interactions intuitive.** Make it clear where users are, what they are
-   viewing, and what they can do next. Follow familiar conventions and simplify
-   confusing interactions before adding instructions.
+3. **Automate wherever practical.** Let Pandect handle repetitive work. Require
+   investigator input only when meaningful judgment or a consequential decision
+   is necessary.
 
-4. **Do not overengineer.** Solve demonstrated needs. Introduce abstractions,
-   configuration, services, and infrastructure only when their benefits justify
-   their complexity and maintenance cost.
+4. **Make interactions intuitive.** Use familiar conventions, sensible defaults,
+   plain language, and obvious next actions. Minimize clicks, interruptions, and
+   unnecessary decisions.
 
-5. **Do not add bloat.** Every feature, dependency, control, and piece of content
-   should earn its place through clear value. Reuse established capabilities and
-   avoid unnecessary duplication.
+5. **Lead with results.** Prioritize findings, insights, and actionable
+   information. Keep supporting details available on demand. Avoid repetitive
+   warnings, disclaimers, and explanations. Surface limitations when they
+   materially affect interpretation.
 
-6. **Give important information priority.** Prominently display information that
-   helps users understand the current task or make a decision. Retain supporting
-   details through clearly labeled, accessible views or disclosures; do not
-   discard information merely to simplify a screen. Keep decision-critical
-   context visible.
+6. **Keep the product fast and responsive.** Design for large investigations,
+   efficient navigation, and minimal waiting. Perform lengthy work in the
+   background whenever practical.
 
-7. **Make complex work feel simple.** Present analysis and processing through
-   understandable actions, useful summaries, and clear progress. Users should not
-   need to understand the implementation to complete routine tasks. Communicate
-   uncertainty, limitations, failures, and recovery honestly.
-
-8. **Explain complexity where it helps.** Use concise contextual help, accessible
-   tooltips, and user-facing documentation when concepts need explanation. Keep
-   essential instructions and consequential information visible beside the
-   relevant action.
-
-9. **Design one coherent product.** Use consistent terminology, layouts,
-   components, visual styles, and interaction patterns. Pandect should feel as
-   though one person thoughtfully designed and built it. Introduce differences
-   only when the task warrants them.
+7. **Design one coherent product.** Maintain consistent terminology, visual
+   styling, layouts, components, and interaction patterns throughout Pandect.
 
 Simplicity must preserve correctness, security, case isolation, evidence
 integrity, accessibility, resource bounds, and recoverability.

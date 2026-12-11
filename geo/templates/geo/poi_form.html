@@ -21,6 +21,6 @@
   <div class="form-actions"><button class="button button-primary" type="submit">{% if creating %}Add POI{% elif latest_poi %}Save reviewed changes{% else %}Save changes{% endif %}</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
 </form>
 {% else %}
-<section class="empty-state"><h2>Add a person first</h2><a class="button button-primary" href="{% url 'people:create' case.pk %}">Add person</a></section>
+<section class="empty-state"><h2>Add a person first</h2><a class="button button-primary" href="{% url 'people:create' case.pk %}{% querystring add_for='poi' %}">Add person</a></section>
 {% endif %}
 {% endblock %}

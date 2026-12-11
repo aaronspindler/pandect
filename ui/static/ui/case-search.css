@@ -100,3 +100,18 @@
 @media(forced-colors:active) {
   .case-search-option[aria-selected=true] { outline-color:Highlight; }
 }
+
+.search-scope { display:block; margin-block:.25rem; line-height:1.35; }
+#case-search-scope {
+  position:absolute;
+  z-index:34;
+  inset:100% 0 auto;
+  padding:.5rem .75rem;
+  border:1px solid var(--boundary);
+  border-radius:var(--radius);
+  background:var(--surface);
+}
+#case-search:not(:focus-within) #case-search-scope,
+#case-search:has(#case-search-popup:not([hidden]), #case-search-announcement:not(.visually-hidden)) #case-search-scope {
+  display:none;
+}

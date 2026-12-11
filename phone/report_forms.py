@@ -3,6 +3,7 @@
 from django import forms
 
 from core.analysis.report_forms import BaseReportForm
+from people.choices import record_labels
 
 
 class CallReportForm(BaseReportForm):
@@ -15,7 +16,7 @@ class CallReportForm(BaseReportForm):
         super().__init__(*args, case=case, **kwargs)
         choices = [
             ("", "All participants"),
-            *((str(person.pk), str(person)) for person in case.people.all()),
+            *record_labels(case.people.all()).items(),
         ]
         self.fields["participant_id"].choices = choices
         self.fields["other_participant_id"].choices = choices

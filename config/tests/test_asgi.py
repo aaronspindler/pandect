@@ -587,6 +587,41 @@ class UnifiedASGITests(EvidenceViewTestMixin, TransactionTestCase):
         self.assertEqual(sent[0]["status"], 404)
         self.assertFalse(received)
 
+    def test_pending_case_allows_only_the_owner_to_retry_deletion(self):
+        previous = timezone.now() - timedelta(hours=1)
+        self.case.deletion_requested_at = previous
+        self.case.save(update_fields=["deletion_requested_at"])
+        retry = reverse("cases:case_delete", args=[self.case.pk])
+        settings_url = reverse("cases:case_settings", args=[self.case.pk])
+        for url, role in (
+            (retry, "editor"),
+            (retry, "outsider"),
+            (settings_url, "owner"),
+        ):
+            sent, received = self.request(url, role=role)
+            self.assertEqual(sent[0]["status"], 404)
+            self.assertFalse(received)
+
+        self.login("owner")
+        review = self.client.get(retry)
+        data = urlencode(
+            {
+                "confirm": "on",
+                "revision": review.context["revision"],
+                "csrfmiddlewaretoken": "a" * 32,
+            }
+        ).encode()
+        sent, received = self.request(
+            retry,
+            role="owner",
+            chunks=[data],
+            content_type="application/x-www-form-urlencoded",
+        )
+        self.assertEqual(received, [len(data)])
+        self.assertEqual(sent[0]["status"], 302)
+        self.case.refresh_from_db()
+        self.assertGreater(self.case.deletion_requested_at, previous)
+
     async def test_idle_body_deadline_does_not_extend_for_empty_chunks(self):
         async def stalled_receive():
             await asyncio.sleep(0.01)

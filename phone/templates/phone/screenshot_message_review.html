@@ -1,3 +1,4 @@
+{% load ui_timezones %}
 <div class="screenshot-review-grid">
   <section aria-labelledby="screenshot-source-heading">
     <h2 id="screenshot-source-heading">Source screenshot</h2>
@@ -18,11 +19,13 @@
         {% csrf_token %}{{ forms.message.revision }}
         {% include 'ui/components/form_errors.html' with form=forms.message %}
         {% for field in forms.message.visible_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
+        {% timezone_options %}
         <div class="actions"><button class="button button-primary" type="submit" name="action" value="message">Save message review</button></div>
       </form>
     {% endif %}
     {% if manual_pairs %}
       <form method="get" class="form-layout">
+        {% for name,value in review_list_params.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
         <div class="field">
           <label for="adjacent-message">Compare with a message in the next screenshot</label>
           <select name="overlap" id="adjacent-message" required>

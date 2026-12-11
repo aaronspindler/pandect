@@ -16,6 +16,7 @@ from django.views.decorators.http import require_http_methods
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.source_clocks import attach_message_dates
+from people.choices import record_labels
 from people.models import Person
 from text.analysis.attributed_sources import confirmed_writing_originals
 from text.analysis.writer_sequence import SequenceMessage, compare_sequence
@@ -81,7 +82,7 @@ class WriterSequenceForm(forms.Form):
     def __init__(self, data, *, people, compare, initial):
         super().__init__(data=data, initial=initial)
         self.compare = compare
-        choices = [("", "Choose a writer"), *((pk, str(p)) for pk, p in people.items())]
+        choices = [("", "Choose a writer"), *record_labels(people.values()).items()]
         for field in ("first_writer", "second_writer"):
             self.fields[field].choices = choices
             self.fields[field].required = compare

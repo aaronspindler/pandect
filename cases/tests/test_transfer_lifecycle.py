@@ -152,6 +152,35 @@ class CaseTransferLifecycleTests(TransactionTestCase):
             with decrypted_package(package, code, transfer.upload_limit()) as plain:
                 self.assertEqual(plain.readline(), expected)
 
+    def test_restoring_to_same_owner_allows_encrypted_reexport(self):
+        _, code, ciphertext = self._export()
+        delete_case_record(self.source, self.case_id)
+        self.importer = self.source_owner
+        self._assert_fresh_attempt_can_import(ciphertext, code)
+        self.source = Case.objects.get(pk=self.case_id)
+        self._export()
+
+    @override_settings(
+        PANDECT_CASE_TRANSFER_MAX_BYTES=524288,
+        PANDECT_CASE_TRANSFER_STORAGE_BYTES=5 * 524288,
+    )
+    def test_standard_export_rechecks_staging_after_package_limit_increase(self):
+        pending = transfer.start_import(self.importer)
+        preview = transfer.export_preview(self.source)
+        with override_settings(PANDECT_CASE_TRANSFER_MAX_BYTES=65536):
+            job, _ = transfer.start_export(
+                self.source_owner, self.source, preview["omissions"]
+            )
+        self.assertEqual(job.reservation, 2 * 65536)
+        with patch("cases.transfer_tasks.write_package") as write:
+            self._run(job)
+        write.assert_not_called()
+        self.assertEqual(job.status, Status.FAILED)
+        self.assertEqual(job.error, "staging_limit")
+        self.assertEqual(job.reservation, 0)
+        pending.refresh_from_db()
+        self.assertEqual(pending.reservation, 4 * 524288)
+
     @override_settings(
         PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,
         PANDECT_CASE_TRANSFER_STORAGE_BYTES=4 * 64 * 1024**2,
@@ -171,6 +200,43 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         self.client.force_login(self.source_owner)
         status = self.client.get(reverse("cases:transfer_status", args=[job.pk]))
         self.assertContains(status, job.error_message)
+
+    @override_settings(
+        PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,
+        PANDECT_CASE_TRANSFER_STORAGE_BYTES=1024**3,
+    )
+    def test_large_export_can_follow_expired_export_with_legacy_reservation(self):
+        with patch("cases.transfer_graph.MAX_MANIFEST", 1):
+            previous, _, _ = self._export()
+            CaseTransfer.objects.filter(pk=previous.pk).update(
+                reservation=640 * 1024**2,
+                expires_at=timezone.now() - timedelta(minutes=1),
+            )
+            job, code, package = self._export()
+
+        self.assertEqual(job.reservation, job.bytes)
+        self._assert_package_header(package, code, LARGE_MAGIC)
+
+    @override_settings(
+        PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,
+        PANDECT_CASE_TRANSFER_STORAGE_BYTES=768 * 1024**2,
+    )
+    def test_large_export_reports_staging_reserved_by_another_attempt(self):
+        pending_import = transfer.start_import(self.importer)
+        preview = transfer.export_preview(self.source)
+        job, _ = transfer.start_export(
+            self.source_owner, self.source, preview["omissions"]
+        )
+        with patch("cases.transfer_graph.MAX_MANIFEST", 1):
+            self._run(job)
+
+        self.assertEqual(job.status, Status.FAILED)
+        self.assertEqual(job.error, "staging_limit")
+        self.assertEqual(job.reservation, 0)
+        self.assertFalse(workspace(job.pk).exists())
+        reserved = pending_import.reservation
+        pending_import.refresh_from_db()
+        self.assertEqual(pending_import.reservation, reserved)
 
     @override_settings(
         PANDECT_CASE_TRANSFER_MAX_BYTES=64 * 1024**2,

@@ -3,12 +3,11 @@
 import json
 import logging
 import re
-from concurrent.futures import Future
 from contextlib import nullcontext
 from datetime import UTC, timedelta
 from functools import partial
 from http.client import HTTPException
-from threading import BoundedSemaphore, Thread
+from threading import BoundedSemaphore
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
@@ -22,7 +21,7 @@ from django.utils.dateparse import parse_datetime
 
 from cases.external import external_services_allowed
 from cases.models import Case
-from core.analysis.http import NoRedirect
+from core.analysis.http import NoRedirect, bounded_transport
 from core.models import GatewayRequest
 
 from . import rate_limit
@@ -275,47 +274,40 @@ def request(
                 )
 
 
-@transaction.atomic
 def record_usage(case_id, operation, status, sent, received):
+    record_usage_batch(case_id, [(operation, status, sent, received)])
+
+
+@transaction.atomic
+def record_usage_batch(case_id, attempts):
     case = Case.objects.select_for_update(no_key=True).filter(pk=case_id).first()
     if case:
-        GatewayRequest.objects.create(
-            case=case,
-            operation=operation,
-            model="cloudflare-ai-search",
-            status=status,
-            request_bytes=sent,
-            response_bytes=received,
+        GatewayRequest.objects.bulk_create(
+            GatewayRequest(
+                case=case,
+                operation=operation,
+                model="cloudflare-ai-search",
+                status=status,
+                request_bytes=sent,
+                response_bytes=received,
+            )
+            for operation, status, sent, received in attempts
         )
 
 
 def exchange(req, missing_ok, allow_conflict, *, deadline=None):
     if deadline is None:
         return _exchange(req, missing_ok, allow_conflict, deadline)
-    check_deadline(deadline)
-    if not _deadline_slots.acquire(blocking=False):
-        raise HostedSearchError("search_unavailable")
-    result = Future()
-
-    def transport():
-        # urllib's socket timeout is an inactivity limit. Keep a stalled header,
-        # body or DNS read off the page's critical path without queueing requests.
-        try:
-            result.set_result(_exchange(req, missing_ok, allow_conflict, deadline))
-        except Exception as exc:
-            result.set_exception(exc)
-        finally:
-            _deadline_slots.release()
-
     try:
-        Thread(target=transport, daemon=True, name="cloudflare-search").start()
-    except RuntimeError:
-        _deadline_slots.release()
-        raise HostedSearchError("search_unavailable") from None
-    try:
-        value = result.result(timeout=check_deadline(deadline))
+        value = bounded_transport(
+            partial(_exchange, req, missing_ok, allow_conflict, deadline),
+            slots=_deadline_slots,
+            timeout=check_deadline(deadline),
+        )
     except TimeoutError:
         raise HostedSearchError("search_deadline") from None
+    except OSError:
+        raise HostedSearchError("search_unavailable") from None
     check_deadline(deadline)
     return value
 

@@ -10,7 +10,7 @@
   {% if can_edit %}
   <div class="actions" data-compare-single>
     {% if first_person.pk != second_person.pk %}<a class="button button-primary" href="{% url 'phone:add_voice_note' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Add voice note</a>{% endif %}
-    <a class="button button-secondary" href="{% url 'phone:conversation_writing_search' case.pk first_person.pk second_person.pk %}{% querystring %}">Find similar writers</a>
+    <a class="record-link" href="{% url 'phone:conversation_writing_search' case.pk first_person.pk second_person.pk %}{% querystring %}">Find similar writers</a>
   </div>
   {% endif %}
 </header>
@@ -32,6 +32,7 @@
   <div class="conversation-tool-controls">
     <div class="field">
       <label for="{{ search_form.q.id_for_label }}">{{ search_form.q.label }}</label>
+      <span class="help-text" id="{{ search_form.q.auto_id }}_helptext">{{ search_form.q.help_text }}</span>
       {{ search_form.q }}
     </div>
     <button class="button button-secondary" type="submit">Search</button>
@@ -55,7 +56,7 @@
   {% get_current_timezone as display_timezone %}
   <div class="conversation-tool-controls">
     <div class="field">
-      <label for="{{ day_form.day.id_for_label }}">Jump to date <span class="muted">({{ display_timezone }})</span></label>
+      <label for="{{ day_form.day.id_for_label }}">Jump to date <span class="muted">(display timezone {{ display_timezone }})</span></label>
       {{ day_form.day }}
     </div>
     <button class="button button-secondary" type="submit">Go</button>
@@ -113,7 +114,7 @@
       {% if compare_day_form.has_dates %}
       {% get_current_timezone as display_timezone %}
       <form class="conversation-tool-controls" data-compare-date-form>
-        <label for="{{ compare_day_form.day.id_for_label }}">Jump to date <span class="muted">({{ display_timezone }})</span></label>
+        <label for="{{ compare_day_form.day.id_for_label }}">Jump to date <span class="muted">(display timezone {{ display_timezone }})</span></label>
         {{ compare_day_form.day }}
         <button type="submit" class="button button-secondary">Go</button>
       </form>
@@ -121,6 +122,7 @@
       <button type="button" class="button button-secondary" data-compare-end>End comparison</button>
     </div>
   </header>
+  <p class="muted">Scroll either conversation to align the other by reported time. End comparison returns to your reading position.</p>
   <p class="muted" data-compare-status role="status"></p>
   <div class="conversation-compare-columns">
     {% include 'phone/conversation_compare_column.html' with side='left' %}

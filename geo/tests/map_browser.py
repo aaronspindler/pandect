@@ -292,7 +292,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     toggle.press("Enter")
                     expect(first_marker).to_be_visible()
 
-                    fit = page.get_by_role("button", name="Fit day")
+                    fit = page.get_by_role("button", name="Fit selected trips")
                     fit.press("Enter")
                     for width, height in (
                         (1440, 900),
@@ -1271,7 +1271,11 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                 )
                 show.scroll_into_view_if_needed()
                 show.press("Enter")
-                expect(canvas).to_be_focused()
+                first_link = page.locator(".leaflet-popup-content a[href]").first
+                expect(first_link).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(show).to_be_focused()
+                show.press("Enter")
                 expect(page.locator(".leaflet-popup-content")).to_contain_text("POI")
                 expect(page.locator(".leaflet-popup-content")).to_contain_text(label)
                 expect(
@@ -1604,7 +1608,9 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         "4 of 7 observations mapped, including 1 address estimate"
                     )
                     page.wait_for_function(f"() => ({endpoint_distance})() > 100")
-                    page.get_by_role("button", name="Show all", exact=True).click()
+                    page.get_by_role(
+                        "button", name="Fit trip and places on this page", exact=True
+                    ).click()
                     page.wait_for_function(f"() => ({endpoint_distance})() < 10")
                     page.get_by_role("button", name="Fit trip", exact=True).click()
                     page.wait_for_function(f"() => ({endpoint_distance})() > 100")
@@ -1667,7 +1673,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     )
                     page.get_by_role("link", name="View map", exact=True).press("Enter")
                     expect(
-                        page.get_by_role("button", name="Fit trip")
+                        page.get_by_role("button", name="Fit trip", exact=True)
                     ).to_be_in_viewport()
                     expect(page.locator("#investigation-map")).to_be_in_viewport(
                         ratio=0.5
@@ -1870,7 +1876,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                     page.goto(
                         self.live_server_url
                         + reverse("core:analysis:processing", args=(self.case.pk,))
-                        + "#pending-heading"
+                        + "#review-heading"
                     )
                     review = page.locator(
                         f'#trip-address-reviews a[href="{review_url}"]'

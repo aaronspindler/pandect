@@ -83,14 +83,21 @@ class ScreenshotImportBrowserTests(BrowserTestCase):
                         ).select_option("add")
                     page.get_by_label("Screenshots").set_input_files(files)
                     prepare.press("Enter")
-                page.wait_for_url(re.compile(r"/screenshots/[\da-f-]+/$"))
+                page.wait_for_url(
+                    re.compile(r"/screenshots/[\da-f-]+/\?return_intake=$")
+                )
+                expect(
+                    page.get_by_role("link", name="Back to Add evidence")
+                ).to_be_visible()
                 review_path = urlsplit(page.url).path
                 run_id = UUID(review_path.rstrip("/").rsplit("/", 1)[-1])
                 self.db(process_example, run_id)
                 page.get_by_role("link", name="Refresh status").press("Enter")
                 expect(page.get_by_text("Snapchat", exact=True)).to_be_visible()
-                page.get_by_role("link", name="Back to Processing").press("Enter")
-                pending = page.get_by_role("region", name="Pending", exact=True)
+                page.get_by_role("link", name="Processing", exact=True).first.press(
+                    "Enter"
+                )
+                pending = page.get_by_role("region", name="Needs review", exact=True)
                 review_link = pending.locator(f'a[href="{review_path}"]')
                 expect(review_link).to_contain_text("Ready to review")
                 for width in (1440, 390):

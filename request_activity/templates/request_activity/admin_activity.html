@@ -11,6 +11,9 @@
 {% block content %}
 {% timezone "UTC" %}
 <div id="content-main" class="request-history">
+  {% if page %}{% if not capture_enabled or gaps or capture.stale or not capture or capture.queued_count %}
+    <p class="errornote" role="status">Request history may be incomplete. <a href="#capture-heading">Review capture status and gaps</a></p>
+  {% endif %}{% endif %}
   <section class="module" aria-labelledby="request-search-heading">
     <h2 id="request-search-heading">Search requests</h2>
     <form action="{% url 'request_activity' %}" method="post">
@@ -44,6 +47,12 @@
             Last seen <time datetime="{{ page.last_seen|date:'c' }}">{{ page.last_seen|date:"Y-m-d H:i:s" }}</time> UTC.
           </p>
         {% endif %}
+        {% if search_form.is_bound %}
+          <form method="post" id="detail-filter-context">
+            {% csrf_token %}
+            {% for field in search_form %}{% if field.value %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endif %}{% endfor %}
+          </form>
+        {% endif %}
         <div id="changelist-form">
           <div class="results" role="region" aria-labelledby="request-results-heading" tabindex="0">
             <table>
@@ -61,7 +70,12 @@
               <tbody>
                 {% for row in page.rows %}
                   <tr>
-                    <td><a href="{% url 'request_activity_detail' row.event_id %}"><time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time></a></td>
+                    <td>
+                      {% url 'request_activity_detail' row.event_id as detail %}
+                      {% if search_form.is_bound %}<button class="request-time" form="detail-filter-context" formaction="{{ detail }}" type="submit">{% else %}<a href="{{ detail }}">{% endif %}
+                      <time datetime="{{ row.occurred_at|date:'c' }}">{{ row.occurred_at|date:"Y-m-d H:i:s" }}</time>
+                      {% if search_form.is_bound %}</button>{% else %}</a>{% endif %}
+                    </td>
                     <td>{{ row.method }}</td>
                     <td>{{ row.details.path|default:row.route }}</td>
                     <td>{% if row.details.outcome == "pending" %}Completion unrecorded{% else %}{{ row.status|default_if_none:"Unknown" }}{% endif %}</td>

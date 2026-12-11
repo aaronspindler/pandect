@@ -16,6 +16,7 @@ from core.analysis.execution import (
     requires_inference,
     snapshot_execution,
 )
+from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs, revoke_case_execution
@@ -277,24 +278,26 @@ class LocalExecutionTests(EvidenceViewTestMixin, TestCase):
 
     def test_legacy_queued_cloud_run_stops_and_keeps_its_route_and_parameters(self):
         selected = self.start("entities")
-        legacy = AnalysisRun.objects.create(
-            case=self.case,
-            requested_by=self.users["owner"],
-            operation="content_events",
-            method_version="1",
-            inputs=selected.inputs,
-            external_processing=True,
-            parameters={},
-        )
-        with (
-            patch("core.analysis.gateway.GatewayClient.infer") as external,
+        for version, reason in (
+            ("1", "processing_version_unavailable"),
+            (get_operation("content_events").version, "execution_changed"),
         ):
-            self.assertEqual(self.process(legacy), "failed")
-        external.assert_not_called()
-        legacy.refresh_from_db()
-        self.assertEqual(legacy.parameters, {})
-        self.assertTrue(legacy.external_processing)
-        self.assertEqual(legacy.error_code, "execution_changed")
+            with self.subTest(version=version):
+                legacy = AnalysisRun.objects.create(
+                    case=self.case,
+                    requested_by=self.users["owner"],
+                    operation="content_events",
+                    method_version=version,
+                    inputs=selected.inputs,
+                    external_processing=True,
+                    parameters={},
+                )
+                with patch("core.analysis.gateway.GatewayClient.infer") as external:
+                    self.assertEqual(self.process(legacy), "failed")
+                external.assert_not_called()
+                self.assertEqual(legacy.parameters, {})
+                self.assertTrue(legacy.external_processing)
+                self.assertEqual(legacy.error_code, reason)
 
     @override_settings(PANDECT_GEOCODER_LOCAL=False, PANDECT_MAP_CONTEXT_LOCAL=False)
     def test_private_geographic_services_need_explicit_operator_trust(self):

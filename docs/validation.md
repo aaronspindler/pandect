@@ -55,7 +55,8 @@ or by their module labels.
 
 `make compose-smoke` needs Docker with Compose v2, Buildx, and host `python3`.
 It uses a temporary project, fresh volumes, random loopback ports, and synthetic
-configuration. It exercises the non-debug static manifest, shared web/worker
+configuration. It clears inherited `COMPOSE_*` overrides before invoking Compose.
+It exercises the non-debug static manifest, shared web/worker
 image, both Redis queues through one local worker, private storage and processing.
 The AAC recording probe uses the isolated transcription parser and WAV encoder.
 The request audit probe sends a signed-in POST and a case event stream through

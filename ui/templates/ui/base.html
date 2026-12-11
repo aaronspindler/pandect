@@ -14,6 +14,7 @@
   <script src="{% static 'ui/timezone.js' %}" data-automatic="{% if user.timezone %}false{% else %}true{% endif %}" data-method="{{ request.method }}"></script>
   <script src="{% static 'ui/page.js' %}" defer></script>
   <script src="{% static 'ui/app.js' %}" defer></script>
+  <script src="{% static 'ui/choice-filter.js' %}" defer></script>
   <script src="{% static 'ui/live.js' %}" defer></script>
   {% if case %}
   <meta name="htmx-config" content='{"historyEnabled":false,"historyCacheSize":0,"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false,"timeout":15000}'>

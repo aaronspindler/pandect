@@ -5,6 +5,13 @@
     <p><strong>Blocked by this installation.</strong></p>
   {% endif %}
   <p>{% if airgap %}Saved case setting{% else %}Case setting{% endif %} · <strong>{% if case.external_ai_enabled %}Enabled{% else %}Disabled{% endif %}</strong></p>
+  {% if not airgap and case.external_ai_enabled %}
+    {% if not hosted_search_configured and not evidence_chat_endpoint and not external_destinations %}
+      <p>External services are permitted. No search, chat or analysis destinations are configured.</p>
+    {% else %}
+      <p>Eligible case material may be sent for {% if hosted_search_configured %}Cloudflare AI Search{% if evidence_chat_endpoint or external_destinations %}, {% endif %}{% endif %}{% if evidence_chat_endpoint %}Evidence chat{% if external_destinations %} and {% endif %}{% endif %}{% if external_destinations %}configured processing tasks{% endif %}.</p>
+    {% endif %}
+  {% endif %}
   {% if case.external_ai_enabled %}<p>Providers may retain data they already received.</p>{% endif %}
   {% if remote_media %}<p>Remote file storage stays active at either setting.</p>{% endif %}
   <form method="post" action="{% url 'cases:case_ai_settings' case.pk %}">
@@ -51,65 +58,4 @@
       {% endif %}
     </div>
   </details>
-
-  <form method="post" action="{% url 'cases:case_ai_settings' case.pk %}" data-unsaved-form>
-    {% csrf_token %}
-    {{ ai_settings_form.confirmation }}
-    <section class="ai-models" aria-labelledby="ai-models-heading">
-      <h3 id="ai-models-heading">Models by task</h3>
-      <p class="muted ai-effort-hint">Higher effort can increase time and cost.</p>
-      {% if ai_settings_form.stale %}
-        <div class="notice">
-          <h4>Latest saved assignments</h4>
-          <dl class="metadata-grid">
-            {% for label, model, field, effort_field, saved_effort in ai_settings_form.rows %}
-              <div><dt>{{ label }}</dt><dd>{{ model }}{% if saved_effort %} · Effort {{ saved_effort }}{% endif %}</dd></div>
-            {% endfor %}
-          </dl>
-        </div>
-      {% endif %}
-      {% for label, model, field, effort_field, saved_effort in ai_settings_form.rows %}
-        <div class="ai-model-row">
-          {% if field %}
-            <label for="{{ field.id_for_label }}">{{ label }}</label>
-            <div class="ai-model-control{% if field.errors %} field-error{% endif %}">
-              {{ field }}
-              <button class="ai-model-trigger" type="button" aria-haspopup="dialog" hidden>
-                <span data-model-label></span>
-                {% include 'ui/components/icon.html' with name='chevron-down' only %}
-              </button>
-              {{ field.errors }}
-            </div>
-          {% else %}
-            <span>{{ label }}</span><span class="muted">{{ model }}</span>
-          {% endif %}
-          {% if effort_field %}
-            <div class="ai-effort-control{% if effort_field.errors %} field-error{% endif %}">
-              <label for="{{ effort_field.id_for_label }}">Effort<span class="visually-hidden"> for {{ label }}</span></label>
-              {{ effort_field }}
-              {{ effort_field.errors }}
-            </div>
-          {% endif %}
-        </div>
-      {% empty %}
-        <p class="muted">No external models configured.</p>
-      {% endfor %}
-    </section>
-    <button class="button" name="action" value="save" type="submit">Save model assignments</button>
-  </form>
-
-  <dialog id="ai-model-picker" class="quick-dialog" aria-labelledby="model-picker-title">
-    <h2 id="model-picker-title"></h2>
-    <div class="field">
-      <label for="model-filter">Search models or providers</label>
-      <input id="model-filter" type="search" autocomplete="off" autofocus>
-    </div>
-    <label class="visually-hidden" for="model-options">Matching models</label>
-    <select id="model-options" size="8"></select>
-    <p class="muted" role="status" data-picker-status></p>
-    <div class="actions">
-      <button class="button button-primary" type="button" data-use-model>Use model</button>
-      <button class="button" type="button" data-close-picker>Cancel</button>
-    </div>
-  </dialog>
 </section>

@@ -49,6 +49,7 @@ class AudioReviewRouteTests(EvidenceViewTestMixin, TestCase):
 
         self.assertEqual(self.client.post(action).status_code, 302)
         run = runs.get()
+        self.assertIs(run.parameters.get("timeline_only"), True)
         self.assertFalse(run.external_processing)
         self.assertEqual(run.inputs[0]["sha256"], item.sha256)
 

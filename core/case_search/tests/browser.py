@@ -58,6 +58,10 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     page.route(suggestions + "?q=held", lambda _route: None)
                     page.clock.install()
                     query = page.get_by_role("combobox", name="Search this case")
+                    query.focus()
+                    expect(page.locator("#case-search-scope")).to_be_visible()
+                    query.press("Escape")
+                    expect(page.locator("#case-search-scope")).to_be_hidden()
                     with page.expect_request(suggestions + "?q=held"):
                         query.fill("held")
                     expect(page.get_by_text("Finding quick matches…")).to_be_visible()
@@ -83,6 +87,16 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     expect(
                         page.get_by_role("heading", name="No verified passages found")
                     ).to_be_visible()
+                    page.get_by_text("Filter passages", exact=True).click()
+                    page.get_by_label("From date").fill("2026-01-01")
+                    query.fill("another")
+                    page.get_by_role("option", name="Search all results").click()
+                    page.wait_for_url("**?q=another*")
+                    expect(page.get_by_label("From date")).to_have_value("2026-01-01")
+                    self.assertEqual(
+                        parse_qs(urlsplit(page.url).query),
+                        {"q": ["another"], "start": ["2026-01-01"]},
+                    )
 
     def test_intake_processing_search_and_important_round_trip(self):
         self.owner = self.make_user("case-owner")
@@ -136,7 +150,7 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         )
                         navigation.get_by_role("link", name="Processing").press("Enter")
                         expect(
-                            page.get_by_role("heading", name="Pending", exact=True)
+                            page.get_by_role("heading", name="Waiting", exact=True)
                         ).to_be_visible()
                         search = page.get_by_role("search", name="Case-wide search")
                         search.get_by_label("Search this case").fill("courier")

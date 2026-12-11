@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ picker_url }}">Back to selected sources</a>
-  <header class="page-header"><div><h1>{% if preview %}Review evidence packet{% else %}Prepare exhibits{% endif %}</h1></div></header>
+  <header class="page-header"><div><p class="eyebrow">Step {% if preview %}3{% else %}2{% endif %} of 3</p><h1>{% if preview %}Review evidence packet{% else %}Prepare exhibits{% endif %}</h1></div></header>
   {% if unavailable %}
   <p role="alert">The selection could not be opened, or some evidence is no longer available. Go back to select sources again.</p>
   {% elif preview %}
@@ -15,7 +15,7 @@
       <h2>{{ preview.title }}</h2>
       {% include 'core/evidence/packet_download.html#content' with exhibits=preview.exhibits chronology=preview.chronology includes_checksums=preview.includes_checksums only %}
     </div>
-    <form method="post" class="actions form-actions">
+    <form method="post" class="actions form-actions" data-unsaved-form data-dirty>
       {% csrf_token %}
       <input type="hidden" name="selection" value="{{ selection }}">
       <input type="hidden" name="review" value="{{ review }}">
@@ -25,15 +25,16 @@
       <button class="button button-secondary" type="submit" name="action" value="edit">Edit packet</button>
     </form>
   {% else %}
-    <p>Review the text and optional source checksums for disclosure.</p>
-    <form method="post" class="form-layout">
+    {% if removed %}<p role="alert" class="error-summary" data-error-summary tabindex="-1">Removed {{ removed }} unavailable source{{ removed|pluralize }}. Check the remaining exhibits and their numbering, then preview the packet again.</p>{% endif %}
+    <p>Review the text and optional source checksums for disclosure. Drafts are temporary. Returning to the source picker discards your exhibit edits.</p>
+    <form method="post" class="form-layout" data-unsaved-form{% if form.is_bound %} data-dirty{% endif %}>
       {% csrf_token %}
       <input type="hidden" name="selection" value="{{ selection }}">
       {% include 'ui/components/form_errors.html' with form=form %}
       {% for field in form %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
       {% for exhibit,source in forms_with_sources %}
         <fieldset class="packet-exhibit">
-          <legend>Selected source {{ forloop.counter }} · {{ source.label }}</legend>
+          <legend>Selected source {{ forloop.counter }} · {{ source.label }} · {{ source.short_id }}</legend>
           <p><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a></p>
           {% include 'ui/components/form_errors.html' with form=exhibit %}
           {% for field in exhibit %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}

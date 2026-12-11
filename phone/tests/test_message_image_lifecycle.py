@@ -96,7 +96,11 @@ class MessageImageLifecycleTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(self.client.get(transcript), reader)
         self.assertContains(self.client.get(reader), transcript)
         set_evidence_archive(self.owner, self.case.pk, "image", image.pk, archived=True)
-        self.assertNotContains(self.client.get(transcript), reader)
+        archived = self.client.get(transcript)
+        self.assertNotContains(archived, reader)
+        self.assertNotContains(archived, image.original_filename)
+        self.assertContains(archived, "1 archived attachment")
+        self.assertContains(archived, "?state=archived")
         self.assertContains(self.client.get(reader), transcript)
         CaseMembership.objects.filter(
             case=self.case, user=self.users["viewer"]

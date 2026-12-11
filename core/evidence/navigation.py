@@ -1,11 +1,14 @@
 """Keep evidence collection filters through detail and analysis navigation."""
 
-from urllib.parse import parse_qsl
+import re
+from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
 
 from django.urls import reverse
 
-from core.evidence.types import KINDS
+from audio.navigation import audio_reader_params
+from core.evidence.types import CALL_KINDS, KINDS
+from ui.navigation import PASSAGE_PATTERN
 
 
 def list_params(request):
@@ -47,11 +50,15 @@ def query_suffix(request):
 
 
 def intake_params(request):
-    params = list_params(request)
-    kind = request.GET.get("from_kind")
+    return intake_values(request.GET)
+
+
+def intake_values(query):
+    params = collection_params(query)
+    kind = query.get("from_kind")
     if kind in KINDS:
         try:
-            evidence_id = UUID(request.GET.get("from_evidence", ""))
+            evidence_id = UUID(query.get("from_evidence", ""))
         except ValueError:
             pass
         else:
@@ -60,9 +67,78 @@ def intake_params(request):
 
 
 def import_intake_url(request, case_id):
+    return _intake_url(case_id, intake_params(request))
+
+
+def intake_return_query(values, *, uploading=False):
+    """Keep collection filters separate from import pagination and search."""
+    encoded = values.get("return_intake")
+    if uploading:
+        params = intake_values(values)
+        if params or values.get("from") == "intake":
+            encoded = urlencode(params)
+    if encoded is not None and len(encoded) <= 3000:
+        return {"return_intake": encoded}
+    return {}
+
+
+def intake_return_url(case_id, origin):
+    try:
+        params = dict(parse_qsl(origin["return_intake"], max_num_fields=9))
+    except ValueError:
+        params = {}
+    return _intake_url(case_id, intake_values(params))
+
+
+def _intake_url(case_id, params):
     return reverse(
         "core:evidence:create",
         args=[case_id],
-        query=intake_params(request),
+        query=params,
         fragment="import-records-heading",
     )
+
+
+def reader_location(request, kind):
+    """Keep reader coordinates out of the collection filters and other records."""
+    params = list_params(request)
+    for key, limit in (
+        ("document_page", 100),
+        ("source_page", 999999999),
+        ("message_source_page", 999999999),
+        ("findings_page", 999999999),
+        ("results_page", 999999999),
+        ("thread_page", 999999999),
+        ("reply_page", 999999999),
+        ("conversation_list_page", 999999999),
+        ("attachment_page", 999999999),
+    ):
+        value = request.GET.get(key, "")
+        if key == "document_page" and kind != "document":
+            continue
+        if (
+            len(value) <= 9
+            and value.isascii()
+            and value.isdecimal()
+            and 0 < int(value) <= limit
+        ):
+            params[key] = value
+    for key in ("source_context", "message_region", "message_time_region"):
+        if raw := request.GET.get(key):
+            try:
+                params[key] = str(UUID(raw))
+            except ValueError:
+                pass
+    passage = request.GET.get("passage", "")
+    if kind in {"text", "text-message"} and re.fullmatch(PASSAGE_PATTERN, passage):
+        params["passage"] = passage
+    if kind == "audio" or kind in CALL_KINDS:
+        audio = audio_reader_params(request.GET)
+        if kind == "audio":
+            audio.pop("audio_attachment", None)
+        if kind == "audio" or "audio_attachment" in audio:
+            params.update(audio)
+    token = request.GET.get("source_return", "")
+    if token and len(token) <= 8192:
+        params["source_return"] = token
+    return params

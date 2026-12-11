@@ -9,3 +9,14 @@
   .request-history dl { grid-template-columns: minmax(0, 1fr); }
   .request-history dd { margin-bottom: .5rem; }
 }
+.request-history .request-time {
+  min-height:44px;
+  border:0;
+  background:transparent;
+  color:var(--link-fg);
+  font:inherit;
+  text-align:start;
+  text-decoration:underline;
+  cursor:pointer;
+}
+.request-delete { margin-top:2rem; padding-top:1rem; border-top:1px solid var(--hairline-color); }

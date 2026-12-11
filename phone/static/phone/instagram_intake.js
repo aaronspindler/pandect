@@ -125,8 +125,7 @@ window.PandectPage((signal) => {
     folder.addEventListener("change", () => {
       options.replaceChildren();
       errors.replaceChildren();
-      reviews.replaceChildren();
-      choices.hidden = errors.hidden = reviews.hidden = true;
+      choices.hidden = errors.hidden = true;
       selections = [];
       feedback.textContent = "";
       try {
@@ -177,10 +176,12 @@ window.PandectPage((signal) => {
               const link = document.createElement("a");
               link.href = choice.links.review_url;
               link.textContent = `Open review for ${choice.label}`;
-              row.append(link);
+              choice.progress = document.createElement("span");
+              row.append(link, choice.progress);
               reviews.append(row);
               reviews.hidden = false;
             }
+            choice.progress.textContent = " · Preparing files";
             const {manifest_url, source_url, media_url} = choice.links;
             const before = await requestJSON(manifest_url);
             if (before.status !== "draft") throw new Error("This review has closed. Choose the folder again to start a fresh review.");
@@ -199,7 +200,9 @@ window.PandectPage((signal) => {
             const resolveFile = (path) => path.startsWith(prefix) ? files.get(path) : undefined;
             await stageMedia(media_url, state.attachments, resolveFile, token, feedback, errors);
             ready += 1;
+            choice.progress.textContent = " · Check staged files";
           } catch (error) {
+            if (choice.progress) choice.progress.textContent = " · Preparation interrupted";
             showError(errors, choice.label, error);
           }
           if (signal.aborted) return;

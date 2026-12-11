@@ -45,6 +45,9 @@ Recorded events use communications' `occurred_at` and locations' `observed_at`.
 both as separate rows. Open an original to inspect its reported time and source.
 
 Filter by source type, explicit person or vehicle link, and inclusive local dates.
+The closed filter summary shows the current selection. Each original can
+link a person or a vehicle. Clear one of these filters to switch between them.
+Invalid filters show a correction before any results are reported.
 **Show UTC times** keeps the filters and page. Results paginate at 25. Equal
 readings and overlapping intervals can leave event order unknown.
 

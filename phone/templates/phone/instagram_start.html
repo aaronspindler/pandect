@@ -6,6 +6,23 @@
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
   <header class="page-header"><div><h1>{% if thread %}Supply Instagram attachments{% else %}Import Instagram messages{% endif %}</h1></div></header>
+  {% if drafts %}
+  <section aria-labelledby="instagram-drafts">
+    <h2 id="instagram-drafts">Your open reviews ({{ drafts|length }})</h2>
+    <p class="muted">Resume before expiry. Canceling a review clears its staged files.</p>
+    <ul class="record-list">
+      {% for draft in drafts %}
+      <li class="record-row">
+        <div>
+          <a class="record-link" href="{{ draft.review_url }}">Resume {{ draft.thread.title|default:draft.source_title|default:"review" }} · {{ draft.created_at|date:'j M, H:i:s T' }}</a>
+          <p class="muted">{% if draft.thread_id %}Attachment review · {% endif %}{% if draft.staged %}{{ draft.staged }} file{{ draft.staged|pluralize }} staged{% else %}Awaiting files{% endif %} · Expires <time datetime="{{ draft.expires_at|date:'c' }}">{{ draft.expires_at|date:'j M Y, H:i T' }}</time></p>
+        </div>
+        <a class="record-link" href="{{ draft.review_url }}#cancel-review">Cancel review<span class="visually-hidden"> from {{ draft.created_at|date:'j M, H:i:s T' }}</span></a>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% if thread %}
   <p>Start a fresh review of the retained Instagram messages to supply missing attachments.</p>
   {% else %}

@@ -4,7 +4,7 @@ import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-from io import BytesIO
+from io import BytesIO, StringIO
 from tempfile import TemporaryDirectory
 from threading import Barrier
 from unittest.mock import patch
@@ -12,17 +12,26 @@ from uuid import uuid4
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import connections
+from django.core.management import call_command
+from django.db import OperationalError, connections, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
+from cases.deletion import delete_case_record
 from cases.models import Case, CaseMembership
-from core.models import TaskDelivery
+from core.analysis.bulk import prepare_case_analysis_batch
+from core.analysis.findings import evidence_findings_context
+from core.analysis.tests.test_gateway import CONFIG
+from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletion
+from core.models import CaseAnalysisBatch, TaskDelivery
+from core.task_delivery import TaskStatus, execute_delivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
+from phone.daily_tasks import prepare_daily_reports
 from phone.instagram_imports import (
     InstagramImportError,
     cancel_review,
@@ -106,6 +115,20 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         review.refresh_from_db()
         return count
 
+    def fail_publication(self, review=None):
+        review = review or self.review
+        with patch.object(
+            TextMessageEvidence.objects, "bulk_create", side_effect=OSError
+        ):
+            self.assertIsNone(self.publish(review))
+        self.assertEqual(review.state, InstagramReview.State.FAILED)
+
+    def superuser(self):
+        owner = self.users["owner"]
+        owner.is_superuser = True
+        owner.save(update_fields=["is_superuser"])
+        return owner
+
     def test_retains_originals_only_after_confirming_frozen_selection(self):
         original1 = source_page(message(photos=[{"uri": f"{THREAD_PATH}/{PICTURE}"}]))
         original2 = source_page(message("Lake", videos=[{"uri": VIDEO}]))
@@ -154,6 +177,33 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         self.assertIsNone(self.publish())
         self.assertEqual(TextMessageEvidence.objects.count(), 2)
 
+    def test_open_drafts_are_scoped_to_this_case_and_investigator(self):
+        self.login("editor")
+        self.stage(
+            "message_1.json", source_page(message(content="Private draft text."))
+        )
+        other = create_review(self.case, self.users["owner"])
+        expired = create_review(self.case, self.actor)
+        InstagramReview.objects.filter(pk=expired.pk).update(expires_at=timezone.now())
+        url = reverse("phone:instagram_start", args=[self.case.pk])
+        with patch(
+            "phone.instagram_intake_views.review_snapshot", side_effect=AssertionError
+        ):
+            page = self.client.get(url, {"from": "conversations", "list_page": "3"})
+        self.assertContains(page, "Resume Synthetic thread")
+        self.assertContains(page, "1 file staged")
+        self.assertContains(page, "Expires")
+        self.assertNotContains(page, "Private draft text.")
+        self.assertNotContains(page, other.pk)
+        self.assertNotContains(page, expired.pk)
+        (draft,) = page.context["drafts"]
+        self.assertEqual(draft.pk, self.review.pk)
+        self.assertContains(self.client.get(draft.review_url), 'id="cancel-review"')
+        self.login("viewer")
+        self.assertEqual(self.client.get(url).status_code, 403)
+        self.login("owner")
+        self.assertNotContains(self.client.get(url), self.review.pk)
+
     def test_cancel_and_expiry_discard_pages_and_media(self):
         raw = source_page(message(photos=[{"uri": PICTURE}]))
         source = self.stage("message_1.json", raw)
@@ -181,11 +231,7 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
     def test_failed_publication_recovers_the_permanent_copy(self):
         self.stage("message_1.json", source_page(message(content="Synthetic line.")))
         self.confirm()
-        with patch.object(
-            TextMessageEvidence.objects, "bulk_create", side_effect=OSError
-        ):
-            self.assertIsNone(self.publish())
-        self.assertEqual(self.review.state, InstagramReview.State.FAILED)
+        self.fail_publication()
         self.assertFalse(DocumentEvidence.objects.exists())
         source = self.review.files.get()
         self.assertTrue(source.file.storage.exists(source.permanent_key))
@@ -194,6 +240,106 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(DocumentEvidence.objects.get().file.name, source.permanent_key)
         self.assertTrue(source.file.storage.exists(source.permanent_key))
         self.assertFalse(source.file.storage.exists(source.file.name))
+
+    def test_expiry_rolls_back_the_claim_and_retries_on_database_failure(self):
+        staged = self.stage("message_1.json", source_page(message(content="Draft")))
+        past = timezone.now() - timedelta(minutes=1)
+        InstagramReview.objects.filter(pk=self.review.pk).update(expires_at=past)
+        delivery = TaskDelivery.objects.get(task_path=expire_review.module_path)
+        delivery.run_after = past
+        delivery.save(update_fields=["run_after"])
+        with (
+            patch(
+                "phone.instagram_publication._locked_review",
+                side_effect=OperationalError,
+            ),
+            self.assertRaises(OperationalError),
+        ):
+            execute_delivery(delivery.pk)
+        delivery.refresh_from_db()
+        self.assertEqual(delivery.status, TaskStatus.READY)
+        self.assertTrue(staged.file.storage.exists(staged.file.name))
+        with self.captureOnCommitCallbacks(execute=True):
+            self.assertTrue(execute_delivery(delivery.pk))
+        self.review.refresh_from_db()
+        self.assertEqual(self.review.state, InstagramReview.State.EXPIRED)
+        self.assertFalse(staged.file.storage.exists(staged.file.name))
+
+    def test_expiry_sweep_bounds_recovery_and_leaves_publishers_alone(self):
+        raw = source_page(message(content="Review"))
+        draft = self.stage("message_1.json", raw)
+        failed = create_review(self.case, self.actor)
+        self.stage("message_1.json", raw, review=failed)
+        self.confirm(review=failed)
+        self.fail_publication(failed)
+        copies = failed.files.get()
+        queued = create_review(self.case, self.actor)
+        live = self.stage("message_1.json", raw, review=queued)
+        self.confirm(review=queued)
+        now = timezone.now()
+        InstagramReview.objects.filter(case=self.case).update(expires_at=now)
+        InstagramReview.objects.filter(pk=self.review.pk).update(
+            expires_at=now - timedelta(seconds=10)
+        )
+        output = StringIO()
+        call_command("expire_instagram_reviews", "--dry-run", stdout=output)
+        self.assertIn("2 overdue", output.getvalue())
+        storage = draft.file.storage
+        self.assertTrue(storage.exists(draft.file.name))
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("expire_instagram_reviews", "--limit", 1, stdout=output)
+        self.assertFalse(storage.exists(draft.file.name))
+        self.assertTrue(storage.exists(copies.permanent_key))
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("expire_instagram_reviews", stdout=output)
+        self.assertFalse(storage.exists(copies.permanent_key))
+        self.assertFalse(storage.exists(copies.file.name))
+        self.assertTrue(storage.exists(live.file.name))
+        self.assertEqual(self.publish(queued), 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            expire_review.call(str(self.case.pk), str(queued.pk))
+        self.assertTrue(storage.exists(DocumentEvidence.objects.get().file.name))
+
+    def test_expiry_recovers_interrupted_deliveries_and_protects_running_work(self):
+        now = timezone.now()
+        staged = {}
+        for state in ("missing", "failed", "abandoned", "active"):
+            review = create_review(self.case, self.actor)
+            staged[state] = self.stage(
+                "message_1.json", source_page(message(content=state)), review=review
+            )
+            queued = self.confirm(review=review)
+            if state == "missing":
+                queued.delivery.delete()
+            elif state == "failed":
+                TaskDelivery.objects.filter(pk=queued.delivery_id).update(
+                    status=TaskStatus.FAILED
+                )
+            else:
+                age = timedelta(minutes=46 if state == "abandoned" else 1)
+                TaskDelivery.objects.filter(pk=queued.delivery_id).update(
+                    status=TaskStatus.RUNNING,
+                    started_at=now - age,
+                )
+            InstagramReview.objects.filter(pk=review.pk).update(expires_at=now)
+        output = StringIO()
+        with self.captureOnCommitCallbacks(execute=True):
+            call_command("expire_instagram_reviews", stdout=output)
+        self.assertIn("0 overdue", output.getvalue())
+        for state, item in staged.items():
+            self.assertEqual(
+                item.file.storage.exists(item.file.name), state == "active"
+            )
+        self.assertEqual(
+            InstagramReview.objects.get(state="queued").pk, staged["active"].review_id
+        )
+
+    def test_case_deletion_removes_staged_files_after_commit(self):
+        draft = self.stage("message_1.json", source_page(message(content="Draft")))
+        with self.captureOnCommitCallbacks(execute=True):
+            delete_case_record(self.case, self.case.pk, row_limit=10000)
+            self.assertTrue(draft.file.storage.exists(draft.file.name))
+        self.assertFalse(draft.file.storage.exists(draft.file.name))
 
     def test_interrupted_delivery_can_retry_the_frozen_review(self):
         self.stage("message_1.json", source_page(message(content="Synthetic line.")))
@@ -247,7 +393,7 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertFalse(snapshot["manifest"])
 
-    def test_supplement_resolves_only_the_missing_source_occurrence(self):
+    def stage_supplement(self):
         self.stage(
             "message_1.json",
             source_page(
@@ -258,16 +404,187 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         self.confirm()
         self.assertEqual(self.publish(), 1)
         self.assertEqual(self.review.result["omitted"], 1)
-        original = DocumentEvidence.objects.get()
-        message_id = TextMessageEvidence.objects.get().pk
         supplement = create_review(self.case, self.actor, thread=self.review.thread)
         self.stage(PICTURE, picture(), kind="media", review=supplement)
+        return supplement
+
+    def test_supplement_resolves_only_the_missing_source_occurrence(self):
+        supplement = self.stage_supplement()
+        original = DocumentEvidence.objects.get()
+        message_id = TextMessageEvidence.objects.get().pk
         self.confirm(review=supplement, people={})
         self.assertEqual(self.publish(supplement), 1)
         self.assertEqual(DocumentEvidence.objects.get().pk, original.pk)
         self.assertTrue(TextMessageEvidence.objects.filter(pk=message_id).exists())
         self.assertEqual(MessageImageAttachment.objects.count(), 2)
         self.assertEqual(ImageEvidence.objects.count(), 1)
+
+    def test_only_new_supplement_photos_queue_offline_checks_once(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        existing = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.actor,
+            title="Unrelated",
+            file=SimpleUploadedFile("original.jpg", picture()),
+        )
+        supplement = self.stage_supplement()
+        self.confirm(review=supplement, people={})
+        self.assertEqual(self.publish(supplement), 1)
+        self.assertIsNone(self.publish(supplement))
+        reused = create_review(self.case, self.actor, thread=self.review.thread)
+        self.confirm(review=reused, people={})
+        self.assertEqual(self.publish(reused), 0)
+        added = ImageEvidence.objects.exclude(pk=existing.pk).get()
+        batch = CaseAnalysisBatch.objects.get(case=self.case)
+        self.assertEqual(batch.scope["image_ids"], [str(added.pk)])
+        self.assertEqual(batch.scope["executions"], {})
+        for photo in (added, existing):
+            context = evidence_findings_context(self.case, "image", photo, {})
+            self.assertEqual(context["analysis_pending"], photo == added)
+        self.assertEqual(prepare_case_analysis_batch(batch.pk), "queued")
+        self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+        run = batch.runs.get()
+        self.assertEqual(run.operation, "image_metadata")
+        self.assertEqual(run.inputs[0]["evidence_id"], str(added.pk))
+        self.assertFalse(
+            TaskDelivery.objects.filter(
+                task_path=prepare_daily_reports.module_path
+            ).exists()
+        )
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_new_messages_wake_eligible_scans_in_publication_transaction(self):
+        Case.objects.filter(pk=self.case.pk).update(
+            external_ai_enabled=True,
+            daily_reports_enabled=True,
+            reporting_timezone="America/Toronto",
+            automatic_message_leads_enabled=True,
+        )
+        self.stage("message_1.json", source_page(message(content="For analysis")))
+        self.login("editor")
+        url = reverse("phone:instagram_review", args=[self.case.pk, self.review.pk])
+        self.assertContains(self.client.get(url), "Cloudflare AI Gateway")
+        with override_settings(PANDECT_AIRGAP=True):
+            self.assertNotContains(self.client.get(url), "Cloudflare AI Gateway")
+        self.confirm()
+        reports = TaskDelivery.objects.filter(
+            task_path=prepare_daily_reports.module_path
+        )
+        leads = CaseAnalysisBatch.objects.filter(
+            case=self.case, scope__type="message_leads"
+        )
+        with patch(
+            "phone.message_lead_jobs.wake_message_lead_scan", side_effect=OSError
+        ):
+            self.assertIsNone(self.publish())
+        self.assertFalse(reports.exists())
+        self.assertFalse(leads.exists())
+        retry_review(self.case, self.actor, self.review.pk)
+        self.assertEqual(self.publish(), 1)
+        self.assertEqual(reports.count(), 1)
+        self.assertEqual(leads.count(), 1)
+
+    def test_queued_supplement_cannot_recreate_a_deleted_message(self):
+        supplement = self.stage_supplement()
+        staged = supplement.files.get()
+        queued = self.confirm(review=supplement, people={})
+        plan = plan_deletion(TextMessageEvidence.objects.get(), "text-message")
+        self.assertFalse(plan.blocker)
+        self.assertEqual(plan.counts["files"], 1)
+        with self.captureOnCommitCallbacks(execute=True):
+            execute_deletion(plan, self.superuser())
+        self.assertFalse(staged.file.storage.exists(staged.file.name))
+        self.assertTrue(execute_delivery(queued.delivery_id))
+        self.assertFalse(TextMessageEvidence.objects.exists())
+        self.assertFalse(ImageEvidence.objects.exists())
+        self.assertTrue(DocumentEvidence.objects.exists())
+
+    def test_source_deletion_reviews_both_copies_and_cleans_up_only_on_commit(self):
+        supplement = self.stage_supplement()
+        original = DocumentEvidence.objects.get()
+        draft = plan_deletion(original, "document")
+        self.assertEqual(draft.counts["files"], 2)
+        self.confirm(review=supplement, people={})
+        self.fail_publication(supplement)
+        staged = supplement.files.get()
+        keys = [original.file.name, staged.file.name, staged.permanent_key]
+        storage = original.file.storage
+        plan = plan_deletion(original, "document")
+        self.assertFalse(plan.blocker)
+        self.assertEqual(plan.counts["files"], 3)
+        self.assertNotEqual(plan.fingerprint, draft.fingerprint)
+        supplement.files.update(permanent_key=staged.permanent_key + "a")
+        self.assertNotEqual(
+            plan_deletion(original, "document").fingerprint, plan.fingerprint
+        )
+        supplement.files.update(
+            permanent_key=staged.permanent_key.replace(
+                str(self.case.pk), str(self.other_case.pk)
+            )
+        )
+        self.assertEqual(plan_deletion(original, "document").blocker, CASE_CONFLICT)
+        supplement.files.update(permanent_key=staged.permanent_key)
+        owner = self.superuser()
+        with self.captureOnCommitCallbacks(execute=True), transaction.atomic():
+            execute_deletion(plan_deletion(original, "document"), owner)
+            transaction.set_rollback(True)
+        self.assertTrue(all(map(storage.exists, keys)))
+        original = DocumentEvidence.objects.get()
+        with self.captureOnCommitCallbacks(execute=True):
+            execute_deletion(plan_deletion(original, "document"), owner)
+            self.assertTrue(all(map(storage.exists, keys)))
+        self.assertFalse(any(map(storage.exists, keys)))
+
+    def test_live_review_refetches_delivery_failure_without_a_work_revision(self):
+        self.login("editor")
+        self.stage("message_1.json", source_page(message(content="Delivery")))
+        queued = self.confirm()
+        url = reverse("phone:instagram_review", args=[self.case.pk, queued.pk])
+        activity = reverse("cases:activity", args=[self.case.pk])
+        self.assertContains(self.client.get(url), 'data-live-refresh-after="30000"')
+        before = self.client.get(activity).json()
+        self.assertTrue(before["active"])
+        TaskDelivery.objects.filter(pk=queued.delivery_id).update(
+            status=TaskStatus.FAILED
+        )
+        after = self.client.get(activity).json()
+        self.assertFalse(after["active"])
+        self.assertEqual(before["versions"]["work"], after["versions"]["work"])
+        fragment = self.client.get(url, HTTP_X_PANDECT_LIVE="1")
+        self.assertContains(fragment, "Retry import")
+        self.assertNotContains(fragment, "data-live-refresh-after")
+
+        # An expired, abandoned delivery no longer offers retry or shows progress.
+        now = timezone.now()
+        InstagramReview.objects.filter(pk=queued.pk).update(expires_at=now)
+        TaskDelivery.objects.filter(pk=queued.delivery_id).update(
+            status=TaskStatus.RUNNING, started_at=now - timedelta(minutes=46)
+        )
+        self.assertFalse(self.client.get(activity).json()["active"])
+        fragment = self.client.get(url, HTTP_X_PANDECT_LIVE="1")
+        self.assertContains(fragment, "Start a fresh review")
+        self.assertNotContains(fragment, "Importing the reviewed conversation")
+
+    def test_activity_tracks_publication_failure_and_retry(self):
+        self.login("editor")
+        url = reverse("cases:activity", args=[self.case.pk])
+        self.stage("message_1.json", source_page(message(content="Live")))
+        self.assertFalse(self.client.get(url).json()["active"])
+        self.confirm()
+        queued = self.client.get(url).json()
+        self.assertTrue(queued["active"])
+        self.fail_publication()
+        failed = self.client.get(url).json()
+        self.assertFalse(failed["active"])
+        self.assertGreater(failed["versions"]["work"], queued["versions"]["work"])
+        retry_review(self.case, self.actor, self.review.pk)
+        retry = self.client.get(url).json()
+        self.assertTrue(retry["active"])
+        self.assertEqual(self.publish(), 1)
+        complete = self.client.get(url).json()
+        self.assertFalse(complete["active"])
+        self.assertGreater(complete["versions"]["work"], retry["versions"]["work"])
 
     def test_revocation_after_confirmation_prevents_publication(self):
         self.stage("message_1.json", source_page(message(content="Synthetic line.")))

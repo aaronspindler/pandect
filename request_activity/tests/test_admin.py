@@ -155,6 +155,18 @@ class RequestActivityAdminTests(TestCase):
             self.reader.lookup.call_args.kwargs["cursor"], (OBSERVED_AT, EVENT_ID)
         )
 
+    def test_filtered_request_returns_with_cursor_without_url_parameters(self):
+        self.client.force_login(self.superuser)
+        cursor = f"{OBSERVED_AT.isoformat()}|{EVENT_ID}"
+        response = self.client.post(self.detail, {"cursor": cursor, "ip": "192.0.2.11"})
+        self.assertContains(response, "Back to filtered requests")
+        self.assertContains(response, f'name="cursor" value="{cursor}"')
+        self.assertContains(response, 'name="ip" value="192.0.2.11"')
+        self.assertNotContains(response, "?ip=")
+        self.assertNotContains(
+            self.client.get(self.detail), "Back to filtered requests"
+        )
+
     def test_get_query_parameters_do_not_drive_private_search(self):
         self.client.force_login(self.superuser)
         response = self.client.get(self.url, {"ip": "198.51.100.24"})

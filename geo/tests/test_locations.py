@@ -301,6 +301,23 @@ class LocationViewTests(EvidenceViewTestMixin, TestCase):
         results = self.client.get(self.url("list"), {"q": "Synthetic person"})
         self.assertEqual(results.context["page_obj"].paginator.count, 4)
 
+    def test_matching_names_and_vehicle_descriptions_are_distinct_in_selectors(self):
+        from vehicle.models import Vehicle
+
+        self.login("editor")
+        for index in (1, 2):
+            Person.objects.create(
+                case=self.case, first_name="Sam", phone_number=f"555-{index}"
+            )
+            Vehicle.objects.create(
+                case=self.case, make="Van", license_plate=f"PLATE-{index}"
+            )
+        people = self.client.get(self.url("create"), {"kind": "person-location"})
+        vehicles = self.client.get(self.url("create"), {"kind": "vehicle-location"})
+        for index in (1, 2):
+            self.assertContains(people, f"Sam · 555-{index}")
+            self.assertContains(vehicles, f"Van · PLATE-{index}")
+
     def test_person_delete_retains_location_evidence_and_case_counts_it(self):
         self.login("owner")
         for kind in LOCATION_KINDS:

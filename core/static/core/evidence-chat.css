@@ -248,6 +248,8 @@
 .chat-idle, .chat-unavailable { color: var(--secondary); }
 .chat-idle, .chat-unavailable:last-child { margin: 0; }
 .chat-composer { margin: 0; }
+.chat-scope { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-block-end: .5rem; }
+.chat-scope select { width: auto; max-width: 100%; }
 .chat-compose-box {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

@@ -24,6 +24,7 @@ from django.db.models import (
 from django.db.models.functions import Cast, Coalesce
 from django.http import Http404
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare, salted_hmac
 
 from cases.permissions import get_case_for_verified_user
 from core.analysis.errors import AnalysisError
@@ -397,6 +398,12 @@ def attributions_for_source(case, source):
     )
 
 
+def attribution_revision(row):
+    return salted_hmac(
+        "writing.change", f"{row.pk}:{row.updated_at.isoformat()}", algorithm="sha256"
+    ).hexdigest()
+
+
 def assign_writing(
     actor,
     case_id,
@@ -408,6 +415,7 @@ def assign_writing(
     end,
     confirmed=False,
     source_version=None,
+    replace_revision="",
 ):
     """Pin the selected span to an investigator's case-scoped attribution."""
     if type(confirmed) is not bool:
@@ -444,6 +452,16 @@ def assign_writing(
             raise ValidationError(
                 "Choose a span that does not overlap an earlier attribution."
             )
+        existing = previous.filter(start=start, end=end).first()
+        if existing or replace_revision:
+            if not existing or not constant_time_compare(
+                replace_revision, attribution_revision(existing)
+            ):
+                raise ValidationError(
+                    "Review the current attribution and choose Change attribution "
+                    "before replacing the writer or confirmation.",
+                    code="attribution_changed",
+                )
         row, _ = WrittenAttribution.objects.update_or_create(
             case=case,
             **_source_filter(source),

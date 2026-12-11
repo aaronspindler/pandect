@@ -292,11 +292,20 @@ class VehicleInterfaceTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 403)
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(url), "Delete Example Motors Hatchback?")
+        confirmation = self.client.get(url)
+        self.assertContains(confirmation, "Delete Example Motors Hatchback?")
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
         self.assertEqual(self.client.post(url).status_code, 400)
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
-        response = self.client.post(url, {"confirm": "on"})
+        self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 400)
+        revision = confirmation.context["form"]["revision"].value()
+        self.vehicle.license_plate = "CHANGED"
+        self.vehicle.save()
+        changed = self.client.post(url, {"confirm": "on", "revision": revision})
+        self.assertContains(changed, "CHANGED", status_code=409)
+        self.assertFalse(changed.context["form"]["confirm"].value())
+        current = changed.context["form"]["revision"].value()
+        response = self.client.post(url, {"confirm": "on", "revision": current})
         self.assertRedirects(response, self.url(), fetch_redirect_response=False)
         self.assertFalse(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
         self.assertTrue(Vehicle.objects.filter(pk=self.other_vehicle.pk).exists())
@@ -371,7 +380,11 @@ class VehicleInterfaceTests(TestCase):
         confirmation = self.client.get(self.url("delete", created) + query)
         self.assertContains(confirmation, self.url("detail", created) + html_query)
         response = self.client.post(
-            self.url("delete", created) + query, {"confirm": "on"}
+            self.url("delete", created) + query,
+            {
+                "confirm": "on",
+                "revision": confirmation.context["form"]["revision"].value(),
+            },
         )
         self.assertRedirects(
             response, self.url() + query, fetch_redirect_response=False
@@ -477,7 +490,9 @@ class VehicleInterfaceTests(TestCase):
         response = self.client.get(url)
         self.assertEqual(response.context["vehicles_count"], 1)
         self.assertContains(response, "Vehicles")
-        response = self.client.post(url, {"confirm": "on"})
+        response = self.client.post(
+            url, {"confirm": "on", "revision": response.context["revision"]}
+        )
         self.assertEqual(response.status_code, 302)
         self.assertFalse(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
         self.assertTrue(Vehicle.objects.filter(pk=self.other_vehicle.pk).exists())

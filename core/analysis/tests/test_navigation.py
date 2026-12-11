@@ -36,6 +36,72 @@ from text.models import TextEvidence
 
 
 class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
+    def test_opened_source_waits_for_an_explicit_sample_assignment(self):
+        self.login("editor")
+        selected, first, second = [f"text:{self.text().pk}" for _ in range(3)]
+        chooser = reverse(
+            "core:analysis:create",
+            args=[self.case.pk],
+            query={"operation": "style_change", "source": selected},
+        )
+        self.assertContains(self.client.get(chooser), "Choose a writing sample")
+        payload = {
+            "operation": "style_change",
+            "submission_id": uuid4(),
+            f"assign:{selected}": "unassigned",
+            f"assign:{first}": "group_a",
+            f"assign:{second}": "group_b",
+        }
+        browsed = self.client.post(chooser, payload | {"browse_sources": "clear"})
+        self.assertContains(browsed, "Choose a writing sample")
+        self.assertContains(
+            self.client.post(chooser, payload), "Assign every selected source"
+        )
+        self.assertFalse(AnalysisRun.objects.filter(operation="style_change").exists())
+
+    def test_stale_cursor_and_archived_selection_require_explicit_removal(self):
+        note = self.text()
+        lost = self.text()
+        self.login("editor")
+        self.client.post(self.url("archive", lost), {"action": "archive"})
+        chooser = reverse("core:analysis:create", args=[self.case.pk])
+        payload = {
+            "operation": "entities",
+            "browse_sources": "next",
+            "sources": [f"text:{note.pk}", f"text:{lost.pk}"],
+            "source_after": f"text:{uuid4()}",
+            "submission_id": uuid4(),
+        }
+        response = self.client.post(
+            chooser, payload, headers={"X-Pandect-Analysis-Browse": "1"}
+        )
+        self.assertContains(response, "The source list changed.")
+        self.assertContains(response, "Remove unavailable source")
+        self.assertTrue(response.context["has_blocked_selection"])
+        self.assertEqual(
+            response.context["form"].unavailable_sources, [f"text:{lost.pk}"]
+        )
+        submitted = self.client.post(chooser, payload | {"browse_sources": ""})
+        self.assertIn("sources", submitted.context["form"].errors)
+        self.assertFalse(AnalysisRun.objects.filter(operation="entities").exists())
+        removed = self.client.post(
+            chooser, payload | {"remove_source": f"text:{lost.pk}"}
+        )
+        self.assertFalse(removed.context["has_blocked_selection"])
+        self.assertEqual(
+            removed.context["form"]["sources"].value(), [f"text:{note.pk}"]
+        )
+
+    def test_unavailable_search_never_implies_no_suitable_evidence(self):
+        self.login("editor")
+        chooser = reverse("core:analysis:create", args=[self.case.pk])
+        response = self.client.get(
+            chooser, {"operation": "entities", "q": "search offline"}
+        )
+        self.assertTrue(response.context["search_notice"])
+        self.assertNotContains(response, "No suitable sources")
+        self.assertContains(response, "Browse all sources")
+
     def test_claim_selection_recovers_when_the_saved_page_vanishes(self):
         source = self.text()
         self.login("editor")

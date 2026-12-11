@@ -11,10 +11,14 @@
     {% csrf_token %}
     {% include 'ui/components/form_errors.html' %}
     {% if form.saved_username %}
-    <div class="field-grid">
-      {% include 'ui/components/form_field.html' with field=form.saved_username only %}
-      {% include 'ui/components/form_field.html' with field=form.new_username only %}
-    </div>
+    <fieldset class="form-layout">
+      <legend>Which username should Sherlock check? Choose one.</legend>
+      {% include 'ui/components/form_field.html' with field=form.saved_username required_group=True only %}
+      <details class="disclosure"{% if form.new_username.value or form.new_username.errors %} open{% endif %}>
+        <summary>Enter a new username instead</summary>
+        {% include 'ui/components/form_field.html' with field=form.new_username required_group=True only %}
+      </details>
+    </fieldset>
     {% else %}
     {% include 'ui/components/form_field.html' with field=form.new_username only %}
     {% endif %}

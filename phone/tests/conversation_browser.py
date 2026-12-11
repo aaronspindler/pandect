@@ -282,6 +282,7 @@ class ConversationBrowserTests(BrowserTestCase):
                 for case, state in ((self.case, "populated"), (empty_case, "empty")):
                     page.goto(self.url("phone:conversation_list", case_id=case.pk))
                     add = page.get_by_role("link", name="Add text message", exact=True)
+                    page.get_by_text("Import messages", exact=True).press("Enter")
                     upload = page.get_by_role(
                         "link", name="Import message CSV", exact=True
                     )
@@ -1545,7 +1546,7 @@ class ConversationBrowserTests(BrowserTestCase):
                     )
                 ).to_be_visible()
                 page.get_by_role("link", name="Processing", exact=True).press("Enter")
-                pending = page.get_by_role("region", name="Pending", exact=True)
+                pending = page.get_by_role("region", name="Waiting", exact=True)
                 job = pending.get_by_role(
                     "link", name=re.compile("conversation grouping", re.I)
                 )

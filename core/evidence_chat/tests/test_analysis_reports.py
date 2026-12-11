@@ -94,6 +94,18 @@ class SavedAnalysisTests(EvidenceTestMixin, TestCase):
             )
 
             row = rows[-1]
+            cutoff = timezone.now()
+            TextMessageEvidence.objects.filter(pk=row.pk).update(
+                archive_changed_at=timezone.now(), archive_changed_by=self.owner
+            )
+            self.assertIsNone(
+                read_analysis_material(self.case, result.pk, 0, 1600, through=cutoff)
+            )
+            self.assertIsNotNone(
+                read_analysis_material(
+                    self.case, result.pk, 0, 1600, through=timezone.now()
+                )
+            )
             TextMessageEvidence.objects.filter(pk=row.pk).update(body="Changed bytes")
             self.assertIsNone(corpus.read_window(self.case, report.locator))
             TextMessageEvidence.objects.filter(pk=row.pk).update(body=row.body)
@@ -272,8 +284,21 @@ class SavedAnalysisTests(EvidenceTestMixin, TestCase):
         TextMessageEvidence.objects.filter(pk=row.pk).update(
             is_archived=False, archive_changed_at=timezone.now()
         )
+        # The uncited member was restored after this earlier cutoff. Check
+        # both cold and warm reads without widening the old selection.
+        self.assertIsNone(
+            read_analysis_material(self.case, result.pk, 0, 1600, through=cutoff)
+        )
         self.assertIsNotNone(corpus.read_window(self.case, report.locator))
         self.assertIsNotNone(services.inspect_turn(turn))
+        self.assertIsNotNone(
+            read_analysis_material(
+                self.case, result.pk, 0, 1600, through=timezone.now()
+            )
+        )
+        self.assertIsNone(
+            read_analysis_material(self.case, result.pk, 0, 1600, through=cutoff)
+        )
         # The previous case must also invalidate if a record or a reported
         # party moves away. No selected message need otherwise have changed.
         TextMessageEvidence.objects.filter(pk=row.pk).update(case=self.other_case)

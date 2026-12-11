@@ -104,6 +104,17 @@ def _digest(value):
     ).hexdigest()
 
 
+def _read_window(turn, locator, start):
+    return corpus.read_window(
+        turn.case,
+        locator,
+        start,
+        WINDOW,
+        through=turn.started_at,
+        approved_run=turn.plan.get("saved_extraction"),
+    )
+
+
 def _read(turn, refs):
     sources = dict(
         turn.sources.filter(
@@ -116,7 +127,7 @@ def _read(turn, refs):
         loc = sources.get(key)
         if loc is None or not context_source_allowed(turn.case, loc, filters):
             raise AnalysisError("source_changed")
-        row = corpus.read_window(turn.case, loc, start, WINDOW)
+        row = _read_window(turn, loc, start)
         if row is None:
             raise AnalysisError("source_changed")
         windows.append(engine.Window(loc, start, row["text"]))
@@ -129,7 +140,7 @@ def _windows(turn, pairs):
     for loc, start in pairs:
         if not context_source_allowed(turn.case, loc, filters):
             continue
-        row = corpus.read_window(turn.case, loc, start, WINDOW)
+        row = _read_window(turn, loc, start)
         if row and row["text"]:
             out.append(engine.Window(loc, start, row["text"]))
     return out
@@ -337,9 +348,9 @@ def _review(turn):
     filters, clarify = engine_counts.structured_question(turn, turn.question)
     literal = engine_counts.literal_question(turn)
     population = review_population(turn.question, explicit=True)
+    clarify = clarify or review_filter_problem(turn.question)
     if not (filters or clarify or literal or population):
         return False
-    clarify = clarify or review_filter_problem(turn.question)
     scope = question_filters(turn)
     if population == "text-message" and not clarify:
         if scope.get("record_type", "text-message") != "text-message":
@@ -372,8 +383,8 @@ def _act(turn, decision):
             turn,
             engine.empty_answer(
                 clarification=(
-                    "This question needs a wider evidence review. To request one, "
-                    "ask again with “Full review:” before the question."
+                    "This question needs a wider evidence review. "
+                    "Choose a review scope and send the question again."
                 )
             ),
             used,

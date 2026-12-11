@@ -376,12 +376,19 @@ class PersonWritingBrowserTests(BrowserTestCase):
                         evidence_id=letter.pk,
                     )
                 )
+                page.get_by_text("Analyze evidence", exact=True).press("Enter")
                 page.get_by_role("link", name="Attribute writing").press("Enter")
+                if engine == self.engines[0]:
+                    page.get_by_label("Entire source", exact=True).check()
+                    save = "Add attribution"
+                else:
+                    page.get_by_role("link", name="Change attribution").press("Enter")
+                    save = "Replace attribution"
                 page.get_by_label("Writer", exact=True).select_option(
                     str(self.person.pk)
                 )
                 page.get_by_label("I have confirmed who wrote this passage").check()
-                page.get_by_role("button", name="Save attribution").press("Enter")
+                page.get_by_role("button", name=save).press("Enter")
                 expect(
                     page.get_by_role("heading", name="Attributed writing")
                 ).to_be_visible()
@@ -842,10 +849,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ):
                     page.get_by_label(
                         f"Text message · {record.title}", exact=True
-                    ).check()
-                    page.get_by_label(label, exact=True).select_option(
-                        f"text-message:{record.pk}"
-                    )
+                    ).select_option(label=label)
                 self.check_layout(page, engine, "pair-authorship-selection")
                 page.get_by_role("button", name="Start analysis", exact=True).press(
                     "Enter"

@@ -178,8 +178,10 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 )
 
                 page.goto(self.url("core:evidence:list", case_id=case.pk))
-                page.get_by_label("Filter evidence", exact=True).fill("captured source")
-                page.get_by_label("Filter evidence", exact=True).press("Enter")
+                page.get_by_label("Search evidence content", exact=True).fill(
+                    "captured source"
+                )
+                page.get_by_label("Search evidence content", exact=True).press("Enter")
                 expect(page.locator(".evidence-row")).to_have_count(1)
                 expect(page.locator(".evidence-row")).to_contain_text(title)
 
@@ -371,7 +373,7 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                         "heading",
                         name=re.compile(r"^(Conversation reporting|Case details)$"),
                     )
-                ).to_have_text(["Conversation reporting", "Case details"])
+                ).to_have_text(["Case details", "Conversation reporting"])
                 reporting = page.get_by_role("region", name="Conversation reporting")
                 timezone_picker = reporting.get_by_label(
                     "Reporting timezone", exact=True
@@ -381,6 +383,9 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 )
                 expect(reporting).to_contain_text("UTC (default)")
                 expect(timezone_picker).to_be_visible()
+                expect(page.locator("#advanced-models")).not_to_have_attribute(
+                    "open", ""
+                )
                 expect(
                     reporting.get_by_role(
                         "checkbox", name="Automatically analyze daily conversations"

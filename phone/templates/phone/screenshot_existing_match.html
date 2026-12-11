@@ -59,7 +59,8 @@
     </form>
   {% else %}
     {% include 'ui/components/form_errors.html' with form=forms.group_match %}
-    <form method="get" class="form-layout" action="{{ review_url }}#existing-message-match">
+    <form method="get" class="form-layout" action="{{ request.path }}#existing-message-match">
+        {% for name,value in review_list_params.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
       <input type="hidden" name="message" value="{{ selected.id }}">
       <div class="field">
         <label for="existing-message-search">Search messages from this sender</label>

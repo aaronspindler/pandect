@@ -14,6 +14,7 @@ from core.analysis.sources import selection
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, LOCATION_KINDS
 from core.models import AnalysisRun, ExtractedPassage
+from core.parser_contract import MAX_AUDIO_SECONDS, MAX_BYTES
 from phone.models import CallEvidenceAttachment
 
 TEXT_OPERATIONS = {
@@ -141,6 +142,13 @@ def _inspections(case, operation, selected, records, attachments):
         .distinct(*identity_fields)
         .values("pk", "inputs", "status", "unsupported_reason")
     )
+    if operation == "audio_metadata":
+        # Prefer a full inspection even if a playback timeline was saved later.
+        # A timeline alone can establish a decoder limit, never full coverage.
+        runs = runs.annotate(
+            timeline_only=Q(parameters__contains={"timeline_only": True}),
+            audio_values=F("result__data__items__0__values"),
+        ).order_by(*identity_fields, "timeline_only", "-created_at", "-pk")
     # A multi-source run's overall outcome cannot establish one input's format.
     return {
         (
@@ -151,6 +159,21 @@ def _inspections(case, operation, selected, records, attachments):
         ): row
         for row in runs
     }
+
+
+def _exceeds_audio_limits(values):
+    if not isinstance(values, dict):
+        return False
+    duration = values.get("Decoded duration (seconds)")
+    rate = values.get("Decoded sample rate (Hz)")
+    channels = values.get("Decoded channel count")
+    if type(duration) not in (float, int):
+        return False
+    return duration > MAX_AUDIO_SECONDS or (
+        type(rate) is int
+        and type(channels) is int
+        and duration * rate * channels * 2 > MAX_BYTES
+    )
 
 
 def _prepare_url(case, operation, value):
@@ -166,6 +189,8 @@ def source_readiness(case, operation, choices):
     records = {}
     for kind in {x["kind"] for x in selected.values()}:
         fields = ["pk", "sha256", "is_archived"]
+        if kind == "audio":
+            fields.append("byte_size")
         queryset = scoped_evidence(case, kind)
         if kind in {"text", "text-message"}:
             queryset = queryset.annotate(has_text=Q(body__regex=r"\S"))
@@ -201,6 +226,7 @@ def source_readiness(case, operation, choices):
             "facetime_id",
             "sha256",
             "file",
+            "byte_size",
         )
     }
     extracted = {
@@ -340,13 +366,23 @@ def source_readiness(case, operation, choices):
             if item.latitude is None and entry.get("geocode_candidate") is None:
                 state, blocking = "Needs accepted location", True
                 url = _prepare_url(case, "geocode_locations", value)
+        elif (
+            operation == "audio_metadata"
+            and (addition or kind == "audio")
+            and (addition or item).byte_size
+            > min(settings.PANDECT_ANALYSIS_MAX_BYTES, MAX_BYTES)
+        ):
+            state, blocking = "Exceeds full audio inspection size limit", True
         elif operation in FILE_OPERATIONS:
             checksum = addition.sha256 if addition else item.sha256
             latest = inspections.get(
                 (kind, entry["id"], entry.get("attachment_id"), checksum)
             )
             state = "Not yet inspected"
-            if latest and latest["status"] in {"complete", "partial", "empty"}:
+            if latest and latest.get("timeline_only"):
+                if _exceeds_audio_limits(latest["audio_values"]):
+                    state, blocking = "Exceeds full audio decoding limits", True
+            elif latest and latest["status"] in {"complete", "partial", "empty"}:
                 state = "Ready"
             elif (
                 latest

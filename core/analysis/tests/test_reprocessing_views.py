@@ -71,7 +71,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(
             response,
             '<button class="button button-primary" type="submit" disabled>'
-            "Start reprocessing</button>",
+            "Run checks again</button>",
             html=True,
         )
         response = self.client.post(

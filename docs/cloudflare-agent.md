@@ -34,6 +34,19 @@ service credential. The Agent stores no transcript, source text or answer in its
 Durable Object. Pandect persists the canonical turn, exact source locators,
 usage, decisions about proposed work and the processing cutoff.
 
+One dispatch can make two successive callbacks. Pandect allows 390 seconds
+for the dispatch. Each Worker callback waits up to 180 seconds and gives model
+requests a shared 150 seconds from callback entry, leaving time to validate
+and save the result. A retry uses the remaining time after a one-second wait.
+The next callback gets a fresh deadline. Keep ingress timeouts in mind when
+configuring the route.
+
+Each model attempt can use up to 4,096 output tokens, including reasoning,
+subject to lower route limits and the remaining question budget. Unknown usage
+continues to count against the budget. A failed attempt leaves room for a retry
+and verification on a fresh question. Complex answers may need a narrower
+follow-up if they exceed this per-request limit.
+
 ## Investigation and recovery
 
 Each question records the state of processing and search indexing at its evidence
@@ -42,8 +55,10 @@ or failed. The saved answer keeps that coverage notice after indexing recovers.
 
 An ordinary turn may perform five material lookups. It searches, opens exact
 passage offsets, follows cited originals or checks narrative relationships.
-Explicit type and date filters apply to ordinary turns' context, lookups and
-citations. A filtered turn leaves out prior reply prose and aggregate reports
+Unquoted `type:`, `on:`, `from:` and `through:` filters apply to context,
+lookups and citations. Invalid or conflicting filters prompt a clarification
+before Pandect reads prior replies, searches or calls a model. A filtered turn
+leaves out prior reply prose and aggregate reports
 whose full scope cannot be verified. Legacy entity notes stay out of new Chat
 context. Previously published replies retain their saved provenance.
 Each claim in an ordinary reply or a population review's representative summary
@@ -55,6 +70,12 @@ the investigator explicitly requests it. The Agent's `full_review` action asks
 the investigator to submit that request when bounded search cannot support a
 population-wide answer. An authorized
 population review freezes the source manifest and processes bounded batches.
+It checks the original cutoff when selecting and rereading evidence. This
+excludes records restored after submission, including call parents, retained
+exports and contributors to derived findings and passages. Ordinary turns also
+check every selected message behind timing and writing reports, including
+members outside the citation sample. Ask a new question to include restored
+evidence.
 For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect validates
 the returned Unicode offsets against the frozen source and discloses unreadable

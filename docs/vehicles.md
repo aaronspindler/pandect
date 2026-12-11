@@ -23,10 +23,18 @@ separate confirmation.
 
 Only owners can delete individual vehicles after named confirmation. Retained
 locations, including archived observations, and CSV imports that reference the
-vehicle block deletion. The deletion page links to those records. Whole-case
-deletion removes vehicles and observations together.
+vehicle block deletion. Both the upload selection and reviewed assignments
+count, including imports where every row was skipped as a duplicate.
+The deletion page links to those records. A change to the vehicle after the
+page opens requires reviewing its current details and confirming again.
+Whole-case deletion removes vehicles and observations together.
 
-Details paginate active locations at 25 per page. Owners and editors have
+Details paginate active locations and linked CSV imports separately at 25 per
+page. The deletion review also lists archived blockers on its own pages.
+Selectors distinguish matching descriptions with the reported plate or VIN
+suffix and use a short record reference for remaining ties. When recording a
+vehicle location in a case without vehicles, adding one returns to the form
+with that vehicle selected. Owners and editors have
 **Add a location** and **Import vehicle locations** beside **Edit vehicle**.
 Both preselect the current vehicle. Review CSV asset associations explicitly.
 See [CSV imports](vehicle-location-imports.md) for formats, limits and recovery.

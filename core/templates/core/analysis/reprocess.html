@@ -1,9 +1,9 @@
 {% extends 'core/analysis/base.html' %}
-{% block title %}Reprocess evidence · {{ case.name }}{% endblock %}
+{% block title %}Run checks again · {{ case.name }}{% endblock %}
 {% block content %}
 <a class="back-link" href="{% url 'core:analysis:processing' case.pk %}">Back to Processing</a>
 <header class="page-header">
-  <h1>Reprocess evidence</h1>
+  <h1>Run checks again</h1>
 </header>
 
 <form method="post" class="analysis-form form-layout" novalidate data-unsaved-form>
@@ -13,7 +13,7 @@
   {% if form.evidence_types.field.choices or form.evidence_types.errors %}
   <fieldset class="analysis-sources{% if form.evidence_types.errors %} field-error{% endif %}" id="{{ form.evidence_types.auto_id }}_group" aria-describedby="reprocess-types-help{% if form.evidence_types.aria_describedby %} {{ form.evidence_types.aria_describedby }}{% endif %}" tabindex="-1">
     <legend>Choose evidence types</legend>
-    <p class="help-text" id="reprocess-types-help">{% if form.evidence_types.field.choices %}Runs applicable checks on currently active evidence of these types.{% else %}The case has no active evidence to select.{% endif %}</p>
+    <p class="help-text" id="reprocess-types-help">{% if form.evidence_types.field.choices %}All active types are selected initially ({{ active_count }} record{{ active_count|pluralize }}). Uncheck any types to leave out.{% else %}The case has no active evidence to select.{% endif %}</p>
     <div class="reprocess-types">
       {% for choice in form.evidence_types %}<label for="{{ choice.id_for_label }}">{{ choice.tag }}<span>{{ choice.choice_label }}</span></label>{% endfor %}
     </div>
@@ -24,12 +24,18 @@
   <details class="disclosure">
     <summary>Included methods and coverage</summary>
     <p>Reprocessing runs the same checks as evidence intake. Comparisons cover the sources listed with each result.</p>
-    <p><a href="{% url 'core:analysis:create' case.pk %}">Choose analysis</a> to ask a question, compare two writing samples or a claimed event, or search a chosen area.</p>
+    <p><a href="{% url 'core:analysis:create' case.pk %}">Analyze evidence</a> to compare writing samples, check a claim or search an area. Ask questions in <a href="{% url 'core:chat:list' case.pk %}">Evidence chat</a>.</p>
   </details>
 
   {% if not active_count %}<p class="notice" role="status">No active evidence is available. <a href="{% url 'core:evidence:create' case.pk %}">Add evidence</a> to start processing.</p>{% endif %}
+  {% if active_count %}
+    <p>Reprocessing covers every active record of the checked types. Earlier results stay in history.</p>
+    {% if search_permitted %}<p>Cloudflare AI Search may index eligible passages and source details.</p>{% endif %}
+    {% if transfers %}<p>Depending on the checked types, applicable checks may send the following material.</p>
+    {% include 'core/analysis/transfers.html' with transfers=transfers only %}{% endif %}
+  {% endif %}
   <div class="form-actions">
-    <button class="button button-primary" type="submit"{% if not active_count %} disabled{% endif %}>Start reprocessing</button>
+    <button class="button button-primary" type="submit"{% if not active_count %} disabled{% endif %}>Run checks again</button>
     <a class="button button-secondary" href="{% url 'core:analysis:processing' case.pk %}">Cancel</a>
   </div>
 </form>

@@ -26,23 +26,22 @@ def attach_message_attachments(case, messages, *, context_ids=None):
     recordings = scoped_evidence(case, "audio").in_bulk(recording_ids)
     for message in by_id.values():
         message.imported_attachments = []
+        message.archived_attachment_count = 0
         message.voice_recording = recordings.get(message.voice_note_id)
     selected = _occurrences(case)
     if context_ids is not None:
         selected = selected.filter(context_id__in=context_ids)
     occurrences = (
-        selected.filter(
-            Q(image__is_archived=False)
-            | Q(audio__is_archived=False)
-            | Q(document__is_archived=False),
-            context__message_id__in=by_id,
-        )
+        selected.filter(context__message_id__in=by_id)
         .select_related("image", "audio", "document", "context")
         .only(
             "context__message_id",
             "context__parser_version",
             "kind",
             "part",
+            "image__is_archived",
+            "audio__is_archived",
+            "document__is_archived",
             "image__original_filename",
             "audio__original_filename",
             "document__original_filename",
@@ -50,13 +49,17 @@ def attach_message_attachments(case, messages, *, context_ids=None):
         .order_by("context__created_at", "context_id", "part", "pk")
     )
     for occurrence in occurrences:
+        message = by_id[occurrence.context.message_id]
+        if occurrence.evidence.is_archived:
+            message.archived_attachment_count += 1
+            continue
         occurrence.show_thumbnail = occurrence.evidence_kind == "image" and (
             occurrence.context.parser_version == PARSER_VERSION
             or occurrence.evidence.original_filename.lower().endswith(
                 (".png", ".jpg", ".jpeg")
             )
         )
-        by_id[occurrence.context.message_id].imported_attachments.append(occurrence)
+        message.imported_attachments.append(occurrence)
 
 
 def voice_note_source(case, audio):

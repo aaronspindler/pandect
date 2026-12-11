@@ -5,14 +5,14 @@
 <header class="page-header">
   <div><h1>Notes</h1><p class="notes-target"><strong>{{ target.title }}</strong></p><p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p></div>
   <div class="actions">
-    {% if back_url %}<a class="button button-secondary" href="{{ back_url }}">Back to Important</a>{% endif %}
+    {% if back_url %}<a class="button button-secondary" href="{{ back_url }}">Back to Important items</a>{% endif %}
     <a class="button button-secondary" href="{{ source_url }}">Open source</a>
   </div>
 </header>
 
 {% partialdef dialog inline %}
 {% if can_edit and item.marked_at %}
-  <form method="post" class="content-section" id="write-note" aria-label="Add a note">
+  <form method="post" class="content-section" id="write-note" data-unsaved-form aria-label="Add a note">
     {% csrf_token %}
     {% if quick_dialog %}<p>{{ target.title }}</p>{% endif %}
     {% include 'ui/components/form_errors.html' %}

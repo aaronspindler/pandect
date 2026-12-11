@@ -1,6 +1,7 @@
 {% extends "ui/base.html" %}
 {% load static %}
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/evidence-intake.css' %}">{% endblock %}
+{% load evidence_processing %}
 {% block title %}Add evidence · {{ case.name }}{% endblock %}
 {% block extra_js %}{% include 'core/evidence/assets.html' only %}{% endblock %}
 {% block content %}
@@ -38,28 +39,29 @@
       <p role="status" data-upload-status>No files selected.</p>
       <div data-upload-entries></div>
     </section>
+    {% processing_notice case %}
     <div class="actions" data-upload-actions hidden><button class="button button-primary" type="submit" disabled>Upload files</button><a class="button button-secondary" href="{{ intake_url }}" data-new-batch hidden>Start another batch</a></div>
   </form>
   </section>
   <div class="evidence-intake-methods">
-  <section class="content-section form-layout" aria-labelledby="add-record-heading">
-    <h2 id="add-record-heading" tabindex="-1">Add a record</h2>
+  <details class="content-section form-layout" data-intake-method open>
+    <summary><h2 id="add-record-heading" tabindex="-1">Add a record</h2> <span class="muted">Text, messages, calls and locations</span></summary>
     <nav class="evidence-intake-links" aria-labelledby="add-record-heading">
       <a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind="text" %}">Add text</a>
       {% for kind,label in manual_kinds %}<a class="record-link" href="{% url 'core:evidence:create' case.pk %}{% querystring intake_params kind=kind %}">{% if kind == "facetime" %}Add FaceTime call{% else %}Add {{ label|lower }}{% endif %}</a>{% endfor %}
     </nav>
-  </section>
-  <section class="content-section form-layout" aria-labelledby="import-records-heading">
-    <h2 id="import-records-heading" tabindex="-1">Import records</h2>
+  </details>
+  <details class="content-section form-layout" data-intake-method open>
+    <summary><h2 id="import-records-heading" tabindex="-1">Import records</h2> <span class="muted">Message exports, screenshots, call history and vehicle locations</span></summary>
     <nav class="evidence-intake-links" aria-labelledby="import-records-heading">
       <a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import vehicle locations</a>
-      <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params %}">Import message CSV</a>
-      <a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}{% querystring intake_params %}">Import message HTML</a>
+      <a class="record-link" href="{% url 'phone:imessage_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import message CSV</a>
+      <a class="record-link" href="{% url 'phone:imessage_html_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import message HTML</a>
       <a class="record-link" href="{% url 'phone:instagram_start' case_id=case.pk %}{% querystring intake_params %}">Import Instagram messages</a>
-      <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}{% querystring intake_params %}">Import message screenshots</a>
+      <a class="record-link" href="{% url 'phone:screenshot_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import message screenshots</a>
       <a class="record-link" href="{% url 'phone:call_history_upload' case_id=case.pk %}{% querystring intake_params from='intake' %}">Import call history CSV</a>
     </nav>
-  </section>
+  </details>
   </div>
   </div>
 </div>

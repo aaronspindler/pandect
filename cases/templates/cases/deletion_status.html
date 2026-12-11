@@ -9,9 +9,10 @@
   </div>
   {% if can_retry %}
     <div class="form-panel">
-      <p>The worker has not confirmed deletion. Check that the prior worker has stopped before retrying.</p>
+      <p>Deletion is taking longer than expected. You can retry safely. If it stays pending, ask the installation operator for help.</p>
+      {% include "cases/deletion_inventory.html" %}
       <form method="post">
-        {% csrf_token %}{% include "ui/components/form_fields.html" %}
+        {% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">{% include "ui/components/form_fields.html" %}
         <button class="button button-danger" type="submit">Retry deletion</button>
       </form>
     </div>

@@ -10,9 +10,7 @@ from core.evidence.types import KINDS
 from core.models import ChatTurn
 
 QUOTED_TEXT = re.compile(r"""“[^”]*”|‘[^’]*’|"[^"]*"|(?<!\w)'[^']*'(?!\w)""")
-TYPE = re.compile(r"(?<!\S)type:([\w-]+)\b", re.I)
-DATE = re.compile(r"(?<!\S)(from|through|on):(\d{4}-\d{2}-\d{2})\b", re.I)
-SCOPE_TOKEN = re.compile(r"(?<!\S)(type|from|through|on):(\S*)", re.I)
+SCOPE_TOKEN = re.compile(r"(?:^|[\s(\[:])(type|from|through|on):(\S*)", re.I)
 SCOPE_TYPES = (*KINDS, "finding")
 FIELDS = {"passage": "extraction", "finding": "finding"}
 REQUEST_PREFIX = r"^\s*(?:(?:please|can you|could you)\s+)?"
@@ -61,44 +59,49 @@ def normalize_date_filters(question):
     return re.sub(r"\b(on|from|through)\s+(?=\d{4}-\d)", r"\1:", question, flags=re.I)
 
 
-def search_filters(question, timezone_name):
-    # A date inside a quotation or in the narrative may be a claim to verify.
-    # Only a filter explicitly supplied by the investigator constrains retrieval.
-    query = QUOTED_TEXT.sub(" ", question)
+def _scope(question, timezone_name):
+    """Parse only explicit, unquoted filters. Never apply a partial scope."""
     selected = {}
-    match = TYPE.search(query)
-    if match and match[1].lower() in SCOPE_TYPES:
-        selected["record_type"] = match[1].lower()
-    for mode, day in DATE.findall(query):
-        try:
-            value = date.fromisoformat(day)
-        except ValueError:
+    start = end = None
+    for field, value in SCOPE_TOKEN.findall(QUOTED_TEXT.sub(" ", question)):
+        field = field.lower()
+        value = value.rstrip(".?!,)]").lower()
+        if field == "type":
+            if value not in SCOPE_TYPES or selected.get("record_type", value) != value:
+                return {}, "Which record type should I review? Check the type: filter."
+            selected["record_type"] = value
             continue
-        zone = ZoneInfo(timezone_name)
-        if mode.lower() in ("from", "on"):
-            selected["start"] = datetime.combine(value, time.min, zone)
-        if mode.lower() in ("through", "on") and value < date.max:
-            selected["end"] = datetime.combine(
-                value + timedelta(days=1), time.min, zone
-            )
-    return selected
+        try:
+            day = date.fromisoformat(value)
+            if day.isoformat() != value:
+                raise ValueError
+        except ValueError:
+            return {}, "Which calendar date should I use? Enter it as YYYY-MM-DD."
+        if field in ("from", "on"):
+            if start and start != day:
+                return {}, "Which start date should I use?"
+            start = day
+        if field in ("through", "on"):
+            if end and end != day:
+                return {}, "Which end date should I use?"
+            end = day
+    if start and end and start > end:
+        return {}, "Choose a date range with the start on or before the end."
+    if start:
+        selected["start"] = datetime.combine(start, time.min, ZoneInfo(timezone_name))
+    if end and end < date.max:
+        selected["end"] = datetime.combine(
+            end + timedelta(days=1), time.min, ZoneInfo(timezone_name)
+        )
+    return selected, ""
 
 
 def review_filter_problem(question):
-    """Ask before a complete review falls back to a wider source population."""
-    for field, value in SCOPE_TOKEN.findall(QUOTED_TEXT.sub(" ", question)):
-        value = value.rstrip(".?!,)")
-        if field.lower() == "type":
-            if value.lower() not in SCOPE_TYPES:
-                return "Which record type should I review? Check the type: filter."
-        else:
-            try:
-                day = date.fromisoformat(value)
-                if value != day.isoformat():
-                    raise ValueError
-            except ValueError:
-                return "Which calendar date should I use? Enter it as YYYY-MM-DD."
-    return ""
+    return _scope(question, "UTC")[1]
+
+
+def search_filters(question, timezone_name):
+    return _scope(question, timezone_name)[0]
 
 
 def question_filters(turn):
@@ -134,6 +137,12 @@ def preceding_review_clarification(turn):
 def review_restart_code(turn):
     if turn.error_code in {"chat_review_scope_retired", REVIEW_INTENT_REQUIRED}:
         return turn.error_code
+    if (
+        turn.status != "complete"
+        and turn.plan.get("stage", "start") != "start"
+        and review_filter_problem(turn.question)
+    ):
+        return "chat_review_scope_retired"
     if turn.mode != "full":
         return ""
     version = turn.plan.get("review_version")

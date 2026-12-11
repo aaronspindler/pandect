@@ -243,7 +243,9 @@ class WorkspaceBrowserTests(BrowserTestCase):
                     page.set_viewport_size({"width": width, "height": height})
                     self.sign_in(page)
                     page.goto(self.url("core:evidence:list", case_id=self.case.pk))
-                    search = page.get_by_role("searchbox", name="Filter evidence")
+                    search = page.get_by_role(
+                        "searchbox", name="Search evidence content"
+                    )
                     search.fill("Record")
                     page.wait_for_url("**/evidence/?q=Record")
                     page.get_by_role("link", name="Next page", exact=True).click()
@@ -414,7 +416,9 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(rows).to_have_count(25)
                 with page.expect_request(tools):
                     rail.click()
-                evidence_filter = page.get_by_role("searchbox", name="Filter evidence")
+                evidence_filter = page.get_by_role(
+                    "searchbox", name="Search evidence content"
+                )
                 with page.expect_response(
                     lambda response: response.ok and "q=Record+04" in response.url
                 ):
@@ -512,8 +516,10 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(rows).to_have_count(2)
                 page.goto(evidence_url + "?type=text&state=all&page=2")
                 filters = page.get_by_role("search", name="Evidence list filter")
-                filters.get_by_role("searchbox", name="Filter evidence").fill("Record")
-                filters.get_by_role("button", name="Apply evidence filter").press(
+                filters.get_by_role("searchbox", name="Search evidence content").fill(
+                    "Record"
+                )
+                filters.get_by_role("button", name="Submit evidence search").press(
                     "Enter"
                 )
                 self.assertEqual(

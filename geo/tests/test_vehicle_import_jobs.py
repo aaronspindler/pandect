@@ -1,11 +1,16 @@
 import io
 from unittest.mock import patch
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import transaction
 from django.test import SimpleTestCase, TestCase
+from django.urls import reverse
 
+from cases.deletion import CaseDeletionBlocked, delete_case_record
+from cases.transfer_graph import capture, insert
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
@@ -17,6 +22,7 @@ from geo.vehicle_import_jobs import (
     retry_import,
 )
 from geo.vehicle_imports import HEADERS, iter_csv
+from vehicle.models import Vehicle
 
 
 class StreamingVehicleCSVTests(SimpleTestCase):
@@ -87,6 +93,71 @@ class VehicleImportJobBoundaryTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(second.rows.get().duplicate)
         self.assertFalse(second.observations.exists())
         self.assertEqual(VehicleLocationEvidence.objects.count(), 1)
+
+    def test_all_skipped_reviewed_assignment_blocks_deletion_in_product_and_admin(self):
+        first = self.batch()
+        self.queue_completion(first)
+        self.assertEqual(self.run_job(first), "complete")
+        second = self.batch()
+        self.vehicle = Vehicle.objects.create(case=self.case, model="Second")
+        self.queue_completion(second)
+        self.assertEqual(self.run_job(second), "complete")
+        self.assertIsNone(second.selected_vehicle_id)
+        self.assertFalse(second.observations.exists())
+        with self.assertRaises(CaseDeletionBlocked):
+            delete_case_record(self.vehicle, self.case.pk)
+
+        owner = self.users["owner"]
+        owner.is_staff = owner.is_superuser = True
+        owner.save(update_fields=("is_staff", "is_superuser"))
+        self.login("owner")
+        delete = reverse("vehicle:delete", args=(self.case.pk, self.vehicle.pk))
+        review = reverse("geo:vehicle_import_review", args=(self.case.pk, second.pk))
+        self.assertContains(self.client.get(delete), review)
+        self.assertContains(
+            self.client.post(delete, {"confirm": "on"}), review, status_code=400
+        )
+        admin = reverse("admin:vehicle_vehicle_delete", args=(self.vehicle.pk,))
+        for response in (
+            self.client.get(admin),
+            self.client.post(admin, {"post": "yes"}),
+        ):
+            self.assertContains(response, "linked to a retained location import")
+        self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
+
+    def test_retry_with_missing_target_reopens_review_with_remaining_attempts(self):
+        batch = self.batch()
+        self.queue_completion(batch)
+        for attempt, status in enumerate(("failed", "running"), start=2):
+            old_token = batch.job_token
+            saved = VehicleLocationImport.objects.filter(pk=batch.pk)
+            saved.update(status=status)
+            with self.assertRaises(CaseDeletionBlocked):
+                delete_case_record(self.vehicle, self.case.pk)
+            # Simulate a mapping left by an earlier release.
+            saved.update(vehicle_mapping={"0": str(uuid4())})
+            batch = retry_import(
+                self.users["editor"],
+                self.case.pk,
+                batch.pk,
+                worker_stopped=status == "running",
+            )
+            self.assertEqual(batch.status, "review")
+            self.assertEqual(batch.error_code, "vehicle_unavailable")
+            self.assertNotEqual(old_token, batch.job_token)
+            self.queue_completion(batch)
+            self.assertEqual(batch.attempts, attempt)
+        self.assertEqual(self.run_job(batch), "complete")
+        self.assertEqual(batch.observations.get().vehicle, self.vehicle)
+
+    def test_failed_publication_retries_without_reassignment_for_same_confirmer(self):
+        batch = self.batch()
+        self.queue_completion(batch)
+        VehicleLocationImport.objects.filter(pk=batch.pk).update(status="failed")
+        retried = retry_import(self.users["editor"], self.case.pk, batch.pk)
+        self.assertEqual(retried.attempts, 2)
+        self.assertEqual(self.run_job(retried), "complete")
+        self.assertEqual(retried.observations.get().uploaded_by, self.users["editor"])
 
     def test_deleted_matches_stop_suppressing_the_first_row_across_chunks(self):
         first = self.batch()
@@ -209,6 +280,37 @@ class VehicleImportJobBoundaryTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(staged.rows.count(), 1)
         self.assertFalse(VehicleLocationEvidence.objects.exists())
 
-        retried = retry_import(self.users["owner"], self.case.pk, staged.pk)
-        self.assertEqual(self.run_job(retried), "complete")
-        self.assertEqual(retried.observations.get().uploaded_by, self.users["owner"])
+        self.login("owner")
+        url = reverse("geo:vehicle_import_review", args=(self.case.pk, staged.pk))
+        review = self.client.post(url, {"action": "retry"}, follow=True)
+        self.assertContains(review, "Another investigator confirmed this import")
+        self.assertContains(review, f'value="{self.vehicle.pk}" selected')
+        staged.refresh_from_db()
+        self.assertEqual(staged.requested_by, self.users["editor"])
+        self.assertEqual(self.run_job(staged), "review")
+        self.assertFalse(staged.observations.exists())
+        data = {"vehicle_0": str(self.vehicle.pk)}
+        self.assertEqual(self.client.post(url, data).status_code, 400)
+        self.assertEqual(
+            self.client.post(url, data | {"confirm": "on"}).status_code, 302
+        )
+        staged.refresh_from_db()
+        self.assertEqual(staged.attempts, 2)
+        self.assertEqual(self.run_job(staged), "complete")
+        self.assertEqual(staged.observations.get().uploaded_by, self.users["owner"])
+
+        graph, files = capture(self.case)
+        destination = {}
+        for row in files:
+            key = f"evidence/cases/{self.case.pk}/{row['model']}/{uuid4().hex}"
+            path = self.media_root / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes((self.media_root / row["key"]).read_bytes())
+            destination[row["id"]] = key
+        self.case.delete()
+        with transaction.atomic():
+            insert(graph, self.users["owner"], "Restored case", destination)
+        restored = VehicleLocationImport.objects.get(pk=staged.pk)
+        self.assertEqual(restored.uploaded_by.historical_attribution.label, "editor")
+        self.assertEqual(restored.requested_by.historical_attribution.label, "owner")
+        self.assertEqual(restored.observations.get().uploaded_by, restored.requested_by)

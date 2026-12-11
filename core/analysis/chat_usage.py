@@ -14,6 +14,10 @@ from core.models import ChatTurn
 # Attempts, transferred bytes, input tokens and output tokens per question.
 ORDINARY_LIMITS = (12, 256 * 1024, 96 * 1024, 32 * 1024)
 FULL_REVIEW_LIMITS = (256, 8 * 1024 * 1024, 3 * 1024 * 1024, 1024 * 1024)
+# Leave room for retries and verification even when a failed attempt reports
+# no usage. All model calls in one Agent callback share the same deadline.
+REQUEST_OUTPUT_LIMIT = 4096
+CALLBACK_MODEL_SECONDS = 150
 
 
 @dataclass(frozen=True)

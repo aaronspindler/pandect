@@ -57,7 +57,6 @@ def audio_reader(context, item, attachment=None, *, review=False):
             params=params,
             editor=context.get("can_edit", False),
             duration=duration,
-            recording=result.get("recording"),
             source_ok=source_ok,
         )
     return result

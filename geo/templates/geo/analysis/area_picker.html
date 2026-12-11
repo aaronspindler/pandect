@@ -1,0 +1,16 @@
+<details class="disclosure" id="area-picker" hidden data-tile-url="{{ tile_url }}" data-tile-attribution="{{ tile_attribution }}">
+  <summary>Choose an area on a map{% if tile_url %} · {{ tile_host }} receives your IP, site origin and viewed areas{% endif %}</summary>
+  <div class="disclosure-body">
+    {% if not tile_url %}<p>{{ tile_status }} You can still preview the coordinates you enter.</p>{% endif %}
+    <p id="area-map-help">Pan or use the arrow keys to move the map. Select a point or use the centre of the map to fill the fields below. A boundary takes precedence over a radius.</p>
+    <div class="actions">
+      <label for="area-mode">Map action</label>
+      <select id="area-mode"><option value="centre">Set area centre</option><option value="vertex">Add boundary point</option></select>
+      <button type="button" class="button button-secondary" data-use-centre>Use map centre</button>
+      <button type="button" class="button button-secondary" data-undo-point>Remove last point</button>
+    </div>
+    <div class="case-map observation-map" tabindex="0" role="region" aria-label="Area map" aria-describedby="area-map-help" data-area-map></div>
+    <p role="status" data-map-status></p>
+    <p role="status" data-area-status></p>
+  </div>
+</details>

@@ -24,9 +24,11 @@
     <div class="field"><label for="image-state">State</label><select id="image-state" name="state"><option value="active"{% if state == 'active' %} selected{% endif %}>Active</option><option value="archived"{% if state == 'archived' %} selected{% endif %}>Archived</option><option value="all"{% if state == 'all' %} selected{% endif %}>All images</option></select></div>
     {% include 'ui/components/filter_actions.html' with submit_label='Apply filters' clear_url='?type=image&amp;view=gallery' query=query other_filters=other_filters only %}
   </form>
+  {% include "ui/components/search_scope.html" %}
 </details>
 {% partialdef collection inline %}
 <div data-collection-kind="images" data-collection-count="{{ page_obj.paginator.count }}">
+{% include "core/evidence/search_scope.html" %}
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
 {% elif rows %}

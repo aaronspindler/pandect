@@ -350,7 +350,7 @@ class ContextBrowserTests(BrowserTestCase):
                     indexed(self.case, [("passage", "", key) for key in passages]),
                 )
                 page.goto(self.url("core:evidence:list", case_id=self.case.pk))
-                search = page.get_by_label("Filter evidence", exact=True)
+                search = page.get_by_label("Search evidence content", exact=True)
                 search.fill("printed pickup")
                 search.press("Enter")
                 row = page.locator(".evidence-row").filter(

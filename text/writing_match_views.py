@@ -14,6 +14,7 @@ from django.views.decorators.http import require_http_methods
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from people.choices import record_labels
 from people.models import Person
 from text.analysis.attributed_sources import (
     check_writing_case_revision,
@@ -52,7 +53,8 @@ class WritingMatchForm(forms.Form):
 
     def __init__(self, data, *, choices, selection_required, focus, filtering):
         super().__init__(data=data)
-        self.fields["people"].choices = [(p.pk, str(p)) for p in choices]
+        labels = record_labels(choices)
+        self.fields["people"].choices = [(p.pk, labels[str(p.pk)]) for p in choices]
         self.fields["sample"].required = not filtering
         self.fields["people"].required = selection_required and not filtering
         self.filtering = filtering

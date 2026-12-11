@@ -34,6 +34,9 @@ from core.parser_contract import (
 )
 
 PARSER_SECONDS = 20
+TIMELINE_PARSER_SECONDS = 300
+TIMELINE_PARSER_CPU_SECONDS = 240
+SEEKABLE_OPERATIONS = {"audio_preview", "audio_timeline"}
 PREVIEW_CONCURRENCY = 2
 PREVIEW_WAIT_SECONDS = 5
 PREVIEW_SCOPE_WAITERS = 4
@@ -53,6 +56,7 @@ PARSER_MODULES = {
     "image_preview": "image.parsers",
     "audio": "audio.parsers",
     "audio_preview": "audio.parsers",
+    "audio_timeline": "audio.parsers",
     "audio_transcription": "audio.parsers",
     "geographic_context": "geo.parsers",
 }
@@ -148,7 +152,7 @@ def read_source(source, *, maximum=None, operation=None):
 
 
 def run_parser(operation, content, *, options=None):
-    """Run isolated parsing. Audio playback can probe a seekable original."""
+    """Run isolated parsing with bounded bytes or a seekable audio original."""
     from core.analysis.errors import AnalysisError
 
     if operation not in PARSER_MODULES:
@@ -156,7 +160,7 @@ def run_parser(operation, content, *, options=None):
     if isinstance(content, bytes):
         if len(content) > _input_byte_limit(operation):
             raise AnalysisError("input_limit")
-    elif operation != "audio_preview":
+    elif operation not in SEEKABLE_OPERATIONS:
         raise AnalysisError("input_limit")
     # The child's file-size limit applies to a regular file, while a pipe
     # would let communicate() buffer stdout before checking its length.
@@ -228,7 +232,9 @@ def _run_child(operation, content, options, output, scratch):
         )
     except OSError:
         raise AnalysisError("parser_unavailable") from None
-    deadline = time.monotonic() + PARSER_SECONDS
+    deadline = time.monotonic() + (
+        TIMELINE_PARSER_SECONDS if operation == "audio_timeline" else PARSER_SECONDS
+    )
     try:
         pending = content if piped else None
         while True:
@@ -275,7 +281,8 @@ def _child():
     has_pcm = operation == "audio_transcription"
     file_limit = MAX_OUTPUT + 1 + MAX_TRANSCRIPTION_PCM_BYTES if has_pcm else MAX_OUTPUT
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-    resource.setrlimit(resource.RLIMIT_CPU, (15, 15))
+    cpu_seconds = TIMELINE_PARSER_CPU_SECONDS if operation == "audio_timeline" else 15
+    resource.setrlimit(resource.RLIMIT_CPU, (cpu_seconds, cpu_seconds))
     resource.setrlimit(resource.RLIMIT_FSIZE, (file_limit, file_limit))
     resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
     if sys.platform == "linux":
@@ -297,7 +304,7 @@ def _child():
                 )
             except OSError:
                 raise ParserFailure("parser_unavailable") from None
-        if operation == "audio_preview" and sys.stdin.buffer.seekable():
+        if operation in SEEKABLE_OPERATIONS and sys.stdin.buffer.seekable():
             content = sys.stdin.buffer
         else:
             byte_limit = _input_byte_limit(operation)

@@ -942,7 +942,10 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 page.get_by_label("Export timezone", exact=True).fill("America/Toronto")
                 page.get_by_label("I confirm this is the export's timezone").check()
                 page.get_by_role("button", name="Prepare message review").click()
-                page.wait_for_url(re.compile(r"/imessage/[0-9a-f-]+/$"))
+                page.wait_for_url(re.compile(r"/imessage/[0-9a-f-]+/\?return_intake=$"))
+                expect(
+                    page.get_by_role("link", name="Back to Add evidence", exact=True)
+                ).to_have_attribute("href", re.compile(r"#import-records-heading$"))
                 preview_id = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
                 self.db(process_run, preview_id)
                 page.reload()

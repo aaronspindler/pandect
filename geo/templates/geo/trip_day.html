@@ -60,8 +60,8 @@
       <div class="day-panel-heading">
         <h2 id="map-heading" tabindex="-1">Day map</h2>
         <div class="day-map-actions">
-          <button type="button" class="button" data-day-all hidden>Show all trips</button>
-          <button type="button" class="button" data-day-fit hidden>Fit day</button>
+          <button type="button" class="button" data-day-all hidden>Show trips on this page</button>
+          <button type="button" class="button" data-day-fit hidden>Fit selected trips</button>
         </div>
       </div>
       <div id="day-map" class="case-map" data-day-canvas role="region" aria-label="Interactive day map" aria-describedby="day-map-help" tabindex="0" hidden></div>
@@ -71,7 +71,7 @@
         <p>Numbers and colors match the trip list. Lines connect sampled positions.</p>
         <p data-map-status role="status"{% if tile_url %} class="sr-only"{% endif %}>{% if not tile_url %}{{ tile_status }}{% endif %}</p>
         {% if tile_settings_url and is_owner %}<a class="record-link" href="{{ tile_settings_url }}" data-workspace-document>Manage external services</a>{% endif %}
-        {% if tile_url %}<p>The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
+        {% if tile_url %}<p><strong>{{ tile_host }}</strong> receives your IP address, site origin, and viewed map areas.</p>{% endif %}
       </div>
     </section>
 
@@ -121,7 +121,7 @@
   </div>
   <details class="disclosure day-guide"><summary>Reading the day map</summary>
     <p>Open a trip to inspect its sources, reported speeds, and address checks.</p>
-    <p id="day-map-help">Use the arrow keys to pan and + or − to zoom. Change days to compare the same map area, or use Fit day to bring the visible trips into view.</p>
+    <p id="day-map-help">Use the arrow keys to pan and + or − to zoom. Change days to compare the same map area, or use Fit selected trips to bring the visible trips into view.</p>
   </details>
 </div>
 {% endblock %}

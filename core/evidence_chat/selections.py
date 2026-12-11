@@ -9,21 +9,14 @@ from django.db.models.functions import Coalesce, TruncWeek
 from django.urls import reverse
 
 from core.analysis.errors import AnalysisError
-from core.evidence.queries import scoped_evidence
-from core.evidence.types import CALL_KINDS, KIND_LABELS
+from core.evidence.queries import IMPORT_DOCUMENT, scoped_evidence
+from core.evidence.types import KIND_LABELS
 from core.models import ChatSelectionMember, ChatTurn
 from phone import recorded_messages
 from phone.conversations import reported_pair
 
 from . import corpus
 from .engine_counts import count_clock
-
-# Imported event fields depend on their retained export as well as the event.
-IMPORT_DOCUMENT = {
-    **dict.fromkeys(CALL_KINDS, "import_row__batch__document"),
-    "vehicle-location": "import_batch__document",
-    "text-message": "communication_context__source_document",
-}
 
 
 def _populations(case, spec):

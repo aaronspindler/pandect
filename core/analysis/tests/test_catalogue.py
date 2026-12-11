@@ -1,12 +1,15 @@
 """Complete findings remain scoped, versioned, bounded, and source-backed."""
 
 import importlib
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
 from django.apps import apps
+from django.core.files.base import ContentFile
 from django.db import connection
+from django.db.models import F
 from django.db.models.query import QuerySet
 from django.http import QueryDict
 from django.test import TestCase
@@ -16,7 +19,12 @@ from django.utils import timezone
 from django.utils.html import escape
 
 from cases.models import CaseMembership
-from core.analysis.catalogue import CatalogueForm, catalogue_page, project_result
+from core.analysis.catalogue import (
+    CatalogueForm,
+    catalogue_page,
+    finding_rows,
+    project_result,
+)
 from core.analysis.operations import get_operation
 from core.analysis.projection import equivalence_key, identifier_key
 from core.analysis.services import start_run
@@ -30,9 +38,10 @@ from core.models import (
     AnalysisRun,
 )
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from geo.models import LocationEvidence
 from people.models import Person
-from phone.models import TextMessageEvidence
+from phone.models import CommunicationContext, TextMessageEvidence
 from text.models import TextEvidence
 
 
@@ -43,6 +52,19 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         self.case.save(update_fields=["external_ai_enabled"])
         self.note = self.text()
         self.url = reverse("core:analysis:browse", kwargs={"case_id": self.case.pk})
+
+    def test_direct_original_restores_the_filtered_finding_row(self):
+        self.publish()
+        self.login("viewer")
+        response = self.client.get(self.url, {"method": "entities"})
+        row = response.context["rows"][0]
+        self.assertContains(response, f'id="finding-{row["id"]}"')
+        source = self.client.get(row["sources"][0]["url"])
+        self.assertEqual(
+            source.context["citation_back_url"],
+            f"{self.url}?method=entities#finding-{row['id']}",
+        )
+        self.assertContains(source, "Back to findings")
 
     def publish(
         self,
@@ -323,6 +345,50 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             self.page(q="detail: Source value")["page_obj"].paginator.count, 0
         )
+
+    def test_session_range_excludes_date_only_but_keeps_explicit_midnight(self):
+        common = {"case": self.case, "uploaded_by": self.users["owner"]}
+        document = DocumentEvidence.objects.create(
+            **common, title="Export", file=ContentFile(b"synthetic", name="export.csv")
+        )
+        messages = []
+        for day, timestamp in enumerate(("2026-11-01", "2026-11-02T00:00:00Z"), 1):
+            message = TextMessageEvidence.objects.create(
+                **common,
+                sender=self.person,
+                recipient=self.person,
+                title=timestamp,
+                body="Hello",
+                occurred_at=datetime(2026, 11, day, tzinfo=UTC),
+            )
+            CommunicationContext.objects.create(
+                case=self.case,
+                message=message,
+                source_document=document,
+                source_sha256=document.sha256,
+                source_row=day,
+                source_start=0,
+                source_end=1,
+                parser_version="imessage-csv-v1",
+                timezone="UTC",
+                raw_sender="Sender",
+                raw_timestamp=timestamp,
+            )
+            messages.append({"kind": "text-message", "id": message.pk})
+        inputs = snapshot_sources(self.case, messages)
+        result = self.publish(
+            operation="sessions",
+            sources=inputs,
+            items=[{"label": "Session", "source_ids": [item["id"] for item in inputs]}],
+        )
+        # Session rows are retained as run details outside the ordinary catalogue.
+        findings = result.findings.annotate(
+            run_id=F("result__run_id"), excerpt=F("preview")
+        )
+        row = finding_rows(self.case, findings)[0]
+        self.assertEqual(row["message_count"], 2)
+        self.assertEqual(row["first_message_at"], datetime(2026, 11, 2, tzinfo=UTC))
+        self.assertEqual(row["last_message_at"], row["first_message_at"])
 
     def test_person_filter_uses_only_each_findings_citations(self):
         other = Person.objects.create(case=self.case, first_name="Other person")
