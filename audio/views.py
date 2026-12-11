@@ -43,7 +43,7 @@ def play_attachment(request, case_id, kind, evidence_id, attachment_id):
     )
     if not attachment.file:
         raise Http404
-    return playback_response(request, item, kind=kind, attachment=attachment)
+    return playback_response(request, item, attachment=attachment)
 
 
 @product_login_required

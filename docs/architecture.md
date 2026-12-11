@@ -194,7 +194,9 @@ bounded input/output, and a fixed dispatch allowlist. Domain parsers are Django-
 and never load settings/models in a child process. Type-specific processing stays
 in its domain, including text methods reused for document or conversation text.
 `core.parsers.read_source` verifies the case storage key, byte count, and
-checksum for original previews and parser-backed analysis. `core.csv_import`
+checksum for bounded previews and parser-backed analysis. Audio playback verifies
+the original in chunks and passes the seekable file to the isolated parser for
+format and duration inspection. `core.csv_import`
 shares bounded CSV reading and local timestamp resolution. Import format rules
 and error messages live with the phone and vehicle importers.
 Audio decoding uses pinned PyAV with bundled FFmpeg libraries inside this same

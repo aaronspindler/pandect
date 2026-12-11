@@ -1,4 +1,4 @@
-"""Bounded WAV/AAC M4A decoding and recording chunks, without Django."""
+"""WAV/AAC M4A playback inspection and bounded decoding, without Django."""
 
 import io
 import math
@@ -82,28 +82,53 @@ def _reject_external_audio(url, flags, options):
     raise ParserFailure("external_audio_reference")
 
 
-def _m4a(content, *, inspect_only, transcription, comparison_rate):
+def _open_m4a(content):
+    return av.open(
+        content,
+        format="mov",
+        options={
+            "enable_drefs": "0",
+            "use_absolute_path": "0",
+            "protocol_whitelist": "",
+        },
+        io_open=_reject_external_audio,
+    )
+
+
+def _aac_stream(container):
+    if len(container.streams) != 1 or len(container.streams.audio) != 1:
+        raise ParserFailure("unsupported_audio_encoding")
+    stream = container.streams.audio[0]
+    codec = stream.codec_context
+    if codec.name != "aac" or codec.channels not in {1, 2}:
+        raise ParserFailure("unsupported_audio_encoding")
+    if not 8000 <= codec.sample_rate <= 48000:
+        raise ParserFailure("unsupported_audio_rate")
+    return stream
+
+
+def _m4a_preview(content):
+    with _open_m4a(content) as container:
+        stream = _aac_stream(container)
+        if stream.start_time != 0 or not stream.duration or stream.duration < 0:
+            raise ParserFailure("unsupported_audio_timeline")
+        rate = stream.codec_context.sample_rate
+        frames = round(stream.duration * stream.time_base * rate)
+        if not frames:
+            raise ParserFailure("unsupported_audio_timeline")
+        return _pcm_metadata(rate, stream.codec_context.channels, frames) | {
+            "format": "M4A",
+            "content_type": "audio/mp4",
+        }
+
+
+def _m4a(content, *, transcription, comparison_rate):
     """Decode only self-contained, single-track AAC into bounded 16-bit PCM."""
     try:
-        with av.open(
-            io.BytesIO(content),
-            format="mov",
-            options={
-                "enable_drefs": "0",
-                "use_absolute_path": "0",
-                "protocol_whitelist": "",
-            },
-            io_open=_reject_external_audio,
-        ) as container:
-            if len(container.streams) != 1 or len(container.streams.audio) != 1:
-                raise ParserFailure("unsupported_audio_encoding")
-            stream = container.streams.audio[0]
+        with _open_m4a(content) as container:
+            stream = _aac_stream(container)
             codec = stream.codec_context
             rate, channels = codec.sample_rate, codec.channels
-            if codec.name != "aac" or channels not in {1, 2}:
-                raise ParserFailure("unsupported_audio_encoding")
-            if not 8000 <= rate <= 48000:
-                raise ParserFailure("unsupported_audio_rate")
             max_seconds = (
                 MAX_TRANSCRIPTION_SECONDS if transcription else MAX_AUDIO_SECONDS
             )
@@ -177,7 +202,8 @@ def _m4a(content, *, inspect_only, transcription, comparison_rate):
                     recording.setsampwidth(2)
                     recording.setframerate(rate)
                     recording.writeframes(pcm)
-                result = _audio(buffer.getvalue(), inspect_only=inspect_only)
+                buffer.seek(0)
+                result = _audio(buffer)
             result.update(
                 format="M4A",
                 codec="AAC decoded to PCM signed 16-bit little-endian",
@@ -189,9 +215,9 @@ def _m4a(content, *, inspect_only, transcription, comparison_rate):
         raise ParserFailure("malformed_audio") from None
 
 
-def _audio(content, *, inspect_only=False, pcm=None, comparison_rate=None):
+def _audio(content, *, preview=False, pcm=None, comparison_rate=None):
     try:
-        with wave.open(io.BytesIO(content), "rb") as recording:
+        with wave.open(content, "rb") as recording:
             channels = recording.getnchannels()
             width = recording.getsampwidth()
             rate = recording.getframerate()
@@ -204,6 +230,14 @@ def _audio(content, *, inspect_only=False, pcm=None, comparison_rate=None):
                 return {"status": "unsupported", "reason": "unsupported_audio_encoding"}
             if not 8000 <= rate <= 48000 or frames <= 0:
                 return {"status": "unsupported", "reason": "unsupported_audio_rate"}
+            if preview:
+                recording.setpos(frames - 1)
+                if len(recording.readframes(1)) != width * channels:
+                    raise ParserFailure("truncated_audio")
+                return _pcm_metadata(rate, channels, frames) | {
+                    "format": "WAV",
+                    "content_type": "audio/wav",
+                }
             transcription = pcm is not None
             max_seconds = (
                 MAX_TRANSCRIPTION_SECONDS if transcription else MAX_AUDIO_SECONDS
@@ -249,7 +283,7 @@ def _audio(content, *, inspect_only=False, pcm=None, comparison_rate=None):
                     _append_pcm(pcm, resampler, frame, 1, MAX_TRANSCRIPTION_PCM_BYTES)
                 elif pcm is not None:
                     pcm.extend(data)
-                if inspect_only:
+                if transcription:
                     offset += count
                     continue
                 samples = [value[0] for value in struct.iter_unpack("<h", data)]
@@ -278,7 +312,7 @@ def _audio(content, *, inspect_only=False, pcm=None, comparison_rate=None):
                 if transcription
                 else _pcm_metadata(rate, channels, frames)
             )
-            if not inspect_only and not transcription:
+            if not transcription:
                 metadata["timeline"] = recording_timeline(
                     peaks, rate, frames, intervals
                 )
@@ -308,14 +342,21 @@ def parse(operation, content, options):
         or comparison_rate not in {8000, TRANSCRIPTION_SAMPLE_RATE}
     ):
         raise ParserFailure("malformed_input")
-    if content[4:8] == b"ftyp":
+    if isinstance(content, bytes):
+        content = io.BytesIO(content)
+    header = content.read(8)
+    content.seek(0)
+    if header[4:8] == b"ftyp":
         try:
+            if preview:
+                return _m4a_preview(content)
             return _m4a(
                 content,
-                inspect_only=preview,
                 transcription=transcription,
                 comparison_rate=comparison_rate,
             )
+        except av.FFmpegError:
+            raise ParserFailure("malformed_audio") from None
         except ParserFailure as error:
             if not str(error).startswith("unsupported_audio_"):
                 raise
@@ -324,7 +365,7 @@ def parse(operation, content, options):
     pcm = bytearray() if transcription else None
     result = _audio(
         content,
-        inspect_only=preview or transcription,
+        preview=preview,
         pcm=pcm,
         comparison_rate=comparison_rate,
     )

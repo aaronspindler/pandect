@@ -1552,7 +1552,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response["Content-Type"], "audio/wav")
                 self.assert_private(response)
-                self.assertEqual(response.content, wav_bytes())
+                self.assertEqual(response.getvalue(), wav_bytes())
                 self.login("outsider")
                 self.assertEqual(self.client.get(url).status_code, 404)
                 self.login("owner")

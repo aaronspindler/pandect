@@ -1,9 +1,10 @@
 """Bounded parser transport; domain decoding runs in an isolated child.
 
 The release image requires an operating-system sandbox before decoding.
-Child input contains bytes and options only.
+Child input contains original bytes and options only.
 """
 
+import fcntl
 import hashlib
 import json
 import logging
@@ -147,12 +148,15 @@ def read_source(source, *, maximum=None, operation=None):
 
 
 def run_parser(operation, content, *, options=None):
-    """Run isolated decoding. Transcription also returns bounded PCM frame bytes."""
+    """Run isolated parsing. Audio playback can probe a seekable original."""
     from core.analysis.errors import AnalysisError
 
     if operation not in PARSER_MODULES:
         raise AnalysisError("unsupported_parser")
-    if not isinstance(content, bytes) or len(content) > _input_byte_limit(operation):
+    if isinstance(content, bytes):
+        if len(content) > _input_byte_limit(operation):
+            raise AnalysisError("input_limit")
+    elif operation != "audio_preview":
         raise AnalysisError("input_limit")
     # The child's file-size limit applies to a regular file, while a pipe
     # would let communicate() buffer stdout before checking its length.
@@ -191,7 +195,11 @@ def run_parser(operation, content, *, options=None):
 def _run_child(operation, content, options, output, scratch):
     from core.analysis.errors import AnalysisError
 
+    piped = isinstance(content, bytes)
     try:
+        child_input = subprocess.PIPE if piped else content.fileno()
+        if not piped and fcntl.fcntl(child_input, fcntl.F_GETFL) & os.O_ACCMODE:
+            raise AnalysisError("parser_unavailable")
         process = subprocess.Popen(
             [
                 sys.executable,
@@ -201,7 +209,7 @@ def _run_child(operation, content, options, output, scratch):
                 json.dumps(options or {}),
             ],
             start_new_session=True,
-            stdin=subprocess.PIPE,
+            stdin=child_input,
             stdout=output,
             stderr=subprocess.DEVNULL,
             cwd=scratch,
@@ -222,7 +230,7 @@ def _run_child(operation, content, options, output, scratch):
         raise AnalysisError("parser_unavailable") from None
     deadline = time.monotonic() + PARSER_SECONDS
     try:
-        pending = content
+        pending = content if piped else None
         while True:
             try:
                 process.communicate(input=pending, timeout=0.25)
@@ -289,10 +297,13 @@ def _child():
                 )
             except OSError:
                 raise ParserFailure("parser_unavailable") from None
-        byte_limit = _input_byte_limit(operation)
-        content = sys.stdin.buffer.read(byte_limit + 1)
-        if len(content) > byte_limit:
-            raise ParserFailure("input_limit")
+        if operation == "audio_preview" and sys.stdin.buffer.seekable():
+            content = sys.stdin.buffer
+        else:
+            byte_limit = _input_byte_limit(operation)
+            content = sys.stdin.buffer.read(byte_limit + 1)
+            if len(content) > byte_limit:
+                raise ParserFailure("input_limit")
         parser = import_module(module_name)
         value = parser.parse(operation, content, json.loads(sys.argv[2]))
         if has_pcm:

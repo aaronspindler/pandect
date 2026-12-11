@@ -1,9 +1,10 @@
 """Private media storage with server-side presigned R2 reads."""
 
 import logging
+import os
 from contextlib import ExitStack
 from http.client import HTTPException
-from tempfile import SpooledTemporaryFile
+from tempfile import NamedTemporaryFile
 from time import monotonic
 from urllib.error import HTTPError
 from urllib.request import HTTPRedirectHandler, build_opener
@@ -21,7 +22,6 @@ SIGNED_URL_LIFETIME = 60
 SOCKET_TIMEOUT = 30
 DOWNLOAD_DEADLINE = 150
 CHUNK_BYTES = 64 * 1024
-SPOOL_MEMORY_BYTES = 8 * 1024 * 1024
 logger = logging.getLogger("pandect.storage")
 
 
@@ -125,20 +125,23 @@ class PrivateR2Storage(S3Storage):
             raise ValueError("Use storage.save() to store new media.")
         deadline = monotonic() + DOWNLOAD_DEADLINE
         with ExitStack() as cleanup:
-            spool = cleanup.enter_context(
-                SpooledTemporaryFile(max_size=SPOOL_MEMORY_BYTES, mode="w+b")
-            )
-            with self._open_signed_response(name) as response:
+            with NamedTemporaryFile(prefix="pandect-media-", delete=False) as spool:
                 try:
-                    _copy_response(
-                        response, spool, settings.PANDECT_MAX_FILE_BYTES, deadline
-                    )
-                except HTTPException, OSError, ValueError:
-                    logger.warning("event=storage_failed backend=r2 operation=read")
-                    raise OSError("Could not read private media from R2.") from None
-            spool.seek(0)
+                    original = cleanup.enter_context(open(spool.name, "rb"))
+                finally:
+                    # Unlink before downloading so an interrupted read leaves no copy.
+                    os.unlink(spool.name)
+                with self._open_signed_response(name) as response:
+                    try:
+                        _copy_response(
+                            response, spool, settings.PANDECT_MAX_FILE_BYTES, deadline
+                        )
+                        spool.flush()
+                    except HTTPException, OSError, ValueError:
+                        logger.warning("event=storage_failed backend=r2 operation=read")
+                        raise OSError("Could not read private media from R2.") from None
             cleanup.pop_all()
-        return File(spool, name)
+        return File(original, name)
 
     def open_download(self, name, expected_size, cleanup):
         """Open a bounded nonseekable read tied to the response lifetime."""

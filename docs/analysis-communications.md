@@ -744,7 +744,7 @@ attachment can be a message's entire content. Missing attachments appear in the
 import report, including filenames when recorded. Messages containing only missing
 attachments have no transcript entry. Messages with a caption or another available
 attachment retain that content. See [Original previews](original-previews.md) for
-preview and playback limits.
+supported preview and playback formats.
 
 An HTML export and an iMazing CSV can link to one active direct message in
 either import order. The native ID must be unique in each source. UUID casing

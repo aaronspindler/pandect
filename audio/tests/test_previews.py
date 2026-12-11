@@ -42,7 +42,7 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
             self.login(role)
             response = self.client.get(self.play_url(item))
             self.assertEqual(response.status_code, 200)
-            self.assertEqual(response.content, original)
+            self.assertEqual(response.getvalue(), original)
             self.assertEqual(response["Content-Type"], "audio/wav")
             self.assertEqual(response["Accept-Ranges"], "bytes")
             self.assertIn("no-store", response["Cache-Control"])
@@ -63,7 +63,7 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         ):
             response = self.client.get(self.play_url(item), HTTP_RANGE=header)
             self.assertEqual(response.status_code, 206)
-            self.assertEqual(response.content, expected)
+            self.assertEqual(response.getvalue(), expected)
             self.assertEqual(int(response["Content-Length"]), len(expected))
         for header in (
             "bytes=999999999-",
@@ -84,7 +84,29 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
             self.play_url(item), HTTP_RANGE="bytes=2-5", HTTP_IF_RANGE='"old"'
         )
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.content, original)
+        self.assertEqual(response.getvalue(), original)
+
+    def test_recordings_above_the_old_playback_limits_still_seek(self):
+        self.login("owner")
+        for filename, original, duration in (
+            ("long.wav", wav_bytes(seconds=1801), 1801),
+            ("stereo.m4a", m4a_bytes(seconds=90, channels=2, rate=48000), 90),
+        ):
+            with self.subTest(filename=filename):
+                item = self.recording(original, filename=filename)
+                url = self.play_url(item)
+                reader = self.client.get(self.url("detail", item, kind="audio"))
+                self.assertContains(reader, url)
+                self.assertContains(reader, f'data-duration="{duration}.0"')
+                self.assertContains(reader, "exceeds the timeline preparation limits")
+                self.assertNotContains(reader, "Prepare recording timeline")
+                response = self.client.get(url, HTTP_RANGE="bytes=-32")
+                self.assertEqual(response.status_code, 206)
+                self.assertEqual(response.getvalue(), original[-32:])
+                size = len(original)
+                self.assertEqual(
+                    response["Content-Range"], f"bytes {size - 32}-{size - 1}/{size}"
+                )
 
     def test_m4a_playback_and_ranges_preserve_original_bytes_and_access(self):
         original = m4a_bytes(channels=2, rate=44100)
@@ -94,14 +116,14 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "audio/mp4")
-        self.assertEqual(response.content, original)
+        self.assertEqual(response.getvalue(), original)
         self.assertEqual(response["ETag"], f'"{item.sha256}"')
         detail = self.client.get(self.url("detail", item, kind="audio"))
         self.assertContains(detail, 'type="audio/mp4"')
         self.assertContains(detail, "Original M4A recording")
         response = self.client.get(url, HTTP_RANGE="bytes=20-39")
         self.assertEqual(response.status_code, 206)
-        self.assertEqual(response.content, original[20:40])
+        self.assertEqual(response.getvalue(), original[20:40])
         self.assertEqual(response["Content-Range"], f"bytes 20-39/{len(original)}")
         download = self.client.get(self.url("download", item, kind="audio"))
         self.assertEqual(b"".join(download.streaming_content), original)
@@ -122,7 +144,7 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(analysis_url, HTTP_RANGE="bytes=20-39")
         self.assertEqual(response.status_code, 206)
         self.assertEqual(response["Content-Type"], "audio/mp4")
-        self.assertEqual(response.content, original[20:40])
+        self.assertEqual(response.getvalue(), original[20:40])
         self.assertEqual(
             self.client.get(self.play_url(item, self.other_case)).status_code, 404
         )
@@ -161,7 +183,7 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(url)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response["Content-Type"], "audio/mp4")
-        self.assertEqual(response.content, original)
+        self.assertEqual(response.getvalue(), original)
         self.assertEqual(response["ETag"], f'"{attachment.audio_sha256}"')
         CallEvidenceAttachment.objects.filter(pk=attachment.pk).update(
             audio_sha256="0" * 64
@@ -314,7 +336,7 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         }
         url = reverse("phone:attachment_play", kwargs=kwargs)
         self.login("viewer")
-        self.assertEqual(self.client.get(url).content, wav_bytes())
+        self.assertEqual(self.client.get(url).getvalue(), wav_bytes())
         reader = self.url("detail", call, kind="phone-call")
         self.assertNotContains(self.client.get(reader), url)
         self.assertContains(

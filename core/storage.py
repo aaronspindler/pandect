@@ -127,20 +127,29 @@ def verify_file_contents(record, case_id, *, checksum=None):
     """Verify an original in bounded chunks without decoding or retaining it."""
     from core.analysis.errors import AnalysisError
 
-    digest = hashlib.sha256()
-    remaining = record.byte_size
     try:
         with open_private_file(record, case_id) as original:
-            while chunk := original.read(min(remaining + 1, 64 * 1024)):
-                remaining -= len(chunk)
-                if remaining < 0:
-                    raise AnalysisError("source_changed")
-                digest.update(chunk)
+            verify_open_file_contents(
+                original,
+                record.byte_size,
+                record.sha256 if checksum is None else checksum,
+            )
     except OSError as error:
         raise AnalysisError("source_unavailable") from error
-    if remaining or digest.hexdigest() != (
-        record.sha256 if checksum is None else checksum
-    ):
+
+
+def verify_open_file_contents(original, size, checksum):
+    """Check the bytes of an open original before serving or processing it."""
+    from core.analysis.errors import AnalysisError
+
+    digest = hashlib.sha256()
+    remaining = size
+    while chunk := original.read(min(remaining + 1, 64 * 1024)):
+        remaining -= len(chunk)
+        if remaining < 0:
+            raise AnalysisError("source_changed")
+        digest.update(chunk)
+    if remaining or digest.hexdigest() != checksum:
         raise AnalysisError("source_changed")
 
 

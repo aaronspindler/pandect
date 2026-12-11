@@ -169,7 +169,7 @@ samples group RSS and terminates above 1 GiB, without a hard instantaneous ceili
 
 Format limits: 100 PDF pages, 4 MiB/decompressed stream, 16 MiB accumulated streams,
 2 MiB derived text, 50 million image pixels, 256 KiB image metadata and 30 minutes
-of decoded audio for metadata and preview. Decompression warnings fail closed.
+of decoded audio for metadata. Decompression warnings fail closed.
 Unsupported encodings, encrypted PDFs, malformed or truncated files and limits
 produce visible outcomes or recoverable failures. Original files remain intact
 and results record incomplete coverage.
