@@ -233,6 +233,15 @@ def chat(request, case_id, chat_id=None):
     paginator = Paginator(turns, TURNS_PER_PAGE)
     page = paginator.get_page(request.GET.get("page") or paginator.num_pages)
     rows = [_row(request, case, turn) for turn in page]
+    if request.method == "GET" and context.get("route_token") and not active_turn:
+        for row in rows:
+            turn = row["turn"]
+            if (
+                request.GET.get("wider") == str(turn.pk)
+                and row.get("answer", {}).get("clarification")
+                and turn.plan.get("stop_reason") == "review_intent_required"
+            ):
+                form.initial.update(question=turn.question, review="all")
     context.update(
         thread=thread,
         rows=rows,
@@ -303,6 +312,7 @@ def reply(request, case_id, chat_id, turn_id):
     row = _row(request, case, turn)
     preceding = turn.chat.turns.filter(case=case, ordinal__lt=turn.ordinal).count()
     context = case_context(case, request.user) | {
+        "turn_page": preceding // TURNS_PER_PAGE + 1,
         "conversation_url": reverse(
             "core:chat:detail",
             args=[case.pk, turn.chat_id],

@@ -43,12 +43,14 @@ from core.analysis.published import (
 from core.analysis.ranking import rank_findings
 from core.case_search.discovery import discover
 from core.evidence.queries import person_evidence, scoped_evidence
+from core.evidence.source_clocks import message_event_time
 from core.evidence.types import KIND_LABELS, KINDS
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
     AnalysisRun,
 )
+from people.choices import set_record_choices
 from people.models import Person
 
 PER_PAGE = 25
@@ -169,7 +171,7 @@ class FindingScopeForm(forms.Form):
 
     def __init__(self, data, *, case):
         super().__init__(data)
-        self.fields["person"].queryset = Person.objects.filter(case=case)
+        set_record_choices(self.fields["person"], Person.objects.filter(case=case))
 
 
 class CatalogueForm(FindingScopeForm):
@@ -482,9 +484,9 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
                     }
                     names = list(people.values())
                     times = [
-                        source.item.occurred_at
+                        instant
                         for source in messages
-                        if source.item.occurred_at is not None
+                        if (instant := message_event_time(source.item)) is not None
                     ]
                     row["headline"] = " and ".join(names[:2])
                     if len(names) > 2:

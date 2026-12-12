@@ -8,6 +8,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
 from core.evidence.types import CALL_KINDS
 from core.models import AnalysisResult
+from text.analysis.shared import reported_record_clock
 
 CLAIM_KINDS = ("text-message", "phone-call", "facetime")
 COMPARISON_KINDS = (*CLAIM_KINDS, "text", "document", "image", "audio")
@@ -146,11 +147,6 @@ def _same_original(left, right):
     return bool(checksum and checksum == _checksum(right))
 
 
-def _record_time(source):
-    occurred_at = getattr(source.item, "occurred_at", None)
-    return occurred_at.isoformat() if occurred_at else None
-
-
 def _text_basis(source):
     if source.derived_result_id:
         return "Saved extraction · check wording against the original"
@@ -161,20 +157,25 @@ def _text_basis(source):
 
 def _source_details(source):
     details = {"Text basis": _text_basis(source)}
-    if time := _record_time(source):
+    time, day = reported_record_clock(source)
+    if time:
         details["Reported record time"] = time
+    elif day:
+        details["Reported record date"] = day
     if source.kind == "text-message":
         details["sender_id"] = str(source.item.sender_id)
     return details
 
 
 def _record(source):
+    time, day = reported_record_clock(source)
     return {
         "source_id": source.id,
         "kind": source.kind,
         "text": source.text,
         "text_basis": _text_basis(source),
-        "reported_record_time": _record_time(source),
+        "reported_record_time": time,
+        "reported_record_date": day,
         "reported_sender_id": str(source.item.sender_id)
         if source.kind == "text-message"
         else None,
@@ -226,6 +227,7 @@ def _response_items(infer, claim, comparisons, start, end):
         "negation, cancellations, timing, uncertain references, hearsay, "
         "and qualifications. A record time describes that record; "
         "it may differ from the time of the claimed event. "
+        "A date alone gives no time of day. "
         "Explain the relationship briefly from the cited wording. "
         "For no relevant passage, leave the quote empty and use a generic reason. "
         "Never treat silence or lack of corroboration as a contradiction. Never assert "

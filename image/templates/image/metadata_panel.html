@@ -21,6 +21,12 @@
     {% if image_metadata.capture_raw %}
     <div><dt>Capture time</dt><dd>{{ image_metadata.capture_time|default:image_metadata.capture_raw }}{% if not image_metadata.capture_offset %} · Time zone missing{% elif not image_metadata.capture_time %} · Offset {{ image_metadata.capture_offset }}{% endif %}</dd></div>
     {% endif %}
+    {% if image_metadata.modified_raw %}
+    <div><dt>Modification time</dt><dd>{{ image_metadata.modified_raw }} · {% if image_metadata.modified_offset %}Offset {{ image_metadata.modified_offset }}{% else %}Time zone missing{% endif %}</dd></div>
+    {% endif %}
+    {% if image_metadata.legacy_time %}
+    <div><dt>Legacy EXIF time</dt><dd>{{ image_metadata.legacy_time }} · Check the raw tags or rerun inspection to distinguish capture from modification.</dd></div>
+    {% endif %}
     {% if image_metadata.gps %}
     <div><dt>GPS candidate</dt><dd>{{ image_metadata.gps.0|floatformat:6 }}, {{ image_metadata.gps.1|floatformat:6 }}</dd></div>
     {% endif %}

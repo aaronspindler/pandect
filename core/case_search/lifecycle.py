@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
 from math import ceil
+from time import monotonic
 from urllib.parse import urlencode
 from uuid import uuid4
 
@@ -33,6 +34,7 @@ from .cloudflare import HostedSearchError
 from .receipt_keys import receipt_signature
 
 PREPARE_LIMIT = 16
+PREPARE_SECONDS = 10
 TRANSFER_LIMIT = 4
 STATUS_LIMIT = 50
 # Cloudflare accepts at most ten values in an item metadata $in filter.
@@ -259,19 +261,22 @@ def prepare_window(case, source):
     source.save(update_fields=["dirty", "offset"])
 
 
-def prepare_passages(case, sources):
+def prepare_passages(case, sources, *, limit=PREPARE_LIMIT):
     pending = deque(
-        sources.filter(dirty=True)
-        .select_related("index")
-        .order_by("id")[:PREPARE_LIMIT]
+        sources.filter(dirty=True).select_related("index").order_by("id")[:limit]
     )
     if not pending:
         return False
-    for _ in range(PREPARE_LIMIT):
+    # Checking a file may involve remote storage. Commit the progress of
+    # slow reads before starting another window under the same index lock.
+    deadline = monotonic() + PREPARE_SECONDS
+    for _ in range(limit):
         if not pending:
             break
         source = pending.popleft()
         prepare_window(case, source)
+        if monotonic() >= deadline:
+            break
         if source.dirty:
             pending.append(source)
     return True

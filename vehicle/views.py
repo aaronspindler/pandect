@@ -17,7 +17,12 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.reports import report
 from core.evidence.queries import same_case_evidence
-from geo.map_navigation import import_trips_return_query, trip_intake_params
+from geo.map_navigation import (
+    import_trips_return_query,
+    prerequisite_return,
+    trip_intake_params,
+    vehicle_import_origin,
+)
 from geo.models import VehicleLocationImport
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
@@ -93,6 +98,13 @@ def vehicle_detail(request, case_id, vehicle_id):
         {
             **context,
             "trip_report": trip_report,
+            "imports": Paginator(
+                VehicleLocationImport.referencing_vehicle(vehicle)
+                .filter(document__case=case)
+                .select_related("document")
+                .order_by("-created_at", "pk"),
+                25,
+            ).get_page(request.GET.get("imports_page")),
             "more_trips": trip_report["page_obj"].has_next(),
             "latest_observation": observations.filter(
                 observed_at__isnull=False
@@ -122,7 +134,8 @@ def vehicle_create(request, case_id, import_id=None):
             review_url = reverse(
                 "geo:vehicle_import_review",
                 args=(case.pk, batch.pk),
-                query=import_trips_return_query(trips_params),
+                query=import_trips_return_query(trips_params)
+                or vehicle_import_origin(case, request.GET),
             )
             if (
                 batch.document.is_archived
@@ -144,6 +157,8 @@ def vehicle_create(request, case_id, import_id=None):
             if review_url:
                 messages.success(request, "Vehicle added.")
                 return redirect(review_url)
+            if target := prerequisite_return(request, case, vehicle):
+                return form_saved(request, "Vehicle added.", target)
             url = reverse(
                 "vehicle:detail", kwargs={"case_id": case.pk, "vehicle_id": vehicle.pk}
             )
@@ -157,6 +172,7 @@ def vehicle_create(request, case_id, import_id=None):
             **case_context(case, request.user),
             "form": form,
             "creating": True,
+            "resume_url": prerequisite_return(request, case, vehicle),
             "review_url": review_url,
             "list_query": list_query(request),
         },
@@ -216,17 +232,22 @@ def vehicle_delete(request, case_id, vehicle_id):
         if request.method == "POST":
             vehicles = vehicles.select_for_update()
         vehicle = get_object_or_404(vehicles, pk=vehicle_id)
-        locations = list(
+        locations = Paginator(
             same_case_evidence(vehicle.location_evidence.filter(case=case))
             .order_by("-observed_at", "pk")
-            .values("pk", "title", "is_archived")[:5]
-        )
-        imports = list(
-            vehicle.location_imports.filter(case=case, document__case=case)
+            .values("pk", "title", "is_archived"),
+            25,
+        ).get_page(request.GET.get("locations_page"))
+        imports = Paginator(
+            VehicleLocationImport.referencing_vehicle(vehicle)
+            .filter(document__case=case)
             .order_by("-created_at", "pk")
-            .values("pk", "document__original_filename")[:5]
+            .values("pk", "document__original_filename", "document__is_archived"),
+            25,
+        ).get_page(request.GET.get("imports_page"))
+        form = VehicleDeleteForm(
+            request.POST if request.method == "POST" else None, instance=vehicle
         )
-        form = VehicleDeleteForm(request.POST if request.method == "POST" else None)
         if request.method == "POST" and not (locations or imports) and form.is_valid():
             try:
                 delete_case_record(vehicle, case.pk)
@@ -245,6 +266,9 @@ def vehicle_delete(request, case_id, vehicle_id):
                 if query := list_query(request):
                     url += f"?{query}"
                 return redirect(url)
+        if form.stale:
+            form.refresh_revision()
+            form.data.pop("confirm", None)
     return render(
         request,
         "vehicle/delete.html",
@@ -256,5 +280,5 @@ def vehicle_delete(request, case_id, vehicle_id):
             "imports": imports,
             "list_query": list_query(request),
         },
-        status=400 if request.method == "POST" else 200,
+        status=form.response_status,
     )

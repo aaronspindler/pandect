@@ -28,7 +28,7 @@ from core.evidence.deletion import (
 )
 from core.evidence.form_registry import TYPE_FIELDS, evidence_form
 from core.evidence.forms import COMMON_FIELDS, EvidenceDeleteForm
-from core.evidence.navigation import list_params, query_suffix
+from core.evidence.navigation import query_suffix, reader_location
 from core.evidence.queries import get_evidence
 from core.evidence.responses import (
     detail_url,
@@ -46,7 +46,7 @@ logger = logging.getLogger("pandect.evidence")
 
 
 def _info_url(request, case, kind, item):
-    params = list_params(request)
+    params = reader_location(request, kind)
     params["info"] = "1"
     return (
         detail_url(case, kind, item)

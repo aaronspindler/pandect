@@ -82,7 +82,7 @@ class ImportantBrowserTests(BrowserTestCase):
         with self.browser_page(engine) as (_, page):
             self.sign_in(page)
             page.goto(f"{detail}?type=text&state=all")
-            search = page.get_by_role("searchbox", name="Filter evidence")
+            search = page.get_by_role("searchbox", name="Search evidence content")
             search.fill("Harbour")
             expect(page).to_have_url(re.compile(r"[?&]q=Harbour(?:[&#]|$)"))
             page.get_by_role("navigation", name="Evidence actions").get_by_role(
@@ -107,6 +107,9 @@ class ImportantBrowserTests(BrowserTestCase):
             self.assertEqual(
                 parse_qs(urlsplit(page.url).query), filters | {"q": ["correspondence"]}
             )
+            expect(
+                page.get_by_role("link", name="Notes · 1", exact=True)
+            ).to_be_visible()
 
             search.fill("")
             expect(page).not_to_have_url(re.compile(r"[?&]q="))
@@ -168,9 +171,11 @@ class ImportantBrowserTests(BrowserTestCase):
             self.db(self._fill_first_page, case)
 
             page.goto(self.url("core:analysis:index", case_id=case.pk))
-            page.get_by_role("link", name="Important", exact=True).press("Enter")
+            page.get_by_role("main").get_by_role(
+                "link", name="Important items", exact=True
+            ).press("Enter")
             expect(
-                page.get_by_role("heading", name="Important", exact=True)
+                page.get_by_role("heading", name="Important items", exact=True)
             ).to_be_visible()
             next_page = page.get_by_role("link", name="Next", exact=True)
             next_box = next_page.bounding_box()
@@ -192,9 +197,9 @@ class ImportantBrowserTests(BrowserTestCase):
             finding_link = finding_row.locator(f'a[href*="{run.pk}"]')
             expect(finding_link).to_have_count(1)
             finding_link.press("Enter")
-            self.assertEqual(parse_qs(urlsplit(page.url).query)["finding"], ["2"])
             expect(page.locator("#finding-2")).to_be_visible()
-            page.get_by_role("link", name="Back to Important", exact=True).press(
+            self.assertEqual(parse_qs(urlsplit(page.url).query)["finding"], ["2"])
+            page.get_by_role("link", name="Back to Important items", exact=True).press(
                 "Enter"
             )
             expect(page).to_have_url(re.compile(rf"[?&]page=2#important-{finding_id}$"))
@@ -207,7 +212,7 @@ class ImportantBrowserTests(BrowserTestCase):
             expect(
                 page.get_by_role("heading", name=source.title, exact=True)
             ).to_be_visible()
-            page.get_by_role("link", name="Back to Important", exact=True).press(
+            page.get_by_role("link", name="Back to Important items", exact=True).press(
                 "Enter"
             )
             expect(page).to_have_url(re.compile(rf"[?&]page=2#important-{source_id}$"))

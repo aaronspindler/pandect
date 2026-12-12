@@ -4,4 +4,5 @@
     <input id="{{ input_id }}" name="q" type="search" value="{{ query }}" maxlength="200" placeholder="{{ placeholder }}">
     {% include 'ui/components/filter_actions.html' with submit_label='Search' clear_url=clear_url query=query only %}
   </div>
+  {% include "ui/components/search_scope.html" %}
 </form>

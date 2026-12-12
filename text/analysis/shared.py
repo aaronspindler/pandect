@@ -5,6 +5,8 @@ from itertools import islice
 
 from django.core.exceptions import ValidationError
 
+from core.evidence.source_clocks import message_event_time, reported_message_day
+
 MAX_SOURCES = 500
 MAX_TEXT_CHARS = 1_000_000
 WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)?", re.UNICODE)
@@ -20,6 +22,18 @@ FUNCTION_WORDS = set(
 STOPWORDS = FUNCTION_WORDS | set(
     "will would can could should may might also just very".split()
 )
+
+
+def reported_record_clock(source):
+    """Return an explicit instant or a source calendar date, never a guessed time."""
+    if source.kind == "text-message":
+        instant = message_event_time(source.item)
+        if not instant:
+            day = reported_message_day(source.item)
+            return None, day.isoformat() if day else None
+    else:
+        instant = getattr(source.item, "occurred_at", None)
+    return instant.isoformat() if instant else None, None
 
 
 def spread_indices(total, count):

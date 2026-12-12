@@ -1,19 +1,36 @@
 from datetime import timedelta
 from hashlib import sha256
-from unittest.mock import patch
+from subprocess import CompletedProcess
+from unittest.mock import call, patch
 
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from cases import transfer
 from cases.models import CaseTransfer
-from cases.transfer_archive import TransferError
+from cases.transfer_archive import TransferError, generate_identity
 from cases.transfer_tasks import _require_package_trust, clean_case_transfer
 from core.models.task_delivery import TaskDelivery
 from core.tests.testing import EvidenceViewTestMixin
 
 
 class TransferAdmissionTests(EvidenceViewTestMixin, TestCase):
+    def test_key_generation_selects_x25519_and_supports_older_tools(self):
+        selected = call("age-keygen", ("-pq=false",), input_bytes=b"")
+        unsupported = CompletedProcess([], 1)
+        generated = CompletedProcess([], 0, stdout=b"synthetic\n")
+        for responses, expected in (
+            ([generated], [selected]),
+            ([unsupported, generated], [selected, call("age-keygen", input_bytes=b"")]),
+        ):
+            with (
+                self.subTest(attempts=len(responses)),
+                patch("cases.transfer_archive._age", side_effect=responses) as age,
+                patch("cases.transfer_archive.public_recipient", return_value="public"),
+            ):
+                self.assertEqual(generate_identity(), ("synthetic", "public"))
+                self.assertEqual(age.call_args_list, expected)
+
     @override_settings(
         PANDECT_CASE_TRANSFER_MAX_BYTES=1024,
         PANDECT_CASE_TRANSFER_STORAGE_BYTES=4096,

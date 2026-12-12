@@ -4,7 +4,7 @@
 {% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
 {% block content %}
 <div class="writing-match">
-  <a class="back-link" href="{% url 'people:written_attribution_list' case.pk %}?kind={{ source.kind }}">Back to writing sources</a>
+  <a class="back-link" href="{{ source_list_url }}">Back to writing sources</a>
   <header class="page-header"><div>
     <h1>Attribute writing</h1><p>{{ source.title }}</p>
   </div></header>
@@ -24,17 +24,27 @@
     <section class="analysis-section" aria-labelledby="assigned-writing-heading">
       <h2 id="assigned-writing-heading">Attributed writing</h2>
       <ul class="match-people">
-        {% for row in attributions %}<li><strong>{{ row.person }}</strong> · {% if row.confirmed %}Confirmed authorship{% else %}Investigator attribution{% endif %}<p>{{ row.words|truncatechars:180 }}</p></li>{% endfor %}
+        {% for row in attributions %}<li><strong>{{ row.person }}</strong> · {% if row.confirmed %}Confirmed authorship{% else %}Investigator attribution{% endif %}<p>Characters {{ row.start }}–{{ row.end }} · Updated {{ row.updated|date:"j M Y, H:i:s T" }}</p><p>{{ row.words|truncatechars:180 }}</p><a class="record-link" href="{{ row.change_url }}">Change attribution</a></li>{% endfor %}
       </ul>
     </section>
   {% endif %}
-  <form method="post" class="analysis-form" autocomplete="off" novalidate>
-    {% csrf_token %}{{ form.source_version }}
+  <form method="post" id="attribution-form" class="analysis-form" autocomplete="off" data-unsaved-form novalidate>
+    <h2>{% if changing %}Change attribution · Characters {{ changing.start|add:1 }}–{{ changing.end }}{% else %}Add attribution{% endif %}</h2>
+    {% csrf_token %}{{ form.source_version }}{{ form.replace_revision }}
     {% include 'ui/components/form_errors.html' with error_heading='Review the attribution' %}
+    {% if changing %}
+      <p>Current writer · {{ previous_writer }} · {% if changing.confirmed %}Confirmed authorship{% else %}Investigator attribution{% endif %}</p>
+      <blockquote>{{ changing_words }}{% if changing_words|length == 180 %}…{% endif %}</blockquote>
+      <p>This replaces the writer and confirmation for this exact range. Confirm authorship again if you have verified it.</p>
+    {% endif %}
     {% include 'ui/components/form_field.html' with field=form.person only %}
-    {% include 'ui/components/form_field.html' with field=form.excerpt only %}
+    {% if not changing %}
+      {% include 'ui/components/form_field.html' with field=form.scope only %}
+      {% include 'ui/components/form_field.html' with field=form.excerpt required_group=True only %}
+    {% endif %}
     {% include 'ui/components/form_field.html' with field=form.confirmed only %}
-    <button type="submit" class="button button-primary">Save attribution</button>
+    {% if not conflict %}<button type="submit" class="button button-primary">{% if changing %}Replace attribution{% else %}Add attribution{% endif %}</button>{% endif %}
+    {% if changing or conflict %}<a class="button button-secondary" href="{{ source_url }}">Return to current attributions</a>{% endif %}
   </form>
 </div>
 {% endblock %}

@@ -5,7 +5,7 @@
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{% url 'core:evidence:list' case.pk %}">Back to evidence</a>
-  <header class="page-header"><div><h1>Prepare evidence packet</h1></div></header>
+  <header class="page-header"><div><p class="eyebrow">Step 1 of 3 · Select sources</p><h1>Prepare evidence packet</h1></div></header>
   {% if error %}<p class="error-summary" role="alert" tabindex="-1" data-error-summary>{{ error }}</p>{% endif %}
   <nav class="actions packet-picker-jumps" aria-label="Packet sections">
     <a class="record-link" href="#pick-sources-heading">Case evidence</a>
@@ -20,15 +20,17 @@
       <div class="field"><label for="packet-type">Evidence type</label><select id="packet-type" name="type"><option value="">All types</option>{% for value,label in kind_choices %}<option value="{{ value }}"{% if selected_kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
       <div class="actions"><button class="button button-secondary" type="submit">Apply filters</button>{% if query or selected_kind %}<a class="record-link" href="{{ clear_filters_url }}">Clear filters</a>{% endif %}</div>
     </form>
+    <small class="muted">{% if search_permitted %}Cloudflare AI Search uses up to 50 ranked passages from active evidence.{% else %}Hosted keyword search is off. Browse active evidence by type.{% endif %}</small>
     {% if search_notice %}{% include "ui/components/search_notice.html" %}
     {% elif rows %}
-      {% if can_add_from_page %}<form method="post">{% csrf_token %}{% endif %}
+      {% if can_add_from_page %}<p class="muted">Add checked records to the packet before changing page or search.</p><form method="post" action="{{ picker_url }}" data-unsaved-form{% if error %} data-dirty{% endif %}>{% csrf_token %}{% endif %}
         <ul class="record-list">
           {% for row in rows %}
           <li class="record-row">
-            {% if row.selected %}<span>{{ row.title }} · {{ row.label }} · Selected</span>
+            {% if row.selected %}<span>{{ row.title }} · {{ row.label }} · Already in packet</span>
             {% elif can_add_from_page %}<div class="field-checkbox"><label><input type="checkbox" name="source" value="{{ row.ref }}"{% if row.checked %} checked{% endif %}><span>{{ row.title }} · {{ row.label }}</span></label></div>
             {% else %}<span>{{ row.title }} · {{ row.label }}</span>{% endif %}
+            <small class="muted">Added {{ row.created_at|date:"j M Y, H:i T" }} · {{ row.id|stringformat:"s"|slice:":8" }}</small>
           </li>
           {% endfor %}
         </ul>
@@ -48,12 +50,12 @@
     <h2 id="selected-sources-heading" tabindex="-1">Selected sources ({{ selected_sources|length }} of {{ limit }})</h2>
     {% if not can_add_sources %}<p>Remove a selected source to add a different one.</p>{% endif %}
     {% if selected_sources %}
-    <p><a class="button button-primary" href="{% url 'core:evidence:packet_review' case.pk %}?selection={{ selection|urlencode }}">Prepare exhibits</a></p>
-    <form method="post">
+    <p><a class="button button-primary" href="{{ review_url }}">Prepare exhibits</a></p>
+    <form method="post" action="{{ picker_url }}">
       {% csrf_token %}
       <ol class="packet-selected-list">
         {% for source in selected_sources %}
-        <li><div><a class="record-link" href="{{ source.url }}">{{ source.title }}</a><small class="muted">{{ source.label }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet">Remove</button></li>
+        <li><div><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a><small class="muted">{{ source.label }} · {{ source.short_id }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet · {{ source.short_id }}">Remove</button></li>
         {% endfor %}
       </ol>
     </form>

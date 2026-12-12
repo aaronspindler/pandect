@@ -5,6 +5,7 @@ from django import forms
 from django.conf import settings
 
 from geo.vehicle_imports import MAX_BYTES
+from people.choices import record_labels, set_record_choices
 from vehicle.models import Vehicle
 
 
@@ -27,6 +28,7 @@ class VehicleImportUploadForm(forms.Form):
     timezone = forms.ChoiceField(
         label="Export timezone",
         initial="America/Toronto",
+        widget=forms.TextInput(attrs={"list": "timezones", "autocomplete": "off"}),
         choices=[("", "Choose the export timezone")]
         + [(name, name.replace("_", " ")) for name in sorted(available_timezones())],
         help_text=(
@@ -47,7 +49,7 @@ class VehicleImportUploadForm(forms.Form):
 
     def __init__(self, *args, case, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["vehicle"].queryset = Vehicle.objects.filter(case=case)
+        set_record_choices(self.fields["vehicle"], Vehicle.objects.filter(case=case))
 
     def clean_file(self):
         original = self.cleaned_data["file"]
@@ -73,10 +75,7 @@ class VehicleImportReviewForm(forms.Form):
     ):
         super().__init__(*args, **kwargs)
         choices = [("", "Choose a case vehicle")]
-        choices.extend(
-            (str(vehicle.pk), str(vehicle))
-            for vehicle in Vehicle.objects.filter(case=case)
-        )
+        choices.extend(record_labels(case.vehicles.all()).items())
         vehicle_mapping = vehicle_mapping or {}
         for index, (asset, serial) in enumerate(groups):
             label = asset or "Unnamed asset"

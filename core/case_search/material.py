@@ -3,17 +3,17 @@
 from collections import defaultdict
 from datetime import datetime
 
-from django.db.models import Q
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
 from core.analysis.published import archived_result_ids
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import KIND_LABELS
 from core.evidence_chat import corpus
 from socialmedia.models import SocialAccount
 
+from .cloudflare import HostedSearchError
 from .sources import dated, sources
 
 RECORDS = {
@@ -134,7 +134,7 @@ def _read(
         if not qs.exists():
             return None
         return read_analysis_material(
-            case, source.source_key, start, WINDOW, through=through
+            case, source.source_key, start, WINDOW, through=through, strict_storage=True
         )
     if filters and surface not in ("record", "social", "trip"):
         from core.evidence_chat.search_scope import scope_rows
@@ -220,6 +220,7 @@ def _read(
         WINDOW,
         through=through,
         hosted_metadata=True,
+        strict_storage=True,
     )
     if found and filters and surface == "finding":
         if filters.get("record_type") not in (
@@ -305,29 +306,29 @@ def read(
     omit_record_notes=False,
     chat_scope=False,
 ):
-    found = _read(
-        case,
-        source,
-        start,
-        through,
-        filters,
-        omit_record_notes=omit_record_notes,
-        chat_scope=chat_scope,
-    )
+    try:
+        found = _read(
+            case,
+            source,
+            start,
+            through,
+            filters,
+            omit_record_notes=omit_record_notes,
+            chat_scope=chat_scope,
+        )
+    except OSError:
+        # Only a conclusive negative read may retire a passage receipt.
+        raise HostedSearchError("search_storage_unavailable") from None
     if found:
         dependencies = defaultdict(set)
         for ref in found.locator.get("dependencies", []):
             dependencies[ref["kind"]].add(ref["id"])
         for kind, ids in dependencies.items():
-            originals = scoped_evidence(case, kind).filter(
-                is_archived=False, pk__in=ids
-            )
+            originals = scoped_evidence(case, kind).filter(pk__in=ids)
             if through:
-                originals = originals.filter(
-                    Q(archive_changed_at__isnull=True)
-                    | Q(archive_changed_at__lte=through),
-                    created_at__lte=through,
-                )
+                originals = active_at_cutoff(originals, kind, through)
+            else:
+                originals = originals.filter(is_archived=False)
             if originals.count() != len(ids):
                 return None
     return found
@@ -359,8 +360,6 @@ def current_upload(case, item):
 
 def matches_passage(case, item, row):
     """Compare a completed listing with the canonical upload and its search filters."""
-    from .cloudflare import HostedSearchError
-
     metadata = row.get("metadata")
     size = row.get("file_size")
     if not isinstance(metadata, dict) or type(size) is not int or size < 0:

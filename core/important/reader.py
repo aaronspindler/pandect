@@ -1,4 +1,5 @@
 from django.core import signing
+from django.db.models import Count
 from django.urls import reverse
 
 from core.models import ImportantItem
@@ -33,7 +34,11 @@ def reader_context(
             "core:important:mark_finding",
             args=[case.pk, finding_result.run_id, item_index],
         )
-    item = ImportantItem.objects.filter(case=case, **target).first()
+    item = (
+        ImportantItem.objects.filter(case=case, **target)
+        .annotate(note_count=Count("notes"))
+        .first()
+    )
     marked = item is not None and item.marked_at is not None
     params = return_params(request.GET)
     back_url = ""
@@ -41,7 +46,7 @@ def reader_context(
         back_url = list_url(case, page=params["important_page"], item_id=item.pk)
         source_url = with_return(source_url, params)
     notes_url = ""
-    if item and (marked or item.notes.exists()):
+    if item and (marked or item.note_count):
         notes_path = reverse("core:important:notes", args=[case.pk, item.pk])
         notes_params = {"reader_return": reader_return_token(notes_path, source_url)}
         if back_url:
@@ -53,6 +58,7 @@ def reader_context(
         "important_reader_return": reader_return_token(action_url, source_url),
         "important_live_collection": evidence_kind is not None,
         "important_notes_url": notes_url,
+        "important_note_count": item.note_count if item else 0,
         "important_back_url": back_url,
     }
 

@@ -61,6 +61,21 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(source_review.context["back_url"], back)
         self.assertContains(source_review, "Back to Add evidence")
+        prepared = self.client.post(
+            response.url,
+            {"submission_id": uuid4(), "source_label": "Synthetic line"},
+        )
+        self.assertEqual(self.client.get(prepared.url).context["back_url"], back)
+        batch = CallHistoryImport.objects.get()
+        process_call_history.call(str(batch.pk), str(batch.attempt_id))
+        batch.refresh_from_db()
+        review = self.client.get(prepared.url)
+        self.assertEqual(review.context["page_obj"].number, 1)
+        saved = self.client.post(
+            prepared.url,
+            {"action": "save", "reviewed_attempt": str(batch.attempt_id)},
+        )
+        self.assertEqual(self.client.get(saved.url).context["back_url"], back)
 
     def review_url(self, batch, query=""):
         return (
@@ -172,6 +187,27 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             CallPersonLink.objects.get(row=call.import_row).linked_by,
             self.users["owner"],
+        )
+
+    def test_same_name_choices_use_contact_details_for_this_case_only(self):
+        self.login("editor")
+        person = self.person
+        other = Person.objects.create(
+            case=self.case, first_name=person.first_name, email="name@example.com"
+        )
+        Person.objects.create(
+            case=self.other_case,
+            first_name=person.first_name,
+            email="foreign@example.com",
+        )
+        batch = self.prepare(call_history_csv())
+        response = self.client.get(self.review_url(batch))
+        labels = dict(response.context["form"].fields["source_person"].choices)
+        self.assertNotEqual(labels[str(person.pk)], labels[str(other.pk)])
+        self.assertIn("name@example.com", labels[str(other.pk)])
+        self.assertNotContains(response, "foreign@example.com")
+        self.assertContains(
+            response, "Publishing includes 1 eligible row across all pages"
         )
 
     def test_review_suggests_unique_case_phone_and_keeps_unlinked_choice(self):

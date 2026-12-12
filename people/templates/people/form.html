@@ -1,16 +1,28 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add person{% else %}Edit person{% endif %}{% endblock %}
 {% block content %}
-<p class="breadcrumb">{% if creating %}<a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>{% else %}<a href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>{% endif %}</p>
+<p class="breadcrumb">{% if resume_url %}<a href="{{ resume_url }}">Back to location</a>{% elif creating %}<a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a>{% else %}<a href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a>{% endif %}</p>
 <div class="page-header"><div><h1>{% if creating %}Add person{% else %}Edit person{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
-<p class="help-text">Enter at least a first name, last name, phone number, or email. Unknown names are fine.</p>
+
 {% if latest_person %}<section class="notice" aria-labelledby="latest-heading"><h2 id="latest-heading">Review the latest saved details</h2><p>Compare these saved details with your changes below.</p>
   <dl class="metadata-grid"><div><dt>First name</dt><dd>{{ latest_person.first_name|default:"Not recorded" }}</dd></div><div><dt>Last name</dt><dd>{{ latest_person.last_name|default:"Not recorded" }}</dd></div><div><dt>Phone</dt><dd>{{ latest_person.phone_number|default:"Not recorded" }}</dd></div><div><dt>Email</dt><dd>{{ latest_person.email|default:"Not recorded" }}</dd></div><div><dt>Address</dt><dd>{{ latest_person.address|default:"Not recorded"|linebreaksbr }}</dd></div></dl>
 </section>{% endif %}
 <form method="post" class="form-layout" data-unsaved-form>
   {% csrf_token %}
-  <div class="field-grid">{% include "ui/components/form_fields.html" with form=form %}</div>
+  {% include "ui/components/form_errors.html" %}
+  {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  <fieldset class="field-group">
+    <legend>Person identifiers</legend>
+    <p class="help-text">Enter at least a first name, last name, phone number, or email. Unknown names are fine.</p>
+    <div class="field-grid">
+      {% for field in form.visible_fields %}{% if field.name != 'address' %}{% include 'ui/components/form_field.html' with field=field required_group=True only %}{% endif %}{% endfor %}
+    </div>
+  </fieldset>
+  {% include 'ui/components/form_field.html' with field=form.address only %}
+  {% if resume_url %}
+    {% include 'ui/components/form_actions.html' with submit_label='Add person and return' cancel_url=resume_url only %}
+  {% else %}
   {% if creating %}
     {% url 'people:list' case_id=case.pk as cancel_url %}
     {% firstof 'Add person' as submit_label %}
@@ -19,6 +31,7 @@
     {% if latest_person %}{% firstof 'Save reviewed changes' as submit_label %}{% else %}{% firstof 'Save changes' as submit_label %}{% endif %}
   {% endif %}
   {% include 'ui/components/form_actions.html' with submit_label=submit_label cancel_url=cancel_url cancel_query=list_query only %}
+  {% endif %}
 </form>
 {% endpartialdef %}
 {% endblock %}

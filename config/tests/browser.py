@@ -54,6 +54,8 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                             expect(label).to_be_visible()
                             self.assertGreaterEqual(label.bounding_box()["width"], 30)
                             self.assertGreaterEqual(label.bounding_box()["height"], 14)
+                            if kwargs and width <= 390:
+                                self.assertLessEqual(label.bounding_box()["height"], 20)
                         control.evaluate("node => node.blur()")
                         control.focus()
                         tip = page.get_by_role("tooltip")
@@ -322,35 +324,43 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         )
                 self.capture(page, engine, "workspace-ultrawide")
                 expect(page.locator(".evidence-row")).to_have_count(25)
-                for height, minimum in ((900, 12), (1024, 14)):
-                    page.set_viewport_size({"width": 1440, "height": height})
-                    visible = (
-                        page.get_by_role("table", name="Evidence", exact=True)
-                        .locator("tbody tr")
-                        .evaluate_all(
-                            """rows => {
-                          const pane = document.querySelector('.evidence-records')
-                            .getBoundingClientRect();
-                          const top = Math.max(0, pane.top);
-                          const bottom = Math.min(innerHeight, pane.bottom);
-                          return rows.filter(row => {
-                            const box = row.getBoundingClientRect();
-                            return box.height >= 44 && box.top >= top - 0.5
-                              && box.bottom <= bottom + 0.5;
-                          }).length;
-                        }"""
+                for layout, destination in (
+                    (
+                        "collection",
+                        self.url("core:evidence:list", case_id=self.case.pk),
+                    ),
+                    ("reader", self.evidence_url(records[-1])),
+                ):
+                    page.goto(destination)
+                    for height, minimum in ((900, 12), (1024, 14)):
+                        page.set_viewport_size({"width": 1440, "height": height})
+                        visible = (
+                            page.get_by_role("table", name="Evidence", exact=True)
+                            .locator("tbody tr")
+                            .evaluate_all(
+                                """rows => {
+                              const pane = document.querySelector('.evidence-records')
+                                .getBoundingClientRect();
+                              const top = Math.max(0, pane.top);
+                              const bottom = Math.min(innerHeight, pane.bottom);
+                              return rows.filter(row => {
+                                const box = row.getBoundingClientRect();
+                                return box.height >= 44 && box.top >= top - 0.5
+                                  && box.bottom <= bottom + 0.5;
+                              }).length;
+                            }"""
+                            )
                         )
-                    )
-                    self.assertGreaterEqual(
-                        visible, minimum, f"{engine}: density at 1440x{height}"
-                    )
-                    self.assertGreaterEqual(
-                        page.locator("body").evaluate(
-                            "node => parseFloat(getComputedStyle(node).fontSize)"
-                        ),
-                        16,
-                    )
-                    self.capture(page, engine, f"workspace-1440x{height}")
+                        self.assertGreaterEqual(
+                            visible, minimum, f"{engine}: density at 1440x{height}"
+                        )
+                        self.assertGreaterEqual(
+                            page.locator("body").evaluate(
+                                "node => parseFloat(getComputedStyle(node).fontSize)"
+                            ),
+                            16,
+                        )
+                        self.capture(page, engine, f"workspace-{layout}-1440x{height}")
 
                 first = page.locator(".evidence-row").first
                 second = page.locator(".evidence-row").nth(1)

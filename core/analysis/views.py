@@ -9,6 +9,8 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.findings import case_highlights
 from core.analysis.operations import CASE_OPERATIONS
+from core.analysis.processing import has_pending_reviews
+from core.analysis.retries import failed_checks
 from core.analysis.submission_views import operation_groups
 from core.evidence.collection import collection_context
 from ui.live import render_live
@@ -29,6 +31,8 @@ def index(request, case_id):
         context
         | {
             "latest_records": latest_records,
+            "needs_review": context["can_edit"] and has_pending_reviews(case),
+            "needs_recovery": context["can_edit"] and failed_checks(case).exists(),
             "has_import_receipt": (
                 context["is_owner"]
                 and transfer.enabled()

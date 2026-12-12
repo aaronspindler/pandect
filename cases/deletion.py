@@ -5,13 +5,15 @@ from collections import defaultdict
 from contextlib import contextmanager
 from datetime import timedelta
 from functools import partial
+from hashlib import sha256
 from itertools import batched
 
 from django.contrib.auth import get_user_model
 from django.db import connection, router, transaction
-from django.db.models import F, FileField, Q, QuerySet
+from django.db.models import Count, F, FileField, Q, QuerySet
 from django.db.models.deletion import Collector, ProtectedError, RestrictedError
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare, salted_hmac
 
 from accounts.verification import has_verified_email
 from core.storage import case_storage_key
@@ -34,6 +36,9 @@ CASE_DELETION_RETRY_AFTER = timedelta(minutes=45)
 CASE_DELETION_BUSY = "Case maintenance is busy. Try again later."
 CASE_DELETION_MESSAGES = {
     "blocked": CASCADE_CONFLICT,
+    "changed": (
+        "The case changed before deletion. Review the current inventory again."
+    ),
     "limit": (
         "This case exceeds the worker's safe deletion limit. Ask an operator for help."
     ),
@@ -193,6 +198,9 @@ def deletion_records(rows, *extra_fields):
         for field in rows.model._meta.concrete_fields
         if field.primary_key or field.is_relation or isinstance(field, FileField)
     ]
+    if rows.model._meta.label_lower == "phone.instagramstagedfile":
+        # The cleanup hook also needs the key reserved before publication.
+        fields.append("permanent_key")
     return rows.only(*fields, *extra_fields)
 
 
@@ -200,6 +208,82 @@ class BoundedCaseDelete(BoundedCaseCollector, Collector):
     def related_objects(self, related_model, related_fields, objs):
         rows = super().related_objects(related_model, related_fields, objs)
         return deletion_records(rows)
+
+
+def deletion_inventory(salt, target, groups):
+    """Count and bind the exact reviewed rows without retaining them in memory."""
+    digest = sha256(repr(target).encode())
+    counts = {}
+    for label, records, fields in groups:
+        digest.update(label.encode())
+        count = 0
+        rows = records.order_by("pk").values_list("pk", *fields)
+        for row in rows.iterator():
+            digest.update(repr(row).encode())
+            count += 1
+        counts[label] = count
+    return counts, salted_hmac(salt, digest.digest(), algorithm="sha256").hexdigest()
+
+
+def case_deletion_review(case):
+    from core.evidence.types import KINDS
+    from core.models import ChatTurn, EvidenceChat, ImportantItem, ImportantNote
+    from geo.models import PointOfInterest
+    from phone.instagram_models import InstagramReview, InstagramStagedFile
+    from socialmedia.models import SocialAccount
+
+    # Committed revisions cover the large collections, including same-size
+    # replacements. A background job starting does not change the inventory.
+    versions = case.activity.versions()
+    versions.pop("work")
+    evidence = [
+        model.objects.filter(case=case).aggregate(
+            active=Count("pk", filter=Q(is_archived=False)),
+            archived=Count("pk", filter=Q(is_archived=True)),
+        )
+        for model in KINDS.values()
+    ]
+    counts = {
+        "people_count": case.people.count(),
+        "vehicles_count": case.vehicles.count(),
+        "social_account_count": SocialAccount.objects.filter(person__case=case).count(),
+        "active_evidence_count": sum(item["active"] for item in evidence),
+        "archived_evidence_count": sum(item["archived"] for item in evidence),
+        "important_item_count": ImportantItem.objects.filter(case=case).count(),
+        "important_note_count": ImportantNote.objects.filter(item__case=case).count(),
+    }
+    pending = case.invitations.filter(
+        accepted_at__isnull=True, revoked_at__isnull=True, expires_at__gt=timezone.now()
+    )
+    # Queuing itself changes updated_at. Bind the reviewed case details instead.
+    other, revision = deletion_inventory(
+        "cases.deletion",
+        (case.pk, case.owner_id, case.name, case.description, counts, versions),
+        (
+            ("collaborator_count", case.memberships, ("user_id", "role")),
+            ("pending_invitation_count", pending, ("role", "expires_at")),
+            (
+                "poi_count",
+                PointOfInterest.objects.filter(person__case=case),
+                ("updated_at",),
+            ),
+            ("chat_count", EvidenceChat.objects.filter(case=case), ()),
+            ("turn_count", ChatTurn.objects.filter(case=case), ("status",)),
+            (
+                "import_review_count",
+                InstagramReview.objects.filter(
+                    case=case, state__in=("draft", "queued", "failed")
+                ),
+                ("state",),
+            ),
+            (
+                "staged_file_count",
+                InstagramStagedFile.objects.filter(case=case),
+                ("review_id", "ready", "sha256"),
+            ),
+        ),
+    )
+    return counts | other, revision
 
 
 def pending_case_deletions():
@@ -226,7 +310,7 @@ def maintenance_worker_slot():
 
 
 @transaction.atomic
-def queue_case_deletion(case):
+def queue_case_deletion(case, revision):
     from .transfer import pending_import_work
 
     lock_capacity(CapacityLock.CASE_MAINTENANCE)
@@ -244,14 +328,16 @@ def queue_case_deletion(case):
     transaction.on_commit(
         partial(logger.info, "event=case_deletion_requested target=Case/%s", case.pk)
     )
-    finish_case_deletion.enqueue(str(case.pk), case.deletion_requested_at.isoformat())
+    finish_case_deletion.enqueue(
+        str(case.pk), case.deletion_requested_at.isoformat(), revision
+    )
 
 
 @task(queue_name="analysis", log_target=("Case", "case_id"))
-def finish_case_deletion(case_id, requested_at):
+def finish_case_deletion(case_id, requested_at, revision=""):
     with maintenance_worker_slot() as acquired:
         if acquired:
-            _finish_case_deletion(case_id, requested_at)
+            _finish_case_deletion(case_id, requested_at, revision)
         elif (
             pending_case_deletions()
             .filter(pk=case_id, deletion_requested_at=requested_at)
@@ -259,10 +345,10 @@ def finish_case_deletion(case_id, requested_at):
         ):
             finish_case_deletion.using(
                 run_after=timezone.now() + timedelta(minutes=2)
-            ).enqueue(case_id, requested_at)
+            ).enqueue(case_id, requested_at, revision)
 
 
-def _finish_case_deletion(case_id, requested_at):
+def _finish_case_deletion(case_id, requested_at, revision):
     failure = "interrupted"
     try:
         with transaction.atomic():
@@ -284,6 +370,9 @@ def _finish_case_deletion(case_id, requested_at):
             if case is None:
                 return
             if actor is not None and has_verified_email(actor):
+                if not constant_time_compare(revision, case_deletion_review(case)[1]):
+                    failure = "changed"
+                    return
                 delete_case_record(case, case.pk, row_limit=CASE_DELETION_WORKER_ROWS)
                 return
             failure = "access"
@@ -430,6 +519,13 @@ def cascade_conflicts(collector, case_id, *, protected=()):
         for rows in collected_querysets(model, objects, collector.using):
             if outside_case(rows, case_id):
                 return True
+            if model._meta.label_lower == "phone.instagramstagedfile" and any(
+                not case_storage_key(key, case_id)
+                for key in rows.exclude(permanent_key="")
+                .values_list("permanent_key", flat=True)
+                .iterator()
+            ):
+                return True
             for field in model._meta.concrete_fields:
                 if isinstance(field, FileField) and any(
                     not case_storage_key(
@@ -456,8 +552,20 @@ def cascade_conflicts(collector, case_id, *, protected=()):
     )
 
 
+def retained_import_blocker(obj):
+    """Include reviewed CSV links that Django's FK collector cannot see."""
+    if obj._meta.label_lower == "vehicle.vehicle":
+        from geo.models import VehicleLocationImport
+
+        if VehicleLocationImport.referencing_vehicle(obj).exists():
+            return "This vehicle is linked to a retained location import."
+    return ""
+
+
 def delete_case_record(obj, case_id, *, row_limit=None):
     """Delete under the case lock held by the authorized caller."""
+    if blocker := retained_import_blocker(obj):
+        raise CaseDeletionBlocked(blocker)
     using = router.db_for_write(type(obj), instance=obj)
     collector = (
         BoundedCaseDelete(using=using, origin=obj, row_limit=row_limit)

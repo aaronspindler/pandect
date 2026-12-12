@@ -1,5 +1,6 @@
 """Read case-scoped, retained audio review data on the original clock."""
 
+import json
 import math
 import re
 from uuid import UUID
@@ -181,16 +182,15 @@ def _timeline_context(case, snapshot, checksum, duration, params, editor):
         if not math.isclose(timeline["duration_seconds"], duration, abs_tol=0.005):
             return {"timeline_message": "Saved measurements have a different duration."}
         return {"timeline": timeline, "timeline_message": ""}
-    latest = runs.first()
-    pending = latest and latest.status in {
-        AnalysisRun.Status.QUEUED,
-        AnalysisRun.Status.RUNNING,
-    }
+    active = runs.filter(
+        status__in=(AnalysisRun.Status.QUEUED, AnalysisRun.Status.RUNNING)
+    ).first()
+    latest = active or runs.filter(parameters__timeline_only=True).first()
     context = {
         "timeline_message": _status(latest, "audio timeline")
         or "A playback timeline has not been prepared for this recording.",
     }
-    if editor and not pending:
+    if editor and active is None:
         query = _reader_query(params)
         query.update(audio_reader_params(params))
         if attachment_id := snapshot.get("attachment_id"):
@@ -487,10 +487,17 @@ def recording_review(
         return url
 
     context |= _timeline_context(
-        case, snapshot, checksum, duration, params, editor and not item.is_archived
+        case,
+        snapshot,
+        checksum,
+        duration,
+        params,
+        editor and not item.is_archived,
     )
     timeline = context.get("timeline")
     if timeline:
+        # Workspace navigation strips scripts, including JSON script elements.
+        context["timeline_json"] = json.dumps(timeline)
         markers = [
             *timeline["markers"],
             *(

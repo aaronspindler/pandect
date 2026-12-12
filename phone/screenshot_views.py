@@ -20,9 +20,11 @@ from core.evidence.navigation import import_intake_url
 from core.evidence.queries import scoped_evidence
 from core.models import AnalysisRun
 from image.previews import marked_preview_region
+from people.choices import record_labels
 from people.models import Person
 from phone.analysis.screenshot_messages import OPERATION, screenshot_limit
 from phone.conversations import conversation_url, message_previews
+from phone.import_navigation import import_back, import_origin
 from phone.message_groups import message_match_choices, resolve_message_match
 from phone.screenshot_forms import (
     ScreenshotGroupMatchForm,
@@ -80,6 +82,26 @@ _IMAGE_REASONS = {
 
 def _review_url(case, run, **query):
     return reverse("phone:screenshot_review", args=(case.pk, run.pk), query=query)
+
+
+def _list_params(request):
+    params = import_origin(request)
+    if (state := request.GET.get("state")) in _ROW_STATES:
+        params["state"] = state
+    page = request.GET.get("page", "")
+    if page.isascii() and page.isdecimal() and len(page) <= 3:
+        params["page"] = int(page)
+    return params
+
+
+def _return_url(request, case, run, row):
+    params = _list_params(request)
+    if row and params:
+        return (
+            _review_url(case, run, **params, reviewed=row["id"])
+            + f"#review-{row['id']}"
+        )
+    return _review_url(case, run, **params)
 
 
 @product_login_required
@@ -140,7 +162,9 @@ def screenshot_upload(request, case_id):
                 )
                 status = 503
             else:
-                return redirect(_review_url(case, run))
+                return redirect(
+                    _review_url(case, run, **import_origin(request, uploading=True))
+                )
     return render(
         request,
         "phone/screenshot_upload.html",
@@ -150,6 +174,7 @@ def screenshot_upload(request, case_id):
             "duplicates": duplicates,
             "nav_section": "evidence",
             "back_url": import_intake_url(request, case.pk),
+            **import_back(request, case.pk),
         },
         status=status,
     )
@@ -192,12 +217,11 @@ def _actions(request, case, review, row, match):
         ),
     }
     if row and not row.get("message_id"):
-        labels = {
-            str(person.pk): str(person)
-            for person in Person.objects.filter(
+        labels = record_labels(
+            Person.objects.filter(
                 case=case, pk__in=[pk for pk in review["people"].values() if pk]
             )
-        }
+        )
         people = {
             side: labels[pk] for side, pk in review["people"].items() if pk in labels
         }
@@ -290,7 +314,7 @@ def _save_action(request, case, review, row, match, action, form):
             "publish": "Ready messages are available in Conversations.",
         }[action],
     )
-    return 200, redirect(_review_url(case, run))
+    return 200, redirect(_return_url(request, case, run, row))
 
 
 def _group_match_context(request, case, review, row, forms):
@@ -328,7 +352,9 @@ def _group_match_context(request, case, review, row, forms):
     page = Paginator(choices, 20).get_page(request.GET.get("match_page"))
     for message in page.object_list:
         message.compare_url = (
-            _review_url(case, run, message=row["id"], target=message.pk)
+            _review_url(
+                case, run, **_list_params(request), message=row["id"], target=message.pk
+            )
             + "#existing-message-match"
         )
     return {"group_match_page": page, "group_match_query": query}
@@ -336,7 +362,10 @@ def _group_match_context(request, case, review, row, forms):
 
 def _review_context(request, case, review, row, match):
     run = review["run"]
-    status_filter = request.GET.get("state", "")
+    origin = import_origin(request)
+    list_params = _list_params(request)
+    list_params.setdefault("page", 1)
+    status_filter = list_params.get("state", "")
     rows = review["rows"]
     message_ids = [
         candidate["message_id"] for candidate in rows if candidate["message_id"]
@@ -359,7 +388,9 @@ def _review_context(request, case, review, row, match):
             conversation = conversation_url(case, selector, open_details=False)
     for candidate in rows:
         candidate["state_label"] = _ROW_STATES.get(candidate["state"], "Needs review")
-        candidate["review_url"] = _review_url(case, run, message=candidate["id"])
+        candidate["review_url"] = _review_url(
+            case, run, **list_params, message=candidate["id"]
+        )
     manual_pairs = []
     if row:
         order = [entry["image"].pk for entry in review["images"]]
@@ -390,29 +421,41 @@ def _review_context(request, case, review, row, match):
         suggestion["label"] = _MATCH_STATES.get(
             suggestion["decision"], "Needs confirmation"
         )
-        suggestion["review_url"] = _review_url(case, run, overlap=suggestion["id"])
+        suggestion["review_url"] = _review_url(
+            case, run, **list_params, overlap=suggestion["id"]
+        )
     if status_filter in _ROW_STATES:
         rows = [candidate for candidate in rows if candidate["state"] == status_filter]
+    page = Paginator(rows, 25).get_page(list_params["page"])
+    reviewed = next(
+        (item for item in review["rows"] if item["id"] == request.GET.get("reviewed")),
+        None,
+    )
     return {
+        "review_list_params": list_params,
+        "review_url": _return_url(request, case, run, row),
+        "ready_url": _review_url(case, run, **origin, state="ready")
+        + "#screenshot-messages",
+        "outside_view": reviewed if reviewed and reviewed not in page else None,
         "overlap_rows": overlap_rows,
         "manual_pairs": manual_pairs,
         "status_links": [
             {
                 "label": "All messages",
-                "url": _review_url(case, run),
+                "url": _review_url(case, run, **origin),
                 "current": status_filter not in _ROW_STATES,
             },
             *(
                 {
                     "label": label,
-                    "url": _review_url(case, run, state=key),
+                    "url": _review_url(case, run, **origin, state=key),
                     "current": status_filter == key,
                 }
                 for key, label in _ROW_STATES.items()
                 if review["counts"].get(key)
             ),
         ],
-        "rows_page": Paginator(rows, 25).get_page(request.GET.get("page")),
+        "rows_page": page,
         "conversation_url": conversation,
     }
 
@@ -427,7 +470,8 @@ def screenshot_review(request, case_id, run_id):
     context = case_context(case, request.user) | {
         "nav_section": "processing",
         "run": run,
-        "review_url": _review_url(case, run),
+        **import_back(request, case.pk),
+        "review_url": _review_url(case, run, **import_origin(request)),
         "pending": run.status in _PENDING,
         "app_label": dict(SCREENSHOT_APPS).get(run.parameters.get("app"), ""),
         "failure_message": error_message(run.error_code) if run.error_code else "",

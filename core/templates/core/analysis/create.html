@@ -1,10 +1,15 @@
 {% extends 'core/analysis/base.html' %}
-{% block title %}{{ operation_label|default:'Additional analysis' }} · {{ case.name }}{% endblock %}
+{% load static %}
+{% block extra_head %}{{ block.super }}{% if operation == 'proximity' %}
+  {% include 'geo/analysis/position_map_assets.html' %}
+  <script src="{% static 'geo/area-picker.js' %}" defer></script>
+{% endif %}{% endblock %}
+{% block title %}{{ operation_label|default:'All analysis methods' }} · {{ case.name }}{% endblock %}
 {% block page_search_notice %}{% if not operation %}{{ block.super }}{% endif %}{% endblock %}
 {% block content %}
 {% if evidence_url %}<a class="back-link" href="{{ evidence_url }}">Back to evidence</a>{% else %}<a class="back-link" href="{% url 'core:analysis:index' case.pk %}#analysis-methods">Back to Case Tools</a>{% endif %}
 <header class="page-header">
-  <div><h1>{{ operation_label|default:'Choose an analysis' }}</h1>
+  <div><h1>{{ operation_label|default:'All analysis methods' }}</h1>
     {% if evidence %}<p>{{ evidence.title }}</p>{% endif %}
     {% if result_guidance %}<p>{{ result_guidance }}</p>{% endif %}
   </div>
@@ -36,7 +41,7 @@
 </section>
 {% endfor %}
 </nav>
-{% if not operation_groups %}<p>No methods are available for this evidence. <a href="{% url 'core:analysis:create' case.pk %}">Browse all methods</a>.</p>{% endif %}
+{% if not operation_groups %}<p>No methods are available for this evidence. <a href="{% url 'core:analysis:create' case.pk %}">All analysis methods</a>.</p>{% endif %}
 {% else %}
 <form method="post" action="{% querystring %}" id="analysis-selection" class="analysis-form" novalidate data-unsaved-form>
   {% csrf_token %}{{ form.operation }}{{ form.submission_id }}
@@ -57,12 +62,30 @@
   <input type="hidden" name="sources_reverse" value="{% if form.sources_reverse %}1{% endif %}">
   <input type="hidden" name="source_before" value="{{ form.source_page.before }}">
   <input type="hidden" name="source_after" value="{{ form.source_page.after }}">
-  {% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}
-  {% if not fixed_source %}<div class="analysis-picker" role="group" aria-label="Find evidence">
+  {% if form.unavailable_sources %}
+  <div class="notice" role="alert">
+    <p>{{ form.unavailable_sources|length }} selected source{{ form.unavailable_sources|pluralize }} unavailable. Check the remaining selection before starting.</p>
+    {% for token in form.unavailable_sources %}
+    <input type="hidden" name="sources" value="{{ token }}">
+    <button type="submit" class="button button-secondary" name="remove_source" value="{{ token }}" formnovalidate>Remove unavailable source {{ forloop.counter }}</button>
+    {% endfor %}
+  </div>
+  {% endif %}
+  {% if not assignment_options %}{% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}{% endif %}
+  {% if not fixed_source %}
+  {% if search_permitted %}
+  <p class="help-text">Cloudflare AI Search uses your keywords to rank up to 50 passages from active evidence. Clear the search to browse all eligible sources.</p>
+  <div class="analysis-picker" role="group" aria-label="Find evidence">
     <div class="field"><label for="analysis-query">Search case evidence</label><input type="search" id="analysis-query" name="q" placeholder="e.g. delivery receipt" maxlength="200" value="{{ query }}"></div>
-    <div class="actions"><button class="button button-secondary" type="submit" name="browse_sources" value="search" formnovalidate>Find evidence</button>{% if query %}<button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Clear search</button>{% endif %}</div>
-  </div>{% endif %}
-  {% if form.retained_sources %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}
+    <div class="actions"><button class="button button-secondary" type="submit" name="browse_sources" value="search" formnovalidate>Find evidence</button>{% if query %}<button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Browse all sources</button>{% endif %}</div>
+  </div>
+  {% elif query %}
+    <button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Browse all sources</button>
+  {% else %}
+    <p class="help-text">Hosted keyword search is off. Browse the available sources below.</p>
+  {% endif %}
+  {% endif %}
+  {% if form.retained_sources and not assignment_options %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}
   <h2 id="analysis-source-heading" tabindex="-1">{% if choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
   {% if operation == 'claim_comparison' %}<p>Choose the message or call transcript with the claim and up to five sources to compare with it.</p>{% endif %}
   {% if case_sources_url %}<p class="muted">Showing material for this record. <a href="{{ case_sources_url }}">Choose from all case evidence</a>.</p>{% endif %}
@@ -70,9 +93,13 @@
 
   <fieldset class="analysis-sources{% if form.sources.errors %} field-error{% endif %}" id="{{ form.sources.auto_id }}_group"{% if source_options or form.sources.aria_describedby %} aria-describedby="{% if source_options %}analysis-source-guidance{% endif %}{% if source_options and form.sources.aria_describedby %} {% endif %}{{ form.sources.aria_describedby }}"{% endif %} tabindex="-1">
     <legend class="sr-only">{{ form.sources.label }}</legend>
+    {% if assignment_options %}
+      <p>{% if form.group_a %}Assign each source to one of the two writing samples. Choose at least one for each sample.{% else %}Choose which sources to include. Keep the inferred grouping or set the session boundary for a source.{% endif %}</p>
+      {% for field in assignment_fields %}{% if field.errors %}<div tabindex="-1" id="{{ field.auto_id }}">{{ field.label }}{{ field.errors }}</div>{% endif %}{% endfor %}
+    {% endif %}
     {% if source_options %}
       <p class="help-text" id="analysis-source-guidance">
-        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if query %} matching “{{ query }}”{% endif %}.
+        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if query %} in ranked results for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.
       </p>
       {% for source,is_original,readiness in source_options %}
       <div class="analysis-source-option">
@@ -81,17 +108,26 @@
           <input type="hidden" name="sources" value="{{ source.data.value }}">
           <button class="button button-secondary" type="submit" name="remove_source" value="{{ source.data.value }}" formnovalidate>Remove selection</button>
         {% endif %}</p>
+        {% elif assignment_options %}
+        <div class="field">
+          <label for="{{ source.id_for_label }}">{{ source.choice_label }}</label>
+          <select id="{{ source.id_for_label }}" name="assign:{{ source.data.value }}">
+            {% if form.group_a and source.data.assignment == 'auto' %}<option value="unassigned" selected>Choose a writing sample</option>{% endif %}
+            <option value="">Leave out</option>
+            {% for key,label in assignment_options %}<option value="{{ key }}"{% if source.data.assignment == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+          </select>
+        </div>
         {% else %}
         <label class="analysis-source-choice" for="{{ source.id_for_label }}">{{ source.tag }}<span>{{ source.choice_label }}</span></label>
         {% endif %}
         <small class="muted">{% if is_original %}Original · {% endif %}{{ readiness.label }}{% if readiness.url %} · <a href="{{ readiness.url }}">{{ readiness.action_label }}</a>{% endif %}</small>
       </div>
       {% endfor %}
-    {% else %}
+    {% elif not search_notice %}
       <div class="empty-state compact-empty">
         <h3>No suitable sources</h3>
         {% if query %}
-        <p>No eligible sources match “{{ query }}”.</p>
+        <p>No eligible sources in the ranked results for “{{ query }}”.</p>
         {% elif choose_call_recording %}
         <p>This call has no retained recordings. <a href="{% url 'phone:add_attachment' case.pk chooser_kind evidence.pk %}{{ evidence_collection_suffix }}">Add a recording</a> to begin.</p>
         {% elif evidence %}
@@ -109,9 +145,10 @@
   </div>
   {% endpartialdef %}
 
-  {% if form.task_fields %}
+  {% if operation == 'proximity' %}{% include 'geo/analysis/area_picker.html' %}{% endif %}
+  {% if form.task_fields and not assignment_options %}
   <fieldset class="form-layout analysis-task-fields">
-    <legend>{% if operation == 'style_change' or operation == 'pair_authorship' %}Choose the two samples{% elif operation == 'proximity' %}Choose an area{% else %}Describe the comparison{% endif %}</legend>
+    <legend>{% if operation == 'proximity' %}Choose an area{% else %}Describe the comparison{% endif %}</legend>
     {% if operation == 'proximity' %}<p class="help-text">Enter the centre coordinates and radius, or supply an area boundary.</p>{% endif %}
     {% for field in form.task_fields %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
   </fieldset>
@@ -120,14 +157,18 @@
   {% if form.assumptions %}<details class="analysis-assumptions"{% if form.errors %} open{% endif %}>
     <summary>Options</summary>
     <div class="form-layout">
-      {% for field in form.assumptions %}
+      {% for field in form.assumptions %}{% if field not in assignment_fields %}
         {% include 'ui/components/form_field.html' with field=field only %}
-      {% endfor %}
+      {% endif %}{% endfor %}
     </div>
   </details>{% endif %}
 
   {% partialdef source_submit inline %}
   <div class="form-layout" id="analysis-source-submit">
+    {% if form.transfers %}
+    <p>{% if form.includes_local %}This runs local checks and sends{% else %}This sends{% endif %} the following material for analysis.</p>
+    {% include 'core/analysis/transfers.html' with transfers=form.transfers only %}
+    {% endif %}
     {% if has_blocked_selection %}<p>Resolve or remove blocked sources before starting.</p>{% endif %}
     <div class="form-actions">
       <button class="button button-primary" id="analysis-source-start" type="submit"{% if not has_compatible_source or has_blocked_selection or form.processing_unavailable %} disabled{% endif %}>{% if operation == 'claim_comparison' %}Choose claim{% else %}Start analysis{% endif %}</button>

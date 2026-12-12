@@ -346,7 +346,7 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
             next(
                 row["count"]
                 for row in page.context["processing_summary"]
-                if row["label"] == "Pending"
+                if row["label"] == "Waiting"
             ),
             2,
         )
@@ -368,7 +368,7 @@ class DailyReportTaskTests(EvidenceViewTestMixin, TestCase):
         totals = {
             row["label"]: row["count"] for row in page.context["processing_summary"]
         }
-        self.assertEqual((totals["Failed"], totals["Completed"]), (1, 1))
+        self.assertEqual((totals["Failed"], totals["Finished"]), (1, 1))
         finished = self.client.get(activity).json()
         self.assertFalse(finished["active"])
         self.assertGreater(

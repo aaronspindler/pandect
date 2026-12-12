@@ -153,9 +153,7 @@ def detail(request, case_id, assessment_id):
     origin = _review_origin(case, sources, request.GET)
     trip_id, back_url, filters, query = origin or (
         None,
-        reverse(
-            "core:analysis:processing", args=(case.pk,), fragment="pending-heading"
-        ),
+        reverse("core:analysis:processing", args=(case.pk,), fragment="review-heading"),
         {},
         {},
     )

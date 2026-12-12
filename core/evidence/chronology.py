@@ -22,6 +22,7 @@ from core.evidence.source_clocks import (
 from core.evidence.time_claims import time_claims_page
 from core.evidence.types import KIND_LABELS, KINDS
 from geo.chronology import attach_candidate_journeys
+from people.choices import set_record_choices
 from people.models import Person
 from vehicle.models import Vehicle
 
@@ -38,7 +39,7 @@ class SourceForm(forms.Form):
 
     def __init__(self, *args, case, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["person"].queryset = Person.objects.filter(case=case)
+        set_record_choices(self.fields["person"], Person.objects.filter(case=case))
 
 
 class ChronologyForm(SourceForm):
@@ -51,7 +52,10 @@ class ChronologyForm(SourceForm):
         required=False,
     )
     vehicle = forms.ModelChoiceField(
-        queryset=Vehicle.objects.none(), required=False, empty_label="All vehicles"
+        help_text="Leave this blank when filtering by person.",
+        queryset=Vehicle.objects.none(),
+        required=False,
+        empty_label="All vehicles",
     )
     start = forms.DateField(
         label="From date",
@@ -68,11 +72,25 @@ class ChronologyForm(SourceForm):
 
     def __init__(self, *args, case, **kwargs):
         super().__init__(*args, case=case, **kwargs)
-        self.fields["vehicle"].queryset = Vehicle.objects.filter(case=case)
+        set_record_choices(self.fields["vehicle"], Vehicle.objects.filter(case=case))
+
+    def summary(self):
+        for field in self:
+            value = field.value()
+            if not value or (field.name == "category" and value == "observed"):
+                continue
+            if hasattr(field.field, "choices"):
+                value = dict(field.field.choices).get(value, value)
+            yield f"{field.label} {value}"
 
     def clean(self):
         values = super().clean()
         values["category"] = values.get("category") or "observed"
+        if values.get("person") and values.get("vehicle"):
+            self.add_error(
+                "vehicle",
+                "Choose a person or a vehicle. No record links both.",
+            )
         if (
             values.get("start")
             and values.get("end")

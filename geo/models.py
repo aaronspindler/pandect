@@ -241,6 +241,26 @@ class VehicleLocationImport(models.Model):
         kwargs["force_insert" if self._state.adding else "force_update"] = True
         return super().save(using=using, **kwargs)
 
+    @classmethod
+    def referencing_vehicle(cls, vehicle):
+        # Reviewed assignments map group numbers to UUID strings. Even an
+        # all-skipped import retains those links without any observations.
+        return (
+            cls.objects.filter(case_id=vehicle.case_id)
+            .alias(
+                reviewed_ids=models.Func(
+                    "vehicle_mapping",
+                    models.Value("$.*"),
+                    function="jsonb_path_query_array",
+                    output_field=models.JSONField(),
+                )
+            )
+            .filter(
+                models.Q(selected_vehicle=vehicle)
+                | models.Q(reviewed_ids__contains=[str(vehicle.pk)])
+            )
+        )
+
     def clean(self, *, using=None):
         super().clean()
         from vehicle.models import Vehicle

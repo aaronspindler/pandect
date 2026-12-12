@@ -128,7 +128,8 @@ def image_bytes(*, exif=False, xmp=None, rotate=False):
     if exif:
         tags = Image.Exif()
         tags[271] = "Synthetic camera"
-        tags[306] = "2026:10:27 12:34:56"
+        tags[306] = "2026:10:28 15:00:00"
+        tags[34665] = {36867: "2026:10:27 12:34:56", 36880: "+01:00"}
         tags[274] = 6
         image.save(buffer, format="JPEG", exif=tags)
     else:

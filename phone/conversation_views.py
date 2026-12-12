@@ -8,6 +8,7 @@ from django.contrib import messages as flash
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
 from django.db.models import Count, F, Max
+from django.db.models.functions import TruncDate
 from django.http import Http404, HttpResponse, HttpResponseBadRequest
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -18,9 +19,11 @@ from django.views.decorators.vary import vary_on_headers
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
-from core.evidence.citation_navigation import citation_navigation_context
+from core.evidence.citation_navigation import citation_link, citation_navigation_context
 from core.evidence.source_clocks import (
     attach_message_dates,
+    message_event_clock,
+    message_recorded_day,
     messages_on_recorded_day,
     timestamp_records,
 )
@@ -152,8 +155,17 @@ def conversation_list(request, case_id):
         direct.order_by()
         .annotate(first_id=F("first_person"), second_id=F("second_person"))
         .values("first_id", "second_id")
-        .annotate(message_count=Count("pk"), last_recorded_at=Max("occurred_at"))
-        .order_by(F("last_recorded_at").desc(nulls_last=True), "first_id", "second_id")
+        .annotate(
+            message_count=Count("pk"),
+            last_recorded_at=Max(message_event_clock(case)),
+            last_day=Max(message_recorded_day(case, TruncDate("occurred_at"))),
+        )
+        .order_by(
+            F("last_day").desc(nulls_last=True),
+            F("last_recorded_at").desc(nulls_last=True),
+            "first_id",
+            "second_id",
+        )
     )
     page = Paginator(pairs, 25).get_page(request.GET.get("page"))
     rows = list(page.object_list)
@@ -162,6 +174,11 @@ def conversation_list(request, case_id):
         pk__in={row[key] for row in rows for key in ("first_id", "second_id")},
     ).in_bulk()
     for row in rows:
+        if (
+            row["last_recorded_at"]
+            and timezone.localdate(row["last_recorded_at"]) != row["last_day"]
+        ):
+            row["last_recorded_at"] = None
         row["first_person"] = people[row["first_id"]]
         row["second_person"] = people[row["second_id"]]
         row["url"] = reverse(
@@ -601,7 +618,11 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         params["page"] = page.number
     if not selected_value and not open_search_source:
         selected = None
-    elif selected.imported_source and selected.imported_source.linked_existing:
+    elif (
+        not selected.date_only
+        and selected.imported_source
+        and selected.imported_source.linked_existing
+    ):
         source = (
             display.contexts.filter(
                 pk=selected.imported_source.pk,
@@ -614,6 +635,21 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
             source_time = imported_message_time(source)
             if source_time and source_time != selected.occurred_at:
                 selected.different_export_time = source_time
+    if match_message:
+        match = selected or next(
+            (row for row in rows if row.pk == match_message.pk), None
+        )
+        if match:
+            origin = reverse(
+                "phone:conversation_detail",
+                args=(case.pk, first.pk, second.pk),
+                query=search_params | {"message": match.pk},
+                fragment=f"message-{match.timeline_id}",
+            )
+            back = (origin, case.pk, "Back to conversation match")
+            match.evidence_url = citation_link(match.evidence_url, *back)
+            if match.imported_source:
+                match.source_info_url = citation_link(match.source_info_url, *back)
     list_url = reverse(
         "phone:conversation_list",
         args=(case.pk,),

@@ -250,6 +250,41 @@ class AnalysisBrowserTests(BrowserTestCase):
                     self.db(AnalysisRun.objects.filter(case=self.case).exists)
                 )
 
+    def test_writing_assignments_follow_the_source_picker(self):
+        for index in range(26):
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=f"Writing sample {index}",
+                body="A synthetic paragraph.",
+            )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page, self.owner)
+                page.goto(
+                    self.url("core:analysis:create", case_id=self.case.pk)
+                    + "?operation=style_change"
+                )
+                first = page.get_by_label("Text · Writing sample 25", exact=True)
+                second = page.get_by_label("Text · Writing sample 0", exact=True)
+                first.select_option("group_a")
+                page.locator(".analysis-assumptions > summary").press("Enter")
+                topic = page.get_by_label("Writing topic", exact=True)
+                topic.fill("Draft subject")
+                page.get_by_role("button", name="Next sources").press("Enter")
+                second.select_option("group_b")
+                expect(first).to_have_value("group_a")
+                page.get_by_role("button", name="Previous sources").press("Enter")
+                expect(page.get_by_label("Source choice pages")).to_contain_text(
+                    "Page 1"
+                )
+                expect(second).to_have_value("group_b")
+                expect(first).to_have_value("group_a")
+                expect(topic).to_have_value("Draft subject")
+                self.assertFalse(
+                    self.db(AnalysisRun.objects.filter(case=self.case).exists)
+                )
+
     def test_report_filter_updates_the_totals_and_keeps_the_case_header(self):
         url = self.live_server_url + reverse(
             "core:analysis:report", args=(self.case.pk, "calls")
@@ -697,7 +732,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.goto(chooser)
                     expect(
                         page.get_by_role(
-                            "heading", name="Inspect communications", exact=True
+                            "heading",
+                            name="How are these messages connected?",
+                            exact=True,
                         )
                     ).to_be_visible()
                     link = page.get_by_role("link", name=label, exact=True)
@@ -705,9 +742,11 @@ class AnalysisBrowserTests(BrowserTestCase):
                     expect(link).to_be_focused()
                     link.press("Enter")
                     expect(page.get_by_role("heading", name=label)).to_be_visible()
-                    choices = page.locator('input[name="sources"]')
+                    choices = page.locator('select[name^="assign:"]')
                     expect(choices).to_have_count(1)
-                    expect(choices).to_have_value(f"text-message:{message.pk}")
+                    expect(choices).to_have_attribute(
+                        "name", f"assign:text-message:{message.pk}"
+                    )
                     expect(
                         page.get_by_text("Synthetic metadata-only call")
                     ).to_have_count(0)
@@ -758,7 +797,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     source.evaluate("node => getComputedStyle(node).outlineStyle"),
                     "none",
                 )
-                source.press("Space")
+                source.select_option("auto")
                 button = page.get_by_role("button", name="Start analysis", exact=True)
                 button.focus()
                 button.press("Enter")
@@ -795,7 +834,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 index_url = self.url("core:analysis:processing", case_id=self.case.pk)
                 page.goto(index_url)
                 link = page.locator("#processing-actions").get_by_role(
-                    "link", name="Reprocess evidence", exact=True
+                    "link", name="Run checks again", exact=True
                 )
                 expect(link).to_be_visible()
                 expect(
@@ -804,9 +843,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 link.focus()
                 expect(link).to_be_focused()
                 link.press("Enter")
-                button = page.get_by_role(
-                    "button", name="Start reprocessing", exact=True
-                )
+                button = page.get_by_role("button", name="Run checks again", exact=True)
                 for width, height, label in (
                     (1440, 900, "desktop"),
                     (1440, 1024, "tall-desktop"),
@@ -833,7 +870,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(button).to_be_focused()
                 button.press("Enter")
                 expect(
-                    page.get_by_role("region", name="Pending", exact=True).get_by_role(
+                    page.get_by_role("region", name="Waiting", exact=True).get_by_role(
                         "link", name=re.compile(r"Selected checks.*Queued or preparing")
                     )
                 ).to_be_visible()
@@ -852,7 +889,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.authenticate(page, self.viewer)
                 page.goto(index_url)
                 expect(
-                    page.get_by_role("link", name="Reprocess evidence", exact=True)
+                    page.get_by_role("link", name="Run checks again", exact=True)
                 ).to_have_count(0)
 
     def test_analysis_overview_reports_and_responsive_layout(self):
@@ -892,7 +929,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "Conversations",
                     "Trips",
                     "Images",
-                    "Important",
+                    "Important items",
                     "Chronology",
                     "Evidence chat",
                 ):
@@ -964,7 +1001,10 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Case Tools", exact=True)
                 ).to_be_visible()
                 expect(explore).to_be_visible()
-                methods = page.get_by_role("region", name="Analysis methods")
+                methods = page.get_by_role("region", name="Analyze evidence")
+                expect(methods.locator("details[open]")).to_have_count(0)
+                for group in methods.locator("summary").all():
+                    group.press("Enter")
                 tool_links = directory.get_by_role("link").or_(
                     methods.get_by_role("link")
                 )
@@ -1034,13 +1074,13 @@ class AnalysisBrowserTests(BrowserTestCase):
                 )
                 page.goto(index_url)
                 chooser_link = methods.get_by_role(
-                    "link", name="Browse methods by evidence type", exact=True
+                    "link", name="All analysis methods", exact=True
                 )
                 chooser_link.focus()
                 expect(chooser_link).to_be_focused()
                 chooser_link.press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Choose an analysis")
+                    page.get_by_role("heading", name="All analysis methods")
                 ).to_be_visible()
                 expect(page.locator(".analysis-assumptions")).to_have_count(0)
                 expect(page.locator('input[name="sources"]')).to_have_count(0)
@@ -1098,7 +1138,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 page.get_by_role("link", name="Change analysis", exact=True).click()
                 expect(
-                    page.get_by_role("heading", name="Choose an analysis", exact=True)
+                    page.get_by_role("heading", name="All analysis methods", exact=True)
                 ).to_be_visible()
 
     def test_external_rerun_respects_case_switch_without_javascript(self):
@@ -1751,7 +1791,10 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Case Tools", exact=True)
                 ).to_be_visible()
-                methods = page.get_by_role("region", name="Analysis methods")
+                methods = page.get_by_role("region", name="Analyze evidence")
+                methods.get_by_text("What is in these files?", exact=True).press(
+                    "Enter"
+                )
                 task = methods.get_by_role(
                     "link", name="Extract document text", exact=True
                 )
@@ -2082,7 +2125,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self.authenticate(page, self.viewer)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 expect(
-                    page.get_by_role("region", name="Analysis methods")
+                    page.get_by_role("region", name="Analyze evidence")
                 ).to_have_count(0)
                 page.get_by_role("link", name="Call patterns", exact=True).click()
                 expect(
@@ -2372,7 +2415,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 marker.press("Enter")
                 expect(
                     region.get_by_role("link", name=observation.title)
-                ).to_be_visible()
+                ).to_be_focused()
+                page.keyboard.press("Escape")
+                expect(marker).to_be_focused()
                 self.assertEqual(tile_requests, [])
 
     @override_settings(
@@ -2582,16 +2627,11 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self._capture_phase3(page, engine, "visits")
 
                 self._choose_analysis(page, "style_change")
-                for record in writing[0] + writing[1]:
-                    page.get_by_label(
-                        f"Text message · {record.title}", exact=True
-                    ).check()
-                page.get_by_label("First writing sample", exact=True).select_option(
-                    [f"text-message:{record.pk}" for record in writing[0]]
-                )
-                page.get_by_label("Second writing sample", exact=True).select_option(
-                    [f"text-message:{record.pk}" for record in writing[1]]
-                )
+                for group, records in zip(("group_a", "group_b"), writing, strict=True):
+                    for record in records:
+                        page.get_by_label(
+                            f"Text message · {record.title}", exact=True
+                        ).select_option(group)
                 page.get_by_label(
                     "Quoted or copied wording to exclude", exact=True
                 ).fill(excluded)
@@ -2646,19 +2686,15 @@ class AnalysisBrowserTests(BrowserTestCase):
                 self._capture_phase3(page, engine, "style")
 
                 self._choose_analysis(page, "comm_patterns")
-                for record in exchanges:
+                for record, choice in zip(
+                    exchanges, ("auto", "break_before", "join_before"), strict=True
+                ):
                     page.get_by_label(
                         f"Text message · {record.title}", exact=True
-                    ).check()
+                    ).select_option(choice)
                 page.get_by_label("Observation/session gap (minutes)", exact=True).fill(
                     "120"
                 )
-                page.get_by_label(
-                    "Start an inferred session before", exact=True
-                ).select_option(f"text-message:{exchanges[1].pk}")
-                page.get_by_label(
-                    "Continue an inferred session before", exact=True
-                ).select_option(f"text-message:{exchanges[2].pk}")
                 page.get_by_label(
                     "Compare communications before and after (UTC)", exact=True
                 ).fill("2026-10-11T12:01")
@@ -2765,7 +2801,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 base_url = self.url("core:analysis:create", case_id=self.case.pk)
                 for operation, label in (
                     ("proximity", "Area centre latitude"),
-                    ("style_change", "First writing sample"),
+                    ("style_change", f"Text · {self.text.title}"),
                     ("location_conflicts", "Claimed event being compared"),
                 ):
                     page.goto(base_url + f"?operation={operation}")
@@ -2909,7 +2945,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="No suitable sources", exact=True)
                 ).to_be_visible()
-                page.get_by_role("button", name="Clear search", exact=True).click()
+                page.get_by_role(
+                    "button", name="Browse all sources", exact=True
+                ).click()
                 expect(
                     page.locator(f'input[type="checkbox"][value="{selected_value}"]')
                 ).to_be_checked()

@@ -4,7 +4,7 @@ from django.core.paginator import Paginator
 from django.db.models import Case, CharField, Value, When
 from django.urls import reverse
 
-from core.case_search.discovery import discover
+from core.case_search.discovery import Discovery, discover
 from core.evidence.navigation import collection_params
 from core.evidence.queries import (
     matching_checksum,
@@ -18,6 +18,7 @@ from core.evidence.types import (
     KINDS,
 )
 from core.evidence.workspace_rows import attach_workspace_rows
+from people.choices import record_labels
 from people.models import Person
 from phone.presentation import message_labels
 
@@ -47,7 +48,15 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
     if state not in {"active", "archived", "all"}:
         state = "active"
     person = selected_person(case, params.get("person"))
-    results = discover(case, actor, query, kind=selected_kind)
+    if query and state == "archived":
+        results = Discovery(
+            notice=(
+                "Keyword search covers active evidence only. "
+                "Clear keywords to browse archived originals."
+            )
+        )
+    else:
+        results = discover(case, actor, query, kind=selected_kind)
     queries = []
     for kind in KINDS:
         if selected_kind and kind != selected_kind:
@@ -135,7 +144,9 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
         "selected_kind": selected_kind,
         "state": state,
         "selected_person": person,
-        "person_choices": Person.objects.filter(case=case),
+        "person_choices": record_labels(Person.objects.filter(case=case)).items()
+        if workspace_rows
+        else (),
         "kind_choices": KIND_LABELS.items(),
         "list_suffix": suffix,
         "list_url": reverse("core:evidence:list", kwargs={"case_id": case.pk}) + suffix,

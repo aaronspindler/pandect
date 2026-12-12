@@ -4,7 +4,7 @@
 <div class="page-content">
   <a class="back-link" href="{% url 'cases:case_settings' case.pk %}#case-export">Back to case settings</a>
   <header class="page-header">
-    <div><h1>Export case</h1><p>Save the recovery code separately from the encrypted package.</p></div>
+    <div><p class="eyebrow">Step 1 of 3 · Review the inventory</p><h1>Export case</h1><p>Save the recovery code separately from the encrypted package.</p></div>
   </header>
   {% include 'cases/transfer_inventory.html' %}
   {% if has_omissions %}<p><a href="{% url 'core:analysis:processing' case.pk %}">Review unfinished work in Processing</a></p>{% endif %}

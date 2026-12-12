@@ -103,7 +103,8 @@ enabling either process. The application image includes `age` and
 `age-keygen`. For a host install, add these commands to the web and worker
 service PATH using a maintained version with native X25519 support.
 
-Generate a distinct native identity with `age-keygen` on each installation.
+Generate a distinct native X25519 identity with `age-keygen -pq=false` on each
+installation. For older X25519-only releases without this flag, use `age-keygen`.
 Store the `AGE-SECRET-KEY-` line as a private runtime secret in
 `PANDECT_CASE_TRANSFER_IDENTITY_KEY` on web and worker, and set
 `PANDECT_CASE_TRANSFER_ENABLED=true`. Use the operator's normal secret
@@ -122,6 +123,8 @@ SHA-256 for an existing version 1 or 2 package. A current local export already
 proves origin for the same case owner. If the local export record is unavailable,
 approve its exact package hash through the same operator process. Pandect
 rechecks approval before decrypting the package and before publishing records.
+If the original owner restores a case on the same installation, future exports
+keep that owner's new work separate from the imported historical attribution.
 
 The encrypted package limit defaults to 64 MiB
 (`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`) and can be raised to 1 GiB. With
@@ -146,12 +149,15 @@ requires a receiving version that supports those attachment links.
 
 `PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must cover at
 least four times the configured package limit. A standard export reserves two
-times that limit and an import reserves four times. A version 2 attempt also
-reserves space for the full expanded metadata limit and a 256 MiB disk-backed
-index shared by record offsets and relationship validation. For example, with a
+times that limit and an import reserves four times. If the package limit grows
+while an export is queued, the worker must reserve the additional space before
+writing the package. A version 2 attempt also reserves space for the full
+expanded metadata limit and a 256 MiB disk-backed index shared by record
+offsets and relationship validation. For example, with a
 512 MiB package limit, budget at least
-4.25 GiB for one version 2 import. Increase the
-budget for concurrent or unexpired attempts. Allow free disk space for request
+4.25 GiB for one version 2 import. Once an export is ready, only its encrypted
+package counts toward the staging budget until cleanup. Increase the budget
+for concurrent attempts or retained packages. Allow free disk space for request
 spooling, private staging, and final copies.
 
 Server staging expires after 24 hours. A scheduled delivery clears staging

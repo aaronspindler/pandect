@@ -1,4 +1,5 @@
 {% extends "ui/base.html" %}
+{% load evidence_processing %}
 {% block title %}Import call history CSV · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
@@ -17,6 +18,7 @@
     {% csrf_token %}
     {% include 'ui/components/form_fields.html' with form=form %}
     <p class="muted">Continuing saves the original CSV to this case.</p>
+    {% processing_notice case 'document' %}
     <div class="actions">
       <button class="button button-primary" type="submit">Continue to source review</button>
       <a class="button button-secondary" href="{{ back_url }}">Cancel</a>

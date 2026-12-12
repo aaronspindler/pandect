@@ -114,7 +114,13 @@ def read_context_window(turn, case, locator, start, size, *, include_archived=Fa
     if checkpoint and (not recorded or checkpoint["revision"] > recorded["revision"]):
         locator = locator | {"verified_body": checkpoint}
     window = corpus.read_window(
-        case, locator, start, size, include_archived=include_archived, review=True
+        case,
+        locator,
+        start,
+        size,
+        include_archived=include_archived,
+        review=True,
+        through=turn.started_at,
     )
     if window and (stamp := window.get("verified_body")) and stamp != recorded:
         turn.plan.setdefault("context_bodies", {})[key] = stamp

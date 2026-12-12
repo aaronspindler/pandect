@@ -1,0 +1,13 @@
+<div class="processing-notice help-text">
+  {% if remote_files %}Original files are stored in private Cloudflare R2. {% endif %}
+  {% if transfers or indexing %}
+    {% if not rerun %}Automatic checks run when evidence is saved.{% endif %}
+    {% if indexing %}Cloudflare AI Search may index eligible passages and source details.{% endif %}
+    {% if transfers %}
+      <p>Eligible material may be sent for processing.</p>
+      {% include 'core/analysis/transfers.html' with transfers=transfers only %}
+    {% endif %}
+  {% else %}
+    {% if rerun %}These checks run locally.{% else %}Local checks run when evidence is saved.{% endif %} {% if not external_allowed %}External services are off.{% else %}No external checks are configured for this material.{% endif %}
+  {% endif %}
+</div>

@@ -19,7 +19,7 @@ from text.analysis.ranked_pair import (
     freeze_ranked_pair,
     ranked_pair_sources,
 )
-from text.analysis.written_communication import assign_writing
+from text.analysis.written_communication import assign_writing, attribution_revision
 from text.models import TextEvidence
 from text.tests.test_writing_match import message
 
@@ -209,7 +209,11 @@ class RankedPairTests(EvidenceViewTestMixin, TestCase):
             result["right"]["documents"][0]["original_length"], len(extracted["text"])
         )
         assign_writing(
-            self.users["owner"], self.case.pk, person_id=self.peer.pk, **selection
+            self.users["owner"],
+            self.case.pk,
+            person_id=self.peer.pk,
+            replace_revision=attribution_revision(assigned),
+            **selection,
         )
         with self.assertRaises(AnalysisError):
             freeze_ranked_pair(self.case, link, [], None, None)

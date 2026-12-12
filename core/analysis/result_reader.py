@@ -32,6 +32,7 @@ from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
 from geo.address_assessments import add_candidate_address_checks
 from geo.analysis import presentation as geo_presentation
+from image.analysis.metadata import display_metadata
 from image.analysis.presentation import (
     finding_images,
     previews_by_result,
@@ -356,6 +357,11 @@ def _finding_detail(
         if citation.get("result_id") in prior_runs
     ]
     values = item.get("values", {})
+    if (
+        run.operation == "image_metadata"
+        and item["label"] == "Decoded image and metadata claims"
+    ):
+        values = display_metadata(values)
     item["measurements"] = formatter(values, duplicate_text=item.get("text", ""))
     item["plate_candidate"] = run.operation == "plate_ocr"
     item.update(finding_images(finding, row["index"], previews))

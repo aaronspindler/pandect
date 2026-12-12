@@ -12,43 +12,9 @@
 </div>
 <div class="form-panel">
 {% if deletion_error %}<p class="message error" role="alert">{{ deletion_error }}</p>{% endif %}
-<dl class="metadata-grid">
-<div>
-<dt>People</dt>
-<dd>{{ people_count }}</dd>
-</div>
-<div>
-<dt>Vehicles</dt>
-<dd>{{ vehicles_count }}</dd>
-</div>
-<div><dt>Person social accounts</dt><dd>{{ social_account_count }}</dd></div>
-<div><dt>Person POIs</dt><dd>{{ poi_count }}</dd></div>
-<div>
-<dt>Active evidence</dt>
-<dd>{{ active_evidence_count }}</dd>
-</div>
-<div>
-<dt>Archived evidence</dt>
-<dd>{{ archived_evidence_count }}</dd>
-</div>
-{% if chat_count %}<div><dt>Evidence chats with their questions and replies</dt><dd>{{ chat_count }}</dd></div>{% endif %}
-{% if important_item_count %}
-<div><dt>Important item histories</dt><dd>{{ important_item_count }}</dd></div>
-<div><dt>Important item notes</dt><dd>{{ important_note_count }}</dd></div>
-{% endif %}
-<div>
-<dt>Collaborators</dt>
-<dd>{{ collaborator_count }}</dd>
-</div>
-<div>
-<dt>Pending invitations</dt>
-<dd>{{ pending_invitation_count }}</dd>
-</div>
-</dl>
-<p>Original files are removed through the configured storage. Operator backups may retain copies under the deployment's retention policy. User accounts are unchanged.</p>
-{% include "request_activity/deletion_notice.html" %}
+{% include "cases/deletion_inventory.html" %}
 <form method="post">
-{% csrf_token %}{% include "ui/components/form_fields.html" %}
+{% csrf_token %}<input type="hidden" name="revision" value="{{ revision }}">{% include "ui/components/form_fields.html" %}
 <div class="form-actions">
 <button class="button button-danger" type="submit">Permanently delete case</button>
 <a class="button" href="{% url 'cases:case_settings' case.pk %}#case-retention">Cancel</a>

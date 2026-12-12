@@ -84,7 +84,11 @@ def _age(command, args=(), *, input_bytes=None, source=None, output=None, fds=()
 
 @sensitive_variables()
 def generate_identity():
-    result = _age("age-keygen", input_bytes=b"")
+    # The package and recovery-code formats use native X25519 identities.
+    result = _age("age-keygen", ("-pq=false",), input_bytes=b"")
+    if result.returncode:
+        # Older age releases support X25519 only and have no -pq flag.
+        result = _age("age-keygen", input_bytes=b"")
     if result.returncode:
         raise TransferError("storage")
     identity = result.stdout.splitlines()[-1].decode("ascii")

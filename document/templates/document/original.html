@@ -1,6 +1,5 @@
 {% load document_reader %}
 <div class="file-original"><h3>{{ item.original_filename }}</h3><p class="muted">{{ item.byte_size|filesizeformat }}</p></div>
 {% if instagram_document_source %}<p><a class="record-link" href="{% url 'phone:instagram_thread' case.pk instagram_document_source.thread_id %}">View Instagram conversation</a></p>{% endif %}
-{% if can_edit and not item.is_archived %}<p><a class="record-link" href="{% url 'people:written_attribution_list' case.pk %}?kind=passage&amp;source={{ item.pk }}">Attribute writing</a></p>{% endif %}
 {% document_reader item %}
 {% include 'phone/message_attachment_sources.html' %}

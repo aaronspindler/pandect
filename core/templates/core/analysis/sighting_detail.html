@@ -2,7 +2,7 @@
 {% load history_actors %}
 {% block title %}Sighting group · {{ case.name }}{% endblock %}
 {% block content %}
-{% if important_back_url %}<a class="back-link" href="{{ important_back_url }}">Back to Important</a>
+{% if important_back_url %}<a class="back-link" href="{{ important_back_url }}">Back to Important items</a>
 {% elif findings_back_url %}<a class="back-link" href="{{ findings_back_url }}">Back to findings</a>
 {% else %}<a class="back-link" href="{% url 'core:analysis:sighting_groups' case.pk %}">Back to sighting groups</a>{% endif %}
 <header class="page-header">

@@ -33,7 +33,9 @@ in **Processing** or the evidence's **Analysis history**. OCR text remains
 searchable in case search.
 
 **Browse all findings** uses [Cloudflare AI Search](cloudflare-search.md) for
-keyword queries. Clear the query to browse by method, evidence type, exact
+keyword queries. The search ranks up to 50 passages from active evidence
+before applying record filters. A zero count applies to that ranked set.
+Clear the query to browse by method, evidence type, exact
 evidence or person without hosted search. Pages contain 25 findings. Person
 filters use linked locations and cited communication participants. The evidence
 reader opens the exact-source filter. **View cited evidence** opens a finding
@@ -105,7 +107,10 @@ and source independence open.
 
 **Case Tools → Narrative relationships** opens suggested leads and their
 quotations. It is also linked from **Repeated identifiers**. Recording a
-decision returns owners and editors to the reviewed row. When retained
+decision returns owners and editors to the reviewed row. Check the latest
+reviewer and time before changing a decision. If another review arrives first,
+the new decision stays in place and Pandect asks you to review it again.
+When retained
 decisions for the same item share a timestamp, the smallest review UUID takes
 precedence, as it does for geographic review.
 
@@ -143,14 +148,16 @@ Evidence chat saves the question, cutoff and processing coverage at submission. 
 Cloudflare investigation Agent searches the private case index, follows material
 leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.
-For a complete review, begin the question with **Full review:**. To review only
-messages, use **Review all messages:**. Direct structured counts and requests
+Use **Review scope** to review all eligible evidence or only eligible messages.
+The recorded question includes the corresponding **Full review:** or
+**Review all messages:** prefix. Typed prefixes still work. Direct structured counts and requests
 to find an exact quoted term in every record also specify a complete review.
 An unrecognized record type or invalid date filter asks for clarification first.
 Complete reviews enumerate the eligible records, can send excerpts in multiple
 requests, and track reviewed entries and gaps. If a bounded search cannot answer
-a population-wide question, Chat can ask you to confirm a wider review in a new
-question. Queued and failed checks leave Chat available.
+a population-wide question, **Prepare a full review** restores the question with
+the wider scope selected. Check the scope and destination before choosing **Send**.
+Queued and failed checks leave Chat available.
 
 Case members can read published replies and open their sources while external processing
 is disabled. Changed or archived sources can withhold a reply. Updating a dated
@@ -203,22 +210,32 @@ Retained processing prepares bounded pages and defers the next page while the
 queue is at capacity. Evidence intake can retain originals while preparation
 waits.
 
-**Processing** shows **Pending**, **Processing**, **Completed**, **Failed** and
-**History**. Open a batch for its checks and preparation, including follow-ups.
+**Processing** separates **Needs review**, **Waiting**, **Processing**, **Finished**
+and **Failed**. Finished work includes partial checks, unsupported inputs and
+preparation that queued further work. **Recently prepared work** lists these
+batches. A selected analysis shows its method and whether saved runs used
+local or external processing. Open a batch for its checks
+and preparation, including follow-ups.
 **Retry eligible failed checks** queues eligible failures. **Acknowledge missing
 coverage** records who reviewed an individual failure and when. Acknowledged
 failures remain in history and can be retried individually. The failed section
 also links to stopped preparation, imports, and trip or address work. See
 [progress and recovery](background-tasks.md#investigator-progress-and-completed-imports).
 
-**Processing → Reprocess evidence** applies the same checks
-to selected active evidence types. An identical scope with the same execution
-settings and approvals can have one active request. Earlier results remain in
-history. Use **Case Tools → Analysis methods** or **Choose analysis** when a
-method needs an explicit selection or interpretation.
+**Processing → Run checks again** applies the same checks
+to selected active evidence types. All active types start checked. Review the
+counts, possible destinations and material before starting. An identical scope
+with the same execution settings and approvals can have one active request.
+Earlier results remain in
+history. For a method that needs a selection or interpretation, open **Analyze
+evidence** in Case Tools or Processing. Choose **All analysis methods** in Case
+Tools to filter the catalogue by evidence type.
 
 The source picker shows 25 sources per page and keeps selections during
-search and paging. It includes exact extractions and call additions. Wait for
+search and paging. It includes exact extractions and call additions. Assign a
+writing sample or session boundary directly beside each source. A missing
+page returns you to the first page. If a selected source becomes unavailable,
+review the remaining choices and explicitly remove it before starting. Wait for
 source changes to finish before starting analysis or opening claim review.
 If an update fails, the draft stays in place and you can retry the picker
 action. Blocked sources explain their prerequisites and stay visible until
@@ -371,9 +388,9 @@ actual serving provider.
   stored credentials and cannot fall through to credits.
 
 Pandect selects the configured gateway and serving provider on requests. The
-model author can differ from the service receiving the request. Case owners
-review the recipient and material before first use. A case may authorize text
-and source references while leaving recording transfers unapproved. Consult the
+model author can differ from the service receiving the request. The [case switch](cases.md#external-ai-and-hosted-search) controls these routes
+together, including recording transfers. Review the recipients and material
+beside the action. Consult the
 [AI REST API](https://developers.cloudflare.com/ai-gateway/usage/rest-api/) and
 [Cloudflare billing and credential rules](https://developers.cloudflare.com/ai-gateway/features/unified-billing/).
 
@@ -417,10 +434,11 @@ An explicit model ID sets one default for all OpenAI text tasks. To use
 task-based defaults, set the value to `auto` for both web and worker.
 
 OpenAI uses the Gateway's `/openai/responses` endpoint for these tasks.
-Each request has a 32,768-token total completion allowance, including reasoning,
-and a 300-second client timeout with the matching Cloudflare request-timeout
-header. These bounds allow room for reasoning alongside the cited JSON output;
-they are ceilings, not guaranteed usage or completion times. Reasoning tokens
+The installation route allows up to 32,768 completion tokens, including
+reasoning, and a 300-second client timeout with a matching Cloudflare
+request-timeout header. [Evidence chat](cloudflare-agent.md#configure-the-private-route)
+limits each attempt to 4,096 output tokens and shares 150 seconds of model time
+across all requests and retries within a callback. Reasoning tokens
 are billed as output. See [OpenAI reasoning budgets](https://developers.openai.com/api/docs/guides/reasoning)
 and [Cloudflare request timeouts](https://developers.cloudflare.com/ai-gateway/configuration/request-handling/).
 Requests use `store=false` and JSON-object output. Pandect applies source-quotation

@@ -1,3 +1,4 @@
+from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.http import Http404
@@ -20,7 +21,13 @@ def index(request, case_id):
         reviewed_edges(case).select_related("result").order_by("-available_at", "pk"),
         25,
     ).get_page(request.GET.get("page"))
+    reviews = (
+        AnalysisReview.objects.filter(case=case)
+        .select_related("reviewed_by__historical_attribution")
+        .in_bulk([edge.review_id for edge in page if edge.review_id])
+    )
     for edge in page:
+        edge.current_review = reviews.get(edge.review_id)
         material = open_edge(case, edge, None)
         edge.source_url = material.url if material else ""
         edge.finding_url = finding_url(case.pk, edge.result.run_id, edge.item_index)
@@ -44,7 +51,12 @@ def review(request, case_id, edge_id):
         case, edge, None
     ):
         raise Http404("Relationship unavailable.")
-    if decision != edge.decision:
+    if request.POST.get("review_id", "") != str(edge.review_id or ""):
+        messages.warning(
+            request,
+            "The review changed. Check the latest decision and try again.",
+        )
+    elif decision != edge.decision:
         AnalysisReview.objects.create(
             case=case,
             result=edge.result,

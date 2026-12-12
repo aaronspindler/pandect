@@ -397,7 +397,7 @@ def capture(case, *, records=None):
 
     def actor_key(user):
         if user.pk not in actor_keys:
-            actor = export_actor(user, case)
+            actor = export_actor(user, case, reserved_keys=actors)
             if actor["key"] in actors:
                 raise GraphError("Two historical actors share an identity.")
             actors[actor["key"]] = actor

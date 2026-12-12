@@ -567,6 +567,18 @@ def publication_can_retry(review):
     return publication_interrupted(review)
 
 
+def interrupted_publications():
+    """Match queued reviews with no live delivery, as in publication_interrupted."""
+    return Q(state=ReviewState.QUEUED) & (
+        Q(delivery__isnull=True)
+        | Q(delivery__status=TaskStatus.FAILED)
+        | Q(
+            delivery__status=TaskStatus.RUNNING,
+            delivery__started_at__lte=timezone.now() - PUBLICATION_RECOVERY_DELAY,
+        )
+    )
+
+
 def publication_interrupted(review):
     delivery = review.delivery
     return (

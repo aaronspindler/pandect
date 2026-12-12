@@ -1,17 +1,31 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %} · {{ case }}{% endblock %}
 {% block content %}
-<p class="breadcrumb">{% if review_url %}<a href="{{ review_url }}">Back to import review</a>{% elif creating %}<a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% else %}<a href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicle</a>{% endif %}</p>
+<p class="breadcrumb">{% if resume_url %}<a href="{{ resume_url }}">Back to location</a>{% elif review_url %}<a href="{{ review_url }}">Back to import review</a>{% elif creating %}<a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a>{% else %}<a href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicle</a>{% endif %}</p>
 <div class="page-header"><div><h1>{% if creating %}Add vehicle{% else %}Edit vehicle{% endif %}</h1></div></div>
 {% partialdef dialog inline %}
-<p class="help-text">Enter at least a make, model, license plate, or VIN. Partial details are enough to start.</p>
+
 {% if latest_vehicle %}<section class="notice" aria-labelledby="latest-heading"><h2 id="latest-heading">Review the latest saved details</h2><p>Compare these saved details with your changes below.</p>
   <dl class="metadata-grid"><div><dt>Make</dt><dd>{{ latest_vehicle.make|default:"Not recorded" }}</dd></div><div><dt>Model</dt><dd>{{ latest_vehicle.model|default:"Not recorded" }}</dd></div><div><dt>Year</dt><dd>{{ latest_vehicle.year|default:"Not recorded" }}</dd></div><div><dt>Color</dt><dd>{{ latest_vehicle.color|default:"Not recorded" }}</dd></div><div><dt>License plate</dt><dd>{{ latest_vehicle.license_plate|default:"Not recorded" }}</dd></div><div><dt>VIN</dt><dd>{{ latest_vehicle.vin|default:"Not recorded" }}</dd></div></dl>
 </section>{% endif %}
 <form method="post" class="form-layout" data-unsaved-form>
   {% csrf_token %}
-  <div class="field-grid">{% include "ui/components/form_fields.html" with form=form %}</div>
-  {% if review_url %}
+  {% include "ui/components/form_errors.html" %}
+  {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  <fieldset class="field-group">
+    <legend>Vehicle identifiers</legend>
+    <p class="help-text">Enter at least a make, model, license plate, or VIN. Partial details are enough to start.</p>
+    <div class="field-grid">
+      {% for field in form.visible_fields %}{% if field.name != 'year' and field.name != 'color' %}{% include 'ui/components/form_field.html' with field=field required_group=True only %}{% endif %}{% endfor %}
+    </div>
+  </fieldset>
+  <div class="field-grid">
+    {% include 'ui/components/form_field.html' with field=form.year only %}
+    {% include 'ui/components/form_field.html' with field=form.color only %}
+  </div>
+  {% if resume_url %}
+    {% include 'ui/components/form_actions.html' with submit_label='Add vehicle and return' cancel_url=resume_url only %}
+  {% elif review_url %}
     {% include 'ui/components/form_actions.html' with submit_label='Add vehicle and return' cancel_url=review_url only %}
   {% else %}
     {% if creating %}

@@ -13,21 +13,33 @@ from core.analysis.errors import AnalysisError
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, SCREENSHOT_MESSAGES
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.sources import Source
-from core.evidence.queries import scoped_evidence, text_sha256
+from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
+from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import AnalysisResult
-from core.storage import private_file
+from core.storage import original_exists, private_file
 from phone.models import CallEvidenceAttachment
 
 
 class SourceResolutionCache:
     """Request-local source lookups; display readers need no complete text bodies."""
 
-    def __init__(self, case, *, with_content=True, active_only=False, check_files=True):
+    def __init__(
+        self,
+        case,
+        *,
+        with_content=True,
+        active_only=False,
+        check_files=True,
+        through=None,
+        strict_storage=False,
+    ):
         self.case = case
         self.with_content = with_content
         self.active_only = active_only
         self.check_files = check_files
+        self.through = through
+        self.strict_storage = strict_storage
         self.originals = {}
         self.attachments = {}
         self.prior_results = {}
@@ -63,12 +75,33 @@ class SourceResolutionCache:
                 continue
             for chunk in batched(ids, 500, strict=False):
                 query = scoped_evidence(self.case, kind).filter(pk__in=chunk)
+                if self.through and self.active_only:
+                    query = active_at_cutoff(query, kind, self.through)
+                elif self.through:
+                    query = query.filter(created_at__lte=self.through)
                 if kind in {"text-message", "phone-call", "facetime"}:
                     query = query.select_related("sender", "recipient")
+                if self.with_content and kind == "text-message":
+                    # Read source clock provenance once per batch without the
+                    # potentially large export manifests.
+                    query = query.select_related(
+                        "communication_context__source_document"
+                    ).defer(
+                        "communication_context__participants",
+                        "communication_context__account_identifiers",
+                        "communication_context__attachments",
+                        "communication_context__source_context",
+                    )
                 if not self.with_content and kind in {"text", "text-message"}:
                     query = query.defer("body")
                     if kind == "text":
                         query = query.annotate(content_sha256=text_sha256("body"))
+                    else:
+                        query = query.annotate(
+                            reported_at=message_event_clock(
+                                self.case, through=self.through
+                            )
+                        )
                 self.originals.update({(kind, key): None for key in chunk})
                 self.originals.update({(kind, str(item.pk)): item for item in query})
         additions = {
@@ -80,6 +113,8 @@ class SourceResolutionCache:
         }
         for chunk in batched(additions, 500, strict=False):
             query = CallEvidenceAttachment.objects.filter(case=self.case, pk__in=chunk)
+            if self.through:
+                query = query.filter(created_at__lte=self.through)
             if not self.with_content:
                 query = query.defer("transcript").annotate(
                     has_transcript=~Q(transcript="")
@@ -113,8 +148,10 @@ class SourceResolutionCache:
                 return
             key = (id(original.storage), original.name)
             if key not in self.file_availability:
-                self.file_availability[key] = original.storage.exists(original.name)
-        except OSError, Http404:
+                self.file_availability[key] = original_exists(
+                    original, strict=self.strict_storage
+                )
+        except FileNotFoundError, Http404:
             raise AnalysisError("source_unavailable") from None
         if not self.file_availability[key]:
             raise AnalysisError("source_unavailable")

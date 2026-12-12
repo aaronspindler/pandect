@@ -5,14 +5,16 @@ window.PandectPage((signal) => {
     if (region) region.textContent = message;
   };
   document.querySelectorAll("[data-copy-target]").forEach((button) => {
-    if (!navigator.clipboard) { button.hidden = true; return; }
+    button.hidden = !navigator.clipboard;
+    if (button.hidden) return;
     button.addEventListener("click", async () => {
       const content = document.getElementById(button.dataset.copyTarget);
       try {
-        await navigator.clipboard.writeText(content.textContent.trim());
-        announce("Checksum copied.");
+        await navigator.clipboard.writeText(content.value ?? content.textContent.trim());
+        announce(button.dataset.copySuccess || "Checksum copied.");
       } catch {
-        announce("Copy is unavailable. Select the checksum text to copy it.");
+        content.select?.();
+        announce(button.dataset.copyFallback || "Copy is unavailable. Select the checksum text to copy it.");
       }
     });
   });
@@ -53,6 +55,16 @@ window.PandectPage((signal) => {
       }
     });
   }
+  const methods = document.querySelectorAll("[data-intake-method]");
+  if (methods.length && matchMedia("(max-width: 47.999rem)").matches) {
+    for (const method of methods) {
+      const heading = method.querySelector("h2");
+      method.open = location.hash === "#" + heading.id;
+      document.querySelector(`a[href="#${heading.id}"]`)?.addEventListener("click", () => {
+        method.open = true;
+      }, {signal});
+    }
+  }
   const form = document.querySelector("[data-bulk-upload]");
   if (!form) return;
   let formDirty = false;
@@ -75,6 +87,12 @@ window.PandectPage((signal) => {
   const overall = section.querySelector("[data-upload-status]");
   const stopButton = section.querySelector("[data-stop-uploads]");
   const submit = form.querySelector('button[type="submit"]');
+  const failedFilter = document.createElement("button");
+  failedFilter.type = "button";
+  failedFilter.className = "button button-secondary";
+  failedFilter.hidden = true;
+  overall.after(failedFilter);
+  let failedOnly = false;
   const limit = Number(form.dataset.maxFileBytes);
   const maxFiles = Number(form.dataset.maxBatchFiles);
   const csrf = form.querySelector('[name="csrfmiddlewaretoken"]').value;
@@ -86,7 +104,23 @@ window.PandectPage((signal) => {
   let running = false, stopRequested = false, blocked = false;
   signal.addEventListener("abort", () => { blocked = true; }, {once: true});
 
+  const summarize = () => {
+    const count = (state) => entries.filter((entry) => entry.state === state).length;
+    const failed = count("failed"), duplicates = count("duplicate"), unknown = count("unknown");
+    const summary = [`${count("added")} of ${entries.length} files added.`];
+    if (duplicates) summary.push(`${duplicates} exact duplicate${duplicates === 1 ? " needs" : "s need"} review.`);
+    if (failed) summary.push(`${failed} failed.`);
+    if (unknown) summary.push(`${unknown} unconfirmed.`);
+    if (stopRequested) summary.push(running ? "Stopping after this file." : "Pending uploads are paused.");
+    overall.textContent = summary.join(" ");
+  };
   const refreshControls = () => {
+    const hasFailed = entries.some((entry) => entry.state === "failed");
+    if (running || !hasFailed) failedOnly = false;
+    failedFilter.hidden = running || !hasFailed || blocked;
+    failedFilter.textContent = failedOnly ? "Show all files" : "Show failed files";
+    entries.forEach((entry) => { entry.node.hidden = failedOnly && entry.state !== "failed"; });
+    section.classList.toggle("is-uploading", running);
     const unknown = entries.some((entry) => entry.state === "unknown");
     const unfinished = entries.some((entry) => entry.state !== "added");
     submit.disabled = running || blocked || !entries.some((entry) => !entry.invalidFile && ["ready", "failed", "unknown"].includes(entry.state));
@@ -96,8 +130,13 @@ window.PandectPage((signal) => {
     sharedDetails.disabled = running || blocked;
     newBatch.hidden = running || blocked || unfinished || !entries.length;
     form.querySelector("[data-file-label]").textContent = entries.length ? "Add more files" : "Select files";
-    submit.textContent = entries.length === 1 ? "Upload file" : "Upload files";
+    submit.textContent = failedOnly ? "Retry failed files" : entries.length === 1 ? "Upload file" : "Upload files";
+    if (failedOnly) submit.disabled = !entries.some((entry) => entry.state === "failed" && !entry.invalidFile);
   };
+  failedFilter.addEventListener("click", () => {
+    failedOnly = !failedOnly;
+    refreshControls();
+  });
   const inheritShared = (entry) => {
     if (blocked || entry.frozen || !["ready", "failed", "duplicate"].includes(entry.state)) return;
     sharedInputs.forEach((shared) => {
@@ -128,7 +167,14 @@ window.PandectPage((signal) => {
     if (name === "source") input.maxLength = 255;
     if (name === "source_url") input.maxLength = 2048;
     if (name === "source_description") input.maxLength = 20000;
-    input.addEventListener("input", () => entry.overrides.add(name));
+    if (name !== "title") {
+      const inherited = element("span", "Shared", {class:"muted"});
+      wrapper.append(inherited);
+      input.addEventListener("input", () => {
+        entry.overrides.set(name, inherited);
+        inherited.textContent = "Edited for this file";
+      });
+    }
     wrapper.append(input);
     parent.append(wrapper);
     entry.inputs.push(input);
@@ -148,7 +194,7 @@ window.PandectPage((signal) => {
   };
   const renderEntry = (file, defaults) => {
     const kind = file.type.startsWith("image/") ? "image" : file.type.startsWith("audio/") ? "audio" : "document";
-    const entry = {id:crypto.randomUUID(), file, state:"ready", frozen:null, inputs:[], overrides:new Set()};
+    const entry = {id:crypto.randomUUID(), file, state:"ready", frozen:null, inputs:[], overrides:new Map()};
     entry.node = element("article", null, {class:"upload-entry"});
     const header = element("div", null, {class:"upload-entry-header"});
     header.append(element("strong", file.name));
@@ -162,7 +208,7 @@ window.PandectPage((signal) => {
         section.hidden = true;
         fileInput.focus();
       }
-      overall.textContent = `${entries.filter((item) => item.state === "added").length} of ${entries.length} files added. ${maxFiles - entries.length} places available in this batch.`;
+      summarize();
       announce(`${file.name} removed from the queue.`);
     });
     header.append(entry.remove); entry.node.append(header);
@@ -182,9 +228,10 @@ window.PandectPage((signal) => {
     inputField(details, entry, "source_description", "Source description", "textarea", defaults.source_description);
     inputField(details, entry, "source_url", "Source URL", "url", defaults.source_url);
     inputField(details, entry, "collected_at", collectedLabel, "datetime-local", defaults.collected_at);
-    details.append(element("p", "Source fields follow shared details until you edit them here. Clearing a field also overrides its shared value.", {class:"muted"}));
-    entry.resetShared = element("button", "Use shared details", {type:"button", class:"button button-secondary"});
+    details.append(element("p", "Source fields follow shared details until you edit them here. Clearing a field also overrides its shared value. Reset replaces all four fields for this file.", {class:"muted"}));
+    entry.resetShared = element("button", "Reset to shared details", {type:"button", class:"button button-secondary"});
     entry.resetShared.addEventListener("click", () => {
+      entry.overrides.forEach((label) => { label.textContent = "Shared"; });
       entry.overrides.clear();
       inheritShared(entry);
       announce(`Shared source details restored for ${file.name}.`);
@@ -231,6 +278,7 @@ window.PandectPage((signal) => {
     overall.textContent = `${entries.length} file${entries.length === 1 ? "" : "s"} in this batch; ${entries.filter((entry) => entry.state === "added").length} added. Review titles and suggested categories before uploading.`;
     formDirty = false;
     blocked = false;
+    failedOnly = false;
     refreshControls();
   };
   fileInput.addEventListener("change", () => {loadFiles(fileInput.files); fileInput.value = "";});
@@ -276,7 +324,7 @@ window.PandectPage((signal) => {
       }
       if ((xhr.status === 200 || xhr.status === 201) && result?.detail_url) {
         setStatus(entry, "added", "Added to this case.");
-        const link = element("a", "View evidence", {href:result.detail_url, class:"record-link"});
+        const link = element("a", "View evidence (opens in a new tab)", {href:result.detail_url, target:"_blank", rel:"noopener", class:"record-link"});
         entry.node.append(link); announce(`${entry.file.name} added.`);
       } else if (xhr.status === 409 && result?.code === "duplicate_evidence") {
         entry.frozen = null;
@@ -296,7 +344,8 @@ window.PandectPage((signal) => {
         }
         setStatus(entry, "duplicate", "Exact duplicate found in this case. This file has not been added.");
         announce(`${entry.file.name}: exact duplicate found. Review matching evidence before adding another copy.`);
-      } else if (xhr.status === 413 || (xhr.status === 400 && result)) {
+      } else if (xhr.status === 413 || (xhr.status === 400 && result) ||
+                 (xhr.status === 409 && result?.code === "evidence_capacity")) {
         entry.frozen = null;
         entry.id = crypto.randomUUID();
         const errors = result?.errors || {};
@@ -333,7 +382,7 @@ window.PandectPage((signal) => {
   const run = async (pending) => {
     if (running || blocked) return;
     running = true; stopRequested = false;
-    refreshControls(); stopButton.disabled = false;
+    refreshControls(); summarize(); stopButton.disabled = false;
     entries.forEach((entry) => {
       entry.resetShared.disabled = true;
       entry.remove.hidden = true;
@@ -344,13 +393,13 @@ window.PandectPage((signal) => {
       if (entry.invalidFile || !["ready", "failed", "unknown"].includes(entry.state)) continue;
       if (!entry.frozen && !entry.title.value.trim()) {setStatus(entry, "failed", "Enter a title before uploading."); continue;}
       await send(entry);
+      if (!blocked) summarize();
     }
     running = false; stopButton.disabled = true;
     entries.forEach((entry) => {entry.retry.disabled = blocked; setStatus(entry, entry.state, entry.status.textContent);});
     refreshControls();
-    const count = entries.filter((entry) => entry.state === "added").length;
-    const duplicates = entries.filter((entry) => entry.state === "duplicate").length;
-    overall.textContent = blocked ? "Uploads stopped because case access is unavailable. No remaining queue entries will be sent. Check your case access before continuing." : `${count} of ${entries.length} files added.${duplicates ? ` ${duplicates} exact duplicate${duplicates === 1 ? " needs" : "s need"} review.` : ""}${stopRequested ? " Pending uploads are paused." : " Review individual results below."}`;
+    if (blocked) overall.textContent = "Uploads stopped because case access is unavailable. No remaining queue entries will be sent. Check your case access before continuing.";
+    else summarize();
     announce(overall.textContent);
     formDirty = false;
   };
@@ -358,7 +407,7 @@ window.PandectPage((signal) => {
   stopButton.addEventListener("click", () => {stopRequested = true; stopButton.disabled = true; overall.textContent = "The current file will finish; pending files will stay queued.";});
   form.addEventListener("submit", (event) => {
     event.preventDefault();
-    run(entries.slice());
+    run(entries.filter((entry) => !failedOnly || entry.state === "failed"));
   });
   form.noValidate = true;
   form.hidden = false;

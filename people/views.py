@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Q, Subquery
 from django.db.models.deletion import RestrictedError
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
@@ -18,9 +18,11 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.catalogue import catalogue_page
 from core.evidence.collection import collection_context
+from geo.map_navigation import prerequisite_return
 from people.forms import PersonDeleteForm, PersonForm
 from people.models import Person
 from socialmedia.models import SherlockReview
+from text.models import WrittenAttribution
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
 from ui.navigation import list_params, list_query
@@ -139,6 +141,8 @@ def person_create(request, case_id):
             person.case = case
             person.save(force_insert=True)
             _log_person_change("person_created", case.pk, person.pk)
+            if target := prerequisite_return(request, case, person):
+                return form_saved(request, "Person added.", target)
             url = reverse(
                 "people:detail", kwargs={"case_id": case.pk, "person_id": person.pk}
             )
@@ -152,6 +156,7 @@ def person_create(request, case_id):
             **case_context(case, request.user),
             "form": form,
             "creating": True,
+            "resume_url": prerequisite_return(request, case, person),
             "list_query": list_query(request),
         },
         status=400 if request.method == "POST" else 200,
@@ -213,8 +218,30 @@ def person_delete(request, case_id, person_id):
         evidence_filters = QueryDict(mutable=True)
         evidence_filters.update({"person": str(person.pk), "state": "all"})
         related = collection_context(case, evidence_filters)
-        form = PersonDeleteForm(request.POST if request.method == "POST" else None)
-        if request.method == "POST" and not related["rows"] and form.is_valid():
+        assignments = (
+            WrittenAttribution.objects.filter(case=case, person=person)
+            .filter(
+                Q(text_evidence__case=case)
+                | Q(
+                    passage__case=case,
+                    passage__result__case=case,
+                    passage__result__run__case=case,
+                )
+            )
+            .select_related("text_evidence", "passage")
+            .defer("text_evidence__body", "passage__text")
+            .order_by("-updated_at", "pk")
+        )
+        writing = Paginator(assignments, 25).get_page(request.GET.get("writing_page"))
+        blocked = bool(related["rows"] or writing)
+        form = (
+            None
+            if blocked
+            else PersonDeleteForm(
+                request.POST if request.method == "POST" else None, person=person
+            )
+        )
+        if request.method == "POST" and form and form.is_valid():
             try:
                 delete_case_record(person, case.pk)
             except CaseDeletionBlocked:
@@ -222,9 +249,8 @@ def person_delete(request, case_id, person_id):
             except RestrictedError:
                 form.add_error(
                     None,
-                    "This person is linked to retained location evidence or "
-                    "communications and cannot "
-                    "be deleted individually. Archived evidence also retains its link.",
+                    "A retained record still links to this person. "
+                    "Review their evidence and writing attributions.",
                 )
             else:
                 _log_person_change("person_deleted", case.pk, person_id)
@@ -241,14 +267,8 @@ def person_delete(request, case_id, person_id):
             "person": person,
             "form": form,
             "related": related,
-            "sherlock_review_count": (
-                SherlockReview.objects.filter(
-                    candidate__person=person, scan__person=person
-                ).count()
-                if not related["rows"]
-                else 0
-            ),
+            "writing": writing,
             "list_query": list_query(request),
         },
-        status=400 if request.method == "POST" else 200,
+        status=409 if form and form.stale else 400 if request.method == "POST" else 200,
     )

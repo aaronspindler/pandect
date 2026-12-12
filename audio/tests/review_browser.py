@@ -296,5 +296,13 @@ class AudioReviewBrowserTests(BrowserTestCase):
                 expect(
                     review.get_by_role("button", name="Play", exact=True)
                 ).to_have_count(1)
+                expect(review.locator("canvas")).to_be_visible()
+                expect(skip).to_be_enabled()
                 expect(skip).not_to_be_checked()
                 self.assertIn(f"audio_transcript={self.transcript_id}", page.url)
+                page.get_by_role("link", name="Alternate recording", exact=True).click()
+                page.get_by_role(
+                    "link", name="Synthetic interview recording", exact=True
+                ).click()
+                expect(review.locator("canvas")).to_be_visible()
+                expect(skip).to_be_enabled()

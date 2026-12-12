@@ -115,6 +115,18 @@ class ChronologyTests(EvidenceViewTestMixin, TestCase):
             [row["id"] for row in response.context["rows"]], [early.pk, late.pk]
         )
 
+    def test_filters_show_conflicts_separately_from_no_results(self):
+        self.login("viewer")
+        response = self.client.get(
+            self.chronology_url(),
+            {"person": self.person.pk, "vehicle": self.vehicle.pk},
+        )
+        self.assertContains(response, "Choose a person or a vehicle", status_code=400)
+        self.assertContains(response, "Remove vehicle", status_code=400)
+        self.assertNotContains(response, "No retained timestamps", status_code=400)
+        response = self.client.get(self.chronology_url(), {"start": "bad"})
+        self.assertNotContains(response, "No retained timestamps", status_code=400)
+
     def test_person_vehicle_and_source_filters_are_case_scoped(self):
         instant = datetime(2026, 11, 10, 12, tzinfo=UTC)
         message = self.message(occurred_at=instant)

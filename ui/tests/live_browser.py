@@ -324,9 +324,11 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 state_links = overview.get_by_role("link")
                 counts_by_state = state_links.locator("strong")
                 expect(state_links.locator("span")).to_have_text(
-                    ["Pending", "Processing", "Completed", "Failed"]
+                    ["Needs review", "Waiting", "Processing", "Finished", "Failed"]
                 )
-                expect(counts_by_state).to_have_text(["1", "0", str(saved_runs), "0"])
+                expect(counts_by_state).to_have_text(
+                    ["0", "1", "0", str(saved_runs), "0"]
+                )
                 self.capture(page, engine, "processing-overview")
                 counts = page.locator("#processing-analysis-runs")
                 expect(
@@ -349,7 +351,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(page.locator("#processing-activity")).to_contain_text(
                     "Saving results", timeout=15000
                 )
-                expect(counts_by_state).to_have_text(["0", "1", str(saved_runs), "0"])
+                expect(counts_by_state).to_have_text(
+                    ["0", "0", "1", str(saved_runs), "0"]
+                )
                 expect(field).to_be_focused()
                 expect(field).to_have_value("complete")
                 expect(history).to_have_attribute("open", "")
@@ -362,13 +366,13 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     counts.get_by_text(f"{saved_runs + 1} saved runs", exact=True)
                 ).to_be_visible()
                 expect(counts_by_state).to_have_text(
-                    ["0", "0", str(saved_runs + 1), "0"]
+                    ["0", "0", "0", str(saved_runs + 1), "0"]
                 )
                 expect(breakdown).to_have_attribute("open", "")
                 expect(history).to_have_attribute("open", "")
                 expect(field).to_be_focused()
                 expect(field).to_have_value("complete")
-                completed = page.get_by_role("region", name="Completed", exact=True)
+                completed = page.get_by_role("region", name="Finished", exact=True)
                 result = completed.locator(f'a[href*="{run_id}"]')
                 refresh = page.get_by_role(
                     "link", name="Show updated processing history"
@@ -746,6 +750,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     self.url("cases:activity", case_id=self.case.pk)
                 ):
                     page.goto(url)
+                page.locator(".evidence-breakdown > summary").press("Enter")
                 summary = page.get_by_role("region", name="Archived evidence by type")
                 expect(summary).to_be_visible()
                 text_count = (
@@ -756,7 +761,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 records = page.locator("#evidence-records")
                 expect(text_count).to_have_text(str(archived_count))
                 expect(
-                    records.get_by_role("heading", name="No matching evidence")
+                    records.get_by_text(
+                        "Keyword search covers active evidence only.", exact=False
+                    )
                 ).to_be_visible()
                 self.db(
                     TextEvidence.objects.create,
@@ -779,14 +786,16 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 # Archived originals remain readable through the collection.
                 # Hosted search includes active sources only.
                 expect(
-                    records.get_by_role("heading", name="No matching evidence")
+                    records.get_by_text(
+                        "Keyword search covers active evidence only.", exact=False
+                    )
                 ).to_be_visible()
                 expect(refresh).to_be_hidden()
                 expect(text_count).to_have_text(str(archived_count + 1))
                 expect(summary).to_be_visible()
                 expect(page).to_have_url(url)
                 self.assertEqual(page.evaluate("window.liveSentinel"), 42)
-                page.get_by_role("searchbox", name="Filter evidence").fill("")
+                page.get_by_role("searchbox", name="Search evidence content").fill("")
                 page.clock.fast_forward(1000)
                 expect(records.get_by_role("link", name=title)).to_be_visible()
                 expect(page).to_have_url(url.split("&q=")[0])
@@ -975,7 +984,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 page.clock.install(time=start)
                 page.clock.pause_at(start + timedelta(minutes=1))
                 page.goto(detail_url + "?type=text&state=all&page=2")
-                query = page.get_by_role("searchbox", name="Filter evidence")
+                query = page.get_by_role("searchbox", name="Search evidence content")
                 records = page.locator("#evidence-records")
                 page.evaluate("""() => {
                     window.originalNode = document.querySelector('.evidence-original');
@@ -1130,7 +1139,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                         else route.continue_()
                     ),
                 )
-                search = page.get_by_role("searchbox", name="Filter evidence")
+                search = page.get_by_role("searchbox", name="Search evidence content")
                 search.fill("Synthetic query")
                 page.clock.run_for(300)
                 recovery = page.locator("main").get_by_role(
@@ -1163,7 +1172,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 source = results.get_by_role("link", name=self.source.title)
                 original = page.locator("#evidence-records").element_handle()
                 expect(source).to_be_visible()
-                query = page.get_by_role("searchbox", name="Filter evidence")
+                query = page.get_by_role("searchbox", name="Search evidence content")
                 query.fill("meeting")
                 notice = results.locator("[data-search-notice]")
                 expect(notice).to_contain_text(disabled_message)

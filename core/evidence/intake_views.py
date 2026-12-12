@@ -254,16 +254,17 @@ def create(request, case_id):
             else:
                 status = 400
     else:
+        initial = {}
+        if kind == "vehicle-location":
+            initial["vehicle"] = (trip_filters or {}).get(
+                "vehicle_id"
+            ) or request.GET.get("vehicle")
+        elif kind == "person-location":
+            initial["person"] = request.GET.get("person")
         form = evidence_form(kind)(
             kind=kind,
             instance=KINDS[kind](case=case, uploaded_by=request.user),
-            initial={
-                "vehicle": (
-                    (trip_filters or {}).get("vehicle_id") or request.GET.get("vehicle")
-                )
-            }
-            if kind == "vehicle-location"
-            else None,
+            initial=initial,
         )
     context = case_context(case, request.user) | {
         **_intake_navigation(request, case),

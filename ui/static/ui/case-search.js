@@ -5,6 +5,7 @@
   const input = form.elements.q;
   const list = document.getElementById("case-search-suggestions");
   const popup = document.getElementById("case-search-popup");
+  const scope = document.getElementById("case-search-scope");
   const empty = popup.querySelector("[data-search-empty]");
   const announcement = document.getElementById("case-search-announcement");
   let timer;
@@ -79,6 +80,9 @@
       }
       const count = list.children.length;
       const fullSearch = new URL(form.action);
+      for (const [key, value] of new FormData(form)) {
+        if (value) fullSearch.searchParams.set(key, value);
+      }
       fullSearch.searchParams.set("q", query);
       addOption(fullSearch, "Search all results").classList.add("case-search-full");
       empty.hidden = Boolean(count);
@@ -103,11 +107,13 @@
     const query = input.value.trim();
     if (query.length >= 2) timer = setTimeout(() => load(query), 180);
   }
+  input.addEventListener("focus", () => { scope.hidden = false; });
   input.addEventListener("input", event => { if (!event.isComposing) schedule(); });
   input.addEventListener("compositionend", schedule);
   input.addEventListener("keydown", event => {
     if (event.isComposing) return;
     if (event.key === "Escape") {
+      scope.hidden = true;
       if (!popup.hidden || timer || request || !announcement.classList.contains("visually-hidden")) {
         event.preventDefault();
         dismiss();

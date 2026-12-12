@@ -51,6 +51,41 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.post(self.index, self.form_data).status_code, 302)
         return ChatTurn.objects.get(submission_id=self.form_data["submission_id"])
 
+    def test_wider_review_prefills_a_verified_question_and_waits_for_send(self):
+        turn = self._ask()
+        answer = {"clarification": "Please choose a scope."}
+        ChatTurn.objects.filter(pk=turn.pk).update(
+            status="complete",
+            mode="clarification",
+            plan={"stop_reason": "review_intent_required"},
+            answer=answer,
+        )
+        url = reverse("core:chat:detail", args=[self.case.pk, turn.chat_id])
+        with patch("core.evidence_chat.services.inspect_turn", return_value=answer):
+            prepared = self.client.get(url, {"wider": turn.pk})
+            self.assertContains(prepared, "Prepare a full review")
+            self.assertEqual(
+                prepared.context["form"].initial["question"], turn.question
+            )
+            self.assertEqual(prepared.context["form"].initial["review"], "all")
+            self.assertEqual(ChatTurn.objects.count(), 1)
+        post = self.form_data | {"submission_id": uuid4(), "review": "all"}
+        self.assertEqual(self.client.post(url, post).status_code, 302)
+        self.assertEqual(
+            ChatTurn.objects.get(submission_id=post["submission_id"]).question,
+            "Full review: " + turn.question,
+        )
+
+    def test_message_review_never_widens_an_explicit_scope(self):
+        self.form_data.update(
+            question="Review all messages: Compare accounts.", review="all"
+        )
+        response = self.client.post(self.index, self.form_data)
+        self.assertContains(response, "Choose the same review scope")
+        self.assertFalse(ChatTurn.objects.exists())
+        self.form_data.update(question="Compare accounts.", review="text-message")
+        self.assertEqual(self._ask().question, "Review all messages: Compare accounts.")
+
     def test_case_chat_is_shared_current_and_duplicate_safe(self):
         turn = self._ask()
         self._ask()

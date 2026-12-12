@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from django import forms
 
 from core.evidence.forms import validate_file
+from people.choices import record_labels, set_record_choices
 from people.models import Person
 from phone.models import CallImportSource
 
@@ -48,6 +49,7 @@ class CallHistorySourceForm(forms.Form):
     timezone = forms.CharField(
         max_length=100,
         label="Export timezone",
+        widget=forms.TextInput(attrs={"list": "timezones"}),
         required=False,
         help_text=(
             "Enter the timezone used for the Date column, such as America/Toronto."
@@ -57,6 +59,9 @@ class CallHistorySourceForm(forms.Form):
     def __init__(self, *args, case, default_timezone, **kwargs):
         super().__init__(*args, initial={"timezone": default_timezone}, **kwargs)
         self.fields["source"].queryset = CallImportSource.objects.filter(case=case)
+        self.has_sources = self.fields["source"].queryset.exists()
+        if not self.has_sources:
+            self.fields["source_label"].required = True
 
     def clean_timezone(self):
         value = self.cleaned_data["timezone"] or self.initial["timezone"]
@@ -87,7 +92,7 @@ class CallHistorySelectionForm(forms.Form):
         self.rows = rows
         self.initial["reviewed_attempt"] = batch.attempt_id
         selection = batch.selection
-        person_labels = {str(person.pk): str(person) for person in people}
+        person_labels = record_labels(people)
         person_choices = list(person_labels.items())
         group_people = selection.get("group_people", {})
         row_people = selection.get("row_people", {})
@@ -207,6 +212,7 @@ class LinkCallPersonForm(forms.Form):
         self.fields["role"].choices = roles
         if len(roles) == 1:
             self.fields["role"].initial = roles[0][0]
-        self.fields["person"].queryset = Person.objects.filter(case=case).order_by(
-            "last_name", "first_name", "pk"
+        set_record_choices(
+            self.fields["person"],
+            Person.objects.filter(case=case).order_by("last_name", "first_name", "pk"),
         )

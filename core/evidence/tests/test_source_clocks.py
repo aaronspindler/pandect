@@ -10,6 +10,7 @@ from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
 from geo.tests.testing import csv_content, parse_csv
 from phone.models import CommunicationContext, PhoneCallEvidence, TextMessageEvidence
+from phone.presentation import message_labels
 
 
 class SourceClockTests(EvidenceViewTestMixin, TestCase):
@@ -162,6 +163,19 @@ class SourceClockTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(collection, "01 Nov 2026")
         self.assertContains(collection, "Date only")
         self.assertNotContains(collection, "20:00:00")
+        self.login("editor")
+        self.client.cookies["pandect_timezone"] = "America/Toronto"
+        detail = self.url("detail", message, "text-message")
+        for headers in ({}, {"X-Pandect-Form": "record"}):
+            response = self.client.get(detail, headers=headers)
+            self.assertContains(response, "01 Nov 2026 · Date only")
+            self.assertNotContains(response, "20:00:00")
+            if not headers:
+                self.assertContains(
+                    response, '<time datetime="2026-11-01">01 Nov 2026</time>'
+                )
+        label = message_labels(self.case, [message.pk])[message.pk]
+        self.assertTrue(label.endswith("01 Nov 2026 · Date only"))
 
     def test_calculated_call_ends_distinguish_zero_overlap_and_missing_duration(self):
         for title, minutes, duration in (

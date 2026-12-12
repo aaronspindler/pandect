@@ -1,6 +1,6 @@
 <div class="analysis-highlights"><ul class="analysis-finding-rows">
 {% for item in rows %}
-<li>
+<li id="finding-{{ item.id }}" tabindex="-1">
   <div class="analysis-finding-link">
     <div>
       <a class="record-link" href="{{ item.url }}"><strong>{{ item.headline|default:item.label }}</strong></a>

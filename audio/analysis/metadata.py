@@ -2,18 +2,38 @@
 
 import math
 
+from django.conf import settings
+
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.analysis.sources import source_item as _item
 from core.analysis.sources import unsupported_source as _unsupported
 from core.parsers import read_source, run_parser
+from core.storage import open_private_file, verify_open_file_contents
 
 from .sources import _audio_input
+
+
+def _read_timeline(source):
+    record = source.attachment if source.attachment is not None else source.item
+    if not record.file:
+        raise AnalysisError("retained_file_required")
+    if not 0 < record.byte_size <= settings.PANDECT_MAX_FILE_BYTES:
+        raise AnalysisError("input_limit")
+    checksum = record.audio_sha256 if source.attachment is not None else record.sha256
+    try:
+        with open_private_file(record, source.item.case_id) as stream:
+            verify_open_file_contents(stream, record.byte_size, checksum)
+            stream.seek(0)
+            return run_parser("audio_timeline", stream), checksum
+    except OSError:
+        raise AnalysisError("source_unavailable") from None
 
 
 def audio_metadata(sources, parameters):
     items, warnings = [], []
     supported = 0
+    timeline_only = parameters.get("timeline_only") is True
     for source in sources:
         if not _audio_input(source):
             items.append(
@@ -24,8 +44,11 @@ def audio_metadata(sources, parameters):
                 )
             )
             continue
-        content, checksum = read_source(source)
-        parsed = run_parser("audio", content)
+        if timeline_only:
+            parsed, checksum = _read_timeline(source)
+        else:
+            content, checksum = read_source(source)
+            parsed = run_parser("audio", content)
         if parsed["status"] == "unsupported":
             items.append(_unsupported(source, parsed["reason"]))
             continue
@@ -38,8 +61,11 @@ def audio_metadata(sources, parameters):
             "Decoded duration (seconds)": parsed["duration_seconds"],
             "Decoded sample rate (Hz)": parsed["sample_rate"],
             "Decoded channel count": parsed["channels"],
-            "RMS sample amplitude (16-bit units)": parsed["rms_sample_amplitude"],
         }
+        if not timeline_only:
+            values["RMS sample amplitude (16-bit units)"] = parsed[
+                "rms_sample_amplitude"
+            ]
         if source.kind == "audio":
             for field, key in (
                 ("sample_rate", "sample_rate"),
@@ -69,7 +95,7 @@ def audio_metadata(sources, parameters):
         metadata = _item(source, "Decoded recording metadata", values=values)
         metadata["timeline"] = parsed["timeline"]
         items.append(metadata)
-        for interval in parsed["quality_intervals"]:
+        for interval in parsed.get("quality_intervals", []):
             label = (
                 "Digital-zero interval"
                 if interval["digital_zero"]
@@ -99,8 +125,13 @@ def audio_metadata(sources, parameters):
         "This bounded decoder supports signed 16-bit PCM WAV and AAC M4A. "
         "M4A signal observations describe the decoded 16-bit samples."
     )
+    summary = (
+        f"Prepared timelines for {supported} supported recordings."
+        if timeline_only
+        else f"Decoded technical metadata from {supported} supported recordings."
+    )
     return output(
-        f"Decoded technical metadata from {supported} supported recordings.",
+        summary,
         items=items,
         metrics={"Supported recordings": supported, "Selected sources": len(sources)},
         warnings=warnings,

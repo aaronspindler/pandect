@@ -6,6 +6,7 @@ from django.template.defaultfilters import filesizeformat
 from django.utils.formats import date_format
 
 from core.evidence.forms import EvidenceForm, validate_file, validate_text
+from people.choices import record_labels, set_record_choices
 from ui.forms import localize_datetime_labels
 
 
@@ -25,6 +26,7 @@ class ConversationSearchForm(forms.Form):
         label="Search messages",
         max_length=200,
         required=False,
+        help_text="Literal text in this conversation",
         widget=forms.SearchInput,
     )
 
@@ -42,10 +44,8 @@ class VoiceNoteForm(forms.Form):
 
     def __init__(self, *args, first, second, **kwargs):
         super().__init__(*args, **kwargs)
-        first_label, second_label = str(first), str(second)
-        if first_label == second_label:
-            first_label = f"{first} ({first.pk})"
-            second_label = f"{second} ({second.pk})"
+        labels = record_labels([first, second])
+        first_label, second_label = labels[str(first.pk)], labels[str(second.pk)]
         self.fields["sender"].choices = (
             ("", "Choose who sent the voice note"),
             (str(first.pk), f"{first_label} to {second_label}"),
@@ -68,8 +68,9 @@ class CommunicationEvidenceForm(EvidenceForm):
             self.fields["submission_id"].required = True
             for name in ("sender", "recipient"):
                 self.fields[name].required = True
-                self.fields[name].queryset = self.fields[name].queryset.filter(
-                    case_id=self.instance.case_id
+                set_record_choices(
+                    self.fields[name],
+                    self.fields[name].queryset.filter(case_id=self.instance.case_id),
                 )
                 self.fields[name].help_text = (
                     "Choose a person in this case. This reports an association, "
@@ -119,10 +120,7 @@ class CallContentForm(forms.Form):
     file = forms.FileField(
         required=False,
         label="Audio file",
-        help_text=(
-            "Optional original recording. Its format is declared, "
-            "not automatically verified."
-        ),
+        help_text="The recording format is declared by the uploader.",
     )
 
     def clean_transcript(self):

@@ -103,10 +103,15 @@ def get_case_with_role(
 
 
 def case_context(case, user):
+    from cases.external import external_services_allowed
+    from core.case_search.cloudflare import configured_destination
+
     role = case_role(case, user)
     return {
         "case": case,
         "case_activity_versions": case.activity.versions(),
+        "search_permitted": external_services_allowed(case)
+        and bool(configured_destination()),
         "case_role": role,
         "can_edit": role in ("owner", "editor"),
         "is_owner": role == "owner",

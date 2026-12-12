@@ -67,7 +67,7 @@
         <h2 id="map-heading" tabindex="-1">Trip map</h2>
         <div class="actions">
           <button type="button" class="button button-secondary" data-map-fit-trip hidden>Fit trip</button>
-          <button type="button" class="button button-secondary" data-map-fit hidden>Show all</button>
+          <button type="button" class="button button-secondary" data-map-fit hidden>Fit trip and places on this page</button>
         </div>
       </div>
       <noscript><p class="muted">The trip history and observation sources below are available without the interactive map.</p></noscript>
@@ -89,7 +89,7 @@
         <li class="trip-speed-unknown">Unavailable</li>
       </ul>
     </div>
-    {% if tile_url %}<p class="help-text">The background map provider receives your IP address, site origin, and viewed map areas.</p>{% endif %}
+    {% if tile_url %}<p class="help-text"><strong>{{ tile_host }}</strong> receives your IP address, site origin, and viewed map areas.</p>{% endif %}
     <details class="map-details"><summary>Map details</summary>
       {% if can_edit %}<p>Choose a spot to add a point of interest, or enter coordinates using Add POI.</p>{% endif %}
       <p>R marks an isolated reported position, E marks an isolated address estimate, and ! marks a flagged estimate. Missing and flagged positions break the line.</p>
@@ -111,6 +111,7 @@
   {% if form %}
   <details class="map-search"{% if query %} open{% endif %}>
     <summary>Search POIs{% if query %} · {{ query }}{% endif %}</summary>
+    <p class="help-text">{% if search_permitted %}Cloudflare AI Search uses your keywords to return up to 50 ranked passages. Clear the search to browse all places.{% else %}Hosted keyword search is off. Browse the places below.{% endif %}</p>
     <form method="get" action="{{ map_url }}#poi-list" class="map-filters" aria-label="Search points of interest">
       {% for key,value in map_params.items %}{% if key != 'q' and key != 'poi_page' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
       <div class="field"><label for="poi-search">Search POIs</label><input type="search" id="poi-search" name="q" value="{{ query }}" maxlength="200"></div>

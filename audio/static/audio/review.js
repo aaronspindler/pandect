@@ -27,7 +27,7 @@ window.PandectPage(signal => {
     const cues = [...review.querySelectorAll("[data-audio-cue]")]
       .map(row => ({row, ...interval(row.dataset.start, row.dataset.end)}))
       .filter(cue => cue.end > cue.start);
-    const timeline = readTimeline(review);
+    const timeline = readTimeline(transport.dataset.audioTimeline);
     let duration = Number(audio.dataset.duration);
     let durationMatches = Boolean(timeline);
     let pendingSeek = readNumber(review.dataset.citedStart);
@@ -300,11 +300,10 @@ window.PandectPage(signal => {
     return start === null ? null : {start, end: end > start ? end : null};
   }
 
-  function readTimeline(review) {
-    const node = review.querySelector('script[type="application/json"]');
-    if (!node) return null;
+  function readTimeline(raw) {
+    if (!raw) return null;
     try {
-      const data = JSON.parse(node.textContent);
+      const data = JSON.parse(raw);
       if (data.version !== 1 || !Number.isFinite(data.duration_seconds) || data.duration_seconds <= 0 ||
           !Array.isArray(data.waveform) || !data.waveform.length || !Array.isArray(data.quiet) ||
           !data.waveform.every(peak => Number.isFinite(peak) && peak >= 0 && peak <= 1)) return null;

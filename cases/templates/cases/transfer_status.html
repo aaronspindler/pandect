@@ -9,7 +9,12 @@
   {% partialdef live inline %}
   <section id="transfer-stage" data-transfer-progress="{{ pending|yesno:'true,false' }}" aria-labelledby="transfer-title">
     <header class="page-header">
-      <div><h1 id="transfer-title">{{ stage_title }}</h1>
+      <div>
+      {% if job.direction == 'export' %}<p class="eyebrow">Step 3 of 3 · Export case</p>
+      {% elif job.status == 'awaiting_upload' %}<p class="eyebrow">Step 1 of 3 · Upload</p>
+      {% elif job.status == 'awaiting_code' %}<p class="eyebrow">Step 2 of 3 · Unlock</p>
+      {% elif job.status == 'ready' %}<p class="eyebrow">Step 3 of 3 · Review and import</p>{% endif %}
+      <h1 id="transfer-title">{{ stage_title }}</h1>
       <p role="status" data-transfer-status-label>{% if expired %}Expired{% else %}{{ job.get_status_display }}{% endif %}</p></div>
       {% if pending %}<a class="button button-secondary" href="{{ status_url }}">Refresh status</a>{% endif %}
     </header>

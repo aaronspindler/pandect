@@ -37,7 +37,13 @@ class VehicleForm(SignedRevisionForm):
         }
 
 
-class VehicleDeleteForm(forms.Form):
+class VehicleDeleteForm(SignedRevisionForm):
+    revision_salt = "vehicle.delete-revision"
+    stale_message = "This vehicle changed. Review the details and confirm again."
     confirm = forms.BooleanField(
         label="I understand this permanently deletes this vehicle record."
     )
+
+    class Meta:
+        model = Vehicle
+        fields = ()

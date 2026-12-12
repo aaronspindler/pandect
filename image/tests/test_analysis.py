@@ -45,11 +45,33 @@ class ImageAnalysisTests(SimpleTestCase):
         self.assertEqual(decoded["Supplied width"], 999)
         self.assertEqual(decoded["Capture time candidate"], "2026-10-27T12:34:56")
         self.assertEqual(decoded["Capture offset raw"], "Not supplied")
+        self.assertEqual(decoded["Modification time raw"], "2026:10:28 15:00:00")
+        self.assertEqual(decoded["Modification offset raw"], "+01:00")
         self.assertEqual(decoded["Orientation claim"], 6)
         self.assertEqual(decoded["Input SHA-256"], source.item.sha256)
         self.assertIn("Synthetic camera", str(result["items"]))
         self.assertTrue(any("width disagree" in value for value in result["warnings"]))
         self.assertEqual(source.item.width, 999)
+
+    def test_capture_and_modification_use_their_own_offsets(self):
+        for modified in (False, True):
+            with self.subTest(modified=modified):
+                exif = Image.Exif()
+                exif[34665] = {36867: "2026:10:27 08:30:00", 36881: "-04:00"}
+                if modified:
+                    exif[306] = "2026:10:28 10:00:00"
+                    exif[34665][36880] = "+02:00"
+                buf = io.BytesIO()
+                Image.new("RGB", (32, 32)).save(buf, format="JPEG", exif=exif)
+                source = file_source(buf.getvalue(), "image")
+                values = image_metadata([source], {})["items"][0]["values"]
+                self.assertEqual(
+                    values["Capture time candidate"], "2026-10-27T08:30:00-04:00"
+                )
+                self.assertEqual(
+                    values["Modification offset raw"],
+                    "+02:00" if modified else "Not supplied",
+                )
 
     def test_absent_and_malformed_xmp_metadata_are_explicit(self):
         absent = image_metadata([file_source(image_bytes(), "image")], {})

@@ -26,6 +26,8 @@ from phone.daily_conversations import (
     daily_configuration,
     daily_enabled,
 )
+from phone.instagram_imports import interrupted_publications
+from phone.models import InstagramReview
 from socialmedia.models import SherlockScan
 from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
 
@@ -59,6 +61,13 @@ def status(request, case_id):
                 )
             )
             | Exists(case_imports(case).filter(status__in=ACTIVE_IMPORTS))
+            | Exists(
+                InstagramReview.objects.filter(
+                    ~interrupted_publications(),
+                    case=case,
+                    state=InstagramReview.State.QUEUED,
+                )
+            )
             | Exists(case_call_imports(case).filter(status__in=ACTIVE_CALL_IMPORTS))
             | Exists(case_trip_generations(case).filter(ACTIVE_TRIPS))
             | Exists(

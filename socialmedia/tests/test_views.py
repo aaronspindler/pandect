@@ -251,8 +251,26 @@ class SocialAccountTests(TestCase):
     def test_deleting_person_only_removes_their_accounts(self):
         self.client.force_login(self.owner)
         url = reverse("people:delete", args=(self.case.pk, self.person.pk))
-        self.assertContains(self.client.get(url), "1 social account")
-        self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 302)
+        review = self.client.get(url)
+        self.assertContains(review, "1 social account")
+        previous = review.context["form"]["revision"].value()
+        SocialAccount.objects.create(
+            person=self.person, platform="Forum", username="Another"
+        )
+        conflict = self.client.post(url, {"confirm": "on", "revision": previous})
+        self.assertContains(conflict, "2 social accounts", status_code=409)
+        self.assertFalse(conflict.context["form"]["confirm"].value())
+        self.assertTrue(SocialAccount.objects.filter(pk=self.account.pk).exists())
+        self.assertEqual(
+            self.client.post(
+                url,
+                {
+                    "confirm": "on",
+                    "revision": conflict.context["form"]["revision"].value(),
+                },
+            ).status_code,
+            302,
+        )
         self.assertFalse(SocialAccount.objects.filter(pk=self.account.pk).exists())
         self.assertTrue(SocialAccount.objects.filter(pk=self.other_account.pk).exists())
 
@@ -265,7 +283,12 @@ class SocialAccountTests(TestCase):
         response = self.client.get(url)
         self.assertContains(response, "Person social accounts")
         self.assertEqual(response.context["social_account_count"], 2)
-        self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                url, {"confirm": "on", "revision": response.context["revision"]}
+            ).status_code,
+            302,
+        )
         self.assertFalse(
             SocialAccount.objects.filter(
                 pk__in=(self.account.pk, second_account.pk)
