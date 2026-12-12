@@ -105,7 +105,7 @@
       {% for source,is_original,readiness in source_options %}
       <div class="analysis-source-option">
         {% if readiness.blocking %}
-        <p>{{ source.choice_label }}{% if form.is_bound and source.data.selected %}
+        <p>{{ source.choice_label }}{% if request.method == 'POST' and source.data.selected %}
           <input type="hidden" name="sources" value="{{ source.data.value }}">
           <button class="button button-secondary" type="submit" name="remove_source" value="{{ source.data.value }}" formnovalidate>Remove selection</button>
         {% endif %}</p>

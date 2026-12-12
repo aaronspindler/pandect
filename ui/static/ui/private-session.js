@@ -1,8 +1,8 @@
 (() => {
   "use strict";
-  const {session, caseRole, requestMethod, casesUrl} = document.currentScript.dataset;
+  const {session, sessionUrl, caseRole, requestMethod, casesUrl} = document.currentScript.dataset;
   const root = document.documentElement;
-  let checking = false, accessLost = false;
+  let check, accessLost = false, restoring = false;
 
   function clearPrivatePage() {
     if (accessLost) return;
@@ -58,27 +58,49 @@
     return false;
   }
 
-  document.addEventListener("visibilitychange", async () => {
-    if (document.hidden || checking || accessLost || caseRole) return;
-    checking = true;
+  async function verifySession() {
+    check?.abort();
+    check = new AbortController();
+    const signal = AbortSignal.any([check.signal, AbortSignal.timeout(10000)]);
     try {
-      const response = await fetch(location.href, {
-        cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(10000),
+      const response = await fetch(sessionUrl, {
+        cache: "no-store", redirect: "manual", referrerPolicy: "no-referrer",
+        headers: {Accept: "application/json"}, signal,
       });
-      if (!clearIfAccessDenied(response) && response.ok) matches(response.headers.get("X-Pandect-Session"));
+      return !signal.aborted && !clearIfAccessDenied(response) && response.ok &&
+        matches(response.headers.get("X-Pandect-Session"));
     } catch {
-      // A transient connection error does not confirm an access change.
-    } finally {
-      checking = false;
+      return false;
     }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    // Case activity responses also check the role, including while progress is paused.
+    if (document.hidden || accessLost || restoring || caseRole) return;
+    // Keep an active draft through a connection error. A confirmed change clears it.
+    void verifySession();
   });
 
   window.addEventListener("pagehide", event => {
-    if (event.persisted) root.style.display = "none";
+    check?.abort();
+    if (event.persisted) {
+      restoring = true;
+      root.style.display = "none";
+    }
   });
-  window.addEventListener("pageshow", event => {
+  window.addEventListener("pageshow", async event => {
     if (!event.persisted) return;
+    if (accessLost) {
+      root.style.display = "";
+      return;
+    }
     document.dispatchEvent(new Event("pandect:before-navigate"));
+    // Before reloading a saved search, prove the account is still the same.
+    // A fresh document must then recheck access to the individual records.
+    if (!caseRole && !await verifySession()) {
+      clearPrivatePage();
+      return;
+    }
     reload();
   });
   window.PandectPrivateSession = {matches, checkRole, clearPrivatePage, clearIfAccessDenied};

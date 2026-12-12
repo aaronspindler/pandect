@@ -591,9 +591,14 @@ class AdminInspectionTests(TestCase):
             (self.case, self.invitation),
         ):
             with self.subTest(parent=parent):
-                response = self.client.post(
-                    admin_url(type(parent), "delete", parent), {"post": "yes"}
-                )
+                url = admin_url(type(parent), "delete", parent)
+                confirmation = {"post": "yes"}
+                if isinstance(parent, Case):
+                    review = self.client.get(url)
+                    confirmation["revision"] = (
+                        review.wsgi_request.case_deletion_revision
+                    )
+                response = self.client.post(url, confirmation)
                 self.assertEqual(response.status_code, 302)
                 self.assertFalse(type(child).objects.filter(pk=child.pk).exists())
         self.assertFalse(EvidenceChat.objects.filter(pk=self.chat.pk).exists())

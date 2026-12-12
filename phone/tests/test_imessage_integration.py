@@ -3,6 +3,7 @@
 import csv
 import io
 import json
+from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4, uuid5
 
@@ -13,7 +14,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from core.analysis.import_checks import imported_sources
-from core.analysis.operations import get_operation
+from core.analysis.operations import OPERATIONS, get_operation
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun
@@ -202,6 +203,19 @@ class IMessagePipelineTests(EvidenceViewTestMixin, TestCase):
         )
         _, messages = imported_sources(self.case, {"type": "messages", "id": legacy.pk})
         self.assertEqual(messages.count(), 2)
+
+    def test_confirmation_and_worker_use_the_registered_import_version(self):
+        operation = replace(get_operation("imessage_import"), version="next")
+        with patch.dict(OPERATIONS, {"imessage_import": operation}):
+            with self.assertRaises(ValidationError):
+                self.confirmed()
+            AnalysisRun.objects.filter(pk=self.preview.pk).update(method_version="next")
+            final = self.confirmed()
+            self.assertEqual(final.method_version, "next")
+            process_run(final.pk)
+            final.refresh_from_db()
+            self.assertEqual(final.status, "partial", final.error_code)
+            self.assertEqual(TextMessageEvidence.objects.count(), 2)
 
     def test_legacy_preview_requires_a_new_review_before_confirmation(self):
         AnalysisRun.objects.filter(pk=self.preview.pk).update(method_version="1")

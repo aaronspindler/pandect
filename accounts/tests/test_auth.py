@@ -256,6 +256,13 @@ class AuthenticationTests(TestCase):
             "results": "all",
             "result_page": "2",
             "sort": "value",
+            "weak": "1",
+            "evidence": str(first),
+            "processing": "1",
+            "sample_view": "omitted",
+            "batch": str(second),
+            "reviews": "messages",
+            "outcome": "completed",
             "important": "1",
             "source_return": "opaque",
             "next": "//other.example",
@@ -264,9 +271,15 @@ class AuthenticationTests(TestCase):
             (
                 "phone:conversation_detail",
                 [case_id, first, second],
-                ("message", "instance", "match", "compare"),
+                ("message", "instance", "match", "compare", "weak"),
             ),
-            ("core:analysis:browse", [case_id], ("sort",)),
+            ("core:analysis:browse", [case_id], ("sort", "weak", "evidence")),
+            (
+                "core:analysis:detail",
+                [case_id, first],
+                ("weak", "processing", "sample_view", "batch", "reviews", "outcome"),
+            ),
+            ("people:detail", [case_id, first], ("weak",)),
             ("core:evidence:packet", [case_id], ("important",)),
             ("geo:case_map", [case_id], ("mode",)),
             ("geo:trip_detail", [case_id, first], ("sources_page", "mode")),
@@ -317,6 +330,8 @@ class AuthenticationTests(TestCase):
         case_id, record = uuid4(), uuid4()
         for route, args, pager in (
             ("people:detail", (case_id, record), "account_page"),
+            ("vehicle:detail", (case_id, record), "imports_page"),
+            ("vehicle:delete", (case_id, record), "imports_page"),
             ("phone:instagram_start", (case_id,), "reviews"),
             ("phone:instagram_start", (case_id,), "completed"),
             ("cases:case_settings", (case_id,), "invitations_page"),
@@ -332,6 +347,10 @@ class AuthenticationTests(TestCase):
             ("core:evidence:chronology", (case_id,), "originals_page"),
             ("core:evidence:detail", (case_id, "text-message", record), "thread_page"),
             ("core:analysis:detail", (case_id, record), "layout_page"),
+            ("core:analysis:detail", (case_id, record), "writer_page"),
+            ("core:analysis:detail", (case_id, record), "sample_page"),
+            ("core:analysis:detail", (case_id, record), "excluded_page"),
+            ("core:analysis:detail", (case_id, record), "ruled_out_page"),
             ("people:writing_style", (case_id, record), "writing_page"),
         ):
             with self.subTest(route=route, pager=pager):

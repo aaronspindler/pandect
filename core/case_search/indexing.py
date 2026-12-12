@@ -22,12 +22,12 @@ from . import r2
 from .cloudflare import configured_destination
 from .hosted import NOTICES, authorize
 from .lifecycle import (
-    ITEM_FAILURES,
     case_setting_changed,
     changed,
     enqueue,
     exhausted_deletions,
     insert_sources,
+    needs_wakeup,
     reset_delete_retries,
     retire,
     sync_index,
@@ -89,9 +89,7 @@ def refresh_vehicle_trips(case, vehicle_ids):
     if removed and index.status == "failed":
         index.failures = 0
         enqueue(index)
-    elif (removed or has_current) and (
-        index.status == "ready" or index.error_code in ITEM_FAILURES
-    ):
+    elif (removed or has_current) and needs_wakeup(index):
         enqueue(index)
 
 

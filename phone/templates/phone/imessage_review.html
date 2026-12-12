@@ -2,7 +2,8 @@
 {% load evidence_processing %}
 {% load import_checks static %}
 {% block title %}Review message {{ source_label }} · {{ case.name }}{% endblock %}
-{% block extra_head %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/import_upload.js' %}" defer></script>
+<script src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
 {% block content %}
 {% if run.status == 'queued' or run.status == 'running' %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef live inline %}

@@ -2,11 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
-from functools import partial
 from math import ceil
 from uuid import UUID, uuid4
 
-from django.db import InterfaceError, OperationalError, transaction
+from django.db import InterfaceError, OperationalError
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -97,10 +96,7 @@ def stage_uploads(index, case, items):
     items.filter(pk__in=uploaded).update(
         status="poll", attempt_started_at=timezone.now(), remote_id=""
     )
-    if attempts:
-        transaction.on_commit(
-            partial(cloudflare.record_usage_batch, index.case_key, attempts)
-        )
+    cloudflare.defer_usage(index.case_key, attempts)
     lifecycle.raise_batch_error(errors)
 
 

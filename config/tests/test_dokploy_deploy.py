@@ -112,7 +112,7 @@ class DeploymentCommandTests(TestCase):
                         patch.dict(os.environ, {name: str(path)}),
                         self.assertRaises(deploy.DeploymentError),
                     ):
-                        deploy.runner_file(name)
+                        deploy.inputs.runner_file(name)
 
     def test_untrusted_github_url_or_repository_fails_before_requests(self):
         for name, value in (

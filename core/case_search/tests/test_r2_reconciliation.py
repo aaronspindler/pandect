@@ -28,6 +28,7 @@ from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import GatewayRequest, HostedSearchIndex, HostedSearchItem
 from core.models.task_delivery import TaskDelivery
+from core.task_delivery import execute_delivery
 from text.models import TextEvidence
 
 R2_CONFIG = CONFIG | {
@@ -102,7 +103,7 @@ class R2StorageReconciliationTests(SimpleTestCase):
             self.settings(PANDECT_R2=R2_STORAGE, PANDECT_CLOUDFLARE_SEARCH=R2_CONFIG)
         )
         self.enterContext(patch.object(cloudflare, "check_external_services"))
-        self.enterContext(patch.object(r2.transaction, "on_commit"))
+        self.enterContext(patch.object(cloudflare, "defer_usage"))
         self.s3_client = self.enterContext(
             patch.object(r2, "_s3", return_value=self.bucket)
         )
@@ -859,6 +860,28 @@ class R2IndexReconciliationTests(TransactionTestCase):
             usage.filter(status="complete").values_list("request_bytes", flat=True),
             [len(self.bucket.objects[key]["Body"]) for key in self.bucket.put_keys],
         )
+
+    def test_failed_staging_accounting_retries_without_repeating_the_upload(self):
+        case, index = self.case_index("Synthetic staging accounting")
+        self.evidence(case, "synthetic-accounting", 2)
+        self.deliver_until(index, lambda: "staging" in index.r2_sync)
+        with (
+            patch("core.celery_tasks.send_task_delivery") as publish,
+            patch.object(
+                cloudflare, "record_usage_batch", side_effect=OperationalError
+            ),
+            self.assertLogs("pandect.providers", "WARNING"),
+        ):
+            self.deliver(index)
+        self.assertCountEqual(
+            [call.args[0].task_path for call in publish.call_args_list],
+            [lifecycle.sync_index.module_path, lifecycle.retry_usage.module_path],
+        )
+        retry = TaskDelivery.objects.get(task_path=lifecycle.retry_usage.module_path)
+        self.assertEqual(GatewayRequest.objects.filter(case=case).count(), 0)
+        self.assertTrue(execute_delivery(retry.pk))
+        self.assertEqual(GatewayRequest.objects.filter(case=case).count(), 2)
+        self.assertEqual(len(self.bucket.put_keys), 2)
 
     def test_slow_preparation_yields_after_one_window_without_losing_progress(self):
         case, index = self.case_index("Synthetic slow file checks")

@@ -1,3 +1,19 @@
+@media (min-width:64rem) {
+  .evidence-intake {
+    display:grid;
+    grid-template-columns:minmax(0, 42rem) minmax(0, 22rem);
+    gap:2rem;
+    align-items:start;
+  }
+  .evidence-intake-jumps {
+    display:none;
+  }
+  .evidence-intake-methods {
+    padding-inline-start:1.5rem;
+    border-inline-start:1px solid var(--divider);
+  }
+}
+
 .evidence-intake-links {
   display:grid;
   grid-template-columns:repeat(auto-fit,minmax(min(9rem,100%),1fr));
@@ -24,5 +40,128 @@
   }
   .upload-queue.is-uploading :is(input, textarea, select, summary, button, a) {
     scroll-margin-top:6rem;
+  }
+}
+
+.upload-queue {
+  margin:1.5rem 0
+}
+
+.upload-queue-heading {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:center;
+  justify-content:space-between;
+  gap:1rem;
+  margin-bottom:1rem
+}
+
+.bulk-upload-form fieldset {
+  border:0;
+  padding:0;
+  margin:0 0 1.5rem;
+  min-width:0
+}
+
+.bulk-upload-form legend {
+  font-size:1.25rem;
+  font-weight:600;
+  margin-bottom:.5rem
+}
+
+.bulk-shared-details {
+  margin-bottom:1.5rem
+}
+
+.bulk-shared-details>summary {
+  padding:.625rem 0;
+  min-height:44px;
+  cursor:pointer;
+  font-weight:600
+}
+
+.bulk-file-picker {
+  padding:1rem;
+  border:1px dashed var(--boundary);
+  border-radius:.5rem
+}
+
+.bulk-upload-form .upload-queue-heading h2 {
+  margin:0
+}
+
+.upload-entry {
+  padding:1rem 0;
+  border-top:1px solid var(--divider);
+  display:grid;
+  gap:.75rem
+}
+
+.upload-entry-header {
+  display:flex;
+  justify-content:space-between;
+  gap:1rem;
+  align-items:flex-start
+}
+
+.upload-entry-header strong {
+  overflow-wrap:anywhere;
+  font-size:.9375rem
+}
+
+.upload-entry-fields {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(8rem,.4fr);
+  gap:.75rem
+}
+
+.upload-entry label {
+  font-size:.8125rem;
+  display:block;
+  margin-bottom:.375rem
+}
+
+.upload-entry .upload-status {
+  font-size:.875rem;
+  color:var(--secondary);
+  margin:0
+}
+
+.upload-entry progress {
+  width:100%;
+  accent-color:var(--accent);
+  height:8px
+}
+
+.upload-entry details {
+  font-size:.875rem
+}
+
+.upload-entry summary {
+  cursor:pointer;
+  min-height:44px;
+  display:list-item;
+  padding:.625rem 0
+}
+
+.upload-entry textarea {
+  min-height:80px
+}
+
+.upload-entry .button {
+  padding:.5rem .75rem
+}
+
+.drop-active {
+  outline:3px dashed var(--accent);
+  outline-offset:6px
+}
+
+@media (max-width:47.999rem) {
+  .upload-entry-fields {
+    grid-template-columns:1fr
+  }
+  .upload-entry-header {
+    flex-wrap:wrap
   }
 }

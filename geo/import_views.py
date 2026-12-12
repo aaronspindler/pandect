@@ -20,7 +20,7 @@ from geo.map_navigation import (
     vehicle_import_back,
     vehicle_import_origin,
 )
-from geo.models import VehicleLocationImport
+from geo.processing import case_imports
 from geo.vehicle_import_jobs import (
     ERROR_MESSAGES,
     ImportSubmissionConflict,
@@ -32,6 +32,16 @@ from geo.vehicle_import_jobs import (
 from geo.vehicle_imports import MAX_BYTES, MAX_GROUPS, MAX_ROWS
 from people.choices import record_labels
 from ui.live import render_live
+
+
+def _import_back(case, trips_params, origin):
+    if trips_params is not None:
+        return reverse(
+            "geo:case_map", args=(case.pk,), query=trips_params, fragment="trip-list"
+        ), "Back to Trips"
+    if origin:
+        return vehicle_import_back(case, origin)
+    return reverse("core:evidence:list", args=(case.pk,)), "Back to evidence"
 
 
 @product_login_required
@@ -88,16 +98,7 @@ def vehicle_import_upload(request, case_id):
                         query=import_trips_return_query(trips_params) or origin,
                     )
                 )
-    if trips_params is not None:
-        back_url = reverse(
-            "geo:case_map", args=(case.pk,), query=trips_params, fragment="trip-list"
-        )
-        back_label = "Back to Trips"
-    elif origin:
-        back_url, back_label = vehicle_import_back(case, origin)
-    else:
-        back_url = reverse("core:evidence:list", args=[case.pk])
-        back_label = "Back to evidence"
+    back_url, back_label = _import_back(case, trips_params, origin)
     return render(
         request,
         "geo/import_upload.html",
@@ -153,41 +154,21 @@ def _duplicate_sources(case, batch, rows):
             row.earlier_number = number
 
 
-@product_login_required
-@require_http_methods(["GET", "POST"])
-def vehicle_import_review(request, case_id, import_id):
-    case = get_case(request.user, case_id, edit=request.method == "POST")
-    batch = get_object_or_404(
-        VehicleLocationImport.objects.filter(
-            case=case, document__case=case
-        ).select_related("document", "uploaded_by", "selected_vehicle"),
-        pk=import_id,
-    )
-    context = case_context(case, request.user)
-    form = None
-    status = 200
-    error_message = ""
-    trips_params = trip_intake_params(case, request.GET, encoded=True)
-    origin = vehicle_import_origin(case, request.GET)
-    trips_query = import_trips_return_query(trips_params) or origin
-    review_url = reverse(
-        "geo:vehicle_import_review", args=(case.pk, batch.pk), query=trips_query
-    )
-    draft_key = f"vehicle_import_review_draft:{batch.pk}"
-    focus_row = request.GET.get("source_row", "")
-    focus_row = (
-        int(focus_row) if focus_row.isdecimal() and len(focus_row) <= 9 else None
-    )
+def _draft_key(batch):
+    return f"vehicle_import_review_draft:{batch.pk}"
+
+
+def _review_form(request, case, batch, *, can_edit):
     initial = {"confirm_duplicates": batch.duplicates_confirmed}
     if request.method == "GET":
-        initial.update(request.session.pop(draft_key, {}))
+        initial.update(request.session.pop(_draft_key(batch), {}))
     if (
-        context["can_edit"]
+        can_edit
         and batch.status == "review"
         and not batch.completed_at
         and not batch.document.is_archived
     ):
-        form = VehicleImportReviewForm(
+        return VehicleImportReviewForm(
             request.POST if request.method == "POST" else None,
             case=case,
             groups=batch.groups,
@@ -196,132 +177,125 @@ def vehicle_import_review(request, case_id, import_id):
             vehicle_mapping=batch.vehicle_mapping,
             initial=initial,
         )
-    if request.method == "POST":
-        try:
-            if batch.document.is_archived and not batch.completed_at:
-                raise ValidationError(ERROR_MESSAGES["source_archived"])
-            action = request.POST.get("action")
-            if action == "prepare":
-                prepared = enqueue_preparation(request.user, case.pk, batch.pk)
-                messages.success(
-                    request,
-                    "This import was already completed."
-                    if prepared.completed_at
-                    else "The review is being prepared in the background.",
-                )
-                return redirect(review_url)
-            if action == "retry":
-                retried = retry_import(
-                    request.user,
-                    case.pk,
-                    batch.pk,
-                    expected_attempt=request.POST.get("expected_attempt"),
-                )
-                if retried.status in {"review", "failed"}:
-                    return redirect(review_url)
-                messages.success(
-                    request,
-                    "This import was already completed."
-                    if retried.completed_at
-                    else "The import has been queued for another attempt.",
-                )
-                return redirect(review_url)
-            if (
-                action in ("add_vehicle", "browse_rows")
-                and form
-                and not batch.invalid_count
-            ):
-                # Temporarily carry unfinished choices through preview or creation.
-                # Confirmation still requires reviewing and submitting the import.
-                draft = {}
-                for index in range(len(batch.groups)):
-                    name = f"vehicle_{index}"
-                    value = form[name].value()
-                    draft[name] = value if form.fields[name].valid_value(value) else ""
-                if "confirm_duplicates" in form.fields:
-                    draft["confirm_duplicates"] = form["confirm_duplicates"].value()
-                request.session[draft_key] = draft
-                if action == "browse_rows":
-                    preview = trips_query.copy()
-                    anchor = "import-source-rows"
-                    if request.GET.get("rows") == "duplicates":
-                        preview["rows"] = "duplicates"
-                    page = request.GET.get("page", "")
-                    if page.isdecimal() and len(page) <= 6:
-                        preview["page"] = page
-                    elif focus_row:
-                        preview["source_row"] = focus_row
-                        anchor = f"source-row-{focus_row}"
-                    return redirect(
-                        reverse(
-                            "geo:vehicle_import_review",
-                            args=(case.pk, batch.pk),
-                            query=preview,
-                            fragment=anchor,
-                        )
-                    )
-                return redirect(
-                    reverse(
-                        "vehicle:create_for_import",
-                        args=(case.pk, batch.pk),
-                        query=trips_query,
-                    )
-                )
-            mapping = None
-            if not action and form and form.is_valid() and not batch.invalid_count:
-                mapping = {
-                    str(index): form.cleaned_data[f"vehicle_{index}"]
-                    for index in range(len(batch.groups))
-                }
-                duplicates = form.cleaned_data.get("confirm_duplicates", False)
-            elif (
-                not action
-                and form is None
-                and (batch.completed_at or batch.phase == "publish")
-            ):
-                # A late submission may reference a vehicle since removed. The
-                # locked service compares it to the saved choices.
-                checkbox = CheckboxInput()
-                if checkbox.value_from_datadict(request.POST, {}, "confirm"):
-                    mapping = {
-                        str(index): request.POST.get(f"vehicle_{index}")
-                        for index in range(len(batch.groups))
-                    }
-                    duplicates = checkbox.value_from_datadict(
-                        request.POST, {}, "confirm_duplicates"
-                    )
-            if mapping is not None:
-                confirmed = enqueue_completion(
-                    request.user,
-                    case.pk,
-                    batch.pk,
-                    mapping,
-                    confirm_duplicates=duplicates,
-                )
-                messages.success(
-                    request,
-                    "This import was already completed."
-                    if confirmed.completed_at
-                    else "Vehicle location confirmation saved. See the status below.",
-                )
-                return redirect(review_url)
-            status = 400
-            if not form:
-                error_message = (
-                    "This import is not ready to confirm. Refresh its status."
-                )
-            elif batch.invalid_count:
-                form.add_error(
-                    None,
-                    "Correct the invalid rows and upload a new CSV. "
-                    "This source remains retained.",
-                )
-        except ValidationError as error:
-            status = 400
-            error_message = " ".join(error.messages)
-            batch.refresh_from_db()
-            if batch.status != "review":
-                form = None
+    return None
+
+
+def _save_draft(request, batch, form, trips_query, focus_row):
+    action = request.POST.get("action")
+    # Temporarily carry unfinished choices through preview or creation.
+    # Confirmation still requires reviewing and submitting the import.
+    draft = {}
+    for index in range(len(batch.groups)):
+        name = f"vehicle_{index}"
+        value = form[name].value()
+        draft[name] = value if form.fields[name].valid_value(value) else ""
+    if "confirm_duplicates" in form.fields:
+        draft["confirm_duplicates"] = form["confirm_duplicates"].value()
+    request.session[_draft_key(batch)] = draft
+    if action == "browse_rows":
+        preview = trips_query.copy()
+        anchor = "import-source-rows"
+        if request.GET.get("rows") == "duplicates":
+            preview["rows"] = "duplicates"
+        page = request.GET.get("page", "")
+        if page.isdecimal() and len(page) <= 6:
+            preview["page"] = page
+        elif focus_row:
+            preview["source_row"] = focus_row
+            anchor = f"source-row-{focus_row}"
+        return redirect(
+            reverse(
+                "geo:vehicle_import_review",
+                args=(batch.case_id, batch.pk),
+                query=preview,
+                fragment=anchor,
+            )
+        )
+    return redirect(
+        reverse(
+            "vehicle:create_for_import",
+            args=(batch.case_id, batch.pk),
+            query=trips_query,
+        )
+    )
+
+
+def _review_choices(request, batch, form):
+    if form and form.is_valid() and not batch.invalid_count:
+        mapping = {
+            str(index): form.cleaned_data[f"vehicle_{index}"]
+            for index in range(len(batch.groups))
+        }
+        return mapping, form.cleaned_data.get("confirm_duplicates", False)
+    elif form is None and (batch.completed_at or batch.phase == "publish"):
+        # A late submission may reference a vehicle since removed. The
+        # locked service compares it to the saved choices.
+        checkbox = CheckboxInput()
+        if checkbox.value_from_datadict(request.POST, {}, "confirm"):
+            mapping = {
+                str(index): request.POST.get(f"vehicle_{index}")
+                for index in range(len(batch.groups))
+            }
+            return mapping, checkbox.value_from_datadict(
+                request.POST, {}, "confirm_duplicates"
+            )
+    return None
+
+
+def _submit_review(request, batch, form, trips_query, focus_row):
+    review_url = reverse(
+        "geo:vehicle_import_review", args=(batch.case_id, batch.pk), query=trips_query
+    )
+    if batch.document.is_archived and not batch.completed_at:
+        raise ValidationError(ERROR_MESSAGES["source_archived"])
+    action = request.POST.get("action")
+    if action == "prepare":
+        prepared = enqueue_preparation(request.user, batch.case_id, batch.pk)
+        messages.success(
+            request,
+            "This import was already completed."
+            if prepared.completed_at
+            else "The review is being prepared in the background.",
+        )
+        return redirect(review_url)
+    if action == "retry":
+        retried = retry_import(
+            request.user,
+            batch.case_id,
+            batch.pk,
+            expected_attempt=request.POST.get("expected_attempt"),
+        )
+        if retried.status in {"review", "failed"}:
+            return redirect(review_url)
+        messages.success(
+            request,
+            "This import was already completed."
+            if retried.completed_at
+            else "The import has been queued for another attempt.",
+        )
+        return redirect(review_url)
+    if action in ("add_vehicle", "browse_rows") and form and not batch.invalid_count:
+        return _save_draft(request, batch, form, trips_query, focus_row)
+    if action or not (choices := _review_choices(request, batch, form)):
+        return None
+    mapping, duplicates = choices
+    confirmed = enqueue_completion(
+        request.user,
+        batch.case_id,
+        batch.pk,
+        mapping,
+        confirm_duplicates=duplicates,
+    )
+    messages.success(
+        request,
+        "This import was already completed."
+        if confirmed.completed_at
+        else "Vehicle location confirmation saved. See the status below.",
+    )
+    return redirect(review_url)
+
+
+def _review_rows(request, case, batch, focus_row):
     rows_page = None
     observations_page = None
     trips_url = ""
@@ -365,16 +339,64 @@ def vehicle_import_review(request, case_id, import_id):
         rows_page = pages.get_page(number)
         _duplicate_sources(case, batch, rows_page)
     skipped_count = batch.duplicate_count if not batch.duplicates_confirmed else 0
-    if trips_params is not None:
-        back_url = reverse(
-            "geo:case_map", args=(case.pk,), query=trips_params, fragment="trip-list"
-        )
-        back_label = "Back to Trips"
-    elif origin:
-        back_url, back_label = vehicle_import_back(case, origin)
-    else:
-        back_url = reverse("core:evidence:list", args=(case.pk,))
-        back_label = "Back to evidence"
+    return {
+        "trips_url": trips_url,
+        "rows": rows_page,
+        "focus_row": focus_row,
+        "invalid": bool(invalid),
+        "correction_only": correction_only,
+        "duplicates_only": duplicates_only,
+        "observations": observations_page,
+        "imported_count": batch.row_count - skipped_count,
+        "skipped_count": skipped_count,
+        "nonduplicate_count": batch.row_count - batch.duplicate_count,
+        "page_obj": observations_page or rows_page,
+    }
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+def vehicle_import_review(request, case_id, import_id):
+    case = get_case(request.user, case_id, edit=request.method == "POST")
+    batch = get_object_or_404(
+        case_imports(case).select_related(
+            "document", "uploaded_by", "selected_vehicle"
+        ),
+        pk=import_id,
+    )
+    context = case_context(case, request.user)
+    trips_params = trip_intake_params(case, request.GET, encoded=True)
+    origin = vehicle_import_origin(case, request.GET)
+    trips_query = import_trips_return_query(trips_params) or origin
+    focus_row = request.GET.get("source_row", "")
+    focus_row = (
+        int(focus_row) if focus_row.isdecimal() and len(focus_row) <= 9 else None
+    )
+    form = _review_form(request, case, batch, can_edit=context["can_edit"])
+    status = 200
+    error_message = ""
+    if request.method == "POST":
+        status = 400
+        try:
+            response = _submit_review(request, batch, form, trips_query, focus_row)
+            if response is not None:
+                return response
+            if not form:
+                error_message = (
+                    "This import is not ready to confirm. Refresh its status."
+                )
+            elif batch.invalid_count:
+                form.add_error(
+                    None,
+                    "Correct the invalid rows and upload a new CSV. "
+                    "This source remains retained.",
+                )
+        except ValidationError as error:
+            error_message = " ".join(error.messages)
+            batch.refresh_from_db()
+            if batch.status != "review":
+                form = None
+    back_url, back_label = _import_back(case, trips_params, origin)
     return render_live(
         request,
         "geo/import_review.html",
@@ -384,7 +406,6 @@ def vehicle_import_review(request, case_id, import_id):
             "form": form,
             "back_url": back_url,
             "back_label": back_label,
-            "trips_url": trips_url,
             "upload_url": reverse(
                 "geo:vehicle_import_upload",
                 args=(case.pk,),
@@ -392,16 +413,7 @@ def vehicle_import_review(request, case_id, import_id):
                 if trips_params is not None
                 else origin,
             ),
-            "rows": rows_page,
-            "focus_row": focus_row,
-            "invalid": bool(invalid),
-            "correction_only": correction_only,
-            "duplicates_only": duplicates_only,
-            "observations": observations_page,
-            "imported_count": batch.row_count - skipped_count,
-            "skipped_count": skipped_count,
-            "nonduplicate_count": batch.row_count - batch.duplicate_count,
-            "page_obj": observations_page or rows_page,
+            **_review_rows(request, case, batch, focus_row),
             "error_message": error_message,
             "processing_error": ERROR_MESSAGES.get(
                 batch.error_code,

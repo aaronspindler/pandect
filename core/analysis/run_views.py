@@ -1,11 +1,12 @@
 """Open a saved analysis run and handle its lifecycle and estimate actions."""
 
+from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, urlencode
 from uuid import uuid4
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.core.paginator import Paginator
+from django.core.paginator import Page, Paginator
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -66,73 +67,82 @@ from ui.live import render_live
 from ui.navigation import list_query
 
 
-@product_login_required
-@require_safe
-def detail(request, case_id, run_id):
-    case = get_case(request.user, case_id)
-    run = case_run(case, run_id)
-    source_error = None
-    source_review_changed = False
-    source_page = result = None
-    writing_sources = []
-    profile_sources = None
-    full_report = ranked_targets = None
-    try:
-        if writing := writing_scope(run.operation, run.parameters):
-            source_page = Paginator(run.inputs, 50).get_page(
-                request.GET.get("source_page")
-            )
-            writing_sources = [
-                source
-                for batch in source_batches(
-                    case, writing, source_page.object_list, with_content=False
-                )
-                for source in batch
-            ]
-            result = AnalysisResult.objects.filter(
-                case=case, run=run, run__case=case
-            ).first()
-            sources = writing_sources
-            if result is not None:
-                verify_saved_membership(case, writing, run.inputs, result.pk)
-                data = result.data
-                restore_excluded_source_links(case, writing, run.inputs, data)
-                sources = [
-                    source
-                    for batch in result_batches(
-                        case, writing, run.inputs, data, with_content=False
-                    )
-                    for source in batch
-                ]
-                if run.operation == "style_profiles":
-                    profile_sources = attributed_example_sources(
-                        case, writing, run.inputs, data
-                    )
-                if run.operation == FULL_WRITING_SEARCH:
-                    full_report = full_writing_report(
-                        case, run, writing, data["full_writing_search"], request.GET
-                    )
-                if run.operation == "pair_authorship":
-                    from text.analysis.ranked_pair import ranked_pair_sources
+@dataclass
+class _RunInputs:
+    """Only expose saved output after checking its exact source inventory."""
 
-                    ranked_targets = ranked_pair_sources(case, writing, run.inputs)
-        else:
-            sources = resolve_active_inputs(run, case, require_current_review=False)
-            try:
-                require_current_geocode_reviews(run, sources)
-            except AnalysisError as error:
-                if error.code != "geocode_review_required":
-                    raise
-                source_review_changed = True
+    sources: list
+    error: AnalysisError | Http404 | None = None
+    review_changed: bool = False
+    result: AnalysisResult | None = None
+    source_page: Page | None = None
+    writing_sources: list = field(default_factory=list)
+    profile_sources: list | None = None
+    full_report: dict | None = None
+    ranked_targets: dict | None = None
+
+
+def _saved_result(case, run):
+    return AnalysisResult.objects.filter(case=case, run=run, run__case=case).first()
+
+
+def _writing_inputs(case, run, writing, source_page, query):
+    visible = [
+        source
+        for batch in source_batches(
+            case, writing, source_page.object_list, with_content=False
+        )
+        for source in batch
+    ]
+    result = _saved_result(case, run)
+    inputs = _RunInputs(
+        visible, result=result, source_page=source_page, writing_sources=visible
+    )
+    if result is None:
+        return inputs
+    verify_saved_membership(case, writing, run.inputs, result.pk)
+    data = result.data
+    restore_excluded_source_links(case, writing, run.inputs, data)
+    inputs.sources = [
+        source
+        for batch in result_batches(case, writing, run.inputs, data, with_content=False)
+        for source in batch
+    ]
+    if run.operation == "style_profiles":
+        inputs.profile_sources = attributed_example_sources(
+            case, writing, run.inputs, data
+        )
+    if run.operation == FULL_WRITING_SEARCH:
+        inputs.full_report = full_writing_report(
+            case, run, writing, data["full_writing_search"], query
+        )
+    if run.operation == "pair_authorship":
+        from text.analysis.ranked_pair import ranked_pair_sources
+
+        inputs.ranked_targets = ranked_pair_sources(case, writing, run.inputs)
+    return inputs
+
+
+def _run_inputs(case, run, writing, query):
+    source_page = None
+    try:
+        if writing:
+            source_page = Paginator(run.inputs, 50).get_page(query.get("source_page"))
+            return _writing_inputs(case, run, writing, source_page, query)
+        sources = resolve_active_inputs(run, case, require_current_review=False)
+        try:
+            require_current_geocode_reviews(run, sources)
+        except AnalysisError as error:
+            if error.code != "geocode_review_required":
+                raise
+            return _RunInputs(sources, review_changed=True)
+        return _RunInputs(sources)
     except (AnalysisError, Http404) as error:
-        source_error = error
-        sources = []
-        writing_sources = []
-    if (
-        source_error is None
-        and run.operation == "sighting_group"
-        and run.status == AnalysisRun.Status.COMPLETE
-    ):
+        return _RunInputs([], error=error, source_page=source_page)
+
+
+def _specialized_reader(request, case, run, reader_url, history):
+    if run.operation == "sighting_group" and run.status == AnalysisRun.Status.COMPLETE:
         if request.headers.get("X-Pandect-Live") == "1":
             return render_live(
                 request, "core/analysis/sighting_ready.html", {"case": case, "run": run}
@@ -140,44 +150,40 @@ def detail(request, case_id, run_id):
         return redirect(
             retained_finding_url(case.pk, run, 0, history=return_params(request.GET))
         )
-    history = history_query(request.GET)
-    history_back = processing_back_query(history, batch_id=run.batch_id)
-    back_to_batch = "batch" in history_back
-    if not back_to_batch:
-        history.pop("batch", None)
-    reader_url = evidence_return_url(case.pk, request.GET)
-    if (
-        source_error is None
-        and run.operation == "imessage_import"
-        and not reader_url
-        and request.GET.get("processing") != "1"
-    ):
+    if reader_url or request.GET.get("processing") == "1":
+        return None
+    if run.operation == "imessage_import":
         return redirect(
             reverse("phone:imessage_review", args=[case.pk, run.pk], query=history)
         )
-    if (
-        source_error is None
-        and run.operation == "screenshot_messages"
-        and not reader_url
-        and request.GET.get("processing") != "1"
-        and case_role(case, request.user) in ("owner", "editor")
+    if run.operation == "screenshot_messages" and case_role(case, request.user) in (
+        "owner",
+        "editor",
     ):
         return redirect("phone:screenshot_review", case.pk, run.pk)
-    findings_back = findings_list_query(request.GET)
+    return None
+
+
+def _navigation(query, case_id, run, reader_url, history, history_back):
+    history = history.copy()
+    back_to_batch = "batch" in history_back
+    findings_back = findings_list_query(query)
     if findings_back is not None:
         history["return_findings"] = urlencode(findings_back)
     if (
         run.operation in {"imessage_import", "screenshot_messages"}
-        and request.GET.get("processing") == "1"
+        and query.get("processing") == "1"
     ):
         history["processing"] = "1"
     if reader_url:
-        history["return_evidence"] = request.GET["return_evidence"]
+        history["return_evidence"] = query["return_evidence"]
         if back_to_batch:
-            history_back["return_evidence"] = history["return_evidence"]
-    finding_history = history | return_params(request.GET)
+            history_back = history_back | {
+                "return_evidence": history["return_evidence"]
+            }
+    finding_history = history | return_params(query)
     back_to_analysis = (
-        reverse("core:analysis:processing", args=[case.pk])
+        reverse("core:analysis:processing", args=[case_id])
         + query_suffix(history_back)
         + ("#processing-history" if history_back else "")
     )
@@ -190,32 +196,24 @@ def detail(request, case_id, run_id):
     elif findings_back is not None and not reader_url:
         back_label = "Back to findings"
         back_to_analysis = reverse(
-            "core:analysis:browse", args=[case.pk], query=findings_back
+            "core:analysis:browse", args=[case_id], query=findings_back
         )
         section = "analysis"
-    context = case_context(case, request.user) | {
+    links = {
         "nav_section": section,
-        "run": run,
-        "history_suffix": query_suffix(finding_history),
         "back_to_analysis": back_to_analysis,
         "back_label": back_label,
-        "operation_label": (
-            OPERATIONS[run.operation].label
-            if run.operation in OPERATIONS
-            else "Retained analysis"
-        ),
-        "retry_submission_id": uuid4(),
-        "error_message": error_message(run.error_code),
-        "processing": _processing_details(run),
-        "source_unavailable": source_error is not None,
-        "source_archived": isinstance(source_error, AnalysisError)
-        and source_error.code == "source_archived",
-        "source_review_changed": source_review_changed,
-        "sources": sources,
-        "writing_source_page": source_page,
-        "writing_sources": writing_sources,
     }
-    if writing and run.operation == "pair_authorship" and source_error is None:
+    return links, history, finding_history
+
+
+def _add_writing_links(request, context, writing):
+    case, run = context["case"], context["run"]
+    if (
+        writing
+        and run.operation == "pair_authorship"
+        and not context["source_unavailable"]
+    ):
         context["ranked_scope"] = writing
         context["ranked_writer"] = Person.objects.filter(
             case=case, pk=writing["candidate_id"]
@@ -268,6 +266,11 @@ def detail(request, case_id, run_id):
             context["contact_search_url"] = reverse(
                 "people:case_writing_search", args=[case.pk], query={"from_run": run.pk}
             )
+
+
+def _add_source_details(request, context):
+    case, run = context["case"], context["run"]
+    sources, source_page = context["sources"], context["writing_source_page"]
     evidence_keys = {(source.kind, source.item.pk) for source in sources}
     if source_page is not None and source_page.paginator.count != 1:
         evidence_keys.clear()
@@ -289,109 +292,111 @@ def detail(request, case_id, run_id):
     context["assumptions"] = measurement_formatter(
         assumptions, case=case, sources=sources, query=request.GET
     )(assumptions)
-    if source_error is None:
-        if writing is None:
-            result = AnalysisResult.objects.filter(
-                case=case, run=run, run__case=case
-            ).first()
-        if result is not None:
-            context.update(
-                retained_result_context(
-                    request,
-                    case,
-                    run,
-                    sources,
-                    result=result,
-                    history=history,
-                    finding_history=finding_history,
-                )
-            )
-            if run.operation == "pair_authorship" and "pair_comparison" in result.data:
-                from text.analysis.pair_report import case_report
 
-                context["pair_report"] = case_report(
-                    result.data["pair_comparison"],
-                    sources,
-                    request.get_full_path(),
-                    targets=ranked_targets,
-                    case_id=case.pk,
-                )
-            if run.operation == "transcription":
-                add_word_playback(
-                    case,
-                    run,
-                    sources,
-                    context.get("items", []),
-                    result.data.get("items", []),
-                )
-                if (
-                    sources
-                    and context["can_edit"]
-                    and run.status in {"complete", "partial", "empty"}
-                ):
-                    context["transcription_comparison_url"] = reverse(
-                        "core:analysis:transcription_compare", args=[case.pk, run.pk]
-                    )
-            elif run.operation == TRANSCRIPTION_COMPARISON:
-                context["transcription_comparison"] = comparison_result_context(
-                    case, run, sources, result.data
-                )
-            if run.operation == "contact_writing_search" and result.data.get(
-                "contact_search"
-            ):
-                context["contact_search"] = contact_search_report(
-                    case,
-                    run.inputs,
-                    result.data["contact_search"],
-                    request.GET,
-                    scope=writing,
-                )
-            if full_report is not None:
-                report = result.data["full_writing_search"]
-                context["full_writing"] = full_report
-                used = set(report["reference_source_ids"]) | set(
-                    report["sample_source_ids"]
-                )
-                visible = {row["id"] for row in source_page}
-                copy_reasons = {
-                    key: group["reason"]
-                    for group in report.get("copy_groups", [])
-                    for key in (group["reference_ids"] or group["sample_ids"])
-                    if key in visible
-                }
-                context["full_writing_inventory"] = [
-                    {
-                        "source": source,
-                        "role": row["writing_role"],
-                        "used": source.id in used,
-                        "copy_reason": copy_reasons.get(source.id),
-                        "exclusions": report.get("text_exclusions", {}).get(
-                            source.id, []
-                        ),
-                    }
-                    for source, row in zip(
-                        writing_sources, source_page.object_list, strict=True
-                    )
-                ]
-            if (
-                run.operation == "style_profiles"
-                and run.status
-                in {AnalysisRun.Status.COMPLETE, AnalysisRun.Status.INSUFFICIENT}
-                and not context["focused_finding"]
-            ):
-                context["writing_profile"] = writing_profile(
-                    case,
-                    run,
-                    result.data,
-                    sources if profile_sources is None else profile_sources,
-                    finding_history,
-                )
-                if writing and context.get("writing_person") and context["can_edit"]:
-                    context["writing_compare_url"] = reverse(
-                        "people:writing_style",
-                        args=[case.pk, context["writing_person"].pk],
-                        query=writing_query | {"mode": "compare"},
-                    )
+
+def _writing_inventory(inputs):
+    report = inputs.result.data["full_writing_search"]
+    used = set(report["reference_source_ids"]) | set(report["sample_source_ids"])
+    visible = {row["id"] for row in inputs.source_page}
+    copy_reasons = {
+        key: group["reason"]
+        for group in report.get("copy_groups", [])
+        for key in (group["reference_ids"] or group["sample_ids"])
+        if key in visible
+    }
+    return [
+        {
+            "source": source,
+            "role": row["writing_role"],
+            "used": source.id in used,
+            "copy_reason": copy_reasons.get(source.id),
+            "exclusions": report.get("text_exclusions", {}).get(source.id, []),
+        }
+        for source, row in zip(
+            inputs.writing_sources, inputs.source_page.object_list, strict=True
+        )
+    ]
+
+
+def _add_result(request, context, inputs, writing, history, finding_history):
+    case, run = context["case"], context["run"]
+    sources, result = inputs.sources, inputs.result
+    context.update(
+        retained_result_context(
+            request,
+            case,
+            run,
+            sources,
+            result=result,
+            history=history,
+            finding_history=finding_history,
+        )
+    )
+    if run.operation == "transcription":
+        add_word_playback(
+            case,
+            run,
+            sources,
+            context.get("items", []),
+            result.data.get("items", []),
+        )
+        if (
+            sources
+            and context["can_edit"]
+            and run.status in {"complete", "partial", "empty"}
+        ):
+            context["transcription_comparison_url"] = reverse(
+                "core:analysis:transcription_compare", args=[case.pk, run.pk]
+            )
+    elif run.operation == TRANSCRIPTION_COMPARISON:
+        context["transcription_comparison"] = comparison_result_context(
+            case, run, sources, result.data
+        )
+    _add_writing_result(request, context, inputs, writing, finding_history)
+
+
+def _add_writing_result(request, context, inputs, writing, finding_history):
+    case, run = context["case"], context["run"]
+    sources, result = inputs.sources, inputs.result
+    if run.operation == "pair_authorship" and "pair_comparison" in result.data:
+        from text.analysis.pair_report import case_report
+
+        context["pair_report"] = case_report(
+            result.data["pair_comparison"],
+            sources,
+            request.get_full_path(),
+            targets=inputs.ranked_targets,
+            case_id=case.pk,
+        )
+    if run.operation == "contact_writing_search" and result.data.get("contact_search"):
+        context["contact_search"] = contact_search_report(
+            case,
+            run.inputs,
+            result.data["contact_search"],
+            request.GET,
+            scope=writing,
+        )
+    if inputs.full_report is not None:
+        context["full_writing"] = inputs.full_report
+        context["full_writing_inventory"] = _writing_inventory(inputs)
+    if (
+        run.operation == "style_profiles"
+        and run.status in {AnalysisRun.Status.COMPLETE, AnalysisRun.Status.INSUFFICIENT}
+        and not context["focused_finding"]
+    ):
+        context["writing_profile"] = writing_profile(
+            case,
+            run,
+            result.data,
+            sources if inputs.profile_sources is None else inputs.profile_sources,
+            finding_history,
+        )
+        if writing and context.get("writing_person") and context["can_edit"]:
+            context["writing_compare_url"] = reverse(
+                "people:writing_style",
+                args=[case.pk, context["writing_person"].pk],
+                query=dict(parse_qsl(list_query(request))) | {"mode": "compare"},
+            )
     if (
         run.operation in {"style_profiles", "style_change"}
         and writing
@@ -402,6 +407,10 @@ def detail(request, case_id, run_id):
             "usable": selected["sources_usable"],
             "omitted": selected["sources_selected"] - selected["sources_usable"],
         }
+
+
+def _add_run_actions(request, context):
+    case, run = context["case"], context["run"]
     if (
         not context["source_unavailable"]
         and run.operation in geo_presentation.PRIMARY_FIELDS
@@ -429,7 +438,7 @@ def detail(request, case_id, run_id):
         run.operation == TRANSCRIPTION_COMPARISON
         and run.previous_run_id
         and finished
-        and source_error is None
+        and not context["source_unavailable"]
         and context["can_edit"]
     ):
         context["transcription_comparison_url"] = reverse(
@@ -454,6 +463,56 @@ def detail(request, case_id, run_id):
         except AnalysisError:
             context["can_retry"] = False
             context["retry_blocked"] = "The service for this run is unavailable."
+
+
+@product_login_required
+@require_safe
+def detail(request, case_id, run_id):
+    case = get_case(request.user, case_id)
+    run = case_run(case, run_id)
+    writing = writing_scope(run.operation, run.parameters)
+    inputs = _run_inputs(case, run, writing, request.GET)
+    history = history_query(request.GET)
+    history_back = processing_back_query(history, batch_id=run.batch_id)
+    if "batch" not in history_back:
+        history.pop("batch", None)
+    reader_url = evidence_return_url(case.pk, request.GET)
+    if inputs.error is None:
+        if response := _specialized_reader(request, case, run, reader_url, history):
+            return response
+        if writing is None:
+            inputs.result = _saved_result(case, run)
+    navigation, history, finding_history = _navigation(
+        request.GET, case.pk, run, reader_url, history, history_back
+    )
+    context = (
+        case_context(case, request.user)
+        | navigation
+        | {
+            "run": run,
+            "history_suffix": query_suffix(finding_history),
+            "operation_label": (
+                OPERATIONS[run.operation].label
+                if run.operation in OPERATIONS
+                else "Retained analysis"
+            ),
+            "retry_submission_id": uuid4(),
+            "error_message": error_message(run.error_code),
+            "processing": _processing_details(run),
+            "source_unavailable": inputs.error is not None,
+            "source_archived": isinstance(inputs.error, AnalysisError)
+            and inputs.error.code == "source_archived",
+            "source_review_changed": inputs.review_changed,
+            "sources": inputs.sources,
+            "writing_source_page": inputs.source_page,
+            "writing_sources": inputs.writing_sources,
+        }
+    )
+    _add_writing_links(request, context, writing)
+    _add_source_details(request, context)
+    if inputs.result is not None:
+        _add_result(request, context, inputs, writing, history, finding_history)
+    _add_run_actions(request, context)
     return render_live(request, "core/analysis/detail.html", context)
 
 

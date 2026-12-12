@@ -65,7 +65,14 @@ ROUTE_PAGES = {
     "phone:instagram_start": ("reviews", "completed"),
     "core:analysis:processing": tuple(ProcessingPage),
     "core:analysis:report": ("pair_page",),
-    "core:analysis:detail": ("source_page", "layout_page"),
+    "core:analysis:detail": (
+        "source_page",
+        "layout_page",
+        "writer_page",
+        "sample_page",
+        "excluded_page",
+        "ruled_out_page",
+    ),
     "core:analysis:create": (
         "sources_page",
         "claim_derived_page",
@@ -88,12 +95,12 @@ ROUTE_PAGES = {
     ),
     "phone:instance_summaries": ("review_page",),
     "phone:instance_summary": ("review_page",),
-    "vehicle:detail": ("gap_page",),
+    "vehicle:detail": ("gap_page", "imports_page"),
+    "vehicle:delete": ("imports_page",),
 }
 UUID = UUIDConverter.regex
-PROCESSING_SELECTION = {
+HISTORY_SELECTION = {
     "reviews": "messages",
-    "imports": "review",
     "batch": UUID,
     "outcome": "completed|failed",
 }
@@ -103,7 +110,6 @@ CONVERSATION_SELECTION = {
     ),
     "match": PAGE_PATTERN,
     "compare": f"{UUID},{UUID}",
-    "weak": "1",
 }
 AUDIO_SELECTION = {
     "audio_interval": AUDIO_INTERVAL_PATTERN,
@@ -128,14 +134,23 @@ def _reader_selectors(route):
     selectors = dict.fromkeys(
         (*COMMON_PAGES, *ROUTE_PAGES.get(route.view_name, ())), PAGE_PATTERN
     )
+    if route.view_name in {
+        "phone:conversation_detail",
+        "core:analysis:browse",
+        "core:analysis:detail",
+        "people:detail",
+    }:
+        selectors["weak"] = "1"
     if route.view_name == "phone:conversation_detail":
         selectors.update(CONVERSATION_SELECTION)
     elif route.view_name == "core:analysis:browse":
-        selectors["sort"] = "value"
+        selectors.update(sort="value", evidence=UUID)
+    elif route.view_name == "core:analysis:detail":
+        selectors.update(HISTORY_SELECTION, processing="1", sample_view="omitted")
     elif route.view_name == "core:evidence:packet":
         selectors["important"] = "1"
     elif route.view_name == "core:analysis:processing":
-        selectors.update(PROCESSING_SELECTION)
+        selectors.update(HISTORY_SELECTION, imports="review")
     elif route.view_name == "core:analysis:report":
         name = route.kwargs["name"]
         if name == "calls":
@@ -198,6 +213,14 @@ def registration(request):
         "private_session": private_session(request),
     }
     route = request.resolver_match
+    if context["private_session"]:
+        if request.path_info.startswith("/admin/"):
+            check = "admin_session_check"
+        elif request.path_info.startswith("/accounts/"):
+            check = "account_session_check"
+        else:
+            check = "product_session_check"
+        context["session_check_url"] = reverse(check)
     if (
         request.user.is_authenticated
         and route

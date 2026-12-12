@@ -16,6 +16,7 @@ from django.views.decorators.vary import vary_on_headers
 
 from cases.deletion import CASCADE_CONFLICT, CaseDeletionBlocked, delete_case_record
 from cases.permissions import case_context, get_case
+from cases.records import edit_case_record, list_case_records, log_record_change
 from config.access import product_login_required
 from core.analysis.catalogue import catalogue_page
 from core.evidence.collection import collection_context
@@ -25,63 +26,32 @@ from people.models import Person
 from socialmedia.models import SherlockReview
 from text.models import WrittenAttribution
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
-from ui.live import render_live
-from ui.navigation import list_params, list_query
+from ui.navigation import list_query
 
 logger = logging.getLogger("pandect.people")
 
 
-def _log_person_change(event, case_id, person_id):
-    transaction.on_commit(
-        partial(
-            logger.info,
-            "event=%s case_id=%s target=Person/%s",
-            event,
-            case_id,
-            person_id,
+_log_person_change = partial(log_record_change, logger, Person)
+
+
+def _search_people(people, query):
+    return (
+        people.alias(full_name=Concat("first_name", Value(" "), "last_name"))
+        .filter(
+            Q(full_name__icontains=query)
+            | Q(phone_number__icontains=query)
+            | Q(email__icontains=query)
+            | Q(social_accounts__username__icontains=query)
+            | Q(social_accounts__platform__icontains=query)
         )
+        .distinct()
     )
 
 
 @product_login_required
 @require_safe
 def person_list(request, case_id):
-    case = get_case(request.user, case_id)
-    params = list_params(request)
-    query = params.get("q", "")
-    people = Person.objects.filter(case=case)
-    from core.case_search.discovery import discover
-
-    results = discover(case, request.user, query, kind="person", records=True)
-    if query:
-        if results.notice:
-            people = (
-                people.alias(full_name=Concat("first_name", Value(" "), "last_name"))
-                .filter(
-                    Q(full_name__icontains=query)
-                    | Q(phone_number__icontains=query)
-                    | Q(email__icontains=query)
-                    | Q(social_accounts__username__icontains=query)
-                    | Q(social_accounts__platform__icontains=query)
-                )
-                .distinct()
-            )
-        else:
-            people = people.filter(pk__in=results.records["person"])
-    page = Paginator(people, 25).get_page(request.GET.get("page"))
-    return render_live(
-        request,
-        "people/list.html",
-        {
-            **case_context(case, request.user),
-            "page_obj": page,
-            "query": query,
-            "search_notice": results.notice,
-            "list_params": params,
-            "list_query": urlencode(params),
-        },
-        collection=True,
-    )
+    return list_case_records(request, case_id, Person, _search_people)
 
 
 @product_login_required
@@ -185,42 +155,7 @@ def person_create(request, case_id):
 @product_login_required
 @require_http_methods(["GET", "POST"])
 def person_edit(request, case_id, person_id):
-    latest_person = None
-    with transaction.atomic():
-        case = get_case(request.user, case_id, edit=True, lock=request.method == "POST")
-        people = Person.objects.filter(case=case)
-        if request.method == "POST":
-            people = people.select_for_update()
-        person = get_object_or_404(people, pk=person_id)
-        form = PersonForm(
-            request.POST if request.method == "POST" else None, instance=person
-        )
-        if request.method == "POST" and form.is_valid():
-            if form.has_record_changes():
-                form.save(commit=False).save(force_update=True)
-                _log_person_change("person_updated", case.pk, person.pk)
-            url = reverse(
-                "people:detail", kwargs={"case_id": case.pk, "person_id": person.pk}
-            )
-            if query := list_query(request):
-                url += f"?{query}"
-            return form_saved(request, "Person details saved.", url)
-        if form.stale:
-            latest_person = Person.objects.get(pk=person.pk, case=case)
-            form.refresh_revision()
-    return render_quick_form(
-        request,
-        "people/form.html",
-        {
-            **case_context(case, request.user),
-            "form": form,
-            "person": person,
-            "latest_person": latest_person,
-            "creating": False,
-            "list_query": list_query(request),
-        },
-        status=form.response_status,
-    )
+    return edit_case_record(request, case_id, person_id, PersonForm, _log_person_change)
 
 
 @product_login_required

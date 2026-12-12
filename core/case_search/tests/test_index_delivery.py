@@ -11,12 +11,14 @@ from uuid import uuid4
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.files.base import ContentFile
-from django.db import connections, transaction
+from django.db import OperationalError, connection, connections, transaction
+from django.db.models.deletion import Collector
 from django.test import TransactionTestCase
+from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from cases.models import Case
-from core.case_search import cloudflare, lifecycle, material
+from core.case_search import cloudflare, index_hooks, lifecycle, material
 from core.case_search.indexing import (
     nudge_case_search,
     recheck_case_search,
@@ -26,12 +28,13 @@ from core.case_search.receipt_keys import receipt_signature
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import (
+    GatewayRequest,
     HostedSearchIndex,
     HostedSearchItem,
     HostedSearchRecheck,
     HostedSearchSource,
 )
-from core.task_delivery import TaskDelivery, TaskStatus
+from core.task_delivery import TaskDelivery, TaskStatus, execute_delivery
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence
 from geo.tests.testing import LOCAL_GEOCODER
@@ -157,6 +160,84 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             dirty=True, offset=0
         )
         return doc, receipt
+
+    def test_item_failure_wakes_once_and_preserves_delay_on_later_changes(self):
+        self.index.status, self.index.error_code = "failed", "search_item_failed"
+        self.index.save()
+        with transaction.atomic():
+            self.create_sources(3)
+        self.index.refresh_from_db()
+        jobs = TaskDelivery.objects.filter(task_path=lifecycle.sync_index.module_path)
+        self.assertEqual(
+            jobs.get().args_kwargs["args"], [str(self.index.pk), str(self.index.token)]
+        )
+        self.assertEqual(
+            HostedSearchSource.objects.filter(index=self.index, dirty=True).count(), 3
+        )
+        lifecycle.enqueue(self.index, run_after=timezone.now() + timedelta(minutes=5))
+        token = self.index.token
+        self.create_sources(1)
+        self.index.refresh_from_db()
+        self.assertEqual(self.index.token, token)
+        self.assertEqual(jobs.count(), 2)
+
+    def test_collector_batches_receipt_updates_and_preserves_unconfirmed_uploads(self):
+        items = self.stage_passages(12)
+        kept = items.pop()
+        self.items.filter(pk=items[0].pk).update(status="recover")
+        HostedSearchSource.objects.filter(index=self.index).update(dirty=True)
+        self.mark_index_ready()
+        collector = Collector(using="default")
+        collector.collect(
+            TextEvidence.objects.filter(case=self.case).exclude(
+                pk=kept.source.source_key
+            )
+        )
+        with transaction.atomic(), CaptureQueriesContext(connection) as queries:
+            index_hooks.delete_with_search_updates(collector)
+        self.assertEqual(
+            sum(
+                "core_hostedsearchindex" in q["sql"] and "SELECT" in q["sql"]
+                for q in queries
+            ),
+            1,
+        )
+        self.assertEqual(
+            self.items.filter(status="delete", source__dirty=False).count(), 11
+        )
+        self.assertEqual(self.items.get(source__dirty=True).pk, kept.pk)
+        self.assertEqual(
+            TaskDelivery.objects.filter(
+                task_path=lifecycle.sync_index.module_path
+            ).count(),
+            1,
+        )
+
+    def test_accounting_failure_cannot_discard_the_next_index_delivery(self):
+        attempt = ("search_index", "complete", 80, 20)
+        save = cloudflare.record_usage_batch
+
+        def interrupted_commit(*args):
+            save(*args)
+            raise OperationalError("Synthetic lost commit acknowledgement")
+
+        with (
+            patch("core.celery_tasks.send_task_delivery") as publish,
+            patch.object(
+                cloudflare, "record_usage_batch", side_effect=interrupted_commit
+            ),
+            self.assertLogs("pandect.providers", "WARNING"),
+            transaction.atomic(),
+        ):
+            cloudflare.defer_usage(self.case.pk, [attempt])
+            lifecycle.enqueue(self.index)
+        self.assertCountEqual(
+            [call.args[0].task_path for call in publish.call_args_list],
+            [lifecycle.sync_index.module_path, lifecycle.retry_usage.module_path],
+        )
+        retry = TaskDelivery.objects.get(task_path=lifecycle.retry_usage.module_path)
+        self.assertTrue(execute_delivery(retry.pk))
+        self.assertEqual(GatewayRequest.objects.get(case=self.case).request_bytes, 80)
 
     @patch.object(cloudflare, "request")
     def test_storage_outage_keeps_receipt_pending_until_recovery(self, request):

@@ -151,9 +151,12 @@ leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.
 Use **Review scope** to review all eligible evidence or only eligible messages.
 The recorded question includes the corresponding **Full review:** or
-**Review all messages:** prefix. Typed prefixes still work. Direct structured counts and requests
-to find an exact quoted term in every record also specify a complete review.
-An unrecognized record type or invalid date filter asks for clarification first.
+**Review all messages:** prefix. Typed prefixes work the same way. Direct
+structured counts and requests to find an exact quoted term in every record
+also specify a complete review. With either scope, Pandect still counts
+recorded fields and checks literal matches without model interpretation.
+A message-only scope paired with a count of another record type, an
+unrecognized type or an invalid date asks for clarification first.
 Complete reviews enumerate the eligible records, can send excerpts in multiple
 requests, and track reviewed entries and gaps. If a bounded search cannot answer
 a population-wide question, **Prepare a full review** restores the question with

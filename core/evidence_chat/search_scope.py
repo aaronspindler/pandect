@@ -28,7 +28,7 @@ FULL_REVIEW = re.compile(
     r"(?:(?P<messages>(?:text\s+)?messages?)|case|evidence|records?|sources?)\b)?",
     re.I,
 )
-FULL_REVIEW_VERSION = 3
+FULL_REVIEW_VERSION = 4
 REVIEW_INTENT_REQUIRED = "chat_review_intent_required"
 
 
@@ -53,6 +53,14 @@ def review_population(question, *, explicit=False):
     if match := full(question):
         return "text-message" if match["messages"] else "all"
     return ""
+
+
+def review_prompt(question):
+    """Separate an explicit population label from the investigator's request."""
+    population = review_population(question, explicit=True)
+    if population and ":" in question:
+        return population, question.partition(":")[2].strip() or question
+    return population, question
 
 
 def normalize_date_filters(question):
@@ -153,6 +161,20 @@ def review_restart_code(turn):
         else ""
     )
     if version == FULL_REVIEW_VERSION:
+        return intent
+    if version == 3:
+        if turn.status == "complete":
+            return ""
+        if turn.plan.get("literal"):
+            return "chat_literal_review_retired"
+        # Old labeled counts and literal searches could run as model reviews.
+        from .engine_counts import LITERAL_QUERY, QUERY
+
+        population, prompt = review_prompt(turn.question)
+        if population and (
+            LITERAL_QUERY.fullmatch(prompt) or QUERY.fullmatch(" ".join(prompt.split()))
+        ):
+            return "chat_review_scope_retired"
         return intent
     if version == 2:
         # Keep published replies inspectable. An interrupted scan must not

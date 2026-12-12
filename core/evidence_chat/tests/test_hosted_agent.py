@@ -25,12 +25,14 @@ from core.evidence_chat import (
     checkpoints,
     corpus,
     engine,
+    full_review,
     history,
     hosted_agent,
     investigation,
     jobs,
     services,
 )
+from core.evidence_chat.forms import QuestionForm
 from core.evidence_chat.usage import interaction_usage
 from core.models import (
     AnalysisRun,
@@ -464,12 +466,105 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         )
 
     def test_conflicting_explicit_types_request_clarification_before_review(self):
-        turn = self.ask("Review all messages: Find type:document records.")
+        for question in (
+            "Find type:document records.",
+            "How many documents are there?",
+        ):
+            turn = self.ask("Review all messages: " + question)
+            self.assertEqual(self.call(turn, "start").status_code, 200)
+            turn.refresh_from_db()
+            self.assertEqual((turn.status, turn.mode), ("complete", "clarification"))
+            self.assertFalse(turn.sources.exists())
+            self.assertFalse(turn.model_usage)
+
+    def scoped_review(self, question, scope, prefix):
+        form = QuestionForm(
+            {
+                "submission_id": uuid4(),
+                "route": "synthetic",
+                "question": prefix + question,
+                "review": scope,
+            }
+        )
+        self.assertTrue(form.is_valid(), form.errors)
+        turn = self.ask(form.cleaned_data["question"])
         self.assertEqual(self.call(turn, "start").status_code, 200)
+        turn = self.claim(turn)
+        self.assertEqual(turn.question, form.cleaned_data["question"])
+        self.assertEqual(turn.plan["question"], question)
+        return turn
+
+    def test_selected_and_typed_scopes_preserve_counts_and_literal_searches(self):
+        self.retained_message_clocks()
+        self.record("Sam outside the message scope.")
+        infer = self.enterContext(patch.object(ai, "infer"))
+        for scope, prefix in (
+            ("all", ""),
+            ("text-message", ""),
+            ("", "Full review: "),
+            ("", "Review all messages: "),
+        ):
+            with self.subTest(scope=scope, prefix=prefix):
+                count = self.scoped_review(
+                    "How many messages are there?", scope, prefix
+                )
+                self.assertEqual(count.plan["review_kind"], "structured")
+                self.assertEqual(count.total, 2)
+                self.assertEqual(self.call(count, "review").status_code, 200)
+                self.assertEqual(count.hits.count(), 2)
+
+                literal = self.scoped_review(
+                    'Find all records that mention "Sam".', scope, prefix
+                )
+                self.assertEqual(literal.plan["review_kind"], "literal")
+                messages_only = literal.question.startswith("Review all messages:")
+                self.assertEqual(literal.total, 2 if messages_only else 4)
+                batch = self.call(literal, "review").json()
+                self.assertEqual(batch["literal"], "Sam")
+                offsets = [
+                    [0] if row["text"].startswith("Sam") else []
+                    for row in batch["records"]
+                ]
+                response = self.call(
+                    literal, "literal_result", batch=batch["batch"], offsets=offsets
+                )
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(literal.hits.count(), 0 if messages_only else 1)
+        infer.assert_not_called()
+
+    @patch.object(full_review, "MANIFEST_BATCH", 1)
+    def test_manifest_limits_candidates_and_restarts_changed_selection_on_retry(self):
+        self.record("First record.")
+        self.record("Second record.")
+        turn = self.ask("How many text records are there?")
+        with patch.object(corpus, "material", wraps=corpus.material) as material:
+            self.assertEqual(self.call(turn, "start").status_code, 200)
+            self.assertEqual(material.call_count, 1)
+        turn = self.claim(turn)
+        self.assertIn("manifest", turn.plan)
+        self.assertEqual((turn.sources.count(), turn.total, turn.reviewed), (1, 0, 0))
+        self.assertEqual(self.call(turn, "review").status_code, 200)
+        turn = self.claim(turn)
+        self.assertEqual((turn.sources.count(), turn.total, turn.reviewed), (2, 0, 0))
+        self.record("Arrived after the original cutoff.")
+        self.assertEqual(self.call(turn, "review").status_code, 409)
         turn.refresh_from_db()
-        self.assertEqual((turn.status, turn.mode), ("complete", "clarification"))
-        self.assertFalse(turn.sources.exists())
-        self.assertFalse(turn.model_usage)
+        self.assertEqual(turn.error_code, "source_changed")
+        self.assertFalse(turn.hits.exists())
+        services.retry_turn(self.users["editor"], self.case.pk, turn.chat_id, turn.pk)
+        self.assertEqual(turn.sources.count(), 2)
+        for expected in (1, 1, 2, 2):
+            turn = self.claim(turn)
+            self.assertEqual(self.call(turn, "review").status_code, 200)
+            turn.refresh_from_db()
+            self.assertEqual((turn.sources.count(), turn.reviewed), (expected, 0))
+        self.assertNotIn("manifest", turn.plan)
+        self.assertEqual(turn.total, 2)
+        for _ in range(2):
+            turn = self.claim(turn)
+            self.assertEqual(self.call(turn, "review").status_code, 200)
+        turn.refresh_from_db()
+        self.assertEqual((turn.status, turn.plan["matched_records"]), ("complete", 2))
 
     def test_invalid_filters_stop_before_history_search_or_inference(self):
         self.record("A retained dispatch note.")
@@ -685,15 +780,19 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         turn = self.ask("Check the dispatch.")
         turn.mode = "full"
         profiles = (
-            ({"literal": "Dispatch"}, "chat_literal_review_retired"),
+            (2, {"literal": "Dispatch"}, "chat_literal_review_retired"),
+            (3, {"literal": "Dispatch"}, "chat_literal_review_retired"),
+            (3, {"review_kind": "interpretive"}, "chat_review_scope_retired"),
             (
+                2,
                 {"filters": {"day": "2026-04-01", "kinds": ["text-message"]}},
                 "chat_review_scope_retired",
             ),
         )
-        for plan, code in profiles:
-            with self.subTest(plan=plan):
-                turn.plan = {"review_version": 2} | plan
+        for version, plan, code in profiles:
+            with self.subTest(version=version, plan=plan):
+                turn.question = "Review all messages: How many messages are there?"
+                turn.plan = {"review_version": version} | plan
                 turn.status = "running"
                 self.assertEqual(review_restart_code(turn), code)
                 turn.status = "complete"
@@ -1165,6 +1264,46 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         turn.refresh_from_db()
         self.assertEqual(turn.error_code, "model_quote_mismatch")
         self.assertFalse(turn.hits.exists())
+
+    def test_omitted_literal_hit_cannot_be_saved_as_a_miss(self):
+        self.record("🚚 Sam stopped.")
+        turn = self.ask('Find every record that contains "Sam".')
+        self.call(turn, "start")
+        turn = self.claim(turn)
+        batch = self.call(turn, "review").json()
+        response = self.call(turn, "literal_result", batch=batch["batch"], offsets=[[]])
+        self.assertEqual(response.status_code, 409)
+        turn.refresh_from_db()
+        self.assertEqual((turn.error_code, turn.reviewed), ("model_quote_mismatch", 0))
+        self.assertEqual(turn.sources.get().status, "pending")
+
+    def test_literal_validation_checks_clipping_overlaps_order_and_cap(self):
+        for text, term, start, length, ranges, offsets in (
+            (
+                "🚚 sam SAMs SAM sam Sam. sam!",
+                "sam",
+                0,
+                28,
+                ((2, 5), (12, 28)),
+                [2, 15, 19, 24],
+            ),
+            ("Sam sam", "sam", 40, 100, ((0, 100),), []),
+            ("🚩 Title: : :", ": :", 0, 12, ((9, 12),), [9]),
+            ("Sam Sam Sam Sam Sam", "sam", 0, 19, ((0, 19),), [0, 4, 8, 12]),
+        ):
+            window = engine.Window(
+                {"length": length}, start, text, literal_ranges=ranges
+            )
+            batch = {"literal": term, "batch": "fixture"}
+            rows = full_review._literal_results(
+                batch | {"offsets": [offsets]}, batch, [window]
+            )
+            self.assertEqual([hit["start"] - start for hit in rows[0][1]], offsets)
+            for bad in ([True], [0, 0], [4, 0], [4]):
+                with self.assertRaisesMessage(AnalysisError, "model_quote_mismatch"):
+                    full_review._literal_results(
+                        batch | {"offsets": [bad]}, batch, [window]
+                    )
 
     def test_unreadable_literal_manifest_entry_is_disclosed_as_a_gap(self):
         from django.utils import timezone

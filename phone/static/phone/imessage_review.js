@@ -4,48 +4,9 @@ window.PandectPage((signal) => {
   const listeners = {signal};
   let uploading = false;
 
-  async function requestJSON(url, body, token) {
-    let response;
-    try {
-      response = await fetch(url, {
-        method: body ? "POST" : "GET",
-        headers: {Accept: "application/json", ...(token && {"X-CSRFToken": token})},
-        cache: "no-store",
-        redirect: "manual",
-        body,
-        signal,
-      });
-    } catch {
-      throw new Error("The connection was interrupted. Retry to continue.");
-    }
-
-    const session = window.PandectPrivateSession;
-    if (session.clearIfAccessDenied(response) ||
-        (response.ok && !session.matches(response.headers.get("X-Pandect-Session")))) {
-      throw new Error("Case access is unavailable.");
-    }
-
-    const json = response.headers.get("content-type")?.includes("application/json");
-    const state = json ? await response.json() : {};
-    if (!response.ok || !json) {
-      const message = response.status === 413
-        ? "The file exceeds the upload limit."
-        : "The upload could not be confirmed. Retry to continue.";
-      const error = new Error(state.error || message);
-      error.fileRejected = state.code === "attachment_file_rejected" ||
-        response.status === 413 || (!state.code && [400, 409].includes(response.status));
-      throw error;
-    }
-    return state;
-  }
-
-  function addError(list, label, error) {
-    if (list.children.length >= 10) return;
-    const item = document.createElement("li");
-    item.textContent = `${label} — ${error.message}`;
-    list.append(item);
-    list.hidden = false;
-  }
+  const {requestJSON, addError} = window.PandectPhoneImport(signal, (status, code) =>
+    code === "attachment_file_rejected" || status === 413 || (!code && [400, 409].includes(status))
+  );
 
   function enableHTMLBatch(form) {
     const field = form.elements.file;
@@ -99,7 +60,7 @@ window.PandectPage((signal) => {
           data.set("batch_index", String(index));
           data.set("file", file);
           try {
-            const state = await requestJSON(form.action, data, data.get("csrfmiddlewaretoken"));
+            const state = await requestJSON(form.action, {body: data, token: data.get("csrfmiddlewaretoken")});
             if (!state.batch_url) throw new Error("The conversation upload could not be confirmed.");
             completed.add(index);
             open.href = state.batch_url;
@@ -214,7 +175,7 @@ window.PandectPage((signal) => {
             body.set("path", path);
             body.set("file", folder.get(path));
             try {
-              const receipt = await requestJSON(state.upload_url, body, token);
+              const receipt = await requestJSON(state.upload_url, {body, token});
               if (!receipt.supplied) throw new Error("The attachment upload could not be confirmed.");
               uploaded += 1;
             } catch (error) {
@@ -246,7 +207,8 @@ window.PandectPage((signal) => {
     else if (!matches && !preparing && !blocked) outcome.push("No referenced attachments found in this folder.");
     if (missing) outcome.push(`${missing} unsupplied reference${missing === 1 ? " was" : "s were"} missing from the selected folder.`);
     if (preparing) outcome.push(`${preparing} conversation${preparing === 1 ? " is" : "s are"} still preparing. Match the folder again when ready.`);
-    if (rejected) outcome.push(`${rejected} attachment upload${rejected === 1 ? "" : "s"} failed.`);
+    // A missing receipt can still be followed by a manifest confirming the file.
+    if (rejected && !singleStatus) outcome.push(`${rejected} attachment upload${rejected === 1 ? "" : "s"} failed.`);
     if (blocked) outcome.push(blocked);
     status.textContent = outcome.join(" ");
     button.textContent = rejected || blocked ? "Retry attachment uploads" : "Match and upload attachments";

@@ -1,7 +1,8 @@
 {% extends 'ui/base.html' %}
 {% load static ui_timezones evidence_processing %}
 {% block title %}Import message {{ source_label }} · {{ case.name }}{% endblock %}
-{% block extra_head %}{% if source_label == 'HTML' %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endif %}{% endblock %}
+{% block extra_head %}{% if source_label == 'HTML' %}<script data-workspace-document src="{% static 'phone/import_upload.js' %}" defer></script>
+<script src="{% static 'phone/imessage_review.js' %}" defer></script>{% endif %}{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label }}</a>

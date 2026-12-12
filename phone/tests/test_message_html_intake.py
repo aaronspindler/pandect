@@ -3,6 +3,7 @@
 from datetime import timedelta
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 from uuid import UUID, uuid4
 
 from django.core.exceptions import ValidationError
@@ -23,6 +24,7 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
 from phone.imessage_imports import confirm_import
+from phone.instagram_imports import InstagramImportError, create_review, stage_upload
 from phone.message_import_file_models import MessageImportFile
 from phone.message_import_files import (
     REVIEW_ATTACHMENT_BYTES_LIMIT,
@@ -31,6 +33,7 @@ from phone.message_import_files import (
     publish_review_file,
 )
 from phone.models import TextMessageEvidence
+from phone.tests.test_instagram_intake import message, source_page
 from phone.tests.test_message_html_parser import message_html_fixture, part
 
 
@@ -142,6 +145,35 @@ class MessageHTMLIntakeTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(rejected, "total limit", status_code=409)
         self.assertEqual(rejected.json()["code"], "attachment_upload_blocked")
         self.assertEqual(MessageImportFile.objects.count(), 2)
+
+    def test_html_and_instagram_share_staging_bytes_and_file_counts(self):
+        actor = self.users["editor"]
+        review = create_review(self.case, actor)
+        content = source_page(message(content="Synthetic"))
+
+        def upload_page():
+            return stage_upload(
+                self.case,
+                actor,
+                review.pk,
+                path="message_1.json",
+                kind="source",
+                upload=SimpleUploadedFile("message_1.json", content),
+            )
+
+        self.assertEqual(self.upload().status_code, 200)
+        size = MessageImportFile.objects.get().byte_size + len(content)
+        with patch("core.evidence.capacity.MEDIA_LIMITS", ((size - 1, 2),) * 3):
+            with self.assertRaisesMessage(
+                InstagramImportError, "staged attachment limit"
+            ):
+                upload_page()
+            self.assertFalse(review.files.exists())
+        with patch("core.evidence.capacity.MEDIA_LIMITS", ((size * 2, 2),) * 3):
+            self.assertTrue(upload_page().ready)
+            response = self.upload(path=self.other_paths[0])
+            self.assertContains(response, "staged attachment limit", status_code=409)
+            self.assertEqual(MessageImportFile.objects.count(), 1)
 
     def test_different_reviewed_files_require_new_confirmation(self):
         before = attachment_manifest_sha256(self.preview)

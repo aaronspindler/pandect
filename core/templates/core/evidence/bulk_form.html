@@ -3,8 +3,8 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/evidence-intake.css' %}">{% endblock %}
 {% load evidence_processing %}
 {% block title %}Add evidence · {{ case.name }}{% endblock %}
-{% block extra_js %}{% include 'core/evidence/assets.html' only %}{% endblock %}
 {% block content %}
+{% include 'core/evidence/assets.html' only %}
 <div class="page-content">
   <a class="back-link" href="{{ cancel_url }}">{% if intake_params.from_evidence %}Back to selected evidence{% else %}Back to evidence{% endif %}</a>
   <header class="page-header"><h1>Add evidence</h1></header>

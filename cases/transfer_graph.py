@@ -1013,7 +1013,17 @@ def _domain(instances, relationships):
     ):
         raise GraphError("A conversation pair is out of order.")
 
-    has_message_matches = bool(instances[MESSAGE_GROUP])
+    # Accumulate source keys before checking the records that depend on them.
+    _check_instagram_pages(instances, relationships)
+    _check_export_contexts(instances, relationships)
+    _check_originals(instances, relationships)
+    _check_message_sources(instances, relationships)
+    _check_vehicle_locations(instances)
+    _check_saved_chats(instances)
+    _check_saved_analysis(instances)
+
+
+def _check_instagram_pages(instances, relationships):
     for source in instances[INSTAGRAM_SOURCE].values():
         try:
             path = instagram_page_path(source.path)
@@ -1027,10 +1037,14 @@ def _domain(instances, relationships):
         ):
             raise GraphError("Invalid retained Instagram source page.")
         relationships[key] = b""
-        relationships[b"instagram-thread" + source.thread_id.bytes] = b""
+        relationships.setdefault(b"instagram-thread" + source.thread_id.bytes, b"")
     for thread in instances[INSTAGRAM_THREAD].values():
         if b"instagram-thread" + thread.pk.bytes not in relationships:
             raise GraphError("The Instagram conversation's source pages are missing.")
+
+
+def _check_export_contexts(instances, relationships):
+    has_message_matches = bool(instances[MESSAGE_GROUP])
     for item in instances["phone.communicationcontext"].values():
         if item.source_sha256 != item.source_document.sha256:
             raise GraphError(
@@ -1048,6 +1062,32 @@ def _domain(instances, relationships):
         )
         if has_message_matches:
             relationships.setdefault(b"export-message" + item.message_id.bytes, b"")
+
+
+def _check_message_original(item, relationships):
+    if (item.recipient_id is None) == (item.group_source_id is None):
+        raise GraphError("A message has an invalid destination.")
+    has_recording = item.voice_note_id is not None
+    originals = (
+        bool(item.body),
+        item.image_source_anchor is not None,
+        has_recording,
+    )
+    if sum(originals) != 1 or (has_recording and item.recipient_id is None):
+        raise GraphError("A message has invalid original material.")
+    if has_recording:
+        key = b"v" + item.voice_note_id.bytes
+        if key in relationships:
+            raise GraphError("Voice notes use the same original recording.")
+        relationships[key] = b""
+    if (
+        item.group_source_id
+        and _group_source_key(item.pk, item.group_source_id) not in relationships
+    ):
+        raise GraphError("The group message's original source is missing.")
+
+
+def _check_originals(instances, relationships):
     for label in EVIDENCE | {"phone.callevidenceattachment"}:
         for item in instances[label].values():
             if HASH.fullmatch(item.sha256) is None:
@@ -1055,27 +1095,7 @@ def _domain(instances, relationships):
             if isinstance(item, FileEvidence):
                 continue
             if label == TEXT_MESSAGE:
-                if (item.recipient_id is None) == (item.group_source_id is None):
-                    raise GraphError("A message has an invalid destination.")
-                has_recording = item.voice_note_id is not None
-                originals = (
-                    bool(item.body),
-                    item.image_source_anchor is not None,
-                    has_recording,
-                )
-                if sum(originals) != 1 or (has_recording and item.recipient_id is None):
-                    raise GraphError("A message has invalid original material.")
-                if has_recording:
-                    key = b"v" + item.voice_note_id.bytes
-                    if key in relationships:
-                        raise GraphError("Voice notes use the same original recording.")
-                    relationships[key] = b""
-                if (
-                    item.group_source_id
-                    and _group_source_key(item.pk, item.group_source_id)
-                    not in relationships
-                ):
-                    raise GraphError("The group message's original source is missing.")
+                _check_message_original(item, relationships)
             if label in CALL_EVIDENCE:
                 _check_call(item, relationships)
             if label == "phone.callevidenceattachment" and (
@@ -1116,28 +1136,13 @@ def _domain(instances, relationships):
         ):
             raise GraphError("A call party link does not match its retained call.")
 
-    for row in instances["geo.vehiclelocationimport"].values():
-        if (
-            row.status != "complete"
-            or not row.completed_at
-            or row.document.uploaded_by_id != row.uploaded_by_id
-        ):
-            raise GraphError("Invalid retained vehicle import.")
-    for row in instances["geo.vehiclelocationgpslink"].values():
-        observation = row.observation
-        if (
-            row.source_row < 2
-            or not -1440 <= row.observation_time_offset_minutes <= 1440
-            or row.observation_sha256 != observation.sha256
-            or observation.latitude is not None
-            or not observation.import_batch_id
-            or row.document_id == observation.import_batch.document_id
-        ):
-            raise GraphError("Invalid retained miTrail GPS source link.")
-        try:
-            ZoneInfo(row.timezone)
-        except ValueError, ZoneInfoNotFoundError:
-            raise GraphError("Unknown miTrail GPS export time zone.") from None
+    for row in instances["phone.callhistoryimport"].values():
+        if row.status != "completed" or row.source_sha256 != row.document.sha256:
+            raise GraphError("Call import provenance no longer matches the original.")
+
+
+def _check_message_sources(instances, relationships):
+    has_message_matches = bool(instances[MESSAGE_GROUP])
     for row in instances[MESSAGE_ATTACHMENT].values():
         try:
             row.clean()
@@ -1163,12 +1168,40 @@ def _domain(instances, relationships):
         if b"screenshot-region" + row.message_id.bytes in relationships:
             relationships.setdefault(b"screenshot-message" + row.message_id.bytes, b"")
     _check_message_matches(instances, relationships)
-    for row in instances["phone.callhistoryimport"].values():
-        if row.status != "completed" or row.source_sha256 != row.document.sha256:
-            raise GraphError("Call import provenance no longer matches the original.")
-    for row in instances["core.chatmatch"].values():
-        if row.turn_id != row.source.turn_id or row.end != row.start + len(row.quote):
-            raise GraphError("Invalid saved chat match.")
+    for row in instances["phone.screenshotimportreview"].values():
+        if (
+            not row.state.get("published")
+            or _historical_fields("phone.screenshotimportreview", {"state": row.state})[
+                "state"
+            ]
+            != row.state
+        ):
+            raise GraphError("Invalid published screenshot decisions in case package.")
+
+
+def _check_vehicle_locations(instances):
+    for row in instances["geo.vehiclelocationimport"].values():
+        if (
+            row.status != "complete"
+            or not row.completed_at
+            or row.document.uploaded_by_id != row.uploaded_by_id
+        ):
+            raise GraphError("Invalid retained vehicle import.")
+    for row in instances["geo.vehiclelocationgpslink"].values():
+        observation = row.observation
+        if (
+            row.source_row < 2
+            or not -1440 <= row.observation_time_offset_minutes <= 1440
+            or row.observation_sha256 != observation.sha256
+            or observation.latitude is not None
+            or not observation.import_batch_id
+            or row.document_id == observation.import_batch.document_id
+        ):
+            raise GraphError("Invalid retained miTrail GPS source link.")
+        try:
+            ZoneInfo(row.timezone)
+        except ValueError, ZoneInfoNotFoundError:
+            raise GraphError("Unknown miTrail GPS export time zone.") from None
     for row in instances["geo.vehicletripstate"].values():
         if row.current_generation_id and (
             row.current_generation.state_id != row.pk
@@ -1188,6 +1221,12 @@ def _domain(instances, relationships):
     for row in instances["geo.vehicletripsource"].values():
         if row.trip.generation_id != row.input.generation_id:
             raise GraphError("A trip source does not match its vehicle generation.")
+
+
+def _check_saved_chats(instances):
+    for row in instances["core.chatmatch"].values():
+        if row.turn_id != row.source.turn_id or row.end != row.start + len(row.quote):
+            raise GraphError("Invalid saved chat match.")
     for row in instances["core.chatanalysisproposal"].values():
         if row.status == "offered" or (
             row.continuation_id and row.continuation.chat_id != row.parent.chat_id
@@ -1208,6 +1247,9 @@ def _domain(instances, relationships):
             != {"execution": row.execution, "plan": row.plan}
         ):
             raise GraphError("Invalid saved chat state in case package.")
+
+
+def _check_saved_analysis(instances):
     for row in instances["core.analysisrun"].values():
         if (
             row.status in {"queued", "running"}
@@ -1262,15 +1304,6 @@ def _domain(instances, relationships):
             != row.scope
         ):
             raise GraphError("Invalid saved analysis batch state in case package.")
-    for row in instances["phone.screenshotimportreview"].values():
-        if (
-            not row.state.get("published")
-            or _historical_fields("phone.screenshotimportreview", {"state": row.state})[
-                "state"
-            ]
-            != row.state
-        ):
-            raise GraphError("Invalid published screenshot decisions in case package.")
 
 
 def _check_written_attribution(row, instances):

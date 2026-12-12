@@ -7,47 +7,28 @@ import sys
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.parse import quote
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
+
+if __name__ == "__main__" and not __package__:
+    import workflow_inputs as workflow
+else:
+    from scripts import workflow_inputs as workflow
 
 
 class ReleaseError(Exception):
     pass
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def required(name):
-    value = os.environ.get(name, "")
-    if not value:
-        raise ReleaseError(f"Set {name} in the release job.")
-    return value
-
-
-def runner_file(name):
-    path = os.path.realpath(required(name))
-    root = os.path.realpath(required("RUNNER_TEMP"))
-    if not path.startswith(root + os.sep):
-        raise ReleaseError(f"{name} must stay inside RUNNER_TEMP.")
-    return path
+inputs = workflow.WorkflowInputs(ReleaseError)
 
 
 def github(path, data=None, missing_ok=False, list_result=False):
-    if required("GITHUB_API_URL").rstrip("/") != "https://api.github.com":
-        raise ReleaseError("Only the public GitHub API is supported.")
-    repository = required("GITHUB_REPOSITORY")
-    if not re.fullmatch(
-        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", repository
-    ):
-        raise ReleaseError("Invalid GitHub repository identity.")
-    url = f"https://api.github.com/repos/{quote(repository, safe='/')}/{path}"
+    url = f"{inputs.github_base()}/{path}"
     request = Request(
         url,
         data=json.dumps(data).encode() if data is not None else None,
         headers={
-            "Authorization": f"Bearer {required('GITHUB_TOKEN')}",
+            "Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}",
             "Accept": "application/vnd.github+json",
             "Content-Type": "application/json",
             "User-Agent": "pandect-cd/1.0",
@@ -55,9 +36,9 @@ def github(path, data=None, missing_ok=False, list_result=False):
         },
     )
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(2 * 1024 * 1024 + 1)
-        if len(body) > 2 * 1024 * 1024:
+        with build_opener(workflow.NoRedirect()).open(request, timeout=30) as response:
+            body = response.read(workflow.MAX_RESPONSE_BYTES + 1)
+        if len(body) > workflow.MAX_RESPONSE_BYTES:
             raise ReleaseError("GitHub API response exceeded its size limit.")
         payload = json.loads(body)
         expected = list if list_result and data is None else dict
@@ -121,7 +102,7 @@ def release_history():
 def tag_commit(tag):
     commit = github(f"commits/{quote(f'refs/tags/{tag}', safe='')}")
     sha = commit.get("sha")
-    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not isinstance(sha, str) or not workflow.SHA_PATTERN.fullmatch(sha):
         raise ReleaseError("GitHub did not resolve the release tag to a commit.")
     return sha
 
@@ -160,45 +141,21 @@ def allocate_version(sha):
     return tag, False
 
 
-def run_number(name):
-    value = required(name)
-    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
-        raise ReleaseError(f"Invalid {name} identity.")
-    return value
-
-
 def verified_rollout(sha, version):
-    deployment_id = run_number("DEPLOYMENT_ID")
-    provenance = {
-        "ci_run_id": run_number("CI_RUN_ID"),
-        "ci_run_attempt": run_number("CI_RUN_ATTEMPT"),
-        "cd_run_id": run_number("GITHUB_RUN_ID"),
-        "cd_run_attempt": run_number("DEPLOYMENT_ATTEMPT"),
-        "image": required("EXPECTED_IMAGE"),
-        "version": version,
-    }
-    repository = required("GITHUB_REPOSITORY").lower()
-    prefix = f"ghcr.io/{repository}@sha256:"
-    image = provenance["image"]
-    if not image.startswith(prefix) or not re.fullmatch(
-        r"[0-9a-f]{64}", image.removeprefix(prefix)
-    ):
+    deployment_id = inputs.run_number("DEPLOYMENT_ID")
+    image = inputs.required("EXPECTED_IMAGE")
+    provenance = inputs.rollout_payload(image, version, attempt="DEPLOYMENT_ATTEMPT")
+    if not workflow.immutable_image(inputs.required("GITHUB_REPOSITORY"), image):
         raise ReleaseError("Release requires this repository's immutable image digest.")
-    records = github(
-        "deployments?environment=production&task=pandect-rollout&per_page=1",
-        list_result=True,
-    )
+    records = github(workflow.LATEST_ROLLOUT, list_result=True)
     if len(records) != 1 or not isinstance(records[0], dict):
         raise ReleaseError("GitHub did not return the latest production rollout.")
     record = records[0]
     payload = record.get("payload")
     if (
-        type(record.get("id")) is not int
+        not workflow.rollout_identity(record)
         or record["id"] != int(deployment_id)
-        or record.get("sha") != sha
-        or record.get("ref") != sha
-        or record.get("environment") != "production"
-        or record.get("task") != "pandect-rollout"
+        or record["sha"] != sha
         or not isinstance(payload, dict)
         or any(payload.get(key) != value for key, value in provenance.items())
     ):
@@ -216,16 +173,16 @@ def verified_rollout(sha, version):
 
 
 def main(prepare=False, verify_promotion=False):
-    sha = required("TESTED_SHA")
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    sha = inputs.required("TESTED_SHA")
+    if not workflow.SHA_PATTERN.fullmatch(sha):
         raise ReleaseError("Invalid deployed commit identity.")
-    run_number("CI_RUN_ID")
+    inputs.run_number("CI_RUN_ID")
     expected = os.environ.get("PANDECT_VERSION", "")
     if (not prepare or verify_promotion or expected) and VERSION.fullmatch(
         expected
     ) is None:
         raise ReleaseError("Invalid deployment version; expected v1.N.")
-    output_path = runner_file("GITHUB_OUTPUT") if prepare else None
+    output_path = inputs.runner_file("GITHUB_OUTPUT") if prepare else None
     tag, published = allocate_version(sha)
     if expected and tag != expected:
         raise ReleaseError(
@@ -243,8 +200,8 @@ def main(prepare=False, verify_promotion=False):
     if published:
         print(f"Release {tag} already exists; leaving it unchanged.")
         return
-    repository = required("GITHUB_REPOSITORY")
-    server = required("GITHUB_SERVER_URL").rstrip("/")
+    repository = inputs.required("GITHUB_REPOSITORY")
+    server = inputs.required("GITHUB_SERVER_URL").rstrip("/")
     if server != "https://github.com":
         raise ReleaseError("Only the public GitHub server is supported.")
     deployment_id, provenance = verified_rollout(sha, tag)

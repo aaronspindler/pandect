@@ -203,6 +203,38 @@ class ProductAccessTests(TestCase):
             marker, self.client.get(reverse("cases:case_list"))["X-Pandect-Session"]
         )
 
+    def test_session_checks_keep_the_page_gate_and_return_only_the_marker(self):
+        headers = {"Accept": "application/json"}
+        product = reverse("product_session_check")
+        account = reverse("account_session_check")
+        admin = reverse("admin_session_check")
+        self.assertEqual(self.client.get(account).status_code, 401)
+        self.assertEqual(self.client.get(product, headers=headers).status_code, 401)
+        self.client.force_login(self.user)
+        self.assertEqual(self.client.get(product, headers=headers).status_code, 403)
+        self.assertEqual(self.client.get(admin).status_code, 302)
+        self.assertEqual(self.client.get(account).status_code, 204)
+        EmailAddress.objects.create(
+            user=self.user, email=self.user.email, verified=True
+        )
+        self.user.is_staff = True
+        self.user.save(update_fields=["is_staff"])
+        for route, check in (
+            ("cases:case_list", product),
+            ("account_email", account),
+            ("admin:index", admin),
+        ):
+            with self.subTest(route=route):
+                page = self.client.get(reverse(route))
+                self.assertContains(page, f'data-session-url="{check}"')
+                response = self.client.get(check, headers=headers)
+                self.assertEqual(response.status_code, 204)
+                self.assertFalse(response.content)
+                self.assertEqual(
+                    response["X-Pandect-Session"], page["X-Pandect-Session"]
+                )
+                self.assertIn("no-store", response["Cache-Control"])
+
 
 class PrivateLoggingTests(SimpleTestCase):
     def test_gunicorn_protocol_errors_log_safe_exception_metadata(self):

@@ -34,6 +34,7 @@ from phone.instagram_imports import (
     FileKind,
     ReviewState,
     _discard_review,
+    checked_pages,
     publication_interrupted,
     read_page,
     review_files,
@@ -199,38 +200,27 @@ def _copy_private_file(review, item):
             ) from error
 
 
-def _retain_file(review, item):
-    record = _storage_record(review, item)
-    check_retained_media_capacity(record, DEFAULT_DB_ALIAS)
-    type(record).objects.bulk_create([record])
-    # The staging row tracks an unfinished copy until the evidence transaction commits.
-    item.permanent_key = ""
-    item.save(update_fields=["permanent_key"])
-    return record
+def _retain_files(review, records):
+    """Only the selected originals transfer from staging to retained evidence."""
+    check_retained_media_capacity(records, DEFAULT_DB_ALIAS)
+    for model, kind in ((DocumentEvidence, "document"), (ImageEvidence, "image")):
+        batch = [record for record in records if isinstance(record, model)]
+        if batch:
+            model.objects.bulk_create(batch, batch_size=500)
+            add_sources(review.case_id, kind, [record.pk for record in batch])
+    # Deletion after commit still removes every unused permanent copy.
+    review_files(review).filter(
+        pk__in=[record.submission_id for record in records]
+    ).update(permanent_key="")
 
 
 def _retained_sources(review):
-    retained = {}
-    for entry in review.retained_sources:
-        source = (
-            InstagramSource.objects.filter(
-                thread=review.thread,
-                thread__case=review.case,
-                path=entry["path"],
-                document_id=entry["document"],
-                document__case=review.case,
-                document__sha256=entry["sha256"],
-                document__is_archived=False,
-            )
-            .select_related("document")
-            .first()
-        )
-        if source is None:
-            raise InstagramImportError(
-                "A retained source page changed or was archived."
-            )
-        retained[source.path] = source
-    return retained
+    if not review.retained_sources:
+        return {}
+    return {
+        source.path: source
+        for source in checked_pages(review.case, review.thread, review.retained_sources)
+    }
 
 
 def _select_sources(review, files):
@@ -339,9 +329,7 @@ def _queue_publication_checks(review, messages, image_ids):
             )
 
 
-def _publish_rows(
-    review, sources, pages, files, snapshot, contexts, observed, material
-):
+def _prepare_rows(review, sources, pages, snapshot, contexts, supplied):
     issues = Counter(
         {
             issue: 1
@@ -350,9 +338,6 @@ def _publish_rows(
         }
     )
     choices = review.confirmation["people"]
-    supplied = material.keys() | {
-        path for path, item in files.items() if item.kind == FileKind.MEDIA
-    }
     ready, labels = [], set()
     omitted, missing = 0, 0
     for page in pages:
@@ -420,6 +405,37 @@ def _publish_rows(
             if recipient:
                 labels.add(recipient)
 
+    return (
+        ready,
+        labels,
+        {
+            "omitted": omitted,
+            "missing": missing,
+            "issues": list(issues)[:MAX_REPORTED_ISSUES],
+        },
+    )
+
+
+def _publish_rows(review, thread, pages, files, snapshot):
+    sources = _retained_sources(review)
+    new_sources, originals = [], []
+    for page in pages:
+        if page.path in sources:
+            continue
+        record = _storage_record(review, files[page.path])
+        originals.append(record)
+        sources[page.path] = InstagramSource(
+            thread=thread, document=record, page_number=page.number, path=page.path
+        )
+        new_sources.append(sources[page.path])
+    contexts = _existing_contexts(review)
+    observed, material = _existing_attachments(contexts, review.case_id)
+    supplied = material.keys() | {
+        path for path, item in files.items() if item.kind == FileKind.MEDIA
+    }
+    ready, labels, result = _prepare_rows(
+        review, sources, pages, snapshot, contexts, supplied
+    )
     people = _resolve_people(review, labels)
     messages, new_contexts, occurrences, image_ids = [], [], [], []
     reused = 0
@@ -443,14 +459,10 @@ def _publish_rows(
             record = material.get(attachment.path)
             staged = files.get(attachment.path)
             if record is None:
-                record = material[attachment.path] = _retain_file(review, staged)
+                record = material[attachment.path] = _storage_record(review, staged)
+                originals.append(record)
                 if attachment.kind == "image":
                     image_ids.append(str(record.pk))
-                add_sources(
-                    review.case_id,
-                    "image" if attachment.kind == "image" else "document",
-                    [record.pk],
-                )
             elif staged and staged.sha256 != record.sha256:
                 raise InstagramImportError(
                     "A supplied file conflicts with a retained attachment."
@@ -469,18 +481,17 @@ def _publish_rows(
                     **fields,
                 )
             )
+    _retain_files(review, originals)
+    InstagramSource.objects.bulk_create(new_sources)
     TextMessageEvidence.objects.bulk_create(messages, batch_size=500)
     CommunicationContext.objects.bulk_create(new_contexts, batch_size=500)
     MessageImageAttachment.objects.bulk_create(occurrences, batch_size=500)
     add_sources(review.case_id, "message", [message.pk for message in messages])
     _queue_publication_checks(review, messages, image_ids)
-    return {
+    return result | {
         "published": len(messages),
         "reused": reused,
-        "omitted": omitted,
         "attachments": len(occurrences),
-        "missing": missing,
-        "issues": list(issues)[:MAX_REPORTED_ISSUES],
     }
 
 
@@ -587,7 +598,6 @@ def _publish(prepared, pages, revision):
         raise InstagramImportError(
             "The confirmed selection changed. Start a new review."
         )
-    sources = _retained_sources(review)
     thread = review.thread or InstagramThread.objects.create(
         case=review.case,
         title=pages[0].title or "Instagram conversation",
@@ -595,19 +605,7 @@ def _publish(prepared, pages, revision):
     )
     if thread.case_id != review.case_id:
         raise InstagramImportError("The retained conversation is outside this case.")
-    for page in pages:
-        if page.path in sources:
-            continue
-        record = _retain_file(review, files[page.path])
-        sources[page.path] = InstagramSource.objects.create(
-            thread=thread, document=record, page_number=page.number, path=page.path
-        )
-        add_sources(review.case_id, "document", [record.pk])
-    contexts = _existing_contexts(review)
-    observed, material = _existing_attachments(contexts, review.case_id)
-    result = _publish_rows(
-        review, sources, pages, files, snapshot, contexts, observed, material
-    )
+    result = _publish_rows(review, thread, pages, files, snapshot)
     review.thread = thread
     review.result = result
     review.retained_sources = []

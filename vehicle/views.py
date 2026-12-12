@@ -1,6 +1,5 @@
 import logging
 from functools import partial
-from urllib.parse import urlencode
 
 from django.contrib import messages
 from django.core.paginator import Paginator
@@ -15,6 +14,7 @@ from django.views.decorators.vary import vary_on_headers
 
 from cases.deletion import CASCADE_CONFLICT, CaseDeletionBlocked, delete_case_record
 from cases.permissions import case_context, get_case
+from cases.records import edit_case_record, list_case_records, log_record_change
 from config.access import product_login_required
 from core.analysis.reports import report
 from core.evidence.queries import same_case_evidence
@@ -27,60 +27,30 @@ from geo.map_navigation import (
 from geo.models import VehicleLocationImport
 from ui.dialogs import form_saved, render_quick_form, render_record, wants_record
 from ui.live import render_live
-from ui.navigation import list_params, list_query
+from ui.navigation import list_query
 from vehicle.forms import VehicleDeleteForm, VehicleForm
 from vehicle.models import Vehicle
 
 logger = logging.getLogger("pandect.vehicles")
 
 
-def _log_vehicle_change(event, case_id, vehicle_id):
-    transaction.on_commit(
-        partial(
-            logger.info,
-            "event=%s case_id=%s target=Vehicle/%s",
-            event,
-            case_id,
-            vehicle_id,
-        )
+_log_vehicle_change = partial(log_record_change, logger, Vehicle)
+
+
+def _search_vehicles(vehicles, query):
+    return vehicles.alias(name=Concat("make", Value(" "), "model")).filter(
+        Q(name__icontains=query)
+        | Q(license_plate__icontains=query)
+        | Q(vin__icontains=query)
+        | Q(color__icontains=query)
+        | Q(year__icontains=query)
     )
 
 
 @product_login_required
 @require_safe
 def vehicle_list(request, case_id):
-    case = get_case(request.user, case_id)
-    params = list_params(request)
-    query = params.get("q", "")
-    vehicles = Vehicle.objects.filter(case=case)
-    from core.case_search.discovery import discover
-
-    results = discover(case, request.user, query, kind="vehicle", records=True)
-    if query:
-        if results.notice:
-            vehicles = vehicles.alias(name=Concat("make", Value(" "), "model")).filter(
-                Q(name__icontains=query)
-                | Q(license_plate__icontains=query)
-                | Q(vin__icontains=query)
-                | Q(color__icontains=query)
-                | Q(year__icontains=query)
-            )
-        else:
-            vehicles = vehicles.filter(pk__in=results.records["vehicle"])
-    page = Paginator(vehicles, 25).get_page(request.GET.get("page"))
-    return render_live(
-        request,
-        "vehicle/list.html",
-        {
-            **case_context(case, request.user),
-            "page_obj": page,
-            "query": query,
-            "search_notice": results.notice,
-            "list_params": params,
-            "list_query": urlencode(params),
-        },
-        collection=True,
-    )
+    return list_case_records(request, case_id, Vehicle, _search_vehicles)
 
 
 @product_login_required
@@ -193,41 +163,8 @@ def vehicle_create(request, case_id, import_id=None):
 @product_login_required
 @require_http_methods(["GET", "POST"])
 def vehicle_edit(request, case_id, vehicle_id):
-    latest_vehicle = None
-    with transaction.atomic():
-        case = get_case(request.user, case_id, edit=True, lock=request.method == "POST")
-        vehicles = Vehicle.objects.filter(case=case)
-        if request.method == "POST":
-            vehicles = vehicles.select_for_update()
-        vehicle = get_object_or_404(vehicles, pk=vehicle_id)
-        form = VehicleForm(
-            request.POST if request.method == "POST" else None, instance=vehicle
-        )
-        if request.method == "POST" and form.is_valid():
-            if form.has_record_changes():
-                form.save(commit=False).save(force_update=True)
-                _log_vehicle_change("vehicle_updated", case.pk, vehicle.pk)
-            url = reverse(
-                "vehicle:detail", kwargs={"case_id": case.pk, "vehicle_id": vehicle.pk}
-            )
-            if query := list_query(request):
-                url += f"?{query}"
-            return form_saved(request, "Vehicle details saved.", url)
-        if form.stale:
-            latest_vehicle = Vehicle.objects.get(pk=vehicle.pk, case=case)
-            form.refresh_revision()
-    return render_quick_form(
-        request,
-        "vehicle/form.html",
-        {
-            **case_context(case, request.user),
-            "form": form,
-            "vehicle": vehicle,
-            "latest_vehicle": latest_vehicle,
-            "creating": False,
-            "list_query": list_query(request),
-        },
-        status=form.response_status,
+    return edit_case_record(
+        request, case_id, vehicle_id, VehicleForm, _log_vehicle_change
     )
 
 

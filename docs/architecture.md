@@ -154,10 +154,20 @@ Case routes are owned by the investigation list and lifecycle, settings,
 search settings, and collaboration modules in `cases`. Evidence routes
 live in `core.evidence.intake_views`, `workspace_views`, and `record_views`.
 The analysis URL configuration points to the adapters for submission,
-reprocessing, saved runs, reports, and private outputs. Saved finding reader
-context lives in `core.analysis.result_reader`. `ui.forms.SignedRevisionForm`
+reprocessing, saved runs, reports, and private outputs.
+`core.analysis.submission_views` carries source selections and unfinished
+field values as a draft during paging. Only a submission binds and validates
+the analysis form. `core.analysis.run_views` verifies the retained inputs
+before opening a specialized reader or building the saved result with
+`core.analysis.result_reader`. `ui.forms.SignedRevisionForm`
 handles revision validation and retry tokens for records edited from a
-saved version.
+saved version. People and vehicles share lists and signed edit handling in
+`cases.records` and keep identity validation and deletion rules in each app.
+
+The Processing view assembles the page and applies its history filters.
+The `processing` modules in `geo`, `phone`, `socialmedia`, and
+`core.evidence_chat` select each workload and its previews. They share the
+counting and preview helpers in `core.analysis.processing_sections`.
 
 Keep queued task entry points importable while persisted deliveries can refer to
 them. Submission references identify retries within the initiating account and
@@ -216,7 +226,10 @@ owns vehicle-location calculations.
 The case shell follows [DESIGN.md](../DESIGN.md). Django owns the canonical
 page, permissions, forms, and fragments. Locally served htmx enhances same-case
 navigation and paging. Private HTML is fetched again on history navigation.
-The workspace script owns navigation and cancellation. The analysis source
+The workspace script cancels pending visits on every history traversal, even
+when Forward returns to the page already on screen. While Back loads a page,
+scroll and focus events from the old view cannot rewrite the destination.
+The analysis source
 picker and writing message count register their own page handlers, which are
 removed when the investigator leaves the page.
 Case switches, entry to Processing, and transitions across map tile security
@@ -236,8 +249,19 @@ connection and after changes. Existing authorized HTML fragments use
 collection results. Processing status updates automatically. Populated and
 filtered lists offer an explicit in-place update, while untouched empty People
 and Vehicles lists can show the first record automatically. Polling covers a
-stream outage, with a manual retry when automatic updates pause. The ordinary
-status link remains available without JavaScript.
+stream outage, with a manual retry when automatic updates pause. Returning to
+a paused tab checks the session and case role using the activity endpoint
+without resuming progress requests. The ordinary status link remains available
+without JavaScript.
+
+Other private tabs check a session marker on return through a dedicated
+account, product or admin endpoint. These requests omit the page URL and
+referrer so a visibility change cannot repeat a search or invitation action.
+Product checks require a verified account. Admin checks also bind the marker
+to staff privileges, permissions and case memberships.
+When the browser restores one of these pages from its back-forward cache,
+keep the document hidden until a session check succeeds. A failed check clears
+the page. A successful check permits a fresh read with current access checks.
 
 Product entry points require an active account with a verified allauth email.
 Case authorization is separate from Django staff/model permissions. Current roles

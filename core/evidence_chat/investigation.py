@@ -17,7 +17,7 @@ from .search_scope import (
     context_source_allowed,
     question_filters,
     review_filter_problem,
-    review_population,
+    review_prompt,
 )
 
 TOOLS = (
@@ -345,15 +345,19 @@ def _limited(turn):
 def _review(turn):
     from . import engine_counts, full_review
 
-    filters, clarify = engine_counts.structured_question(turn, turn.question)
-    literal = engine_counts.literal_question(turn)
-    population = review_population(turn.question, explicit=True)
+    population, question = review_prompt(turn.question)
+    filters, clarify = engine_counts.structured_question(turn, question)
+    literal = engine_counts.literal_question(
+        question, include_archived=turn.include_archived
+    )
     clarify = clarify or review_filter_problem(turn.question)
     if not (filters or clarify or literal or population):
         return False
     scope = question_filters(turn)
     if population == "text-message" and not clarify:
-        if scope.get("record_type", "text-message") != "text-message":
+        if scope.get("record_type", "text-message") != "text-message" or (
+            filters and filters["kinds"] != ["text-message"]
+        ):
             clarify = "Choose either messages or the specified record type."
         scope["record_type"] = "text-message"
     if clarify:
@@ -361,7 +365,7 @@ def _review(turn):
         return True
     full_review.freeze_review(
         turn,
-        turn.question,
+        question,
         filters or {},
         narrative=not filters and not literal,
         literal=literal,

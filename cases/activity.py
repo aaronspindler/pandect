@@ -11,16 +11,14 @@ from cases.external import external_services_allowed
 from cases.models import Case
 from cases.permissions import get_case, get_case_with_role
 from config.access import product_login_required
-from core.analysis.processing import (
-    ACTIVE_CALL_IMPORTS,
+from core.analysis.processing_sections import ACTIVE_RUNS
+from core.models import AnalysisRun, CaseAnalysisBatch, ChatTurn, HostedSearchIndex
+from geo.processing import (
     ACTIVE_IMPORTS,
-    ACTIVE_RUNS,
     ACTIVE_TRIPS,
-    case_call_imports,
     case_imports,
     case_trip_generations,
 )
-from core.models import AnalysisRun, CaseAnalysisBatch, ChatTurn, HostedSearchIndex
 from phone.daily_conversations import (
     case_daily_reports,
     daily_configuration,
@@ -28,6 +26,7 @@ from phone.daily_conversations import (
 )
 from phone.instagram_imports import interrupted_publications
 from phone.models import InstagramReview
+from phone.processing import ACTIVE_CALL_IMPORTS, case_call_imports
 from socialmedia.models import SherlockScan
 from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
 

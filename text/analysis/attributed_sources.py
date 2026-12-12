@@ -1,12 +1,12 @@
 """Retain and reopen the exact originals of a person's writing analysis."""
 
 from hashlib import sha256
-from itertools import batched
+from itertools import batched, groupby
 from uuid import UUID
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db.models import F, Q
+from django.db.models import F, Func, IntegerField, Q
 from django.db.models.functions import Length
 
 from core.analysis.errors import AnalysisError
@@ -194,6 +194,44 @@ def source_batches(case, scope, inputs, *, with_content=True):
             yield resolved
 
 
+def reopen_writing_sources(case, rows, *, saved=False):
+    """Yield frozen rows and bounded original text in inventory order."""
+    from text.analysis.written_communication import reopen_written_reference
+
+    limit = settings.PANDECT_ANALYSIS_MAX_TEXT
+    for native, records in groupby(rows, key=lambda row: row["kind"] == "text-message"):
+        if native:
+            for batch in batched(records, 128, strict=False):
+                ids = [row["evidence_id"] for row in batch]
+                too_long = (
+                    scoped_evidence(case, "text-message")
+                    .filter(pk__in=ids)
+                    .alias(
+                        writing_bytes=Func(
+                            F("body"),
+                            function="octet_length",
+                            output_field=IntegerField(),
+                        )
+                    )
+                    .filter(writing_bytes__gt=limit)
+                )
+                if too_long.exists():
+                    raise AnalysisError("source_material_limit")
+                snapshots = iter(batch)
+                for group in source_batches(case, {}, batch):
+                    for source in group:
+                        yield next(snapshots), source.text
+        else:
+            for row in records:
+                span = row["written"]
+                if span["end"] - span["start"] > limit:
+                    raise AnalysisError("source_material_limit")
+                body = reopen_written_reference(case, row, saved=saved).text
+                if len(body.encode("utf-8")) > limit:
+                    raise AnalysisError("source_material_limit")
+                yield row, body
+
+
 def verify_membership(case, scope, inputs, *, saved=False):
     """Recheck attributed membership and the exact retained bytes."""
     if scope.get("version") == 2:
@@ -233,6 +271,18 @@ def verify_saved_membership(case, scope, inputs, result_id):
             "writing_inputs": digest,
         }
         if revision is not None and stamp == prior:
+            # A database revision cannot attest to files still being in storage.
+            # Resolve each original once even when several passages cite it.
+            if scope.get("version") == 2:
+                files = {
+                    (row["kind"], row["evidence_id"]): row
+                    for row in inputs
+                    if row["kind"] in {"document", "image"}
+                }
+                for _ in source_batches(
+                    case, scope, files.values(), with_content=False
+                ):
+                    pass
             return
         verify_membership(case, scope, inputs, saved=True)
         if index.filter(

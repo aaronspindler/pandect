@@ -65,9 +65,9 @@ LITERAL_QUERY = re.compile(
 )
 
 
-def literal_question(turn):
-    match = LITERAL_QUERY.fullmatch(turn.question.strip())
-    if match and not (turn.include_archived and match["active"]):
+def literal_question(question, *, include_archived):
+    match = LITERAL_QUERY.fullmatch(question.strip())
+    if match and not (include_archived and match["active"]):
         literal = (
             match["quoted"]
             or match["curly"]

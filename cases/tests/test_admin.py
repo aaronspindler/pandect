@@ -10,6 +10,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.tests.testing import verify_test_email
+from cases.deletion import case_deletion_review
 from cases.models import Case, CaseMembership
 from geo.models import PointOfInterest
 from people.models import Person
@@ -465,11 +466,39 @@ class CaseAdminTests(TestCase):
         for method in (self.client.get, self.client.post):
             self.assertEqual(method(self.url("delete", self.case)).status_code, 403)
 
+    def test_deletion_rechecks_activity_after_waiting_for_the_case_lock(self):
+        person = Person.objects.create(case=self.case, first_name="Before")
+        case = Case.objects.select_related("activity").get(pk=self.case.pk)
+        counts, revision = case_deletion_review(case)
+        person.first_name = "After"
+        person.save()
+        current_counts, current_revision = case_deletion_review(case)
+        self.assertEqual(current_counts, counts)
+        self.assertNotEqual(current_revision, revision)
+
+    def test_missing_or_stale_case_confirmation_requires_a_new_review(self):
+        self.client.force_login(self.owner)
+        url = self.url("delete", self.case)
+        revision = self.client.get(url).wsgi_request.case_deletion_revision
+        self.viewer_membership.delete()
+        CaseMembership.objects.create(case=self.case, user=self.outsider, role="viewer")
+        for token in ("", revision):
+            response = self.client.post(url, {"post": "yes", "revision": token})
+            self.assertContains(response, "Review the current case")
+            self.assertTrue(Case.objects.filter(pk=self.case.pk).exists())
+        self.assertNotEqual(
+            revision, self.client.get(url).wsgi_request.case_deletion_revision
+        )
+
     def test_owner_can_delete_case_and_memberships(self):
         self.client.force_login(self.owner)
         response = self.client.get(self.url("delete", self.case))
         self.assertEqual(response.status_code, 200)
-        response = self.client.post(self.url("delete", self.case), {"post": "yes"})
+        revision = response.wsgi_request.case_deletion_revision
+        self.assertContains(response, f'name="revision" value="{revision}"')
+        response = self.client.post(
+            self.url("delete", self.case), {"post": "yes", "revision": revision}
+        )
         self.assertRedirects(response, self.url())
         self.assertFalse(Case.objects.filter(pk=self.case.pk).exists())
         self.assertFalse(CaseMembership.objects.filter(case_id=self.case.pk).exists())

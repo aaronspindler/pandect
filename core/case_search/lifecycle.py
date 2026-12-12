@@ -6,6 +6,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import timedelta
+from itertools import batched
 from math import ceil
 from time import monotonic
 from urllib.parse import urlencode
@@ -62,6 +63,14 @@ def enqueue(index, *, run_after=None):
     if run_after is not None and run_after > timezone.now():
         delivery = delivery.using(run_after=run_after)
     delivery.enqueue(str(index.pk), str(index.token))
+
+
+def needs_wakeup(index):
+    # Queued work retains its previous error until a successful delivery.
+    # Rotating its token would supersede that job, including delayed retries.
+    return index.status == "ready" or (
+        index.status == "failed" and index.error_code in ITEM_FAILURES
+    )
 
 
 def retire(index, *, schedule_cleanup):
@@ -192,13 +201,13 @@ def changed(case_id, surface, kind, ids):
     if not index:
         return False
     insert_sources(index, surface, kind, ids, refresh=True)
-    if index.status == "ready" or index.error_code in ITEM_FAILURES:
+    if needs_wakeup(index):
         enqueue(index)
     return True
 
 
 @transaction.atomic
-def remove_source(case_id, surface, kind, source_key):
+def remove_sources(case_id, surface, kind, source_keys):
     """Retire existing receipts, including an upload whose response was lost."""
     index = (
         HostedSearchIndex.objects.select_for_update()
@@ -207,21 +216,18 @@ def remove_source(case_id, surface, kind, source_key):
     )
     if not index:
         return
-    source = HostedSearchSource.objects.filter(
-        index=index, surface=surface, kind=kind, source_key=source_key
-    ).first()
-    if not source:
-        return
-    pending = HostedSearchItem.objects.filter(source=source)
-    removed = pending.exclude(status="delete").update(status="delete")
-    if source.dirty:
-        source.dirty = False
-        source.save(update_fields=["dirty"])
-    if index.status == "failed" and (removed or pending.exists()):
-        index.failures = 0
-        enqueue(index)
-    elif index.status == "ready" and removed:
-        enqueue(index)
+    for keys in batched(source_keys, 500, strict=False):
+        sources = HostedSearchSource.objects.filter(
+            index=index, surface=surface, kind=kind, source_key__in=keys
+        )
+        pending = HostedSearchItem.objects.filter(source__in=sources)
+        removed = pending.exclude(status="delete").update(status="delete")
+        sources.filter(dirty=True).update(dirty=False)
+        if index.status == "failed" and (removed or pending.exists()):
+            index.failures = 0
+            enqueue(index)
+        elif index.status == "ready" and removed:
+            enqueue(index)
 
 
 def prepare_window(case, source):
@@ -460,6 +466,11 @@ def request_in_thread(operation, *args, **kwargs):
         connections.close_all()
 
 
+@task(atomic_dispatch=True, log_target=("Case", "case_id"))
+def retry_usage(case_id, receipts):
+    cloudflare.record_usage_batch(case_id, receipts)
+
+
 def finish_upload(item, response, attempted_at):
     try:
         receipt(item, response(), attempted_at=attempted_at)
@@ -484,6 +495,7 @@ def send_passages(index, pending):
             raise error
         return
     errors = []
+    attempts = []
     with ThreadPoolExecutor(max_workers=TRANSFER_LIMIT) as pool:
         uploads = []
         for item, file in files:
@@ -495,8 +507,8 @@ def send_passages(index, pending):
         for item, future, usage in uploads:
             if error := finish_upload(item, future.result, attempted_at):
                 errors.append(error)
-            for record in usage:
-                transaction.on_commit(record)
+            attempts.extend(usage)
+    cloudflare.defer_usage(index.case_key, attempts)
     raise_batch_error(errors)
 
 

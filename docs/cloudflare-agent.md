@@ -69,17 +69,23 @@ produce a coverage-limited reply. Pandect starts a population review only when
 the investigator explicitly requests it. The Agent's `full_review` action asks
 the investigator to submit that request when bounded search cannot support a
 population-wide answer. An authorized
-population review freezes the source manifest and processes bounded batches.
-It checks the original cutoff when selecting and rereading evidence. This
+population review prepares its source manifest in batches of up to 64
+candidates. Each delivery saves the position and checks the case's evidence,
+findings, people, vehicles and image revisions. If a revision changes during
+selection, the review stops. **Retry question** rebuilds the pending manifest
+at the original cutoff. Review and counts begin only after selection finishes.
+Pandect checks the cutoff when selecting and rereading evidence. This
 excludes records restored after submission, including call parents, retained
 exports and contributors to derived findings and passages. Ordinary turns also
 check every selected message behind timing and writing reports, including
 members outside the citation sample. Ask a new question to include restored
 evidence.
 For an explicit quoted-term review,
-the Agent searches eligible values in each authorized window. Pandect validates
-the returned Unicode offsets against the frozen source and discloses unreadable
-entries. New Chat context identifies a date-only message by its source calendar
+the Agent searches eligible values in each authorized window. Pandect verifies
+the first four eligible Unicode offsets per window, including a report of zero
+matches, against the frozen source. A missing or inconsistent offset stops the
+review. Unreadable entries appear as gaps. New Chat context identifies a
+date-only message by its source calendar
 date and shows that no time was supplied. Structured counts include it in
 undated totals and disclose uncertainty when a count requires an event time. A proposed PDF extraction requires
 investigator approval and resumes the same question using the original
@@ -95,8 +101,10 @@ python manage.py recover_evidence_chat TURN_UUID --confirm-interrupted DELIVERY_
 
 Use the second command after confirming that worker stopped. Stale callbacks
 cannot advance a replacement delivery. Revoked case access or disabled external services stop
-further transfers. An unfinished population review without recorded investigator
-intent requires a new question. Published reviews retain their saved provenance.
+further transfers. Ask again if an interrupted review lacks recorded
+investigator intent, used earlier literal matching rules or interpreted a
+labeled count or quoted search using a model. Published reviews retain
+their saved provenance.
 
 See [Cloudflare Agent routing](https://developers.cloudflare.com/agents/agent-class/routing/).
 

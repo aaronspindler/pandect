@@ -124,6 +124,261 @@ def _extracted_passages(result, sources):
             )
 
 
+def _prepare_operation(run, case, writing):
+    try:
+        operation = get_operation(run.operation)
+    except ValidationError as error:
+        raise AnalysisError("processing_version_unavailable") from error
+    if operation.version != run.method_version:
+        raise AnalysisError("processing_version_unavailable")
+    from core.analysis.gateway import GatewayClient
+
+    execution = _authorize_execution(run, case)
+
+    def authorize(**kw):
+        return authorize_run(run, **kw)
+
+    purpose = requires_inference(run.operation, run.parameters)
+    client = GatewayClient(run, authorize)
+    kwargs = {}
+    specification = OPERATIONS[run.operation]
+    if specification.inference in {"transcription", "vision"}:
+        kwargs["client"] = client
+    if specification.authorize_worker or specification.geographic:
+        kwargs["authorize"] = authorize
+    if purpose == "text":
+        kwargs["infer"] = client.infer
+    if run.operation == "style_change" and not writing:
+        kwargs["case"] = case
+    parameters = dict(run.parameters)
+    if specification.geographic:
+        parameters["external_processing"] = run.external_processing
+    return operation, execution, parameters, kwargs
+
+
+def _analyze_writing(run, case, writing, operation, report_progress):
+    if not writing:
+        raise AnalysisError("source_changed")
+    source_lengths = None
+    if run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
+        data = operation.function(case, writing, run.inputs, report_progress)
+    elif run.operation == "pair_authorship":
+        from text.analysis.ranked_pair import analyze_ranked_pair
+
+        data = analyze_ranked_pair(case, writing, run.inputs, report_progress)
+    else:
+        from text.analysis.attributed_writing import analyze_attributed_writing
+
+        data = analyze_attributed_writing(case, run, writing, report_progress)
+        source_lengths = {
+            source.id: len(source.text)
+            for batch in result_batches(
+                case, writing, run.inputs, data, with_content=True
+            )
+            for source in batch
+        }
+    return data, source_lengths
+
+
+def _validated_output(run, parameters, data, sources, source_lengths):
+    if not isinstance(data, dict):
+        raise AnalysisError("invalid_result")
+    if "_import_analysis" in parameters:
+        from phone.analysis.ingest import describe_import_selection
+
+        describe_import_selection(data, run)
+    if "_reprocessing" in parameters:
+        from core.analysis.reprocessing import describe_reprocessing_selection
+
+        describe_reprocessing_selection(data, run)
+    if "_comparison" in parameters:
+        from core.analysis.history import describe_anchored_comparison
+
+        describe_anchored_comparison(data, run)
+    artifacts = data.pop("artifacts", [])
+    if not isinstance(artifacts, list) or len(artifacts) > 500:
+        raise AnalysisError("invalid_preview")
+    data = validate_output(
+        data, sources, operation=run.operation, source_lengths=source_lengths
+    )
+    return data, artifacts
+
+
+def _save_artifacts(result, artifacts, sources, originals):
+    data = result.data
+    totals = {kind: 0 for kind in AnalysisArtifact.Kind.values}
+    reference_keys = set()
+    prepared_findings = set()
+    source_ids = {str(s.id) for s in sources}
+    for payload in artifacts:
+        raw, values = decode_artifact(payload, source_ids)
+        kind = values["kind"]
+        finding_index = values.get("metadata", {}).get("finding_index")
+        if finding_index is not None:
+            if (
+                finding_index >= len(data.get("items", []))
+                or values["source_id"] not in data["items"][finding_index]["source_ids"]
+                or finding_index in prepared_findings
+            ):
+                raise AnalysisError("invalid_artifact")
+            prepared_findings.add(finding_index)
+        totals[kind] += len(raw)
+        reference = kind == AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE
+        limit = MAX_REFERENCE_TOTAL_BYTES if reference else MAX_PREVIEW_TOTAL_BYTES
+        if totals[kind] > limit:
+            raise AnalysisError("invalid_artifact")
+        if reference:
+            key = values["metadata"]["reference_key"]
+            if key in reference_keys:
+                raise AnalysisError("invalid_artifact")
+            reference_keys.add(key)
+        artifact = AnalysisArtifact(
+            case=result.case,
+            result=result,
+            sha256=hashlib.sha256(raw).hexdigest(),
+            **values,
+        )
+        filename = "reference.json" if reference else "preview.jpg"
+        artifact.file.save(filename, ContentFile(raw), save=False)
+        originals.append(artifact.file)
+        artifact.save()
+
+
+def _schedule_followups(run, current, result):
+    from core.case_search.indexing import result_published
+
+    result_published(result)
+    if run.operation == "geocode_locations":
+        from geo.address_assessments import queue_lookup_assessment
+
+        queue_lookup_assessment(result, run.requested_by_id)
+    if not follow_up_transcription(run) and run.parameters.get("automatic_followup"):
+        from core.analysis.automatic import follow_up_extraction
+
+        follow_up_extraction(run, result)
+    if run.operation == "imessage_import" and run.parameters.get("phase") == "import":
+        from phone.analysis.ingest import start_import_analysis
+
+        start_import_analysis(run, result.data)
+    if run.operation == "native_text":
+        from core.analysis.extraction_reuse import follow_reused_extractions
+        from core.evidence_chat.proposals import run_finished
+
+        follow_reused_extractions(run, result)
+        run_finished(current)
+
+
+def _publish_result(
+    run,
+    sources,
+    data,
+    artifacts,
+    *,
+    execution,
+    writing,
+    import_rows,
+    import_source_marker,
+):
+    if writing:
+        case = _authorize_run(run)
+        activity = CaseActivity.objects.filter(case_id=run.case_id)
+        writing_revision = activity.values_list("evidence", "people").get()
+        verify_membership(case, writing, run.inputs)
+    from core.storage import retain_uploaded_originals
+
+    with retain_uploaded_originals() as originals:
+        case = authorize_run(run, lock=True, check_sources=not writing)
+        current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
+        if current.status != "running":
+            return current.status
+        if writing:
+            # Every evidence write advances this row in the same transaction.
+            # Lock it only for publication, after the streaming byte checks.
+            current_revision = (
+                activity.select_for_update().values_list("evidence", "people").get()
+            )
+            if current_revision != writing_revision:
+                # Author identification can change when a person is added.
+                # Verify the selection again under the revision lock.
+                verify_membership(case, writing, run.inputs)
+        if (
+            run.operation == "imessage_import"
+            and run.parameters.get("phase") == "import"
+        ):
+            from phone.message_import_publication import apply_import
+
+            apply_import(
+                run,
+                data,
+                sources,
+                publication=import_rows,
+                source_marker=import_source_marker,
+                originals=originals,
+            )
+            # Publication adds exact message membership; it shares the result bound.
+            data = validate_output(data, sources)
+        result = AnalysisResult.objects.create(
+            case=case,
+            run=run,
+            data=data,
+            provenance={
+                "method_version": run.method_version,
+                "operation": run.operation,
+                "external_processing": run.external_processing,
+                "source_inputs": run.inputs,
+                **({"execution": execution} if execution is not None else {}),
+                **(
+                    {
+                        "external_services_revision": run.parameters[
+                            "_external_approval"
+                        ]["revision"]
+                    }
+                    if run.external_processing
+                    else {}
+                ),
+            },
+        )
+        from core.analysis.catalogue import project_result
+
+        project_result(result)
+        if run.operation == "narrative_relationships":
+            from core.relationships import publish_relationships
+
+            publish_relationships(result, sources)
+        _save_artifacts(result, artifacts, sources, originals)
+        if run.operation in PASSAGE_OPERATIONS:
+            for batch in batched(
+                _extracted_passages(result, sources), 500, strict=False
+            ):
+                ExtractedPassage.objects.bulk_create(batch)
+        current.status = data.get("outcome", "complete")
+        current.progress = 100
+        current.finished_at = timezone.now()
+        current.save(update_fields=["status", "progress", "finished_at"])
+        _schedule_followups(run, current, result)
+    _log_run_state(run, AnalysisRun.Stage.PUBLICATION, current.status)
+    return str(result.pk)
+
+
+def _fail_run(run, code, stage):
+    with transaction.atomic():
+        if transcript_group(run) or run.operation == "native_text":
+            Case.objects.select_for_update().filter(pk=run.case_id).first()
+        failed = AnalysisRun.objects.filter(pk=run.pk, status="running").update(
+            status="failed", error_code=code, finished_at=timezone.now()
+        )
+        if failed:
+            follow_up_transcription(run)
+            if run.operation == "native_text":
+                from core.evidence_chat.proposals import run_finished
+
+                run.refresh_from_db(fields=["status", "error_code"])
+                run_finished(run)
+    if failed:
+        _log_run_state(run, stage, AnalysisRun.Status.FAILED)
+    return code
+
+
 def process_run(run_id):
     with transaction.atomic():
         try:
@@ -144,34 +399,9 @@ def process_run(run_id):
         case = _authorize_run(run)
         writing = writing_scope(run.operation, run.parameters)
         sources = [] if writing else resolve_processing_inputs(run, case)
-        try:
-            operation = get_operation(run.operation)
-        except ValidationError as error:
-            raise AnalysisError("processing_version_unavailable") from error
-        if operation.version != run.method_version:
-            raise AnalysisError("processing_version_unavailable")
-        from core.analysis.gateway import GatewayClient
-
-        execution = _authorize_execution(run, case)
-
-        def authorize(**kw):
-            return authorize_run(run, **kw)
-
-        purpose = requires_inference(run.operation, run.parameters)
-        client = GatewayClient(run, authorize)
-        kwargs = {}
-        specification = OPERATIONS[run.operation]
-        if specification.inference in {"transcription", "vision"}:
-            kwargs["client"] = client
-        if specification.authorize_worker or specification.geographic:
-            kwargs["authorize"] = authorize
-        if purpose == "text":
-            kwargs["infer"] = client.infer
-        if run.operation == "style_change" and not writing:
-            kwargs["case"] = case
-        parameters = dict(run.parameters)
-        if specification.geographic:
-            parameters["external_processing"] = run.external_processing
+        operation, execution, parameters, kwargs = _prepare_operation(
+            run, case, writing
+        )
         stage = "analysis"
         running = AnalysisRun.objects.filter(
             pk=run.pk, status=AnalysisRun.Status.RUNNING
@@ -187,25 +417,10 @@ def process_run(run_id):
                 run.progress = progress
 
         source_lengths = None
-        if run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
-            if not writing:
-                raise AnalysisError("source_changed")
-            data = operation.function(case, writing, run.inputs, report_progress)
-        elif writing and run.operation == "pair_authorship":
-            from text.analysis.ranked_pair import analyze_ranked_pair
-
-            data = analyze_ranked_pair(case, writing, run.inputs, report_progress)
-        elif writing:
-            from text.analysis.attributed_writing import analyze_attributed_writing
-
-            data = analyze_attributed_writing(case, run, writing, report_progress)
-            source_lengths = {
-                source.id: len(source.text)
-                for batch in result_batches(
-                    case, writing, run.inputs, data, with_content=True
-                )
-                for source in batch
-            }
+        if writing or run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
+            data, source_lengths = _analyze_writing(
+                run, case, writing, operation, report_progress
+            )
         elif run.operation == "imessage_import" and parameters.get("phase") == "import":
             from phone.message_import_publication import stage_import
 
@@ -220,172 +435,23 @@ def process_run(run_id):
                 kwargs["reviewed_images"] = published_screenshot_images(run)
             data = operation.function(sources, parameters, **kwargs)
         stage = "validation"
-        if not isinstance(data, dict):
-            raise AnalysisError("invalid_result")
-        if "_import_analysis" in parameters:
-            from phone.analysis.ingest import describe_import_selection
-
-            describe_import_selection(data, run)
-        if "_reprocessing" in parameters:
-            from core.analysis.reprocessing import describe_reprocessing_selection
-
-            describe_reprocessing_selection(data, run)
-        if "_comparison" in parameters:
-            from core.analysis.history import describe_anchored_comparison
-
-            describe_anchored_comparison(data, run)
-        artifacts = data.pop("artifacts", [])
-        if not isinstance(artifacts, list) or len(artifacts) > 500:
-            raise AnalysisError("invalid_preview")
-        data = validate_output(
-            data, sources, operation=run.operation, source_lengths=source_lengths
+        data, artifacts = _validated_output(
+            run, parameters, data, sources, source_lengths
         )
         stage = "publication"
         if not running.update(stage=AnalysisRun.Stage.PUBLICATION):
             raise AnalysisError("processing_cancelled")
         _log_run_state(run, AnalysisRun.Stage.PUBLICATION, AnalysisRun.Status.RUNNING)
-        if writing:
-            case = _authorize_run(run)
-            activity = CaseActivity.objects.filter(case_id=run.case_id)
-            writing_revision = activity.values_list("evidence", "people").get()
-            verify_membership(case, writing, run.inputs)
-        from core.storage import retain_uploaded_originals
-
-        with retain_uploaded_originals() as originals:
-            case = authorize_run(run, lock=True, check_sources=not writing)
-            current = AnalysisRun.objects.select_for_update().get(pk=run.pk)
-            if current.status != "running":
-                return current.status
-            if writing:
-                # Every evidence write advances this row in the same transaction.
-                # Lock it only for publication, after the streaming byte checks.
-                current_revision = (
-                    activity.select_for_update().values_list("evidence", "people").get()
-                )
-                if current_revision != writing_revision:
-                    # Author identification can change when a person is added.
-                    # Verify the selection again under the revision lock.
-                    verify_membership(case, writing, run.inputs)
-            if (
-                run.operation == "imessage_import"
-                and run.parameters.get("phase") == "import"
-            ):
-                from phone.message_import_publication import apply_import
-
-                apply_import(
-                    run,
-                    data,
-                    sources,
-                    publication=import_rows,
-                    source_marker=import_source_marker,
-                    originals=originals,
-                )
-                # Publication adds exact message membership; it shares the result bound.
-                data = validate_output(data, sources)
-            result = AnalysisResult.objects.create(
-                case=case,
-                run=run,
-                data=data,
-                provenance={
-                    "method_version": run.method_version,
-                    "operation": run.operation,
-                    "external_processing": run.external_processing,
-                    "source_inputs": run.inputs,
-                    **({"execution": execution} if execution is not None else {}),
-                    **(
-                        {
-                            "external_services_revision": run.parameters[
-                                "_external_approval"
-                            ]["revision"]
-                        }
-                        if run.external_processing
-                        else {}
-                    ),
-                },
-            )
-            from core.analysis.catalogue import project_result
-
-            project_result(result)
-            if run.operation == "narrative_relationships":
-                from core.relationships import publish_relationships
-
-                publish_relationships(result, sources)
-            totals = {kind: 0 for kind in AnalysisArtifact.Kind.values}
-            reference_keys = set()
-            prepared_findings = set()
-            source_ids = {str(s.id) for s in sources}
-            for payload in artifacts:
-                raw, values = decode_artifact(payload, source_ids)
-                kind = values["kind"]
-                finding_index = values.get("metadata", {}).get("finding_index")
-                if finding_index is not None:
-                    if (
-                        finding_index >= len(data.get("items", []))
-                        or values["source_id"]
-                        not in data["items"][finding_index]["source_ids"]
-                        or finding_index in prepared_findings
-                    ):
-                        raise AnalysisError("invalid_artifact")
-                    prepared_findings.add(finding_index)
-                totals[kind] += len(raw)
-                reference = kind == AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE
-                limit = (
-                    MAX_REFERENCE_TOTAL_BYTES if reference else MAX_PREVIEW_TOTAL_BYTES
-                )
-                if totals[kind] > limit:
-                    raise AnalysisError("invalid_artifact")
-                if reference:
-                    key = values["metadata"]["reference_key"]
-                    if key in reference_keys:
-                        raise AnalysisError("invalid_artifact")
-                    reference_keys.add(key)
-                artifact = AnalysisArtifact(
-                    case=case,
-                    result=result,
-                    sha256=hashlib.sha256(raw).hexdigest(),
-                    **values,
-                )
-                filename = "reference.json" if reference else "preview.jpg"
-                artifact.file.save(filename, ContentFile(raw), save=False)
-                originals.append(artifact.file)
-                artifact.save()
-            if run.operation in PASSAGE_OPERATIONS:
-                for batch in batched(
-                    _extracted_passages(result, sources), 500, strict=False
-                ):
-                    ExtractedPassage.objects.bulk_create(batch)
-            current.status = data.get("outcome", "complete")
-            current.progress = 100
-            current.finished_at = timezone.now()
-            current.save(update_fields=["status", "progress", "finished_at"])
-            from core.case_search.indexing import result_published
-
-            result_published(result)
-            if run.operation == "geocode_locations":
-                from geo.address_assessments import queue_lookup_assessment
-
-                queue_lookup_assessment(result, run.requested_by_id)
-            if not follow_up_transcription(run) and run.parameters.get(
-                "automatic_followup"
-            ):
-                from core.analysis.automatic import follow_up_extraction
-
-                follow_up_extraction(run, result)
-            if (
-                run.operation == "imessage_import"
-                and run.parameters.get("phase") == "import"
-            ):
-                from phone.analysis.ingest import start_import_analysis
-
-                start_import_analysis(run, data)
-            if run.operation == "native_text":
-                from core.analysis.extraction_reuse import follow_reused_extractions
-                from core.evidence_chat.proposals import run_finished
-
-                follow_reused_extractions(run, result)
-                run_finished(current)
-        _log_run_state(run, AnalysisRun.Stage.PUBLICATION, current.status)
-        return str(result.pk)
+        return _publish_result(
+            run,
+            sources,
+            data,
+            artifacts,
+            execution=execution,
+            writing=writing,
+            import_rows=import_rows,
+            import_source_marker=import_source_marker,
+        )
     except (PermissionDenied, Http404) as error:
         code = "access_removed"
         log_analysis_failure(run, error, code, stage)
@@ -399,19 +465,4 @@ def process_run(run_id):
     finally:
         if import_rows is not None:
             import_rows.close()
-    with transaction.atomic():
-        if transcript_group(run) or run.operation == "native_text":
-            Case.objects.select_for_update().filter(pk=run.case_id).first()
-        failed = AnalysisRun.objects.filter(pk=run_id, status="running").update(
-            status="failed", error_code=code, finished_at=timezone.now()
-        )
-        if failed:
-            follow_up_transcription(run)
-            if run.operation == "native_text":
-                from core.evidence_chat.proposals import run_finished
-
-                run.refresh_from_db(fields=["status", "error_code"])
-                run_finished(run)
-    if failed:
-        _log_run_state(run, stage, AnalysisRun.Status.FAILED)
-    return code
+    return _fail_run(run, code, stage)

@@ -201,7 +201,7 @@ class CollectionPaginationTests(EvidenceViewTestMixin, TestCase):
             )
             start.assert_not_called()
         self.assertEqual(
-            set(cleared.context["form"].data.getlist("sources")), {selected, added}
+            set(cleared.context["form"]["sources"].value()), {selected, added}
         )
         with patch(
             "core.analysis.submission_views.start_selected_analysis",

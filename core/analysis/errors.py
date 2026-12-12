@@ -267,7 +267,7 @@ ERROR_MESSAGES = {
         "ask again with “Full review:” before the question."
     ),
     "chat_literal_review_retired": (
-        "This review may have counted field labels. Ask the question again."
+        "This review used earlier literal matching rules. Ask the question again."
     ),
     "sighting_comparison_superseded": (
         "A newer result replaced a selected comparison. Review the current "

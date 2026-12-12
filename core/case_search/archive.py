@@ -30,11 +30,11 @@ from phone.models import CallEvidenceAttachment, ConversationSessionMember
 
 from . import cloudflare, material
 from .lifecycle import (
-    ITEM_FAILURES,
     active,
     due_deletions,
     enqueue,
     insert_sources,
+    needs_wakeup,
     sources_with_receipts,
 )
 
@@ -401,11 +401,7 @@ def refresh_evidence(case, kind, item_id, *, archived):
         index=index, kind=kind, source_key=item_id, superseded=False
     ).update(superseded=True)
     HostedSearchRefresh.objects.create(index=index, kind=kind, source_key=item_id)
-    if (
-        index.status == "ready"
-        or index.error_code in ITEM_FAILURES
-        or (archived and index.status == "failed")
-    ):
+    if needs_wakeup(index) or (archived and index.status == "failed"):
         index.failures = 0
         enqueue(index)
     elif archived and index.failures:

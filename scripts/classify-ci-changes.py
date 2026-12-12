@@ -2,31 +2,21 @@
 
 import json
 import os
-import re
 import subprocess
 from http.client import HTTPException
 from pathlib import Path
 from urllib.error import HTTPError
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import Request, build_opener
 
-SHA_PATTERN = re.compile(r"[0-9a-f]{40}")
+if __name__ == "__main__" and not __package__:
+    import workflow_inputs as workflow
+else:
+    from scripts import workflow_inputs as workflow
+
+inputs = workflow.WorkflowInputs(ValueError)
 ROOT_GUIDES = {"README.md", "AGENTS.md", "DESIGN.md", "PRINCIPLES.md", "SECURITY.md"}
 UPSTREAM = "aaronspindler/pandect"
-MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 ROOT = Path(__file__).resolve().parents[1]
-
-
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def runner_file(name):
-    path = os.path.realpath(os.environ[name])
-    root = os.path.realpath(os.environ["RUNNER_TEMP"])
-    if not path.startswith(root + os.sep):
-        raise ValueError(f"{name} must stay inside RUNNER_TEMP.")
-    return path
 
 
 def git(*arguments):
@@ -39,7 +29,7 @@ def git(*arguments):
 
 
 def commit_sha(value):
-    if not isinstance(value, str) or SHA_PATTERN.fullmatch(value) is None:
+    if not isinstance(value, str) or workflow.SHA_PATTERN.fullmatch(value) is None:
         raise ValueError("Invalid commit identity.")
     if git("rev-parse", f"{value}^{{commit}}").decode() != value:
         raise ValueError("Unavailable commit identity.")
@@ -49,7 +39,7 @@ def commit_sha(value):
 def github(path):
     api_url = os.environ["GITHUB_API_URL"].rstrip("/")
     token = os.environ["GITHUB_TOKEN"]
-    if api_url != "https://api.github.com" or not token:
+    if api_url != workflow.GITHUB_API or not token:
         raise ValueError("Unavailable trusted deployment service.")
     request = Request(
         f"{api_url}/repos/{UPSTREAM}/{path}",
@@ -60,12 +50,12 @@ def github(path):
         },
     )
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(MAX_RESPONSE_BYTES + 1)
+        with build_opener(workflow.NoRedirect()).open(request, timeout=30) as response:
+            body = response.read(workflow.MAX_RESPONSE_BYTES + 1)
     except HTTPError as error:
         error.close()
         raise ValueError("Unavailable deployment metadata.") from None
-    if len(body) > MAX_RESPONSE_BYTES:
+    if len(body) > workflow.MAX_RESPONSE_BYTES:
         raise ValueError("Deployment response exceeded its size limit.")
     payload = json.loads(body)
     if not isinstance(payload, list):
@@ -74,9 +64,7 @@ def github(path):
 
 
 def deployment_baseline(head):
-    deployments = github(
-        "deployments?environment=production&task=pandect-rollout&per_page=1"
-    )
+    deployments = github(workflow.LATEST_ROLLOUT)
     if len(deployments) != 1 or not isinstance(deployments[0], dict):
         raise ValueError("No unambiguous rollout record is available.")
     deployment = deployments[0]
@@ -86,19 +74,11 @@ def deployment_baseline(head):
         deployment.get("payload"),
     )
     if (
-        type(identifier) is not int
-        or identifier <= 0
-        or deployment.get("task") != "pandect-rollout"
-        or deployment.get("environment") != "production"
-        or not isinstance(sha, str)
-        or SHA_PATTERN.fullmatch(sha) is None
-        or deployment.get("ref") != sha
+        not workflow.rollout_identity(deployment)
         or not isinstance(payload, dict)
         or not isinstance(payload.get("ci_run_id"), str)
-        or re.fullmatch(r"[1-9][0-9]*", payload["ci_run_id"]) is None
-        or not isinstance(payload.get("image"), str)
-        or re.fullmatch(rf"ghcr\.io/{UPSTREAM}@sha256:[0-9a-f]{{64}}", payload["image"])
-        is None
+        or workflow.RUN_NUMBER.fullmatch(payload["ci_run_id"]) is None
+        or not workflow.immutable_image(UPSTREAM, payload.get("image"))
     ):
         raise ValueError("Rollout identity is incomplete or inconsistent.")
     statuses = github(f"deployments/{identifier}/statuses?per_page=1")
@@ -153,9 +133,9 @@ def comparison():
     event_name = os.environ.get("GITHUB_EVENT_NAME")
     if event_name not in {"pull_request", "push"}:
         return None
-    with open(runner_file("GITHUB_EVENT_PATH"), "rb") as event_file:
-        raw_event = event_file.read(MAX_RESPONSE_BYTES + 1)
-    if len(raw_event) > MAX_RESPONSE_BYTES:
+    with open(inputs.runner_file("GITHUB_EVENT_PATH"), "rb") as event_file:
+        raw_event = event_file.read(workflow.MAX_RESPONSE_BYTES + 1)
+    if len(raw_event) > workflow.MAX_RESPONSE_BYTES:
         raise ValueError("Event exceeded its size limit.")
     event = json.loads(raw_event)
     head = commit_sha(os.environ["GITHUB_SHA"])
@@ -241,7 +221,9 @@ def main():
     output += f"skip_rollout={str(skip_rollout).lower()}\n"
     output += f"audit_worker={str(audit_worker).lower()}\n"
     print(output, end="")
-    with open(runner_file("GITHUB_OUTPUT"), "a", encoding="utf-8") as output_file:
+    with open(
+        inputs.runner_file("GITHUB_OUTPUT"), "a", encoding="utf-8"
+    ) as output_file:
         output_file.write(output)
 
 

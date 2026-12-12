@@ -1,5 +1,6 @@
 """Exercise private case navigation through real links and browser history."""
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -33,6 +34,11 @@ class WorkspaceBrowserTests(BrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.sign_in(page)
+                page.add_init_script("""
+                    Object.defineProperty(navigator, "clipboard", {
+                      value: {writeText: async text => {window.copied = text;}},
+                    });
+                """)
                 page.goto(self.url("core:analysis:index", case_id=self.case.pk))
                 page.evaluate(
                     "window.savedRail = document.querySelector('.app-navigation')"
@@ -48,6 +54,16 @@ class WorkspaceBrowserTests(BrowserTestCase):
                     )
                 )
                 reader = page.url
+                info = self.open_evidence_panel(page, "info")
+                info.get_by_role("button", name="Copy checksum").press("Enter")
+                expect(page.locator("[data-evidence-status]")).to_have_text(
+                    "Checksum copied."
+                )
+                self.assertEqual(
+                    page.evaluate("window.copied"),
+                    info.locator("#evidence-checksum").inner_text(),
+                )
+                info.get_by_role("button", name="Close info").press("Enter")
                 page.locator(".evidence-reader").evaluate(
                     "node => window.readerNode = node"
                 )
@@ -190,6 +206,58 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 expect(private_record).to_have_count(0)
 
+    def test_global_search_rechecks_the_account_before_reusing_its_query(self):
+        viewer = self.make_user("search-viewer")
+        CaseMembership.objects.create(case=self.case, user=viewer, role="viewer")
+        self.enterContext(indexed(self.case, []))
+        search = self.enterContext(
+            patch("core.case_search.views.result_rows", return_value=[])
+        )
+        url = self.url("cases:search_evidence") + "?q=synthetic-marker"
+        probe = self.url("product_session_check")
+        for engine in self.engines:
+            with self.browser_page(engine) as (_, page):
+                for scenario in ("visible", "restored", "unavailable"):
+                    with self.subTest(engine=engine, scenario=scenario):
+                        self.authenticate(page)
+                        search.reset_mock()
+                        page.goto(url)
+                        search.assert_called_once()
+                        if scenario == "visible":
+                            show = (
+                                "document.dispatchEvent(new Event('visibilitychange'))"
+                            )
+                        else:
+                            page.evaluate(
+                                "window.dispatchEvent(new PageTransitionEvent("
+                                "'pagehide', {persisted: true}))"
+                            )
+                            expect(page.locator("#all-case-query")).to_be_hidden()
+                            show = (
+                                "window.dispatchEvent(new PageTransitionEvent("
+                                "'pageshow', {persisted: true}))"
+                            )
+                        if scenario == "unavailable":
+                            page.route(
+                                probe, lambda route: route.fulfill(status=503), times=1
+                            )
+                        else:
+                            self.authenticate(page, viewer)
+                        with page.expect_response(probe) as check:
+                            page.evaluate(show)
+                        self.assertEqual(
+                            check.value.status,
+                            503 if scenario == "unavailable" else 204,
+                        )
+                        self.assertFalse(check.value.request.headers.get("referer"))
+                        expect(
+                            page.get_by_role(
+                                "heading", name="Your session or access changed"
+                            )
+                        ).to_be_focused()
+                        expect(page.locator("#all-case-query")).to_have_count(0)
+                        search.assert_called_once()
+
     def test_admin_scope_recheck_preserves_a_draft_until_the_role_changes(self):
         editor = self.make_user("workspace-admin-editor")
         editor.is_staff = editor.is_superuser = True
@@ -206,9 +274,9 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 name = page.get_by_label("First name")
                 name.fill("Unsaved draft")
                 visibility = "document.dispatchEvent(new Event('visibilitychange'))"
-                with page.expect_response(person_url) as checked:
+                with page.expect_response(self.url("admin_session_check")) as checked:
                     page.evaluate(visibility)
-                self.assertEqual(checked.value.status, 200)
+                self.assertEqual(checked.value.status, 204)
                 expect(name).to_have_value("Unsaved draft")
                 self.db(
                     CaseMembership.objects.filter(pk=membership.pk).update,
@@ -355,6 +423,99 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 expect(running.locator(".analysis-history-row")).to_have_count(1)
                 self.assertIn("active_page=2", page.url)
                 self.assertIn("running_page=2", page.url)
+
+    def test_timeline_focus_cannot_change_an_unfinished_back_to_case_tools(self):
+        for day in (15, 16):
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=f"Collected on day {day}",
+                body="Synthetic dated text",
+                collected_at=datetime(2026, 11, day, 13, tzinfo=UTC),
+            )
+        tools = self.url("core:analysis:index", case_id=self.case.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(tools)
+                page.get_by_role("link", name="Chronology", exact=True).click()
+                earlier = page.locator(
+                    '[data-timeline-day="2026-11-15"] [data-day-records]'
+                )
+                expect(earlier).to_be_visible()
+                date = page.get_by_label("Date", exact=True)
+                expect(date).to_have_value("2026-11-16")
+                pending = []
+                page.route(
+                    tools, lambda route, *, seen=pending: seen.append(route), times=1
+                )
+                with page.expect_request(tools):
+                    page.go_back()
+                earlier.focus()
+                expect(earlier).to_be_focused()
+                expect(page).to_have_url(tools)
+                expect(date).to_have_value("2026-11-16")
+                pending.pop().continue_()
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
+                expect(page).to_have_url(tools)
+
+    def test_forward_cancels_an_unfinished_back_to_a_different_reader(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(self.url("core:evidence:list", case_id=self.case.pk))
+                rows = page.locator("#evidence-records .evidence-row")
+                rows.first.click()
+                reader = page.locator(".evidence-reader h1")
+                expect(reader).to_be_visible()
+                first_url = page.url
+                first_title = reader.inner_text()
+                rows.nth(1).click()
+                expect(reader).not_to_have_text(first_title)
+                current_url = page.url
+                current_title = reader.inner_text()
+                held = []
+                page.route(
+                    first_url, lambda route, *, held=held: held.append(route), times=1
+                )
+                with page.expect_request(first_url):
+                    page.go_back()
+                page.go_forward()
+                expect(page).to_have_url(current_url)
+                driver = page.locator("[data-workspace-status]")
+                expect(driver).not_to_have_attribute("aria-busy", "true")
+                held.pop().continue_()
+                expect(reader).to_have_text(current_title)
+                expect(page).to_have_url(current_url)
+
+    def test_changed_history_target_without_another_visit_reloads_the_new_url(self):
+        tools = self.url("core:analysis:index", case_id=self.case.pk)
+        changed = tools + "?page=2"
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(tools)
+                page.get_by_role("link", name="Evidence", exact=True).click()
+                expect(page.locator("#evidence-records")).to_be_visible()
+                held = []
+                page.route(
+                    tools, lambda route, *, seen=held: seen.append(route), times=1
+                )
+                with page.expect_request(tools):
+                    page.go_back()
+                # A direct history rewrite does not fire another popstate event.
+                page.evaluate(
+                    "url => history.replaceState(history.state, '', url)", changed
+                )
+                with page.expect_request(changed) as replacement:
+                    held.pop().continue_()
+                self.assertTrue(replacement.value.is_navigation_request())
+                expect(
+                    page.get_by_role("heading", name="Case Tools", exact=True)
+                ).to_be_visible()
+                expect(page).to_have_url(changed)
 
     def test_latest_shell_or_collection_navigation_wins(self):
         match = TextEvidence.objects.get(case=self.case, title="Record 04")

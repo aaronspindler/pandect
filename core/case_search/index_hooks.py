@@ -1,5 +1,6 @@
 """Register canonical source changes transactionally, including whole-case deletion."""
 
+from collections import defaultdict
 from itertools import batched
 
 from django.conf import settings
@@ -12,7 +13,7 @@ from core.models import ExtractedPassage, HostedSearchIndex
 from phone.models import CallEvidenceAttachment
 
 from .entity_labels import entity_label_changed, entity_label_dependents
-from .lifecycle import changed, remove_source, retire
+from .lifecycle import changed, remove_sources, retire
 
 RECORDS = {
     "people.Person": "person",
@@ -134,11 +135,35 @@ def source_changed(sender, instance, raw=False, created=False, **kwargs):
             refresh_dependencies(case_id, "attachment", kind, attachments)
 
 
+class _RemovalBatch:
+    def __init__(self):
+        self.groups = defaultdict(list)
+
+
+def delete_with_search_updates(collector):
+    """Group only this reviewed cascade's signals inside its deletion transaction."""
+    previous = collector.origin
+    collector.origin = batch = _RemovalBatch()
+    try:
+        result = collector.delete()
+    finally:
+        collector.origin = previous
+    for identity, keys in batch.groups.items():
+        remove_sources(*identity, keys)
+    return result
+
+
+def _removed(origin, case_id, surface, kind, pk):
+    if isinstance(origin, _RemovalBatch):
+        origin.groups[case_id, surface, kind].append(pk)
+    else:
+        remove_sources(case_id, surface, kind, [pk])
+
+
 def original_removed(sender, instance, origin=None, **kwargs):
     if isinstance(origin, Case):
         return
-    case_id, surface, kind = source_identity(sender, instance)
-    remove_source(case_id, surface, kind, instance.pk)
+    _removed(origin, *source_identity(sender, instance), instance.pk)
 
 
 def refresh_dependencies(case_id, surface, kind, queryset):
@@ -174,7 +199,8 @@ def derived_removed(sender, instance, origin=None, **kwargs):
         "analysisresult": "report",
         "vehicletrip": "trip",
     }[sender._meta.model_name]
-    remove_source(
+    _removed(
+        origin,
         instance.case_id,
         surface,
         "possible-trip" if surface == "trip" else "",

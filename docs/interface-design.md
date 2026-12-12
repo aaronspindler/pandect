@@ -49,7 +49,11 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 - Compatible links keep the shell mounted. Entry to **Processing** uses the
   browser's page navigation. Slow in-place navigation and paging display a
   loading message. Paging updates the affected list or report. Back restores
-  the selection, filters, and scroll position. Short evidence metadata edits,
+  the selection, filters, and scroll position. Forward cancels a pending Back
+  visit. A trip through **Account** preserves the evidence filter, visibility
+  of timing-only or weak findings, Processing history, vehicle imports page
+  and writing comparison pages where applicable.
+  Short evidence metadata edits,
   people and vehicle forms, and new Important notes use dialogs with full-page
   fallbacks. Keep imports, approvals, and deletion on dedicated pages.
 - Use short, local copy for the next action, current status, and limits that
@@ -94,7 +98,8 @@ space permits and give long fields and the linked error summary full width.
 Long single-choice lists in standard fields have a local filter. Typing keeps
 the current choice, even when it falls outside the matches. Enter moves focus
 to the list. Choosing a record restores all choices. Without JavaScript the
-native list remains available.
+native list remains available. Keep the filter available after updating or
+resetting a report in place.
 Keep **Delete person** and **Delete vehicle** below **Record details** for owners.
 Vehicle headers place **Add a location** and **Import vehicle locations** beside
 **Edit vehicle**. See [People](people.md) and [Vehicles](vehicles.md).
@@ -119,6 +124,7 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   its complete current findings, including timing-only items. Findings,
   **Analysis history**, and the Evidence list page independently.
 - **Info** holds supporting provenance, integrity, saved descriptions, notes, and history.
+  Announce the result of **Copy checksum** even after in-place navigation.
   Give it a named keyboard focus stop for long content. For active evidence,
   owners and editors can **Edit details**, **Analyze evidence**, and **Mark
   important**. Analyze evidence links directly to identifier and date extraction
@@ -231,6 +237,10 @@ and flags unresolved times. Show saved choices and pending suggestions across
 pages. Applying the remaining unique matches preserves deliberate exceptions.
 Confirm the linked and unlinked totals before publishing. For Instagram,
 lead with participant decisions, message totals and missing attachments.
+For assisted HTML and Instagram imports, allow ten seconds for a manifest
+and three minutes for each upload, including its receipt. On timeout, restore
+the retry controls. Reuse the submission identity and check staged attachments
+again so confirmed files can be skipped.
 Keep an investigator’s staged imports and failures private to that editor.
 See the [vehicle](vehicle-location-imports.md),
 [message](analysis-communications.md#message-csv-imports), and
@@ -330,7 +340,8 @@ from the event stream to status checks every 30 seconds while idle and five
 seconds during active work. A visible pending chat checks every second with
 backoff if the stream is unavailable. **Refresh status** serves the manual path,
 including without JavaScript. Updates time out after 15 seconds. After three
-consecutive failures, **Retry updates** resumes them.
+consecutive failures, **Retry updates** resumes them. Returning to a paused
+tab still checks case access and role.
 
 Keep populated or filtered lists, selected originals, open forms and maps in
 place. Use **Show updated results** in case collections and named refresh

@@ -57,6 +57,7 @@
     let displayed = versions;
     let caseBusy = localWork();
     let timer, controller, failures = 0, stopped = false, forceNext = false;
+    const paused = () => failures >= 3;
     let fragmentDue = false;
     let snapshotDue = false;
     let deadline = refreshDeadline(document);
@@ -120,6 +121,11 @@
     function schedule() {
       clearTimeout(timer);
       if (!stopped && !document.hidden) {
+        if (paused()) {
+          // A visibility change can arrive during the last failed request.
+          if (snapshotDue) timer = setTimeout(refresh, 0);
+          return;
+        }
         const pending = localWork();
         const delay = pending && chatId ? 1000 : (caseBusy || pending ? 5000 : 30000);
         const polling = forceNext || snapshotDue || failures || !source || source.readyState !== EventSource.OPEN;
@@ -201,22 +207,24 @@
     async function refresh() {
       clearTimeout(timer);
       if (controller || document.hidden || stopped) return;
+      const accessOnly = paused();
+      if (accessOnly && !snapshotDue) return;
       const forced = forceNext || deadline <= performance.now();
-      const loadSaved = refreshSaved;
-      refreshSaved = false;
+      const loadSaved = !accessOnly && refreshSaved;
+      if (loadSaved) refreshSaved = false;
       forceNext = false;
       snapshotDue = false;
       controller = new AbortController();
       const timeout = setTimeout(() => controller?.abort(), 15000);
-      const options = {credentials: "same-origin", cache: "no-store", redirect: "manual", signal: controller.signal};
+      const options = {credentials: "same-origin", cache: "no-store", redirect: "manual", referrerPolicy: "no-referrer", signal: controller.signal};
       try {
         const statusUrl = new URL(activity.dataset.caseActivityUrl, location.href);
-        const pendingChat = chatId && localWork();
+        const pendingChat = !accessOnly && chatId && localWork();
         if (pendingChat) statusUrl.searchParams.set("chat", chatId);
         const response = await fetch(statusUrl, {...options, headers: {Accept: "application/json"}});
         if (!checkAccess(response)) return;
         const snapshot = await response.json();
-        if (stopped || !window.PandectPrivateSession.checkRole(snapshot.role)) return;
+        if (stopped || !window.PandectPrivateSession.checkRole(snapshot.role) || accessOnly) return;
         const changed = !versions || versions.work !== snapshot.versions.work ||
           (watchesTripWork && versions.evidence !== snapshot.versions.evidence) ||
           (versions.findings !== snapshot.versions.findings &&
@@ -277,11 +285,10 @@
           openStream(activity);
         }
       } catch {
-        if (stopped) return;
+        if (stopped || accessOnly) return;
         if (loadSaved) refreshSaved = true;
         failures++;
-        if (failures >= 3) {
-          stopped = true;
+        if (paused()) {
           closeStream();
           retry.hidden = false;
           if (controls) {
@@ -289,8 +296,8 @@
             retry.href = location.href;
           }
         }
-        if (controls || stopped) feedback.hidden = false;
-        announce(stopped ? "Automatic updates paused." :
+        if (controls || paused()) feedback.hidden = false;
+        announce(paused() ? "Automatic updates paused." :
           "Could not update progress. Retrying shortly.");
       } finally {
         clearTimeout(timeout);
@@ -299,12 +306,12 @@
       }
     }
     function forceRefresh() {
-      if (stopped) return;
+      if (stopped || paused()) return;
       forceNext = true;
       refresh();
     }
     savedControls?.addEventListener("click", event => {
-      if (stopped || !event.target.closest("[data-live-refresh-saved]") || !window.PandectPage.isPlainClick(event)) return;
+      if (stopped || paused() || !event.target.closest("[data-live-refresh-saved]") || !window.PandectPage.isPlainClick(event)) return;
       event.preventDefault();
       refreshSaved = true;
       forceRefresh();
@@ -317,12 +324,11 @@
     document.addEventListener("change", markEdited, listeners);
     document.addEventListener("pandect:access-lost", closeStream, listeners);
     document.addEventListener("focusout", () => {
-      if (waiting.size) setTimeout(() => { if (waiting.size && !stopped) applyWaiting(); }, 0);
+      if (waiting.size) setTimeout(() => { if (waiting.size && !stopped && !paused()) applyWaiting(); }, 0);
     }, listeners);
     retry.addEventListener("click", event => {
       if (controls && !window.PandectPage.isPlainClick(event)) return;
       event.preventDefault();
-      stopped = false;
       failures = 0;
       openStream(activity);
       forceRefresh();
@@ -332,7 +338,7 @@
       clearTimeout(timer);
       if (document.hidden) closeStream();
       else if (!stopped) {
-        openStream(activity);
+        if (!paused()) openStream(activity);
         // An in-flight snapshot can predate the return to this tab.
         snapshotDue = true;
         refresh();
@@ -350,7 +356,7 @@
     refresh();
     return {
       invalidate() {
-        if (snapshotDue || stopped) return;
+        if (snapshotDue || stopped || paused()) return;
         snapshotDue = true;
         if (!controller) schedule();
       },

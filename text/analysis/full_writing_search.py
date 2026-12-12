@@ -15,6 +15,7 @@ from text.analysis.attributed_sources import (
     MAX_WRITING_MESSAGES,
     confirmed_writing_originals,
     message_snapshot,
+    reopen_writing_sources,
 )
 from text.analysis.contact_search import MAX_SAMPLE_CHARACTERS
 
@@ -204,6 +205,7 @@ def _manifest(case, request, ids):
     elif origin := request["origin_source"]:
         origins = [_written_snapshot(get_writing_source(case, *origin).snapshot())]
     disputed = {tuple(row["context"]) for row in sample + origins}
+    disputed_group = any(key[0] in {"group", "unidentified group"} for key in disputed)
     excluded_sources = {
         key
         for key in disputed
@@ -230,8 +232,11 @@ def _manifest(case, request, ids):
 
     for row in _message_inventory(messages.filter(sender_id__in=candidates)):
         context = tuple(row["context"])
-        is_group = context[0] in {"group", "unidentified group"}
-        if context in disputed or (is_group and ("unidentified group",) in disputed):
+        if (
+            context in disputed
+            or (context == ("unidentified group",) and disputed_group)
+            or (context[0] == "group" and ("unidentified group",) in disputed)
+        ):
             continue
         counts[row["writer"]] += 1
         keep(row, "reference")
@@ -345,8 +350,6 @@ def start_full_writing_search(
 
 def verify_full_membership(case, inputs, *, saved=False):
     """Reopen exact source identities and author assignments scoped to the case."""
-    from text.analysis.full_writing_score import _originals
-
     originals = confirmed_writing_originals(case).filter(voice_note__isnull=True)
     for batch in batched(inputs, 500, strict=False):
         messages = {
@@ -366,7 +369,7 @@ def verify_full_membership(case, inputs, *, saved=False):
                 for key, row in messages.items()
             ):
                 raise AnalysisError("source_changed")
-        for _ in _originals(case, batch, saved=saved):
+        for _ in reopen_writing_sources(case, batch, saved=saved):
             pass
 
 

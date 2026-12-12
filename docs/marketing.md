@@ -115,6 +115,11 @@ operation definitions. `?type=` filters work without JavaScript. Keep each
 method's outcome and setup visible, with inputs, limits, and uncertainty in
 **How it works**. Include the method name in the disclosure's accessible name.
 Preserve method and evidence-kind anchors on the complete catalogue.
+Cover each **Add evidence → Import records** option, including Instagram
+messages and call history. Message CSV and HTML share one catalogue entry.
+Use the parser limits for [audio metadata](original-previews.md#recordings)
+and [English transcription](analysis-extraction.md#other-extraction-anchors)
+separately.
 
 Use **Included**, **AI optional**, **Requires AI setup**, and **Geographic setup**
 according to each method's requirements. Compare copy with the owning guide and

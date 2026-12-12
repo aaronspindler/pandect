@@ -9,6 +9,7 @@ from django.http import Http404
 
 from cases.permissions import get_case
 from core.analysis.errors import AnalysisError
+from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.evidence.queries import get_evidence
@@ -160,7 +161,7 @@ def confirm_import(actor, case_id, preview_id, people, *, reviewed_manifest=None
                 pk=preview_id,
                 case=case,
                 operation="imessage_import",
-                method_version="2",
+                method_version=OPERATIONS["imessage_import"].version,
                 parameters__phase="preview",
                 status__in=("complete", "partial"),
                 result__case=case,

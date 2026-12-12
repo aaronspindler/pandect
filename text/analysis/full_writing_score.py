@@ -4,15 +4,13 @@ import sqlite3
 from collections import Counter, defaultdict
 from contextlib import closing
 from copy import deepcopy
-from itertools import batched, groupby
+from itertools import groupby
 
 from django.conf import settings
-from django.db.models import F, Func, IntegerField
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
-from core.evidence.queries import scoped_evidence
-from text.analysis.attributed_sources import source_batches
+from text.analysis.attributed_sources import reopen_writing_sources
 from text.analysis.authorship_features import (
     METHODS,
     WriterProfile,
@@ -27,48 +25,11 @@ from text.analysis.writing_copy_index import REFERENCE, SAMPLE, CopyIndex, segme
 MAX_OMISSION_CONTEXTS = 8
 
 
-def _originals(case, rows, *, saved=False):
-    from text.analysis.written_communication import reopen_written_reference
-
-    limit = settings.PANDECT_ANALYSIS_MAX_TEXT
-    for native, records in groupby(rows, key=lambda row: row["kind"] == "text-message"):
-        if native:
-            for batch in batched(records, 128, strict=False):
-                ids = [row["evidence_id"] for row in batch]
-                too_long = (
-                    scoped_evidence(case, "text-message")
-                    .filter(pk__in=ids)
-                    .alias(
-                        writing_bytes=Func(
-                            F("body"),
-                            function="octet_length",
-                            output_field=IntegerField(),
-                        )
-                    )
-                    .filter(writing_bytes__gt=limit)
-                )
-                if too_long.exists():
-                    raise AnalysisError("source_material_limit")
-                snapshots = iter(batch)
-                for group in source_batches(case, {}, batch):
-                    for source in group:
-                        yield next(snapshots), source.text
-        else:
-            for row in records:
-                span = row["written"]
-                if span["end"] - span["start"] > limit:
-                    raise AnalysisError("source_material_limit")
-                body = reopen_written_reference(case, row, saved=saved).text
-                if len(body.encode("utf-8")) > limit:
-                    raise AnalysisError("source_material_limit")
-                yield row, body
-
-
 def _sample_originals(case, scope, inputs):
     if scope["pasted_text"]:
         yield {"id": "paste"}, scope["pasted_text"]
     else:
-        yield from _originals(case, inputs[: scope["sample_count"]])
+        yield from reopen_writing_sources(case, inputs[: scope["sample_count"]])
 
 
 def _context(row):
@@ -121,7 +82,7 @@ def _compare_references(case, references, candidates, query, measurer, update_pr
     rows = sorted(references, key=lambda row: (row["writer"], _context(row)))
 
     def originals():
-        for measured, (row, body) in enumerate(_originals(case, rows), 1):
+        for measured, (row, body) in enumerate(reopen_writing_sources(case, rows), 1):
             origins[row["writer"]][(row["writing_type"], row["attribution"])] += 1
             if measured % 256 == 0:
                 update_progress(48 + 45 * measured // len(rows))
@@ -156,7 +117,9 @@ def _reference_omissions(case, query, measurer, report, rows, update_progress):
     groups = {}
 
     def originals():
-        for i, original in enumerate(_originals(case, sorted(rows, key=_context)), 1):
+        for i, original in enumerate(
+            reopen_writing_sources(case, sorted(rows, key=_context)), 1
+        ):
             if i % 256 == 0:
                 update_progress(93 + 4 * i // len(rows))
             yield original
@@ -231,7 +194,7 @@ def score_full_writing(case, scope, inputs, update_progress):
             if size > settings.PANDECT_ANALYSIS_MAX_BYTES:
                 raise AnalysisError("source_material_limit")
             index.add(SAMPLE, i, body)
-        for i, (_, body) in enumerate(_originals(case, references)):
+        for i, (_, body) in enumerate(reopen_writing_sources(case, references)):
             index.add(REFERENCE, i, body)
             if (i + 1) % 256 == 0:
                 update_progress(5 + 43 * (i + 1) // len(references))
@@ -253,7 +216,7 @@ def score_full_writing(case, scope, inputs, update_progress):
     if scope["pasted_text"]:
         originals = ((row, scope["pasted_text"]) for row in kept_samples)
     else:
-        originals = _originals(case, sorted(kept_samples, key=_context))
+        originals = reopen_writing_sources(case, sorted(kept_samples, key=_context))
     query = _profile(originals, measurer)
     report, origins = _compare_references(
         case, kept_refs, scope["candidates"], query, measurer, update_progress

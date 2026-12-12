@@ -441,56 +441,37 @@ def retry_conversation_day(request, case_id, first_person_id, second_person_id):
     )
 
 
-@product_login_required
-@require_safe
-@vary_on_headers("X-Pandect-Conversation-Page")
-def conversation_detail(request, case_id, first_person_id, second_person_id):
-    case = get_case(request.user, case_id)
-    first = get_object_or_404(Person, case=case, pk=first_person_id)
-    second = get_object_or_404(Person, case=case, pk=second_person_id)
-    if first.pk > second.pk:
-        url = reverse(
-            "phone:conversation_detail",
-            kwargs={
-                "case_id": case.pk,
-                "first_person_id": second.pk,
-                "second_person_id": first.pk,
-            },
+def _canonical_conversation(request, case, first, second):
+    url = reverse(
+        "phone:conversation_detail",
+        kwargs={
+            "case_id": case.pk,
+            "first_person_id": second.pk,
+            "second_person_id": first.pk,
+        },
+    )
+    params = {
+        key: request.GET[key]
+        for key in (
+            *CONTEXT_PARAMETERS,
+            "focus",
+            "tab",
+            "instance",
+            "full_summary",
+            "message_page",
+            "copies",
+            "copy_page",
+            "compare",
+            "day",
+            "return_page",
         )
-        params = {
-            key: request.GET[key]
-            for key in (
-                *CONTEXT_PARAMETERS,
-                "focus",
-                "tab",
-                "instance",
-                "full_summary",
-                "message_page",
-                "copies",
-                "copy_page",
-                "compare",
-                "day",
-                "return_page",
-            )
-            if key != "source_return" and request.GET.get(key)
-        }
-        return redirect(url + (f"?{urlencode(params)}" if params else ""))
+        if key != "source_return" and request.GET.get(key)
+    }
+    return redirect(url + (f"?{urlencode(params)}" if params else ""))
 
-    day_form = ConversationDayForm(request.GET if "day" in request.GET else None)
-    day = day_form.cleaned_data["day"] if day_form.is_valid() else None
-    if request.GET.get("tab") == "instances":
-        return conversation_instances(request, case, first, second, day_form, day)
-    if request.GET.get("tab") == "daily":
-        return _daily_breakdown(request, case, first, second, day)
 
-    search_form = ConversationSearchForm(request.GET if "q" in request.GET else None)
-    query = search_form.cleaned_data["q"] if search_form.is_valid() else ""
-
-    pair = (first, second)
-    revision = transcript_revision(case, *pair)
-    messages = pair_messages(case, *pair)
-    display = GroupedTranscript(case, pair, messages)
-    timeline = transcript_messages(display.timeline(), case)
+def _transcript_page(request, case, display, timeline, query, day):
+    """Locate the requested original, day or match within the grouped timeline."""
     visible_timeline = message_previews(
         timeline.select_related("sender", "recipient"), query
     )
@@ -501,7 +482,10 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     selected_value = request.GET.get("message")
     target_value = selected_value or request.GET.get("focus")
     exact_messages = message_previews(
-        transcript_messages(messages, case).select_related("sender", "recipient"), query
+        transcript_messages(display.messages, case).select_related(
+            "sender", "recipient"
+        ),
+        query,
     )
     if target_value:
         try:
@@ -576,6 +560,25 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         selected.confirmed_group_id = match_message.confirmed_group_id
         if selected.pk == match_message.pk:
             selected = next(row for row in rows if row.pk == selected.pk)
+    page.object_list = rows
+    if not selected_value and not open_search_source:
+        selected = None
+    return {
+        "page_obj": page,
+        "selected_message": selected,
+        "focused_group": target_value if group_id and not selected_value else None,
+        "focused_group_id": group_id,
+        "day_message": day_message,
+        "day_not_found": day is not None and day_message is None and selected is None,
+        "match_page": match_page,
+        "match_message": match_message,
+        "jump_to_match": jump_to_match,
+        "match_in_page": match_message is not None
+        and any(row.timeline_id == match_message.pk for row in rows),
+    }
+
+
+def _transcript_navigation(request, page_context, query):
     list_page = conversation_list_page(request.GET.get("list_page"))
     search_params = {"list_page": list_page} if list_page > 1 else {}
     citation = citation_navigation_context(request)
@@ -584,39 +587,25 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     if request.GET.get("weak") == "1":
         search_params["weak"] = "1"
     if query:
-        search_params.update(q=query, match=match_page.number)
-    evidence_rows = rows if selected is None or selected in rows else [*rows, selected]
-    _attach_transcript_sources(
-        case,
-        evidence_rows,
-        display.contexts,
-        display.copies,
-        list_page,
-        copy_contexts=display.copy_contexts,
-        copies_id=request.GET.get("copies"),
-        copy_page=request.GET.get("copy_page"),
-    )
-    page.object_list = rows
-    adjacent_page = request.headers.get("X-Pandect-Conversation-Page") == "1"
-    compare_day_form = None
-    if rows and not adjacent_page:
-        days = transcript_days(timeline)
-        day_form.set_days(days)
-        if requested_pair := request.GET.get("compare"):
-            compare_day_form = _comparison_day_form(
-                case, (first.pk, second.pk), requested_pair, days
-            )
+        search_params.update(q=query, match=page_context["match_page"].number)
     params = request.GET.copy()
     params.pop("q", None)
     params.pop("match", None)
     params.pop("source_return", None)
     params.update(search_params)
-    if anchor is not None or (target_value and not selected_value):
-        params["page"] = page.number
-    if not selected_value and not open_search_source:
-        selected = None
-    elif (
-        not selected.date_only
+    if (
+        page_context["day_message"] is not None
+        or page_context["jump_to_match"]
+        or (request.GET.get("focus") and not request.GET.get("message"))
+    ):
+        params["page"] = page_context["page_obj"].number
+    return list_page, citation, search_params, params
+
+
+def _attach_export_time(selected, display):
+    if (
+        selected
+        and not selected.date_only
         and selected.imported_source
         and selected.imported_source.linked_existing
     ):
@@ -632,6 +621,12 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
             source_time = imported_message_time(source)
             if source_time and source_time != selected.occurred_at:
                 selected.different_export_time = source_time
+
+
+def _attach_match_links(case, pair, page_context, search_params):
+    match_message = page_context["match_message"]
+    selected = page_context["selected_message"]
+    rows = page_context["page_obj"].object_list
     if match_message:
         match = selected or next(
             (row for row in rows if row.pk == match_message.pk), None
@@ -639,7 +634,7 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         if match:
             origin = reverse(
                 "phone:conversation_detail",
-                args=(case.pk, first.pk, second.pk),
+                args=(case.pk, pair[0].pk, pair[1].pk),
                 query=search_params | {"message": match.pk},
                 fragment=f"message-{match.timeline_id}",
             )
@@ -647,6 +642,64 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
             match.evidence_url = citation_link(match.evidence_url, *back)
             if match.imported_source:
                 match.source_info_url = citation_link(match.source_info_url, *back)
+
+
+@product_login_required
+@require_safe
+@vary_on_headers("X-Pandect-Conversation-Page")
+def conversation_detail(request, case_id, first_person_id, second_person_id):
+    case = get_case(request.user, case_id)
+    first = get_object_or_404(Person, case=case, pk=first_person_id)
+    second = get_object_or_404(Person, case=case, pk=second_person_id)
+    if first.pk > second.pk:
+        return _canonical_conversation(request, case, first, second)
+    day_form = ConversationDayForm(request.GET if "day" in request.GET else None)
+    day = day_form.cleaned_data["day"] if day_form.is_valid() else None
+    if request.GET.get("tab") == "instances":
+        return conversation_instances(request, case, first, second, day_form, day)
+    if request.GET.get("tab") == "daily":
+        return _daily_breakdown(request, case, first, second, day)
+
+    return _conversation_transcript(request, case, first, second, day_form, day)
+
+
+def _conversation_transcript(request, case, first, second, day_form, day):
+    search_form = ConversationSearchForm(request.GET if "q" in request.GET else None)
+    query = search_form.cleaned_data["q"] if search_form.is_valid() else ""
+
+    pair = (first, second)
+    revision = transcript_revision(case, *pair)
+    messages = pair_messages(case, *pair)
+    display = GroupedTranscript(case, pair, messages)
+    timeline = transcript_messages(display.timeline(), case)
+    page_context = _transcript_page(request, case, display, timeline, query, day)
+    selected = page_context["selected_message"]
+    rows = page_context["page_obj"].object_list
+    list_page, citation, search_params, params = _transcript_navigation(
+        request, page_context, query
+    )
+    evidence_rows = rows if selected is None or selected in rows else [*rows, selected]
+    _attach_transcript_sources(
+        case,
+        evidence_rows,
+        display.contexts,
+        display.copies,
+        list_page,
+        copy_contexts=display.copy_contexts,
+        copies_id=request.GET.get("copies"),
+        copy_page=request.GET.get("copy_page"),
+    )
+    adjacent_page = request.headers.get("X-Pandect-Conversation-Page") == "1"
+    compare_day_form = None
+    if rows and not adjacent_page:
+        days = transcript_days(timeline)
+        day_form.set_days(days)
+        if requested_pair := request.GET.get("compare"):
+            compare_day_form = _comparison_day_form(
+                case, (first.pk, second.pk), requested_pair, days
+            )
+    _attach_export_time(selected, display)
+    _attach_match_links(case, pair, page_context, search_params)
     list_url = reverse(
         "phone:conversation_list",
         args=(case.pk,),
@@ -654,15 +707,12 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
     )
     context = case_context(case, request.user) | {
         **citation,
+        **page_context,
         "first_person": first,
         "second_person": second,
-        "page_obj": page,
         "active_message_count": messages.count()
         if rows and not adjacent_page
         else None,
-        "selected_message": selected,
-        "focused_group": target_value if group_id and not selected_value else None,
-        "focused_group_id": group_id,
         "matched_source_query": search_params | {"message": selected.pk}
         if selected
         else {},
@@ -677,16 +727,9 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         else None,
         "day_form": day_form,
         "compare_day_form": compare_day_form,
-        "day_message": day_message,
-        "day_not_found": day is not None and day_message is None and selected is None,
         "search_form": search_form,
         "search_query": query,
         "search_params": search_params,
-        "match_page": match_page,
-        "match_message": match_message,
-        "jump_to_match": jump_to_match,
-        "match_in_page": match_message is not None
-        and any(row.timeline_id == match_message.pk for row in rows),
         "conversation_list_url": list_url,
         "list_page": list_page,
         "transcript_query": {

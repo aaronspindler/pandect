@@ -1,7 +1,7 @@
 import logging
 
 from django.db import DatabaseError, connection
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 from django.shortcuts import render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
@@ -9,6 +9,12 @@ from django.views.decorators.http import require_safe
 from .access import wants_json
 
 logger = logging.getLogger("pandect.runtime")
+
+
+@require_safe
+def session_check(request):
+    """Let PrivatePageMiddleware return the current marker without rendering a page."""
+    return HttpResponse(status=204 if request.user.is_authenticated else 401)
 
 
 def permission_denied(request, exception=None):

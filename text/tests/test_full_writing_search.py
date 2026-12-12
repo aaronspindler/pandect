@@ -450,7 +450,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(run.error_code, "source_material_limit")
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
 
-    def test_publication_rechecks_email_attribution_after_a_person_is_added(self):
+    def email_reference(self):
         self.person.email = "writer@example.test"
         self.person.save(update_fields=["email"])
         mail = EmailMessage()
@@ -470,6 +470,25 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
             [{"kind": "document", "id": str(document.pk)}],
         )
         process_run(extraction.pk)
+        return document
+
+    def test_cached_download_still_requires_the_email_original(self):
+        document = self.email_reference()
+        run, _ = start_full_writing_search(
+            self.users["owner"], self.case.pk, pasted_text=message(20)
+        )
+        process_run(run.pk)
+        self.client.force_login(self.users["owner"])
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        self.assertEqual(self.client.get(download).status_code, 200)
+        with patch("text.analysis.attributed_sources.verify_membership") as verify:
+            self.assertEqual(self.client.get(download).status_code, 200)
+            document.file.storage.delete(document.file.name)
+            self.assertEqual(self.client.get(download).status_code, 404)
+            verify.assert_not_called()
+
+    def test_publication_rechecks_email_attribution_after_a_person_is_added(self):
+        self.email_reference()
         run, _ = start_full_writing_search(
             self.users["owner"], self.case.pk, pasted_text=message(20)
         )

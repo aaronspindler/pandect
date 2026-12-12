@@ -15,6 +15,7 @@ from django.utils.dateparse import parse_datetime
 
 from cases.permissions import get_case
 from core.analysis.errors import AnalysisError
+from core.analysis.operations import OPERATIONS
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN
 from core.models import AnalysisRun
@@ -267,18 +268,10 @@ def _verify_retained_context(context, fields, *, include_media):
     return parts
 
 
-def apply_import(
-    run, data, sources, *, publication=None, source_marker=None, originals=None
-):
-    """Publish bounded batches atomically; any failure rolls back the import."""
-    if not transaction.get_connection().in_atomic_block:
-        raise RuntimeError("Message publication requires a transaction.")
-    if originals is None and run.parameters.get("source_format") == "html":
-        raise RuntimeError("HTML publication requires rollback tracking for originals.")
-    case = get_case(run.requested_by, run.case_id, edit=True, lock=True)
+def _confirmed_preview(run, case, sources):
     if (
         run.operation != "imessage_import"
-        or run.method_version != "2"
+        or run.method_version != OPERATIONS["imessage_import"].version
         or run.parameters.get("phase") != "import"
     ):
         raise AnalysisError("imessage_invalid_confirmation")
@@ -300,7 +293,7 @@ def apply_import(
             pk=confirmation_id(run.parameters.get("preview_run_id")),
             case=case,
             operation="imessage_import",
-            method_version="2",
+            method_version=OPERATIONS["imessage_import"].version,
             status__in=("complete", "partial"),
             result__case=case,
         )
@@ -317,6 +310,11 @@ def apply_import(
         )
     ):
         raise AnalysisError("imessage_invalid_confirmation")
+    return source, preview
+
+
+def _verified_rows(run, sources, data, publication, source_marker):
+    source = sources[0]
     # The normal worker stages one exact parse before taking the case lock.
     # Other storage backends without a file marker require full revalidation.
     if publication is not None and source_marker is not None:
@@ -337,6 +335,128 @@ def apply_import(
                 ]
             },
         )
+    return expected, items
+
+
+def _additional_attachments(existing, item, group_source_id, attachments, recorded):
+    """Reuse an unchanged observation and supply only truly missing attachments."""
+    prepared = item["values"]["import_message"]
+    message = existing.message
+    if (
+        message.body != item["text"]
+        or str(message.sender_id) != prepared["sender_id"]
+        or (str(message.recipient_id) if message.recipient_id else None)
+        != prepared["recipient_id"]
+        or message.group_source_id != group_source_id
+        or imported_message_time(existing)
+        != (
+            parse_datetime(prepared["occurred_at"]) if prepared["occurred_at"] else None
+        )
+    ):
+        raise AnalysisError("imessage_conflict")
+    for attachment in attachments:
+        previous = recorded.get(attachment.part)
+        if previous is None:
+            if message.is_archived:
+                raise AnalysisError("imessage_conflict")
+            attachment.context = existing
+            yield attachment
+        elif (previous.evidence_id, previous.kind, previous.path) != (
+            attachment.evidence_id,
+            attachment.kind,
+            attachment.path,
+        ):
+            raise AnalysisError("imessage_conflict")
+
+
+def _new_message(run, source, item, fields, parser_version, group_source_id):
+    values = item["values"]
+    prepared = values["import_message"]
+    submission_prefix = (
+        "whatsapp" if parser_version == WHATSAPP_PARSER_VERSION else "imessage"
+    )
+    submission_id = uuid5(source.item.pk, f"{submission_prefix}:{values['source_row']}")
+    message = TextMessageEvidence(
+        case_id=run.case_id,
+        uploaded_by=run.requested_by,
+        title=f"Imported message · row {values['source_row']}",
+        body=item["text"],
+        sender_id=prepared["sender_id"],
+        recipient_id=prepared["recipient_id"],
+        group_source_id=group_source_id,
+        occurred_at=parse_datetime(prepared["occurred_at"])
+        if prepared["occurred_at"] is not None
+        else None,
+        source=source.item.source,
+        source_description=source_row_description(
+            source.item.pk, values["source_row"], parser_version
+        ),
+        submission_id=submission_id,
+        image_source_anchor=submission_id if not item["text"] else None,
+    )
+    message._prepare_original()
+    key = None
+    fields["native_id_unique"] = item.get("native_id_unique")
+    if (
+        fields["native_id_unique"]
+        and message.body
+        and message.occurred_at
+        and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, fields["raw_timestamp"])
+    ):
+        native_id = fields["native_message_id"]
+        key = message_uuid_key(native_id, parser_version) or native_id
+    return key, message
+
+
+def _insert_batch(case, run, source, parser_version, pending, new_attachments):
+    from core.case_search.indexing import add_sources
+
+    linked = 0
+    matches = _matching_messages(case, source, parser_version, pending)
+    new_messages, new_contexts = [], []
+    for key, message, fields, attachments in pending:
+        match = matches.get(key)
+        if match is None:
+            new_messages.append(message)
+        else:
+            linked += 1
+        context = CommunicationContext(
+            case=case,
+            message_id=match or message.pk,
+            primary_message_id=None if match else message.pk,
+            linked_existing=match is not None,
+            source_document=source.item,
+            import_run=run,
+            **fields,
+        )
+        new_contexts.append(context)
+        for attachment in attachments:
+            attachment.context = context
+            new_attachments.append(attachment)
+    if new_messages:
+        TextMessageEvidence.objects.bulk_create(new_messages, batch_size=BATCH_SIZE)
+    if new_contexts:
+        CommunicationContext.objects.bulk_create(new_contexts, batch_size=BATCH_SIZE)
+    if new_attachments:
+        MessageImageAttachment.objects.bulk_create(
+            new_attachments, batch_size=BATCH_SIZE
+        )
+    if new_messages:
+        add_sources(case.pk, "message", [message.pk for message in new_messages])
+    return len(new_messages), linked
+
+
+def apply_import(
+    run, data, sources, *, publication=None, source_marker=None, originals=None
+):
+    """Publish bounded batches atomically; any failure rolls back the import."""
+    if not transaction.get_connection().in_atomic_block:
+        raise RuntimeError("Message publication requires a transaction.")
+    if originals is None and run.parameters.get("source_format") == "html":
+        raise RuntimeError("HTML publication requires rollback tracking for originals.")
+    case = get_case(run.requested_by, run.case_id, edit=True, lock=True)
+    source, preview = _confirmed_preview(run, case, sources)
+    expected, items = _verified_rows(run, sources, data, publication, source_marker)
     summary = expected["imessage"]
     preview_summary = preview.result.data.get("imessage", {})
     roles = message_import_roles(summary)
@@ -360,11 +480,6 @@ def apply_import(
     people_checked = False
     group_source_id = source.item.pk if summary.get("is_group") else None
     parser_version = summary["parser_version"]
-    submission_prefix = (
-        "whatsapp" if parser_version == WHATSAPP_PARSER_VERSION else "imessage"
-    )
-    from core.case_search.indexing import add_sources
-
     created = reused = linked = 0
     for batch in _publication_batches(items):
         existing_rows = {
@@ -383,7 +498,6 @@ def apply_import(
                 known_attachments.setdefault(entry.context_id, {})[entry.part] = entry
         for item in batch:
             values = item["values"]
-            prepared = values["import_message"]
             fields = {name: values[name] for name in CONTEXT_FIELDS}
             existing = existing_rows.get(values["source_row"])
             recorded = known_attachments.get(existing.pk, {}) if existing else {}
@@ -407,103 +521,22 @@ def apply_import(
                 _create_people(case, people, contexts)
                 people_checked = True
             if existing is not None:
-                message = existing.message
-                if (
-                    message.body != item["text"]
-                    or str(message.sender_id) != prepared["sender_id"]
-                    or (str(message.recipient_id) if message.recipient_id else None)
-                    != prepared["recipient_id"]
-                    or message.group_source_id != group_source_id
-                    or imported_message_time(existing)
-                    != (
-                        parse_datetime(prepared["occurred_at"])
-                        if prepared["occurred_at"]
-                        else None
+                new_attachments.extend(
+                    _additional_attachments(
+                        existing, item, group_source_id, attachments, recorded
                     )
-                ):
-                    raise AnalysisError("imessage_conflict")
-                for attachment in attachments:
-                    previous = recorded.get(attachment.part)
-                    if previous is None:
-                        if message.is_archived:
-                            raise AnalysisError("imessage_conflict")
-                        attachment.context = existing
-                        new_attachments.append(attachment)
-                    elif (previous.evidence_id, previous.kind, previous.path) != (
-                        attachment.evidence_id,
-                        attachment.kind,
-                        attachment.path,
-                    ):
-                        raise AnalysisError("imessage_conflict")
+                )
                 reused += 1
                 continue
-            submission_id = uuid5(
-                source.item.pk, f"{submission_prefix}:{values['source_row']}"
+            key, message = _new_message(
+                run, source, item, fields, parser_version, group_source_id
             )
-            message = TextMessageEvidence(
-                case=case,
-                uploaded_by=run.requested_by,
-                title=f"Imported message · row {values['source_row']}",
-                body=item["text"],
-                sender_id=prepared["sender_id"],
-                recipient_id=prepared["recipient_id"],
-                group_source_id=group_source_id,
-                occurred_at=parse_datetime(prepared["occurred_at"])
-                if prepared["occurred_at"] is not None
-                else None,
-                source=source.item.source,
-                source_description=source_row_description(
-                    source.item.pk, values["source_row"], parser_version
-                ),
-                submission_id=submission_id,
-                image_source_anchor=submission_id if not item["text"] else None,
-            )
-            message._prepare_original()
-            key = None
-            fields["native_id_unique"] = item.get("native_id_unique")
-            if (
-                fields["native_id_unique"]
-                and message.body
-                and message.occurred_at
-                and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, fields["raw_timestamp"])
-            ):
-                native_id = fields["native_message_id"]
-                key = message_uuid_key(native_id, parser_version) or native_id
             pending.append((key, message, fields, attachments))
-        matches = _matching_messages(case, source, parser_version, pending)
-        new_messages, new_contexts = [], []
-        for key, message, fields, attachments in pending:
-            match = matches.get(key)
-            if match is None:
-                new_messages.append(message)
-            else:
-                linked += 1
-            context = CommunicationContext(
-                case=case,
-                message_id=match or message.pk,
-                primary_message_id=None if match else message.pk,
-                linked_existing=match is not None,
-                source_document=source.item,
-                import_run=run,
-                **fields,
-            )
-            new_contexts.append(context)
-            for attachment in attachments:
-                attachment.context = context
-                new_attachments.append(attachment)
-        if new_messages:
-            TextMessageEvidence.objects.bulk_create(new_messages, batch_size=BATCH_SIZE)
-        if new_contexts:
-            CommunicationContext.objects.bulk_create(
-                new_contexts, batch_size=BATCH_SIZE
-            )
-        if new_attachments:
-            MessageImageAttachment.objects.bulk_create(
-                new_attachments, batch_size=BATCH_SIZE
-            )
-        if new_messages:
-            add_sources(case.pk, "message", [message.pk for message in new_messages])
-            created += len(new_messages)
+        added, matched = _insert_batch(
+            case, run, source, parser_version, pending, new_attachments
+        )
+        created += added
+        linked += matched
     if media:
         data.update(
             imessage=summary.copy(),

@@ -217,6 +217,118 @@ class GatewayClient:
             raise AnalysisError("execution_changed")
         return execution
 
+    def _reserve_attempt(self, case, purpose, model, request_bytes):
+        usage_context = {}
+        if self.chat_turn is not None:
+            actor_id = self.chat_turn.asked_by_id
+            usage_context = {
+                "chat_turn": self.chat_turn,
+                "operation": "evidence_chat",
+            }
+        elif self.daily_report is not None:
+            actor_id = case.owner_id
+            usage_context = {
+                "daily_report": self.daily_report,
+                "operation": "daily_report",
+            }
+        else:
+            actor_id = self.run.requested_by_id
+        reserve_inference(
+            actor_id,
+            case.pk,
+            request_bytes,
+            recording_transcription=(
+                purpose == "transcription"
+                and self.run is not None
+                and self.run.operation in {"transcription", TRANSCRIPTION_COMPARISON}
+            ),
+        )
+        return GatewayRequest.objects.create(
+            case=case,
+            run=self.run,
+            model=model,
+            request_bytes=request_bytes,
+            **usage_context,
+        )
+
+    def _send(self, purpose, execution, content_type, body):
+        self.authorize()
+        if not gateway_route_configured(purpose, execution):
+            raise AnalysisError("gateway_not_configured")
+        timeout = self._timeout(execution)
+        url, headers = endpoint_and_headers(execution)
+        if self.chat_turn is not None:
+            headers["cf-aig-request-timeout"] = str(timeout * 1000)
+        headers["Content-Type"] = content_type
+        request = Request(url, data=body, headers=headers, method="POST")
+        send = partial(_exchange, request, timeout, execution["max_response_bytes"])
+        if self.deadline is None:
+            raw, failure = send()
+        else:
+            raw, failure = bounded_transport(send, slots=_chat_slots, timeout=timeout)
+            if time.monotonic() >= self.deadline:
+                raise TimeoutError
+        return raw, failure
+
+    @staticmethod
+    def _decode_response(raw, execution, catalog_audio):
+        api = execution["api"]
+        if len(raw) > execution["max_response_bytes"]:
+            raise AnalysisError("gateway_output_limit")
+        result = decode_json(raw)
+        if not isinstance(result, dict) or result.get("success") is False:
+            raise AnalysisError("gateway_invalid_response")
+        if api == "audio-run" and result.get("state", "Completed") != "Completed":
+            raise AnalysisError("gateway_incomplete_response")
+        result = result.get("result", result)
+        if not isinstance(result, dict):
+            raise AnalysisError("gateway_invalid_response")
+        tokens = result.get("usage", {})
+        if catalog_audio:
+            from core.analysis.gateway_audio import decode_audio_response
+
+            result = decode_audio_response(execution, result)
+        return result, tokens
+
+    @staticmethod
+    def _complete_attempt(usage, response_bytes, api, tokens, reservation):
+        usage.status = "complete"
+        usage.response_bytes = response_bytes
+        if isinstance(tokens, dict):
+            token_keys = ("input_tokens", "output_tokens")
+            if api in {"workers-ai", "chat-completions"}:
+                token_keys = ("prompt_tokens", "completion_tokens")
+            for field, key in zip(
+                ("input_tokens", "output_tokens"), token_keys, strict=True
+            ):
+                value = tokens.get(key)
+                if (
+                    isinstance(value, int)
+                    and not isinstance(value, bool)
+                    and 0 <= value < 2**31
+                ):
+                    setattr(usage, field, value)
+        usage.save()
+        if reservation:
+            input_tokens = usage.input_tokens
+            if api == "messages" and input_tokens is not None:
+                # Anthropic reports cached tokens outside its input total.
+                for key in (
+                    "cache_creation_input_tokens",
+                    "cache_read_input_tokens",
+                ):
+                    cached = tokens.get(key, 0)
+                    if type(cached) is not int or not 0 <= cached < 2**31:
+                        input_tokens = None
+                        break
+                    input_tokens += cached
+            reservation.settle(input_tokens, usage.output_tokens)
+            if (
+                usage.output_tokens is not None
+                and usage.output_tokens > reservation.output_limit
+            ):
+                raise AnalysisError("gateway_output_limit")
+
     def request(self, purpose, payload):
         self.last_receipt_id = None
         if settings.PANDECT_AIRGAP:
@@ -273,39 +385,7 @@ class GatewayClient:
                 )
                 if reservation:
                     body = encode_json(payload | {output_key: reservation.output_limit})
-                usage_context = {}
-                if self.chat_turn is not None:
-                    actor_id = self.chat_turn.asked_by_id
-                    usage_context = {
-                        "chat_turn": self.chat_turn,
-                        "operation": "evidence_chat",
-                    }
-                elif self.daily_report is not None:
-                    actor_id = case.owner_id
-                    usage_context = {
-                        "daily_report": self.daily_report,
-                        "operation": "daily_report",
-                    }
-                else:
-                    actor_id = self.run.requested_by_id
-                reserve_inference(
-                    actor_id,
-                    case.pk,
-                    len(body),
-                    recording_transcription=(
-                        purpose == "transcription"
-                        and self.run is not None
-                        and self.run.operation
-                        in {"transcription", TRANSCRIPTION_COMPARISON}
-                    ),
-                )
-                usage = GatewayRequest.objects.create(
-                    case=case,
-                    run=self.run,
-                    model=model,
-                    request_bytes=len(body),
-                    **usage_context,
-                )
+                usage = self._reserve_attempt(case, purpose, model, len(body))
             self.last_receipt_id = str(usage.pk)
             target = _inference_target(usage)
             started = time.monotonic()
@@ -319,26 +399,7 @@ class GatewayClient:
                 attempt + 1,
             )
             try:
-                self.authorize()
-                if not gateway_route_configured(purpose, execution):
-                    raise AnalysisError("gateway_not_configured")
-                timeout = self._timeout(execution)
-                url, headers = endpoint_and_headers(execution)
-                if self.chat_turn is not None:
-                    headers["cf-aig-request-timeout"] = str(timeout * 1000)
-                headers["Content-Type"] = content_type
-                request = Request(url, data=body, headers=headers, method="POST")
-                send = partial(
-                    _exchange, request, timeout, execution["max_response_bytes"]
-                )
-                if self.deadline is None:
-                    raw, failure = send()
-                else:
-                    raw, failure = bounded_transport(
-                        send, slots=_chat_slots, timeout=timeout
-                    )
-                    if time.monotonic() >= self.deadline:
-                        raise TimeoutError
+                raw, failure = self._send(purpose, execution, content_type, body)
                 if failure:
                     status, usage.status, usage.response_bytes = failure
                     usage.save(update_fields=["status", "response_bytes"])
@@ -358,60 +419,8 @@ class GatewayClient:
                         self.authorize()
                         continue
                     raise AnalysisError("gateway_" + usage.status)
-                if len(raw) > execution["max_response_bytes"]:
-                    raise AnalysisError("gateway_output_limit")
-                result = decode_json(raw)
-                if not isinstance(result, dict) or result.get("success") is False:
-                    raise AnalysisError("gateway_invalid_response")
-                if (
-                    api == "audio-run"
-                    and result.get("state", "Completed") != "Completed"
-                ):
-                    raise AnalysisError("gateway_incomplete_response")
-                result = result.get("result", result)
-                if not isinstance(result, dict):
-                    raise AnalysisError("gateway_invalid_response")
-                tokens = result.get("usage", {})
-                if catalog_audio:
-                    from core.analysis.gateway_audio import decode_audio_response
-
-                    result = decode_audio_response(execution, result)
-                usage.status = "complete"
-                usage.response_bytes = len(raw)
-                if isinstance(tokens, dict):
-                    token_keys = ("input_tokens", "output_tokens")
-                    if api in {"workers-ai", "chat-completions"}:
-                        token_keys = ("prompt_tokens", "completion_tokens")
-                    for field, key in zip(
-                        ("input_tokens", "output_tokens"), token_keys, strict=True
-                    ):
-                        value = tokens.get(key)
-                        if (
-                            isinstance(value, int)
-                            and not isinstance(value, bool)
-                            and 0 <= value < 2**31
-                        ):
-                            setattr(usage, field, value)
-                usage.save()
-                if reservation:
-                    input_tokens = usage.input_tokens
-                    if api == "messages" and input_tokens is not None:
-                        # Anthropic reports cached tokens outside its input total.
-                        for key in (
-                            "cache_creation_input_tokens",
-                            "cache_read_input_tokens",
-                        ):
-                            cached = tokens.get(key, 0)
-                            if type(cached) is not int or not 0 <= cached < 2**31:
-                                input_tokens = None
-                                break
-                            input_tokens += cached
-                    reservation.settle(input_tokens, usage.output_tokens)
-                    if (
-                        usage.output_tokens is not None
-                        and usage.output_tokens > reservation.output_limit
-                    ):
-                        raise AnalysisError("gateway_output_limit")
+                result, tokens = self._decode_response(raw, execution, catalog_audio)
+                self._complete_attempt(usage, len(raw), api, tokens, reservation)
                 self.authorize()
                 return result
             except PermissionDenied, Http404:

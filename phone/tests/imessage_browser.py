@@ -85,6 +85,7 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 page.wait_for_url(re.compile(r"/imessage/[0-9a-f-]+/$"))
                 preview = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
                 self.db(process_run, preview)
+                page.clock.install()
                 page.reload()
                 expect(
                     page.get_by_text("Attachment-only message", exact=True)
@@ -107,7 +108,40 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 )
                 match_button.focus()
                 expect(match_button).to_be_focused()
-                page.keyboard.press("Enter")
+                # The server accepts the attachment, but its receipt never reaches
+                # the browser. A retry must reconcile the manifest before sending.
+                target = self.live_server_url + upload_url
+                page.evaluate(
+                    """target => {
+                    const send = window.fetch;
+                    window.fetch = async (url, options) => {
+                        const response = await send(url, options);
+                        if (response.url === target && response.ok) {
+                            window.fetch = send;
+                            response.json = () => new Promise((_, reject) => {
+                                options.signal.addEventListener("abort", () => {
+                                    reject(options.signal.reason);
+                                });
+                            });
+                        }
+                        return response;
+                    };
+                }""",
+                    target,
+                )
+                with page.expect_response(target) as receipt:
+                    page.keyboard.press("Enter")
+                expect(folder_input).to_be_disabled()
+                self.assertTrue(receipt.value.ok)
+                page.clock.fast_forward(181000)
+                expect(folder_input).to_be_enabled()
+                expect(page.locator("[data-image-upload-status]")).to_contain_text(
+                    "timed out"
+                )
+                expect(page.locator("[data-image-upload-status]")).not_to_contain_text(
+                    "upload failed"
+                )
+                page.get_by_role("button", name="Retry attachment uploads").click()
                 expect(page.locator("[data-image-upload-status]")).to_have_text(
                     "1 of 1 referenced files supplied."
                 )

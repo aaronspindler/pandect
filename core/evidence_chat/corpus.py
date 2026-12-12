@@ -779,6 +779,33 @@ def material(
     return found
 
 
+def candidate_rows(
+    case, include_archived, through, filters, original_kinds, count_filters
+):
+    from .search_scope import scope_rows
+
+    for surface, kind in surfaces():
+        if original_kinds is not None and (
+            surface != "original" or kind not in original_kinds
+        ):
+            continue
+        queryset = scope_rows(
+            rows(case, surface, kind, include_archived, through),
+            case,
+            surface,
+            kind,
+            filters,
+            include_recordings=True,
+        )
+        if count_filters:
+            from .engine_counts import count_candidates
+
+            queryset = count_candidates(
+                queryset, case, kind, count_filters, through=through
+            )
+        yield surface, kind, queryset
+
+
 def discover(
     case,
     include_archived,
@@ -791,33 +818,13 @@ def discover(
     selected_rows=None,
 ):
     """Stream the evidence inventory without loading whole text bodies or recordings."""
-    from .search_scope import dependencies_in_scope, scope_rows
+    from .search_scope import dependencies_in_scope
 
-    def ordinary_rows():
-        for surface, kind in surfaces():
-            if original_kinds is not None and (
-                surface != "original" or kind not in original_kinds
-            ):
-                continue
-            queryset = scope_rows(
-                rows(case, surface, kind, include_archived, through),
-                case,
-                surface,
-                kind,
-                filters,
-                include_recordings=True,
-            )
-            if count_filters:
-                from .engine_counts import count_candidates
-
-                queryset = count_candidates(
-                    queryset, case, kind, count_filters, through=through
-                )
-            yield surface, kind, queryset
-
-    for surface, kind, queryset in (
-        ordinary_rows() if selected_rows is None else selected_rows
-    ):
+    if selected_rows is None:
+        selected_rows = candidate_rows(
+            case, include_archived, through, filters, original_kinds, count_filters
+        )
+    for surface, kind, queryset in selected_rows:
         sources, last_result, scoped = None, None, None
         if surface in ("passage", "finding"):
             queryset = queryset.order_by("result_id", "item_index", "pk")

@@ -166,6 +166,17 @@ exclude these messages. A trip uses its saved interval. Pandect keeps locators,
 hashes and delivery state to verify the match and reopen the exact original
 passage, attachment, record or finding.
 
+Changes to an index with an item failure wake one indexing job. Additional
+changes join the queued work and preserve any scheduled retry. A reviewed
+evidence deletion marks receipts for removal in groups of up to 500 source
+IDs, including uploads whose confirmation never arrived.
+
+Pandect records usage for built-in and R2 uploads and search queries after
+the index transaction commits. If a usage write fails, Pandect logs
+`search_accounting_deferred` and queues a database retry with the original
+receipt IDs and byte counts. Indexing can continue independently. The retry
+contains no query or passage text and never sends another provider request.
+
 With built-in storage, each case can upload four receipts at once, with privacy
 and external service policy checked per upload. The worker can check 50 recent
 item statuses, up to ten exact receipt filenames, and up to two additional

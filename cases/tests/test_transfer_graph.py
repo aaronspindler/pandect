@@ -55,6 +55,7 @@ from people.models import Person
 from phone.analysis.deterministic.imessage import HEADERS
 from phone.grouping_models import ConversationPairRevision, DailyConversationReport
 from phone.imessage_imports import confirm_import, start_preview
+from phone.instagram_models import InstagramSource, InstagramThread
 from phone.models import (
     CallEvidenceAttachment,
     CallHistoryImport,
@@ -126,6 +127,34 @@ class TransferGraphTests(TestCase):
             source_url="https://example.test/source",
             body="Original observation with an exact chat citation.",
         )
+
+    def test_multiple_pages_can_share_one_instagram_thread_in_both_formats(self):
+        thread = InstagramThread.objects.create(
+            case=self.case, title="Synthetic thread", thread_path="inbox/synthetic"
+        )
+        with TemporaryDirectory() as directory, self.settings(MEDIA_ROOT=directory):
+            for number in (1, 2):
+                name = f"message_{number}.json"
+                page = DocumentEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.editor,
+                    title=name,
+                    file=ContentFile(b'{"messages":[]}', name=name),
+                )
+                InstagramSource.objects.create(
+                    thread=thread,
+                    document=page,
+                    page_number=number,
+                    path=name,
+                )
+            graph, _ = capture(self.case)
+            with DiskRecords.open(1024**2) as records:
+                large, _ = capture(self.case, records=records)
+                for package in (graph, large):
+                    self.assertEqual(
+                        len(package["records"]["phone.instagramsource"]), 2
+                    )
+                    validate(package)
 
     def test_same_owner_reexports_keep_historical_authors_distinct(self):
         TextEvidence.objects.filter(pk=self.text.pk).update(uploaded_by=self.owner)

@@ -9,8 +9,13 @@ import sys
 import time
 from http.client import HTTPException
 from urllib.error import HTTPError
-from urllib.parse import quote, urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urlencode, urlsplit
+from urllib.request import Request, build_opener
+
+if __name__ == "__main__" and not __package__:
+    import workflow_inputs as workflow
+else:
+    from scripts import workflow_inputs as workflow
 
 WORKER_STOP_GRACE_SECONDS = 15 * 60
 CELERY_BASELINE = "domain-apps-v1-celery"
@@ -36,39 +41,11 @@ class TransientReadError(DeploymentError):
     pass
 
 
-class NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def required(name):
-    value = os.environ.get(name, "")
-    if not value:
-        raise DeploymentError(f"Set {name} in the workflow environment.")
-    return value
-
-
-def runner_file(name):
-    path = os.path.realpath(required(name))
-    root = os.path.realpath(required("RUNNER_TEMP"))
-    if not path.startswith(root + os.sep):
-        raise DeploymentError(f"{name} must stay inside RUNNER_TEMP.")
-    return path
-
-
-def github_base():
-    if required("GITHUB_API_URL").rstrip("/") != "https://api.github.com":
-        raise DeploymentError("Only the public GitHub API is supported.")
-    repository = required("GITHUB_REPOSITORY")
-    if not re.fullmatch(
-        r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}", repository
-    ):
-        raise DeploymentError("Invalid GitHub repository identity.")
-    return f"https://api.github.com/repos/{quote(repository, safe='/')}"
+inputs = workflow.WorkflowInputs(DeploymentError)
 
 
 def release_version():
-    version = required("PANDECT_VERSION")
+    version = inputs.required("PANDECT_VERSION")
     if not re.fullmatch(r"v(0|[1-9][0-9]{0,19})\.(0|[1-9][0-9]{0,19})", version):
         raise DeploymentError("Invalid deployment version; expected vN.N.")
     return version
@@ -86,9 +63,9 @@ def api(url, headers=None, data=None):
         },
     )
     try:
-        with build_opener(NoRedirect()).open(request, timeout=30) as response:
-            body = response.read(2 * 1024 * 1024 + 1)
-        if len(body) > 2 * 1024 * 1024:
+        with build_opener(workflow.NoRedirect()).open(request, timeout=30) as response:
+            body = response.read(workflow.MAX_RESPONSE_BYTES + 1)
+        if len(body) > workflow.MAX_RESPONSE_BYTES:
             raise DeploymentError("Deployment API response exceeded its size limit.")
         return json.loads(body) if body else None
     except HTTPError as error:
@@ -114,20 +91,20 @@ def api(url, headers=None, data=None):
 
 def preflight():
     """Check the triggering CI attempt without accessing production credentials."""
-    sha = required("TESTED_SHA")
-    repository = required("GITHUB_REPOSITORY")
-    run_id = required("CI_RUN_ID")
-    attempt = required("CI_RUN_ATTEMPT")
+    sha = inputs.required("TESTED_SHA")
+    repository = inputs.required("GITHUB_REPOSITORY")
+    run_id = inputs.required("CI_RUN_ID")
+    attempt = inputs.required("CI_RUN_ATTEMPT")
     if (
-        not re.fullmatch(r"[0-9a-f]{40}", sha)
-        or not re.fullmatch(r"[1-9][0-9]{0,19}", run_id)
-        or not re.fullmatch(r"[1-9][0-9]{0,19}", attempt)
+        not workflow.SHA_PATTERN.fullmatch(sha)
+        or not workflow.RUN_NUMBER.fullmatch(run_id)
+        or not workflow.RUN_NUMBER.fullmatch(attempt)
     ):
         raise DeploymentError("Invalid CI run identity.")
-    output_path = runner_file("GITHUB_OUTPUT")
+    output_path = inputs.runner_file("GITHUB_OUTPUT")
     attempt = int(attempt)
-    base = f"{github_base()}/actions/runs/{run_id}"
-    headers = {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"}
+    base = f"{inputs.github_base()}/actions/runs/{run_id}"
+    headers = {"Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}"}
     run = api(f"{base}/attempts/{attempt}", headers)
     if (
         not isinstance(run, dict)
@@ -219,16 +196,18 @@ def preflight():
         message = "Skipped production deployment and release: " + reason
     print(message)
     if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(runner_file("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8") as summary:
+        with open(
+            inputs.runner_file("GITHUB_STEP_SUMMARY"), "a", encoding="utf-8"
+        ) as summary:
             summary.write(message + "\n")
 
 
 def eligible_release(sha):
     """Accept only forward commits on the current main history."""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    if not workflow.SHA_PATTERN.fullmatch(sha):
         raise DeploymentError("Invalid CI commit identity.")
-    base = github_base()
-    headers = {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"}
+    base = inputs.github_base()
+    headers = {"Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}"}
     comparison = api(f"{base}/compare/{sha}...main", headers)
     if not isinstance(comparison, dict) or comparison.get("status") not in {
         "ahead",
@@ -262,7 +241,7 @@ def eligible_release(sha):
 
 
 def dokploy_origin():
-    value = required("DOKPLOY_URL").rstrip("/")
+    value = inputs.required("DOKPLOY_URL").rstrip("/")
     if not re.fullmatch(r"https://[A-Za-z0-9.:\[\]-]{1,260}", value):
         raise DeploymentError("DOKPLOY_URL must be an HTTPS origin.")
     origin = urlsplit(value)
@@ -275,20 +254,13 @@ def dokploy(path, data=None, **query):
     url = f"{dokploy_origin()}/api/{path}"
     if query:
         url += "?" + urlencode(query)
-    return api(url, {"x-api-key": required("DOKPLOY_API_KEY")}, data)
-
-
-def run_number(name):
-    value = required(name)
-    if not re.fullmatch(r"[1-9][0-9]{0,19}", value):
-        raise DeploymentError(f"Invalid run number in {name}.")
-    return value
+    return api(url, {"x-api-key": inputs.required("DOKPLOY_API_KEY")}, data)
 
 
 def rollout_log_url():
-    origin = urlsplit(required("GITHUB_SERVER_URL"))
-    run_id = run_number("GITHUB_RUN_ID")
-    attempt = run_number("GITHUB_RUN_ATTEMPT")
+    origin = urlsplit(inputs.required("GITHUB_SERVER_URL"))
+    run_id = inputs.run_number("GITHUB_RUN_ID")
+    attempt = inputs.run_number("GITHUB_RUN_ATTEMPT")
     if (
         origin.scheme != "https"
         or not origin.hostname
@@ -300,28 +272,23 @@ def rollout_log_url():
     ):
         raise DeploymentError("Invalid GitHub rollout log identity.")
     return (
-        f"{origin.geturl()}/{required('GITHUB_REPOSITORY')}/actions/runs/{run_id}"
+        f"{origin.geturl()}/{inputs.required('GITHUB_REPOSITORY')}/actions/runs/{run_id}"
         f"/attempts/{attempt}"
     )
 
 
 def rollout_payload(image):
-    return {
-        "ci_run_id": run_number("CI_RUN_ID"),
-        "ci_run_attempt": run_number("CI_RUN_ATTEMPT"),
-        "cd_run_id": run_number("GITHUB_RUN_ID"),
-        "cd_run_attempt": run_number("GITHUB_RUN_ATTEMPT"),
-        "image": image,
-        "version": release_version(),
-    }
+    return inputs.rollout_payload(
+        image, release_version(), attempt="GITHUB_RUN_ATTEMPT"
+    )
 
 
 def create_rollout(sha, image):
     """Record the exact image revision before changing either runtime service."""
     rollout_log_url()
     result = api(
-        f"{github_base()}/deployments",
-        {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"},
+        f"{inputs.github_base()}/deployments",
+        {"Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}"},
         {
             "ref": sha,
             "task": "pandect-rollout",
@@ -333,15 +300,7 @@ def create_rollout(sha, image):
             "payload": rollout_payload(image),
         },
     )
-    if (
-        not isinstance(result, dict)
-        or type(result.get("id")) is not int
-        or result["id"] <= 0
-        or result.get("sha") != sha
-        or result.get("ref") != sha
-        or result.get("task") != "pandect-rollout"
-        or result.get("environment") != "production"
-    ):
+    if not workflow.rollout_identity(result) or result["sha"] != sha:
         raise DeploymentError("GitHub did not confirm the exact rollout identity.")
     return result["id"]
 
@@ -351,8 +310,8 @@ def mark_rollout(deployment_id, state, worker_task=None):
     if worker_task:
         data["description"] = worker_checkpoint(worker_task)
     result = api(
-        f"{github_base()}/deployments/{deployment_id}/statuses",
-        {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"},
+        f"{inputs.github_base()}/deployments/{deployment_id}/statuses",
+        {"Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}"},
         data,
     )
     if (
@@ -366,7 +325,7 @@ def mark_rollout(deployment_id, state, worker_task=None):
 
 def latest_rollout(base, headers):
     response = api(
-        f"{base}/deployments?environment=production&task=pandect-rollout&per_page=1",
+        f"{base}/{workflow.LATEST_ROLLOUT}",
         headers,
     )
     if response == []:
@@ -378,23 +337,16 @@ def latest_rollout(base, headers):
     ):
         raise DeploymentError("GitHub did not return an unambiguous rollout history.")
     record = response[0]
-    if (
-        type(record.get("id")) is not int
-        or record["id"] <= 0
-        or record.get("task") != "pandect-rollout"
-        or record.get("environment") != "production"
-        or not isinstance(record.get("sha"), str)
-        or not re.fullmatch(r"[0-9a-f]{40}", record["sha"])
-        or record.get("sha") != record.get("ref")
-        or not isinstance(record.get("payload"), dict)
+    if not workflow.rollout_identity(record) or not isinstance(
+        record.get("payload"), dict
     ):
         raise DeploymentError("The latest rollout identity is invalid.")
     return record
 
 
 def previous_rollout():
-    base = github_base()
-    headers = {"Authorization": f"Bearer {required('GITHUB_TOKEN')}"}
+    base = inputs.github_base()
+    headers = {"Authorization": f"Bearer {inputs.required('GITHUB_TOKEN')}"}
     record = latest_rollout(base, headers)
     if not record:
         return {}, {}
@@ -509,7 +461,7 @@ def resume_worker(record, status, application, sha, image):
     previous_attempt = payload.get("cd_run_attempt", "")
     if (
         not isinstance(previous_attempt, str)
-        or not re.fullmatch(r"[1-9][0-9]{0,19}", previous_attempt)
+        or not workflow.RUN_NUMBER.fullmatch(previous_attempt)
         or int(previous_attempt) >= int(expected.pop("cd_run_attempt"))
         or any(payload.get(key) != value for key, value in expected.items())
     ):
@@ -703,11 +655,11 @@ def deploy(application_id, image, sha, service, marker=None):
             "applicationId": application_id,
             "dockerImage": image,
             "registryUrl": "ghcr.io",
-            "username": required("GITHUB_REPOSITORY").split("/", 1)[0],
-            "password": required("DOKPLOY_REGISTRY_PASSWORD"),
+            "username": inputs.required("GITHUB_REPOSITORY").split("/", 1)[0],
+            "password": inputs.required("DOKPLOY_REGISTRY_PASSWORD"),
         },
     )
-    title = f"Deploy {service} {version} CI {required('CI_RUN_ID')}"
+    title = f"Deploy {service} {version} CI {inputs.required('CI_RUN_ID')}"
     started_at = time.monotonic()
     dokploy(
         "application.deploy",
@@ -740,15 +692,15 @@ def summarize_elapsed(summary_path, phase, start):
 
 def main():
     release_version()
-    sha = required("TESTED_SHA")
-    repository = required("GITHUB_REPOSITORY")
-    if not re.fullmatch(r"[0-9a-f]{40}", sha):
+    sha = inputs.required("TESTED_SHA")
+    repository = inputs.required("GITHUB_REPOSITORY")
+    if not workflow.SHA_PATTERN.fullmatch(sha):
         raise DeploymentError("Invalid CI commit identity.")
     if not eligible_release(sha):
         return
-    output_path = runner_file("GITHUB_OUTPUT")
+    output_path = inputs.runner_file("GITHUB_OUTPUT")
     summary_path = (
-        runner_file("GITHUB_STEP_SUMMARY")
+        inputs.runner_file("GITHUB_STEP_SUMMARY")
         if os.environ.get("GITHUB_STEP_SUMMARY")
         else None
     )
@@ -761,19 +713,16 @@ def main():
             "See docs/operations.md."
         )
     dokploy_origin()
-    required("DOKPLOY_API_KEY")
-    required("DOKPLOY_REGISTRY_PASSWORD")
-    required("CI_RUN_ID")
-    image = required("PANDECT_IMAGE")
-    expected = f"ghcr.io/{repository.lower()}@sha256:"
-    if not image.startswith(expected) or not re.fullmatch(
-        r"[0-9a-f]{64}", image.removeprefix(expected)
-    ):
+    inputs.required("DOKPLOY_API_KEY")
+    inputs.required("DOKPLOY_REGISTRY_PASSWORD")
+    inputs.required("CI_RUN_ID")
+    image = inputs.required("PANDECT_IMAGE")
+    if not workflow.immutable_image(repository, image):
         raise DeploymentError(
             "Image must identify this repository by immutable digest."
         )
-    worker_id = required("DOKPLOY_WORKER_APPLICATION_ID")
-    web_id = required("DOKPLOY_WEB_APPLICATION_ID")
+    worker_id = inputs.required("DOKPLOY_WORKER_APPLICATION_ID")
+    web_id = inputs.required("DOKPLOY_WEB_APPLICATION_ID")
     if worker_id == web_id:
         raise DeploymentError("Worker and web must use separate Dokploy applications.")
     record, status = previous_rollout()
@@ -819,7 +768,7 @@ def main():
     with open(output_path, "a", encoding="utf-8") as output:
         output.write(
             f"deployed=true\ndeployment_id={deployment_id}\n"
-            f"deployment_attempt={run_number('GITHUB_RUN_ATTEMPT')}\n"
+            f"deployment_attempt={inputs.run_number('GITHUB_RUN_ATTEMPT')}\n"
         )
 
 

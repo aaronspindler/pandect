@@ -23,6 +23,7 @@ from core.storage import (
     canonical_bytes,
     open_private_file,
     original_upload_path,
+    private_file,
     staged_file_upload,
 )
 from core.task_delivery import TaskStatus
@@ -41,7 +42,7 @@ from phone.instagram_parser import (
     instagram_page_path,
     parse_instagram_page,
 )
-from phone.message_import_files import _recognized_attachment
+from phone.message_import_files import recognized_attachment, upload_matches_path
 from phone.models import CommunicationContext, InstagramReview, InstagramStagedFile
 
 SOURCE_LIMIT = MAX_PAGE_BYTES
@@ -114,46 +115,84 @@ def _page_summary(page):
     }
 
 
-def _supplement_sources(case, thread):
-    sources = []
-    for source in thread.sources.filter(document__case=case).select_related("document"):
-        document = source.document
-        if document.is_archived:
-            raise InstagramImportError(
-                "Restore the original source pages before adding attachments."
-            )
-        page = read_page(case.pk, document, path=source.path, digest=document.sha256)
-        sources.append(
-            {
-                "document": str(document.pk),
-                "path": source.path,
-                "sha256": document.sha256,
-                "size": document.byte_size,
-                "details": _page_summary(page),
-            }
-        )
+def _retained_pages(case, thread):
+    sources = list(
+        thread.sources.filter(thread__case=case, document__case=case).select_related(
+            "document"
+        )[: MAX_PAGES + 1]
+    )
     if not sources:
         raise InstagramImportError("This conversation has no retained source pages.")
+    if any(source.document.is_archived for source in sources):
+        raise InstagramImportError(
+            "Restore the original source pages before adding attachments."
+        )
+    if (
+        len(sources) > MAX_PAGES
+        or sum(source.document.byte_size for source in sources) > MAX_THREAD_BYTES
+    ):
+        raise InstagramImportError("This conversation exceeds the source page limit.")
     return sources
+
+
+def _page_identity(source):
+    return {
+        "document": str(source.document_id),
+        "path": source.path,
+        "sha256": source.document.sha256,
+        "size": source.document.byte_size,
+    }
+
+
+def checked_pages(case, thread, entries):
+    pages = _retained_pages(case, thread)
+    expected = [
+        {key: entry.get(key) for key in ("document", "path", "sha256", "size")}
+        for entry in entries
+    ]
+    if [_page_identity(source) for source in pages] != expected:
+        raise InstagramImportError("A retained source page changed or was archived.")
+    return pages
+
+
+def _submitted_review(case, actor, thread, submission_id):
+    review = InstagramReview.objects.filter(pk=submission_id).first()
+    if review is not None:
+        if (review.case_id, review.requested_by_id) != (case.pk, actor.pk):
+            raise Http404
+        if review.state != ReviewState.COMPLETE and review.thread_id != (
+            thread.pk if thread else None
+        ):
+            raise InstagramImportError("Start a new review for this conversation.")
+    return review
 
 
 def create_review(case, actor, *, thread=None, submission_id=None):
     from phone.instagram_publication import expire_review
 
     submission_id = submission_id or uuid4()
+    entries = []
+    if thread:
+        get_case(actor, case.pk, edit=True)
+        if thread.case_id != case.pk:
+            raise Http404
+        if review := _submitted_review(case, actor, thread, submission_id):
+            return review
+        # Read and parse originals before taking the case lock.
+        for source in _retained_pages(case, thread):
+            page = read_page(
+                case.pk,
+                source.document,
+                path=source.path,
+                digest=source.document.sha256,
+            )
+            entries.append(_page_identity(source) | {"details": _page_summary(page)})
     with transaction.atomic():
         get_case(actor, case.pk, edit=True, lock=True)
-        if thread and thread.case_id != case.pk:
-            raise Http404
-        review = InstagramReview.objects.filter(pk=submission_id).first()
-        if review is not None:
-            if (review.case_id, review.requested_by_id) != (case.pk, actor.pk):
-                raise Http404
-            if review.state != ReviewState.COMPLETE and review.thread_id != (
-                thread.pk if thread else None
-            ):
-                raise InstagramImportError("Start a new review for this conversation.")
+        if review := _submitted_review(case, actor, thread, submission_id):
             return review
+        if thread:
+            checked_pages(case, thread, entries)
         active = InstagramReview.objects.filter(
             case=case,
             requested_by=actor,
@@ -169,7 +208,7 @@ def create_review(case, actor, *, thread=None, submission_id=None):
             case=case,
             requested_by=actor,
             thread=thread,
-            retained_sources=_supplement_sources(case, thread) if thread else [],
+            retained_sources=entries,
             expires_at=timezone.now() + REVIEW_LIFETIME,
         )
         expire_review.using(run_after=review.expires_at).enqueue(
@@ -343,16 +382,7 @@ def review_snapshot(review, *, files=None):
     }
 
 
-def _stage_metadata(review, path, kind, upload, digest):
-    if kind == FileKind.SOURCE:
-        if review.thread_id:
-            raise InstagramImportError(
-                "This review uses already retained source pages."
-            )
-        upload.seek(0)
-        raw = upload.read(SOURCE_LIMIT + 1)
-        upload.seek(0)
-        return _page_summary(parse_instagram_page(raw, path))
+def _media_metadata(review, path, upload, digest):
     page_matches = (
         review.files.filter(
             case_id=review.case_id,
@@ -375,96 +405,133 @@ def _stage_metadata(review, path, kind, upload, digest):
     retained = _retained_media(review, path=path).get(path)
     if retained and digest != retained:
         raise InstagramImportError("The file differs from the retained attachment.")
-    if not _recognized_attachment(upload, expected_kind):
+    if not recognized_attachment(upload, expected_kind):
         raise InstagramImportError(
             "The file does not match the reported attachment type."
         )
     return {"type": expected_kind}
 
 
+@transaction.atomic
+def _reserve_upload(staged, upload):
+    review = get_review(staged.case, staged.uploaded_by, staged.review_id, lock=True)
+    _require_draft(review)
+    previous = review.files.filter(path=staged.path).first()
+    if previous:
+        if (
+            previous.sha256 != staged.sha256
+            or previous.kind != staged.kind
+            or previous.byte_size != staged.byte_size
+        ):
+            raise InstagramImportError(
+                "Different bytes were already supplied for this path."
+            )
+        return previous
+    usage = review.files.aggregate(size=Sum("byte_size", default=0))
+    if usage["size"] + staged.byte_size > MAX_REVIEW_BYTES:
+        raise InstagramImportError("This review exceeds the private staging limit.")
+    if staged.kind == FileKind.SOURCE:
+        if review.thread_id:
+            raise InstagramImportError(
+                "This review uses already retained source pages."
+            )
+        sources = review.files.filter(kind=FileKind.SOURCE).aggregate(
+            size=Sum("byte_size", default=0), count=Count("id")
+        )
+        if (
+            sources["size"] + staged.byte_size > MAX_THREAD_BYTES
+            or sources["count"] >= MAX_PAGES
+        ):
+            raise InstagramImportError(
+                "This conversation exceeds the source page limit."
+            )
+    else:
+        staged.details = _media_metadata(review, staged.path, upload, staged.sha256)
+    staged.review = review
+    staged.file.name = original_upload_path(staged, "")
+    try:
+        check_message_attachment_capacity(staged, DEFAULT_DB_ALIAS)
+    except EvidenceCapacityError as exc:
+        raise InstagramImportError(exc.messages[0]) from exc
+    staged.save(force_insert=True)
+    return staged
+
+
+@transaction.atomic
+def _write_upload(case, actor, reserved, upload):
+    # Expiry, cancellation and duplicate writes wait on this file alone.
+    # Never acquire the case or review lock while holding a staging row.
+    staged = (
+        review_files(reserved.review, lock=True)
+        .filter(pk=reserved.pk, file=reserved.file.name, sha256=reserved.sha256)
+        .first()
+    )
+    _require_draft(get_review(case, actor, reserved.review_id))
+    if not staged:
+        raise InstagramImportError("The staged selection changed. Start a new review.")
+    if staged.ready:
+        return staged
+    try:
+        original = private_file(staged, case.pk)
+        if original.storage.exists(original.name):
+            original.storage.delete(original.name)
+        upload.seek(0)
+        written = original.storage.save(original.name, upload)
+        if written != original.name:
+            original.storage.delete(written)
+            raise OSError("Reserved private key was not used.")
+    except OSError as exc:
+        raise InstagramImportError(
+            "The private upload could not be saved. Retry it."
+        ) from exc
+    # A failed check leaves the private key reserved for retry or expiry cleanup.
+    _require_draft(get_review(case, actor, reserved.review_id))
+    staged.ready = True
+    staged.save(update_fields=["ready"])
+    return staged
+
+
 def stage_upload(case, actor, review_id, *, path, kind, upload):
     if kind not in FileKind.values:
         raise InstagramImportError("Choose a source page or an expected attachment.")
+    if kind == FileKind.SOURCE:
+        path = instagram_page_path(path)
+    elif not isinstance(path, str) or len(path) > MAX_PATH_BYTES:
+        raise InstagramImportError("Choose an expected attachment path.")
     limit = (
         min(settings.PANDECT_MAX_FILE_BYTES, SOURCE_LIMIT)
         if kind == FileKind.SOURCE
         else MEDIA_LIMIT
     )
     with staged_file_upload(upload, limit=limit) as measured:
-        if measured is None:
+        if measured is None or not 0 < measured[1] <= limit:
             raise InstagramImportError(
                 "Supply a nonempty file within the upload limit."
             )
+        if not upload_matches_path(upload, path):
+            raise InstagramImportError(
+                "Choose the file with the exact name shown in the export path."
+            )
         digest, size = measured
+        staged = InstagramStagedFile(
+            review_id=review_id,
+            case=case,
+            uploaded_by=actor,
+            path=path,
+            kind=kind,
+            sha256=digest,
+            byte_size=size,
+        )
         if kind == FileKind.SOURCE:
-            path = instagram_page_path(path)
-        elif not isinstance(path, str) or len(path) > MAX_PATH_BYTES:
-            raise InstagramImportError("Choose an expected attachment path.")
-        with transaction.atomic():
-            review = get_review(case, actor, review_id, lock=True)
-            _require_draft(review)
-            staged = review.files.filter(path=path).first()
-            if staged and (staged.sha256, staged.kind) != (digest, kind):
-                raise InstagramImportError(
-                    "Different bytes were already supplied for this path."
-                )
-            if staged is None:
-                details = _stage_metadata(review, path, kind, upload, digest)
-                usage = review.files.aggregate(size=Sum("byte_size", default=0))
-                if usage["size"] + size > MAX_REVIEW_BYTES:
-                    raise InstagramImportError(
-                        "This review exceeds the private staging limit."
-                    )
-                if kind == FileKind.SOURCE:
-                    sources = review.files.filter(kind=FileKind.SOURCE).aggregate(
-                        size=Sum("byte_size", default=0), count=Count("id")
-                    )
-                    if (
-                        sources["size"] + size > MAX_THREAD_BYTES
-                        or sources["count"] >= MAX_PAGES
-                    ):
-                        raise InstagramImportError(
-                            "This conversation exceeds the source page limit."
-                        )
-                staged = InstagramStagedFile(
-                    review=review,
-                    case=case,
-                    uploaded_by=actor,
-                    path=path,
-                    kind=kind,
-                    sha256=digest,
-                    byte_size=size,
-                    details=details,
-                )
-                staged.file.name = original_upload_path(staged, "")
-                try:
-                    check_message_attachment_capacity(staged, DEFAULT_DB_ALIAS)
-                except EvidenceCapacityError as exc:
-                    raise InstagramImportError(exc.messages[0]) from exc
-                staged.save(force_insert=True)
-            if staged.ready:
-                return staged
-        # Reserve the key before writing so expiry can recover interrupted uploads.
-        with transaction.atomic():
-            review = get_review(case, actor, review_id, lock=True)
-            _require_draft(review)
-            staged = review.files.get(pk=staged.pk)
-            if not staged.ready:
-                try:
-                    if staged.file.storage.exists(staged.file.name):
-                        staged.file.storage.delete(staged.file.name)
-                    upload.seek(0)
-                    written = staged.file.storage.save(staged.file.name, upload)
-                    if written != staged.file.name:
-                        staged.file.storage.delete(written)
-                        raise OSError("Reserved private key was not used.")
-                except OSError as exc:
-                    raise InstagramImportError(
-                        "The private upload could not be saved. Retry it."
-                    ) from exc
-                staged.ready = True
-                staged.save(update_fields=["ready"])
-    return staged
+            _require_draft(get_review(case, actor, review_id))
+            upload.seek(0)
+            staged.details = _page_summary(
+                parse_instagram_page(upload.read(SOURCE_LIMIT + 1), path)
+            )
+        staged = _reserve_upload(staged, upload)
+        if staged.ready:
+            return staged
+        return _write_upload(case, actor, staged, upload)
 
 
 def _confirm_people(case, snapshot, people):
