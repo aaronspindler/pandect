@@ -294,6 +294,10 @@ the newest explicit successful `pandect-rollout` deployment record for
 history. CI checks intermediate changes even if later reverted. Missing records,
 uncertain rollouts, forced updates, unavailable history and Git/API errors
 require full coverage. Manual runs always select full coverage.
+Classification, deployment and release creation share the
+[workflow input checks](../scripts/workflow_inputs.py). The recorded CI run ID
+must be a positive decimal string of at most 20 digits with no leading zero.
+If that check fails, CI uses full coverage.
 PR, manual and push runs use separate cancellation groups. A manual run on
 `main` leaves the deployable push run active.
 

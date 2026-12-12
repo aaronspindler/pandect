@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 from contextlib import redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -19,6 +20,32 @@ SPEC.loader.exec_module(changes)
 
 
 DEPLOYMENTS_PATH = "deployments?environment=production&task=pandect-rollout&per_page=1"
+
+
+class StandaloneWorkflowTests(TestCase):
+    def test_entry_points_load_without_django_or_the_checkout_on_pythonpath(self):
+        with TemporaryDirectory() as runner:
+            output = Path(runner) / "output"
+            for script, args, expected in (
+                ("classify-ci-changes.py", [], ""),
+                ("deploy-dokploy.py", ["--preflight"], "Deployment failed"),
+                ("create-github-release.py", ["--prepare"], "Release failed"),
+            ):
+                with self.subTest(script=script):
+                    result = subprocess.run(
+                        [sys.executable, "-S", SCRIPT.with_name(script), *args],
+                        cwd=runner,
+                        env={"GITHUB_OUTPUT": str(output), "RUNNER_TEMP": runner},
+                        capture_output=True,
+                        text=True,
+                        timeout=10,
+                    )
+                    if expected:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(f"{expected}: Set TESTED_SHA", result.stderr)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr)
+                        self.assertIn("full=true", output.read_text())
 
 
 class CIChangeClassificationTests(TestCase):
@@ -141,7 +168,8 @@ class CIChangeClassificationTests(TestCase):
         return result, output.getvalue()
 
     def test_helper_parses_on_the_ci_runners_python_312(self):
-        ast.parse(SCRIPT.read_text(), feature_version=(3, 12))
+        for source in (SCRIPT, SCRIPT.with_name("workflow_inputs.py")):
+            ast.parse(source.read_text(), feature_version=(3, 12))
 
     def test_tests_and_standalone_worker_require_ci_without_a_django_rollout(self):
         self.write("config/tests/test_new.py", "# Test only\n")
@@ -191,7 +219,7 @@ class CIChangeClassificationTests(TestCase):
                         patch.dict(os.environ, {name: str(path)}),
                         self.assertRaises(ValueError),
                     ):
-                        changes.runner_file(name)
+                        changes.inputs.runner_file(name)
 
     def test_docs_only_main_has_verified_cumulative_comparison(self):
         self.write("docs/manual.md", "# Updated synthetic guide\n")
@@ -570,6 +598,7 @@ class CIChangeClassificationTests(TestCase):
             {**valid["payload"], "ci_run_id": 456},
             {**valid["payload"], "ci_run_id": "0"},
             {**valid["payload"], "ci_run_id": "-1"},
+            {**valid["payload"], "ci_run_id": "1" * 21},
             {**valid["payload"], "image": "ghcr.io/aaronspindler/pandect:latest"},
             {**valid["payload"], "image": "ghcr.io/example/pandect@sha256:" + "b" * 64},
         ):
@@ -640,10 +669,10 @@ class CIClassificationTransportTests(TestCase):
             "https://api.github.com/repos/aaronspindler/pandect/" + DEPLOYMENTS_PATH,
         )
         request.return_value.__enter__.return_value.read.assert_called_once_with(
-            changes.MAX_RESPONSE_BYTES + 1
+            changes.workflow.MAX_RESPONSE_BYTES + 1
         )
         self.assertIsNone(
-            changes.NoRedirect().redirect_request(
+            changes.workflow.NoRedirect().redirect_request(
                 None, None, 302, "Synthetic", {}, "https://example.test/"
             )
         )
@@ -667,7 +696,7 @@ class CIClassificationTransportTests(TestCase):
             b"{}",
             b"null",
             b"not-json",
-            b"x" * (changes.MAX_RESPONSE_BYTES + 1),
+            b"x" * (changes.workflow.MAX_RESPONSE_BYTES + 1),
         ):
             with (
                 self.subTest(length=len(body)),
