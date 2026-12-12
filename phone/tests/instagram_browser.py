@@ -162,9 +162,12 @@ class InstagramImportBrowserTests(BrowserTestCase):
                 page.goto(self.url("phone:conversation_list", case_id=self.case.pk))
                 page.get_by_text("Import messages", exact=True).click()
                 page.get_by_role("link", name="Import Instagram messages").click()
-                page.get_by_label(
+                export_folder = page.get_by_label(
                     "Extracted export or conversation folder"
-                ).set_input_files(str(root))
+                )
+                # The deferred intake script reveals the picker as it binds change.
+                expect(export_folder).to_be_visible()
+                export_folder.set_input_files(str(root))
                 page.get_by_label("chosen", exact=True).check()
                 page.get_by_text("Full path for chosen", exact=True).click()
                 expect(
@@ -248,9 +251,8 @@ class InstagramImportBrowserTests(BrowserTestCase):
                 direct_uploads = []
                 page.route(MEDIA_UPLOAD, _interrupted_media_handler(direct_uploads))
                 page.goto(self.url("phone:instagram_start", case_id=self.case.pk))
-                page.get_by_label(
-                    "Extracted export or conversation folder"
-                ).set_input_files(str(chosen))
+                expect(export_folder).to_be_visible()
+                export_folder.set_input_files(str(chosen))
                 expect(page.get_by_label("chosen", exact=True)).to_be_checked()
                 page.get_by_role(
                     "button", name="Prepare selected conversations"

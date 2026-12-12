@@ -159,8 +159,21 @@ overrides paths for the shared harness and marketing within
 `data/validation/`. Paths and symlinks escaping that directory are rejected.
 Map captures use `data/validation/maps`. Keep artifacts local and synthetic.
 
-Use accessible roles and named regions in tests and wait for the expected
-navigation or content before checking results.
+Use accessible roles and named regions. Synchronize each action with a state
+that distinguishes its result from the previous page.
+
+- Wait for the destination URL or new content before reading `page.url`,
+  querying a submitted record or opening a panel. When two actions redirect
+  to the same URL, wait for the specific success message.
+- For keyboard navigation to a fragment, let the destination load and place
+  focus before sending the next key. A visible heading can appear earlier.
+- Before `set_input_files()` on a picker revealed by JavaScript, assert that
+  it is visible. Playwright can populate a hidden input before the page
+  installs its change handler.
+
+Reproduce suspected timing failures with a delayed script or response in a
+local fixture. Keep fixed sleeps and blanket retries out of the journeys.
+
 For journeys that begin after sign-in, the shared `authenticate` helper sets
 the session and device timezone cookies before opening the first page. Use
 the sign-in UI to test login or automatic timezone detection itself.

@@ -523,6 +523,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 filters.get_by_role("button", name="Submit evidence search").press(
                     "Enter"
                 )
+                page.wait_for_url("**/evidence/?*q=Record*")
                 self.assertEqual(
                     parse_qs(urlsplit(page.url).query),
                     {"q": ["Record"], "type": ["text"], "state": ["all"]},

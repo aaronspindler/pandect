@@ -17,6 +17,13 @@ from phone.models import TextMessageEvidence
 from text.models import TextEvidence
 
 
+def queued_run_id(page):
+    expect(
+        page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
+    ).to_be_visible()
+    return UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+
+
 class PersonWritingBrowserTests(BrowserTestCase):
     artifact_subdirectory = "writing-style-browser"
 
@@ -195,10 +202,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_role(
                     "button", name="Find similar writers and save report"
                 ).press("Enter")
-                expect(
-                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
-                ).to_be_visible()
-                run_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                run_id = queued_run_id(page)
                 self.db(process_run, run_id)
                 page.get_by_role("link", name="Refresh status", exact=True).press(
                     "Enter"
@@ -285,7 +289,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 card.get_by_role(
                     "button", name="Compare original passages for River"
                 ).press("Enter")
-                pair_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                pair_id = queued_run_id(page)
                 self.db(process_run, pair_id)
                 page.get_by_role("link", name="Refresh status", exact=True).press(
                     "Enter"
@@ -304,6 +308,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                     .inner_text()
                 )
                 citation.press("Enter")
+                page.wait_for_url("**#cited-passage")
                 expect(page.locator("#cited-passage")).to_have_text(excerpt)
                 page.get_by_role("link", name="Back to writing comparison").first.press(
                     "Enter"
@@ -316,12 +321,12 @@ class PersonWritingBrowserTests(BrowserTestCase):
                     card.get_by_role("link", name="Open passage comparison for River")
                 ).to_be_visible()
                 card.get_by_role("link", name="Retained gate message").press("Enter")
-                evidence_url = page.url
                 expect(
                     page.locator(".original-text").filter(
                         has_text="the morning inspector found muddy tracks"
                     )
                 ).to_be_visible()
+                evidence_url = page.url
                 page.get_by_text("Analyze evidence", exact=True).press("Enter")
                 page.get_by_role("link", name="Find similar writers", exact=True).press(
                     "Enter"
@@ -404,7 +409,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_role(
                     "button", name="Find similar writers and save report"
                 ).press("Enter")
-                run = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                run = queued_run_id(page)
                 self.db(process_run, run)
                 self.assertEqual(
                     self.db(AnalysisRun.objects.get, pk=run).status,
@@ -479,11 +484,8 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 expect(fields["first_end"]).to_have_value("2026-03-01")
                 fields["first_end"].fill("2026-01-31")
                 start.press("Enter")
-                expect(
-                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
-                ).to_be_visible()
+                run_id = queued_run_id(page)
                 result_url = page.url
-                run_id = UUID(urlsplit(result_url).path.rstrip("/").rsplit("/", 1)[-1])
                 self.db(self.finish_comparison, run_id)
                 page.get_by_role("link", name="Refresh status", exact=True).press(
                     "Enter"
@@ -609,8 +611,8 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_role(
                     "link", name="Compare writing over time", exact=True
                 ).press("Enter")
-                self.assertEqual(urlsplit(page.url).path, urlsplit(writing_url).path)
                 expect(page.get_by_role("group", name="Later period")).to_be_visible()
+                self.assertEqual(urlsplit(page.url).path, urlsplit(writing_url).path)
 
     def test_paste_sample_and_inspect_a_supported_match_without_javascript(self):
         def passage(seed, emphatic):
@@ -858,10 +860,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Start analysis", exact=True).press(
                     "Enter"
                 )
-                expect(
-                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
-                ).to_be_visible()
-                run_id = UUID(urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1])
+                run_id = queued_run_id(page)
                 self.db(self.finish_comparison, run_id)
                 page.get_by_role("link", name="Refresh status", exact=True).press(
                     "Enter"

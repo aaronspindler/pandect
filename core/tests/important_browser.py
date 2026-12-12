@@ -199,8 +199,8 @@ class ImportantBrowserTests(BrowserTestCase):
             finding_link = finding_row.locator(f'a[href*="{run.pk}"]')
             expect(finding_link).to_have_count(1)
             finding_link.press("Enter")
-            self.assertEqual(parse_qs(urlsplit(page.url).query)["finding"], ["2"])
             expect(page.locator("#finding-2")).to_be_visible()
+            self.assertEqual(parse_qs(urlsplit(page.url).query)["finding"], ["2"])
             page.get_by_role("link", name="Back to Important items", exact=True).press(
                 "Enter"
             )

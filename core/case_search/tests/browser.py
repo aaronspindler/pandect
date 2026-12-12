@@ -162,6 +162,8 @@ class CaseSearchBrowserTests(BrowserTestCase):
                         expect(result).to_be_visible()
                         search_url = page.url
                         result.press("Enter")
+                        # Let fragment navigation finish moving keyboard focus.
+                        page.wait_for_url("**#cited-passage")
                         expect(page.locator("#cited-passage")).to_contain_text(original)
                         mark = page.get_by_role(
                             "button", name="Mark important", exact=True
@@ -174,6 +176,7 @@ class CaseSearchBrowserTests(BrowserTestCase):
                             expect(
                                 page.get_by_role("link", name="Notes", exact=True)
                             ).to_be_visible()
+                            page.wait_for_load_state("load")
                         else:
                             expect(mark).to_have_count(0)
                             expect(
