@@ -28,15 +28,15 @@ window.PandectPage((signal) => {
 
   function selectDay(day, push = false) {
     if (activeDay === day) return;
-    if (date.value === activeDay.dataset.timelineDay) date.value = day.dataset.timelineDay;
-    activeDay = day;
     const url = dayURL(day);
     if (url.href !== location.href) {
       if (push) {
         window.PandectWorkspace.pushLocal(url);
         lastEntry = history.state.workspaceIndex;
-      } else window.PandectWorkspace.replaceLocal(url);
+      } else if (!window.PandectWorkspace.replaceLocal(url)) return;
     }
+    if (date.value === activeDay.dataset.timelineDay) date.value = day.dataset.timelineDay;
+    activeDay = day;
     if (recorded) recorded.href = day.querySelector("[data-day-records]").href;
     if (clock) {
       if (url.searchParams.get("clock") === "utc") url.searchParams.delete("clock");

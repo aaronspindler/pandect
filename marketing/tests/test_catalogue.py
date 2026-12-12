@@ -10,6 +10,12 @@ from core.analysis.operations import OPERATIONS
 from core.analysis.reports import REPORT_NAMES
 from core.evidence.form_registry import FORM_CLASSES
 from core.evidence.types import CALL_KINDS, FILE_KINDS, KINDS
+from core.parser_contract import (
+    MAX_AUDIO_SECONDS,
+    MAX_BYTES,
+    MAX_TRANSCRIPTION_SECONDS,
+    MAX_TRANSCRIPTION_SOURCE_BYTES,
+)
 from marketing.catalogue import (
     ANALYSES,
     EVIDENCE_FAMILIES,
@@ -25,6 +31,20 @@ from marketing.catalogue import (
 
 
 class CapabilityCatalogueTests(SimpleTestCase):
+    def test_audio_limits_distinguish_metadata_from_transcription(self):
+        response = self.client.get(reverse("marketing:evidence"), {"type": "audio"})
+        self.assertContains(
+            response,
+            f"Metadata checks accept up to {MAX_AUDIO_SECONDS // 60} minutes and "
+            f"{MAX_BYTES // 1024**2} MiB each for the original and decoded audio.",
+        )
+        self.assertContains(
+            response,
+            "English transcription accepts originals up to "
+            f"{MAX_TRANSCRIPTION_SECONDS // 60} minutes and "
+            f"{MAX_TRANSCRIPTION_SOURCE_BYTES // 1024**2} MiB.",
+        )
+
     def test_every_addable_evidence_kind_has_one_complete_section(self):
         groups = catalogue_context()["evidence_groups"]
         kinds = [group["kind"] for group in groups]
@@ -237,9 +257,12 @@ class CapabilityCatalogueTests(SimpleTestCase):
         )
         for name in ("vehicle-coverage", "vehicle-speed", "vehicle-trips"):
             self.assertEqual(REPORTS[name]["kinds"], ("vehicle-location",))
-        self.assertEqual(
-            set(IMPORTS),
-            {"imessage_import", "screenshot_messages", "vehicle_locations"},
+        self.assertCountEqual(
+            IMPORTS["call_history"]["kinds"], ("document", *CALL_KINDS)
+        )
+        self.assertCountEqual(
+            IMPORTS["instagram_messages"]["kinds"],
+            ("document", "image", "text-message"),
         )
         self.assertIn("text-message", IMPORTS["imessage_import"]["kinds"])
         self.assertEqual(

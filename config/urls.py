@@ -9,12 +9,24 @@ from cases.activity import stream_unavailable
 from cases.collaboration_views import invitation_accept
 from request_activity.views import request_activity, request_detail
 
-from .views import health
+from .access import product_login_required
+from .views import health, session_check
 
 urlpatterns = [
     path("events/cases/<uuid:case_id>/", stream_unavailable, name="case_events"),
     path("", include("marketing.urls")),
     path("health/", health, name="health"),
+    path("accounts/session/", session_check, name="account_session_check"),
+    path(
+        "cases/session/",
+        product_login_required(session_check),
+        name="product_session_check",
+    ),
+    path(
+        "admin/session/",
+        admin.site.admin_view(session_check),
+        name="admin_session_check",
+    ),
     path("accounts/email/", AccountEmailView.as_view(), name="account_email"),
     path("accounts/timezone/", timezone_settings, name="account_timezone"),
     path("accounts/", include("allauth.urls")),

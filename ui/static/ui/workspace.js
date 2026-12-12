@@ -32,6 +32,7 @@
   let revision = 0;
   let loadingTimer;
   let accessLost = false;
+  let restoringHistory = false;
   let renderedUrl = location.href;
   let renderedIndex = history.state?.workspaceIndex || 0;
   const needsDocument = doc => doc.querySelector("[data-workspace-document]:not(a), [data-bulk-upload]");
@@ -53,6 +54,7 @@
     syncAccountReturn();
   }
   function finishVisit() {
+    restoringHistory = false;
     clearTimeout(loadingTimer);
     loading.textContent = "";
     driver.removeAttribute("aria-busy");
@@ -73,8 +75,11 @@
     useUrl(new URL(url, location.href));
   }
   function replaceLocal(url, state) {
+    // Back has already changed the URL while the outgoing page can still scroll.
+    if (restoringHistory) return false;
     history.replaceState({...history.state, ...state}, "", url);
     useUrl(currentUrl(), true);
+    return true;
   }
   function headingFocus(scope, preventScroll = true) {
     const target = scope.querySelector("[data-error-summary]") ||
@@ -161,7 +166,9 @@
   }
   async function visit(url, {region, restore, preserve = false, keepList = false} = {}) {
     cancelVisit();
+    restoringHistory = Boolean(restore);
     const sequence = revision;
+    const superseded = () => sequence !== revision || (restore && location.href !== url.href);
     let applied = false;
     const live = region?.closest("[data-live-region]");
     driver.setAttribute("aria-busy", "true");
@@ -175,7 +182,7 @@
         source: driver, target: region || "#main-content",
         headers: live ? {"X-Pandect-Live": "1"} : {},
         handler: (_, {xhr}) => {
-          if (sequence !== revision || document.querySelector("dialog[open]")) return;
+          if (superseded() || document.querySelector("dialog[open]")) return;
           if (xhr.status !== 200 || new URL(xhr.responseURL).pathname !== url.pathname) return;
           if (!window.PandectPrivateSession.matches(xhr.getResponseHeader("X-Pandect-Session"))) return;
           const page = new DOMParser().parseFromString(xhr.responseText, "text/html");
@@ -240,6 +247,8 @@
     visit(url, {region}).then(ok => { if (!ok) location.assign(url); });
   });
   window.addEventListener("popstate", () => {
+    // Forward can return to the rendered page while Back is still loading.
+    cancelVisit();
     if (needsDocument(document) || !history.state?.workspace || renderedUrl === location.href) return;
     if (accessLost) { location.reload(); return; }
     const previous = new URL(renderedUrl);
@@ -249,7 +258,6 @@
       return;
     }
     if (previous.pathname === location.pathname) {
-      cancelVisit();
       if (!document.dispatchEvent(new Event("pandect:restore-local", {cancelable: true}))) {
         useUrl(currentUrl(), history.state.workspace);
         return;

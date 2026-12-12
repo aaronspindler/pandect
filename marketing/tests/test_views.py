@@ -1,4 +1,5 @@
 from html.parser import HTMLParser
+from urllib.parse import urlsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
@@ -12,6 +13,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase, override_setti
 from django.urls import get_script_prefix, resolve, reverse, set_script_prefix
 
 from cases.models import Case, CaseMembership
+from marketing.catalogue import IMPORTS
 from text.models import TextEvidence
 
 NAVIGATION_PAGES = {
@@ -372,6 +374,33 @@ class MarketingPageTests(TestCase):
             title="Private evidence sentinel 24973",
             body="Private source sentinel 54832",
         )
+
+    def test_public_import_catalogue_covers_every_intake_link(self):
+        self.client.force_login(self.owner)
+        response = self.client.get(
+            reverse("core:evidence:create", args=(self.case.pk,))
+        )
+        self.assertContains(response, 'aria-labelledby="import-records-heading"')
+        menu = (
+            response.content.decode()
+            .split('aria-labelledby="import-records-heading"', 1)[1]
+            .split("</nav>", 1)[0]
+        )
+        routes = [
+            resolve(urlsplit(attrs["href"]).path).view_name
+            for tag, attrs in SearchMarkup(menu).elements
+            if tag == "a"
+        ]
+        catalogue = {
+            "phone:imessage_upload": "imessage_import",
+            "phone:imessage_html_upload": "imessage_import",
+            "phone:instagram_start": "instagram_messages",
+            "phone:screenshot_upload": "screenshot_messages",
+            "phone:call_history_upload": "call_history",
+            "geo:vehicle_import_upload": "vehicle_locations",
+        }
+        self.assertCountEqual(routes, catalogue)
+        self.assertEqual(set(catalogue.values()), set(IMPORTS))
 
     def test_public_pages_and_navigation_work_without_an_account(self):
         self_hosting = reverse("marketing:self_hosting")

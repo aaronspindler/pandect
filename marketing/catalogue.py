@@ -9,6 +9,15 @@ from core.evidence.types import (
     FILE_KINDS,
     LOCATION_KINDS,
 )
+from core.parser_contract import (
+    MAX_AUDIO_SECONDS,
+    MAX_BYTES,
+    MAX_TRANSCRIPTION_SECONDS,
+    MAX_TRANSCRIPTION_SOURCE_BYTES,
+)
+from phone import call_history, instagram_parser
+
+MIB = 1024 * 1024
 
 INCLUDED = "Included"
 OPTIONAL_AI = "AI optional"
@@ -74,9 +83,12 @@ EVIDENCE_TYPES = (
         ),
         "intake": "Upload the recording with its source attribution.",
         "formats": (
-            "Analysis accepts 16-bit PCM WAV or AAC in M4A, mono or stereo at 8–48 "
-            "kHz, up to 30 minutes. Original bytes and decoded audio each have a 16 "
-            "MiB limit. Transcription supports English."
+            "Use 16-bit PCM WAV or AAC in M4A, mono or stereo at 8–48 kHz. "
+            f"Metadata checks accept up to {MAX_AUDIO_SECONDS // 60} minutes and "
+            f"{MAX_BYTES // MIB} MiB each for the original and decoded audio. "
+            "English transcription accepts originals up to "
+            f"{MAX_TRANSCRIPTION_SECONDS // 60} minutes and "
+            f"{MAX_TRANSCRIPTION_SOURCE_BYTES // MIB} MiB."
         ),
     },
     {
@@ -99,12 +111,13 @@ EVIDENCE_TYPES = (
             "or time."
         ),
         "intake": (
-            "Add a message, import a supported CSV or iMessage HTML conversation, "
+            "Add a message, import a supported conversation export, "
             "or review supported direct-chat screenshots."
         ),
         "formats": (
             "CSV imports accept supported iMessage and WhatsApp profiles. iMessage "
-            "HTML can also retain supplied photos and stickers. Screenshot imports "
+            "HTML can also retain supplied photos and stickers. Instagram JSON "
+            "imports can include referenced photos and videos. Screenshot imports "
             "require a configured vision model."
         ),
     },
@@ -132,7 +145,8 @@ EVIDENCE_TYPES = (
             "Keep the reported participants, time and duration of a FaceTime call."
         ),
         "intake": (
-            "Add a FaceTime record, then attach supplied audio or a transcript "
+            "Add a FaceTime record or import a supported call-history CSV, "
+            "then attach supplied audio or a transcript "
             "where available."
         ),
         "formats": (
@@ -1020,6 +1034,28 @@ IMPORTS = {
         "kinds": (*OPERATIONS["imessage_import"].kinds, "text-message"),
         "requirement": INCLUDED,
     },
+    "instagram_messages": {
+        "label": "Import Instagram messages",
+        "description": (
+            "Choose conversations from an extracted Instagram export and review "
+            "the messages, referenced photos and videos before publishing."
+        ),
+        "example": (
+            "A message about a delivery includes a photo. Open the original "
+            "JSON entry to check which file the sender shared."
+        ),
+        "setup": (
+            "Included. Keep the original folders and map senders to case people. "
+            f"Each review accepts up to {instagram_parser.MAX_PAGES} numbered JSON "
+            f"pages and {instagram_parser.MAX_MESSAGES:,} messages."
+        ),
+        "limit": (
+            "Check page gaps and missing attachments. Messages with unresolved "
+            "senders remain in the source."
+        ),
+        "kinds": ("document", "image", "text-message"),
+        "requirement": INCLUDED,
+    },
     "screenshot_messages": {
         "label": "Import messages from screenshots",
         "description": (
@@ -1042,6 +1078,28 @@ IMPORTS = {
         ),
         "kinds": (*OPERATIONS["screenshot_messages"].kinds, "text-message"),
         "requirement": MODEL,
+    },
+    "call_history": {
+        "label": "Import call history from CSV",
+        "description": (
+            "Review phone and FaceTime calls, check proposed person matches "
+            "and decide how to handle possible repeats across exports."
+        ),
+        "example": (
+            "Two exports from the same line show an outgoing call at 7:18 p.m. "
+            "Compare their source rows before deciding whether to keep both."
+        ),
+        "setup": (
+            "Included. Identify the line or account and confirm the export timezone. "
+            "Use the supported seven-column UTF-8 format, up to "
+            f"{call_history.MAX_ROWS:,} rows and {call_history.MAX_BYTES // MIB} MiB."
+        ),
+        "limit": (
+            "Contact names and numbers come from the export. A zero duration "
+            "alone cannot tell you whether someone answered."
+        ),
+        "kinds": ("document", *CALL_KINDS),
+        "requirement": INCLUDED,
     },
     "vehicle_locations": {
         "label": "Import vehicle locations from CSV",

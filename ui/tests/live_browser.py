@@ -559,6 +559,17 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(page.locator("[data-live-message]")).to_contain_text(
                     "Automatic updates paused"
                 )
+                count = len(requests)
+                with page.expect_response(activity_url) as recheck:
+                    page.evaluate(
+                        "document.dispatchEvent(new Event('visibilitychange'))"
+                    )
+                recheck.value.finished()
+                page.clock.run_for(30000)
+                self.assertEqual(len(requests), count + 1)
+                expect(page.locator("[data-live-message]")).to_contain_text(
+                    "Automatic updates paused"
+                )
                 page.unroute("**/analysis/*/")
                 self.db(AnalysisRun.objects.filter(pk=run_id).update, status="queued")
                 self.db(process_run, run_id)
@@ -571,12 +582,26 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(retry).to_be_focused()
                 retry.evaluate("element => element.blur()")
                 expect(retry).to_be_hidden()
+                # Even when the status endpoint itself failed, returning to this
+                # tab must discover revocation without waiting for a manual retry.
+                page.route(
+                    activity_url, lambda route: route.fulfill(status=503), times=3
+                )
+                for _ in range(3):
+                    with page.expect_response(activity_url) as failure:
+                        page.evaluate(
+                            "document.dispatchEvent(new Event('pandect:refresh'))"
+                        )
+                    failure.value.finished()
+                expect(page.locator("[data-live-message]")).to_contain_text(
+                    "Automatic updates paused"
+                )
                 self.db(
                     CaseMembership.objects.filter(
                         case=self.case, user=self.viewer
                     ).delete
                 )
-                page.evaluate("document.dispatchEvent(new Event('pandect:refresh'))")
+                page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
                 expect(
                     page.get_by_role("heading", name="Your session or access changed")
                 ).to_be_focused()

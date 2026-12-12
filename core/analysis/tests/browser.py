@@ -293,11 +293,21 @@ class AnalysisBrowserTests(BrowserTestCase):
         other = str(
             Person.objects.create(case=self.case, first_name="Other participant").pk
         )
+        Person.objects.bulk_create(
+            [
+                Person(case=self.case, first_name=f"Choice {index}")
+                for index in range(20)
+            ]
+        )
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page, self.owner)
                 page.goto(url)
                 page.locator("#report-filters").press("Enter")
+                search = page.get_by_role(
+                    "searchbox", name="Filter choices for Participant", exact=True
+                )
+                expect(search).to_be_visible()
                 page.locator('input[name="start"]').fill("2070-01-01T00:00")
                 page.evaluate(
                     "document.querySelector('html').dataset.testMarker = 'kept'"
@@ -311,6 +321,10 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "data-test-marker", "kept"
                 )
                 page.locator("#report-filters").press("Enter")
+                search.fill("Choice 16")
+                expect(
+                    page.locator('select[name="participant_id"] option')
+                ).to_have_count(2)
                 end = page.locator('input[name="end"]')
                 end.fill("2069-12-31T00:00")
                 page.get_by_role("button", name="Update report").press("Enter")
@@ -329,8 +343,11 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "data-test-marker", "kept"
                 )
                 page.locator("#report-filters").press("Enter")
+                expect(search).to_have_value("")
                 first_party = page.get_by_label("Participant", exact=True)
-                second_party = page.get_by_label("Other participant in the pair")
+                second_party = page.get_by_label(
+                    "Other participant in the pair", exact=True
+                )
                 first_party.select_option(participant)
                 second_party.select_option(other)
                 page.get_by_role("button", name="Update report").press("Enter")

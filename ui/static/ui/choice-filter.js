@@ -1,10 +1,18 @@
 window.PandectPage((signal) => {
   "use strict";
-  for (const select of document.querySelectorAll(".field > select[id], .evidence-filter-field > select[id]")) {
-    if (select.multiple || select.disabled || select.options.length <= 20 || select.querySelector("optgroup")) continue;
+  function mount(root) {
+    for (const select of root.querySelectorAll(".field > select[id], .evidence-filter-field > select[id]")) {
+      if (!document.getElementById(select.id + "-search")) enhance(select);
+    }
+  }
+  mount(document);
+  document.addEventListener("htmx:afterSwap", event => mount(event.target), {signal});
+
+  function enhance(select) {
+    if (select.multiple || select.disabled || select.options.length <= 20 || select.querySelector("optgroup")) return;
     const isZone = select.name === "timezone" || select.name === "reporting_timezone";
     const caption = select.labels[0]?.textContent.trim();
-    if (!caption) continue;
+    if (!caption) return;
     const options = [...select.options];
     const search = document.createElement("input");
     search.type = "search";
