@@ -2104,10 +2104,10 @@ class ConversationBrowserTests(BrowserTestCase):
                 expect(row.locator(".instance-summary-preview")).to_be_visible()
                 expect(row).not_to_contain_text(detail)
                 row.get_by_role("link", name="Full summary").press("Enter")
-                self.assertEqual(urlsplit(page.url).path, self.reader_path)
                 expect(
                     row.locator("details[open] .instance-summary").last
                 ).to_contain_text(detail)
+                self.assertEqual(urlsplit(page.url).path, self.reader_path)
                 row.locator("summary", has_text="Full summary").press("Space")
                 expect(row.locator(".instance-summary-preview")).to_be_visible()
 

@@ -736,6 +736,7 @@ class InvestigationMapBrowserTests(StaticLiveServerTestCase):
                         page.get_by_role("link", name="Next observations").press(
                             "Enter"
                         )
+                        page.wait_for_url(self.detail_url + "?sources_page=2#trip-list")
                         first = page.locator(".map-location-list > li").first
                         expect(first).to_contain_text("50 Example Street")
                         page.get_by_role("link", name="Account", exact=True).press(

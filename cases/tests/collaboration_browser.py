@@ -148,6 +148,11 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 checksum = record.sha256
                 self.open_evidence_panel(page, "more")
                 page.get_by_role("button", name="Archive", exact=True).click()
+                expect(
+                    page.get_by_role("status").filter(
+                        has_text="Evidence archived. Its original is retained."
+                    )
+                ).to_be_visible()
                 self.open_evidence_panel(page, "more")
                 expect(
                     page.get_by_role("button", name="Restore", exact=True)
@@ -160,6 +165,11 @@ class CaseCollaborationBrowserTests(CaseBrowserTestCase):
                 )
                 expect(page.locator(".original-text")).to_have_text(original)
                 page.get_by_role("button", name="Restore", exact=True).click()
+                expect(
+                    page.get_by_role("status").filter(
+                        has_text="Evidence restored to the active collection."
+                    )
+                ).to_be_visible()
                 self.open_evidence_panel(page, "more")
                 expect(
                     page.get_by_role("button", name="Archive", exact=True)

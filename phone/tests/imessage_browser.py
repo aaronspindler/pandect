@@ -417,6 +417,7 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Message from row 3", exact=True).press(
                     "Enter"
                 )
+                page.wait_for_url("**#imported-source-context")
                 imported = page.locator("#imported-source-context")
                 expect(
                     imported.get_by_role("link", name="Retained export: Second export")

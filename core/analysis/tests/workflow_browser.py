@@ -525,7 +525,6 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 related.focus()
                 related.press("Enter")
-                self.assertIn(f"person={self.person.pk}", page.url)
                 message_path = reverse(
                     "core:evidence:detail",
                     kwargs={
@@ -538,6 +537,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     f'a.evidence-row[href="{message_path}?person={self.person.pk}"]'
                 )
                 expect(message_link).to_be_visible()
+                self.assertIn(f"person={self.person.pk}", page.url)
                 expect(message_link).to_contain_text("person-00@example.test")
                 sender = (
                     page.get_by_role("row")
