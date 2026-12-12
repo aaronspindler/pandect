@@ -187,6 +187,7 @@ def imessage_upload(request, case_id, source_format="csv"):
         request.FILES if request.method == "POST" else None,
         case=case,
         source_format=source_format,
+        filters=request.GET,
         initial=initial,
     )
     status = 200

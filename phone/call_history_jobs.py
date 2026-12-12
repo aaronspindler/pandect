@@ -13,9 +13,11 @@ from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import connection, transaction
 from django.db.models import F, Q
 from django.http import Http404
+from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+from core.attempts import verify_interruption, worker_attempt
 from core.evidence.queries import scoped_evidence
 from core.storage import (
     open_private_file,
@@ -31,6 +33,8 @@ from phone.call_history import (
     export_zone,
     import_file_limit,
     parse_call_history,
+    phone_match_key,
+    phone_matches,
 )
 from phone.models import (
     CallHistoryImport,
@@ -49,7 +53,8 @@ MAX_OVERLAP_LINKS = 100_000
 OMIT = object()
 CALL_TYPES = {"phone-call": PhoneCallEvidence, "facetime": FaceTimeEvidence}
 ERROR_MESSAGES = {
-    "processing_failed": ("Processing stopped. Try again after checking the worker."),
+    "processing_failed": "Processing stopped. Review the source and try again.",
+    "interrupted": "The final attempt was interrupted.",
     "source_unavailable": (
         "The original CSV is unavailable. Restore the original and then retry."
     ),
@@ -60,6 +65,9 @@ ERROR_MESSAGES = {
     ),
     "access_removed": (
         "A case owner or editor with a verified email address can retry this import."
+    ),
+    "matches_changed": (
+        "A suggested phone match changed. Review the affected identifiers again."
     ),
     "people_changed": (
         "A person choice is no longer available. Review the person selections."
@@ -315,6 +323,30 @@ def _clear_missing_people(batch, missing):
     return _finish(batch, "review", error="people_changed")
 
 
+def _changed_phone_matches(batch):
+    selection = batch.selection
+    suggested = set(selection.get("accepted_suggestions", ()))
+    if not suggested:
+        return False
+    groups = selection["group_people"]
+    matches = phone_matches(
+        Person.objects.filter(case_id=batch.case_id).only("phone_number")
+    )
+    changed = {
+        identifier
+        for identifier in suggested
+        if not groups.get(identifier)
+        or matches.get(phone_match_key(identifier)) != groups[identifier]
+    }
+    if changed:
+        for identifier in changed:
+            groups.pop(identifier, None)
+        selection["accepted_suggestions"] = sorted(suggested - changed)
+        _finish(batch, "review", error="matches_changed")
+        return True
+    return False
+
+
 def _row_choices(batch, choices, *, overlaps=False):
     if not choices:
         return {}
@@ -341,11 +373,12 @@ def save_call_history_selection(
     reviewed_attempt,
     source_person=OMIT,
     group_people=None,
+    suggestions=None,
     row_people=None,
     overlap_keep=None,
     overlap_rows=None,
 ):
-    """Apply one page of choices to the reviewed import."""
+    """Apply reviewed choices without replacing selections on other pages."""
     batch = _locked_batch(actor, case_id, batch_id)
     _check_review(batch, reviewed_attempt)
     selection = batch.selection
@@ -365,10 +398,19 @@ def save_call_history_selection(
         if available != group_ids:
             raise ValidationError("Choose participant groups from this review.")
         groups = selection.setdefault("group_people", {})
+        accepted = set(selection.get("accepted_suggestions", ()))
         for identifier, value in group_people.items():
             choice = _person_choice(value)
             choices.add(choice)
+            if groups.get(identifier) != choice:
+                accepted.discard(identifier)
+                if choice and suggestions and suggestions.get(identifier) == choice:
+                    accepted.add(identifier)
             groups[identifier] = choice
+        if accepted:
+            selection["accepted_suggestions"] = sorted(accepted)
+        else:
+            selection.pop("accepted_suggestions", None)
     if row_people:
         picks = selection.setdefault("row_people", {})
         for row, value in _row_choices(batch, row_people).items():
@@ -405,6 +447,7 @@ def _queue(batch, actor, status, attempts):
     batch.attempts = attempts
     batch.attempt_id = uuid4()
     batch.is_running = False
+    batch.progress_at = None
     batch.error = ""
     batch.save(
         update_fields=(
@@ -412,6 +455,7 @@ def _queue(batch, actor, status, attempts):
             "status",
             "attempts",
             "attempt_id",
+            "progress_at",
             "is_running",
             "error",
             "updated_at",
@@ -434,6 +478,8 @@ def confirm_call_history(actor, case_id, batch_id, *, reviewed_attempt):
         raise ValidationError(
             "Review possible overlaps and choose whether to keep them."
         )
+    if _changed_phone_matches(batch):
+        return batch
     if missing := _missing_people(batch.case, _people_choices(batch.selection)):
         _clear_missing_people(batch, missing)
         return batch
@@ -443,16 +489,32 @@ def confirm_call_history(actor, case_id, batch_id, *, reviewed_attempt):
 
 
 @transaction.atomic
-def retry_call_history(actor, case_id, batch_id, *, worker_stopped=False):
+def retry_call_history(actor, case_id, batch_id, *, expected_attempt=None):
     batch = _locked_batch(actor, case_id, batch_id)
-    if batch.is_running and not worker_stopped:
-        raise ValidationError("Confirm that the original worker has stopped.")
+    if (batch.is_running or expected_attempt) and str(
+        batch.attempt_id
+    ) != expected_attempt:
+        raise ValidationError("This import changed. Review its current status.")
+    if batch.is_running:
+        verify_interruption(batch.attempt_id, batch.progress_at)
+        if batch.attempts >= MAX_ATTEMPTS:
+            failed = (
+                "prepare_failed" if batch.status == "preparing" else "publish_failed"
+            )
+            _finish(batch, failed, error="interrupted")
+            return batch
     if batch.status in ("prepare_failed", "publish_failed") or batch.is_running:
         if batch.attempts >= MAX_ATTEMPTS:
             raise ValidationError(
                 "This processing step has reached its three-attempt limit."
             )
         status = "preparing" if batch.status.startswith("prepar") else "publishing"
+        if status == "publishing":
+            if _changed_phone_matches(batch):
+                return batch
+            if missing := _missing_people(batch.case, _people_choices(batch.selection)):
+                _clear_missing_people(batch, missing)
+                return batch
         return _queue(batch, actor, status, batch.attempts + 1)
     return batch
 
@@ -589,13 +651,21 @@ def _prepare(batch, started):
         return _finish(current, "review")
 
 
+def publication_choice(selection, number, identifier, overlap):
+    """Resolve the same row exceptions in the confirmation and worker."""
+    key = str(number)
+    keep = not overlap or selection.get("overlap_rows", {}).get(
+        key, selection.get("overlap_keep", True)
+    )
+    person = selection.get("row_people", {}).get(
+        key, selection.get("group_people", {}).get(identifier)
+    )
+    return keep, person
+
+
 def _publication_records(batch, rows, started):
     selection = batch.selection
     source_person = selection.get("source_person")
-    grouped_people = selection.get("group_people", {})
-    row_people = selection.get("row_people", {})
-    overlap_keep = selection.get("overlap_keep", True)
-    overlap_rows = selection.get("overlap_rows", {})
     calls = {kind: [] for kind in CALL_TYPES}
     links = []
     changed = []
@@ -604,12 +674,13 @@ def _publication_records(batch, rows, started):
         _check_time(started)
         if row.issue or row.disposition:
             continue
-        row_number = str(row.number)
+        keep, counterparty = publication_choice(
+            selection, row.number, row.identifier, row.overlap_candidates
+        )
         changed.append(row)
-        if row.overlap_candidates and not overlap_rows.get(row_number, overlap_keep):
+        if not keep:
             row.disposition = "skipped"
             continue
-        counterparty = row_people.get(row_number, grouped_people.get(row.identifier))
         sender, recipient = (
             (source_person, counterparty)
             if row.direction == "outgoing"
@@ -667,6 +738,8 @@ def _publish(batch, started):
             current.selection.pop("overlap_keep", None)
             current.selection.pop("overlap_rows", None)
             return _finish(current, "review", error="overlaps_changed")
+        if _changed_phone_matches(current):
+            return current.status
         if missing := _missing_people(case, _people_choices(current.selection)):
             return _clear_missing_people(current, missing)
         resolved = _publication_records(current, rows, started)
@@ -680,6 +753,11 @@ def _publish(batch, started):
 
 @task(log_target=("CallHistoryImport", "batch_id"))
 def process_call_history(batch_id, attempt_id):
+    with worker_attempt(attempt_id):
+        return _process_call_history(batch_id, attempt_id)
+
+
+def _process_call_history(batch_id, attempt_id):
     """Claim one delivery and commit the private processing outcome."""
     with transaction.atomic():
         batch = (
@@ -697,7 +775,9 @@ def process_call_history(batch_id, attempt_id):
         ):
             return batch.status
         batch.is_running = True
-        CallHistoryImport.objects.filter(pk=batch.pk).update(is_running=True)
+        CallHistoryImport.objects.filter(pk=batch.pk).update(
+            is_running=True, progress_at=timezone.now()
+        )
     started = time.monotonic()
     try:
         _authorized_batch(batch)

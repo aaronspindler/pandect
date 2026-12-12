@@ -68,7 +68,8 @@ window.PandectPage((signal) => {
       groups.get(page.directory).push({path, number: page.number});
     }
     return [...groups].sort(([left], [right]) => left.localeCompare(right)).map(([path, pages]) => ({
-      label: path || rootName,
+      label: path.split("/").at(-1) || rootName,
+      path,
       pages: pages.sort((left, right) => left.number - right.number),
       submission: crypto.randomUUID(),
     }));
@@ -149,6 +150,16 @@ window.PandectPage((signal) => {
         label.textContent = choice.label;
         item.append(checkbox, label);
         options.append(item);
+        if (choice.path && choice.path !== choice.label) {
+          const details = document.createElement("details");
+          details.className = "disclosure";
+          const summary = document.createElement("summary");
+          summary.textContent = `Full path for ${choice.label}`;
+          const path = document.createElement("p");
+          path.textContent = choice.path;
+          details.append(summary, path);
+          options.append(details);
+        }
         choice.checkbox = checkbox;
       }
       choices.hidden = !selections.length;

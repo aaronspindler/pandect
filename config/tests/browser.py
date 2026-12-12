@@ -134,7 +134,13 @@ class WorkspaceLayoutBrowserTests(CaseBrowserTestCase):
                         page.set_viewport_size({"width": 2560, "height": 900})
                         control.blur()
                         directory = page.get_by_role("navigation", name="Explore case")
-                        box = directory.bounding_box()
+                        expect(directory).to_be_hidden()
+                        expect(
+                            page.get_by_role("navigation", name="Case destinations")
+                        ).to_be_visible()
+                        box = page.get_by_role(
+                            "region", name="Latest records"
+                        ).bounding_box()
                         self.assertGreaterEqual(box["x"] + box["width"], 2560 - 40)
                         self.capture(page, engine, "case-tools-2560x900")
 

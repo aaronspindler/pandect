@@ -25,6 +25,21 @@ class DailyChronologyTests(EvidenceViewTestMixin, TestCase):
             query["day"] = day
         return self.client.get(self.url("chronology"), query, follow=True)
 
+    def test_view_switch_keeps_selected_day_and_display_clock(self):
+        self.login("viewer")
+        for clock in ("", "utc"):
+            with self.subTest(clock=clock):
+                suffix = "&amp;clock=utc" if clock else ""
+                response = self.day("2026-06-03", clock=clock)
+                self.assertContains(
+                    response, f'?start=2026-06-03&amp;end=2026-06-03{suffix}"', count=2
+                )
+                recorded = self.client.get(
+                    self.url("chronology"),
+                    {"start": "2026-06-03", "end": "2026-06-03", "clock": clock},
+                )
+                self.assertContains(recorded, f'?view=day&amp;day=2026-06-03{suffix}"')
+
     def test_mixed_day_orders_saved_groups_calls_sightings_and_collections(self):
         start = datetime(2026, 6, 3, 8, tzinfo=UTC)
         common = {"case": self.case, "uploaded_by": self.case.owner}

@@ -8,6 +8,7 @@
     <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
   </div>
 </header>
+{% if search_notice %}<p>Showing identifiers without keyword filtering.</p>{% endif %}
 {% if connection %}
 <p>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</p>
 <a class="record-link" href="{% url 'core:analysis:connections' case.pk %}{% if filters.q or filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence %}{% querystring key=None identifier=None page=None %}{% endif %}">Back to repeated identifiers</a>
@@ -16,9 +17,13 @@
 <form method="get" class="search-form" aria-label="Filter identifiers">
   {% include 'ui/components/form_errors.html' %}
   {{ form.evidence }}{{ form.evidence.errors }}
+  {% if search_permitted %}
+  {% include "ui/components/search_scope.html" %}
   {{ form.q.label_tag }}
   <div class="actions">{{ form.q }}<button class="button button-primary" type="submit">Search</button></div>
+  {% endif %}
   {{ form.q.errors }}
+  {% if form.q.value %}<a class="record-link" href="{% querystring q=None page=None %}">Clear search</a>{% endif %}
   <details class="evidence-filters"{% if form.errors %} open{% endif %}>
     <summary>Filters{% if filters.identifier_type or filters.kind or filters.person or filters.history or filters.evidence %} · Applied{% endif %}</summary>
     <div class="analysis-history-filters">{% for field in form.visible_fields %}{% if field.name != 'q' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>

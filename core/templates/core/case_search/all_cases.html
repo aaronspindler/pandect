@@ -4,6 +4,9 @@
 {% block title %}Search evidence across cases{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Search evidence across cases</h1></header>
+{% if not page and not error %}
+<p>No accessible cases have hosted search available. <a href="{% url 'cases:case_list' %}">Browse all cases</a></p>
+{% else %}
 <p class="muted">Cloudflare AI Search checks up to eight enabled cases per page and returns up to four ranked passages per case. Archived originals are excluded.</p>
 <form method="get" role="search" class="filter-bar"><div class="field"><label for="all-case-query">Search cases with external AI enabled</label><input id="all-case-query" type="search" name="q" maxlength="200" value="{{ query }}"></div><button class="button">Search</button></form>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
@@ -29,5 +32,6 @@
     <p>No accessible cases have external AI enabled.</p>
   {% endfor %}
   {% if page.has_other_pages %}<nav aria-label="Groups of cases">{% if page.has_previous %}<a href="{% querystring page=page.previous_page_number %}">Previous cases</a>{% endif %} {% if page.has_next %}<a href="{% querystring page=page.next_page_number %}">Search the next cases</a>{% endif %}</nav>{% endif %}
+{% endif %}
 {% endif %}
 {% endblock %}

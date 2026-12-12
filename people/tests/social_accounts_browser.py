@@ -43,6 +43,7 @@ class PersonSocialAccountBrowserTests(CaseBrowserTestCase):
                 self.sign_in(page)
                 page.goto(detail_url)
                 accounts = page.get_by_role("region", name="Social accounts")
+                accounts.locator("summary").press("Enter")
                 add_link = accounts.get_by_role("link", name="Add social account")
                 add_link.focus()
                 expect(add_link).to_be_focused()
@@ -97,6 +98,8 @@ class PersonSocialAccountBrowserTests(CaseBrowserTestCase):
                 expect(confirm).to_be_checked()
                 page.get_by_role("button", name="Remove social account").press("Enter")
                 expect(page).to_have_url(detail_url + "#social-accounts")
+                if not accounts.locator("details").evaluate("el => el.open"):
+                    accounts.locator("summary").press("Enter")
                 expect(
                     accounts.get_by_text("No social accounts recorded.")
                 ).to_be_visible()

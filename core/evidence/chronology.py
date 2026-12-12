@@ -226,6 +226,9 @@ def chronology(request, case_id):
             "display_timezone": "UTC" if show_utc else account_timezone,
             "account_timezone": account_timezone,
             "show_utc": show_utc,
+            "single_day": form.cleaned_data["start"]
+            if valid and form.cleaned_data["start"] == form.cleaned_data["end"]
+            else None,
             "filters_applied": params["category"] != "observed"
             or any(
                 params.get(key) for key in ("type", "person", "vehicle", "start", "end")

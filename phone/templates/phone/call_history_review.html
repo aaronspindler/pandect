@@ -27,21 +27,16 @@
       <h2 id="call-history-progress">{% if batch.status == 'publishing' %}Publishing calls{% else %}Preparing call history{% endif %}</h2>
       <p role="status">{% if batch.is_running %}Processing{% else %}Queued for processing{% endif %}. You can return to this review from the source CSV.</p>
       <progress class="work-progress" aria-label="Call history processing">Processing</progress>
-      {% if can_retry and batch.is_running %}
-        <details class="disclosure"><summary>Recover interrupted processing</summary>
-          <form method="post" class="form-layout">
-            {% csrf_token %}
-            <label for="call-worker-stopped"><input type="checkbox" id="call-worker-stopped" name="worker_stopped" required> The operator stopped the worker for this attempt</label>
-            <button class="button button-secondary" type="submit" name="action" value="retry">Retry interrupted import</button>
-          </form>
-        </details>
+      {% if batch.progress_at %}<p>Last progress <time datetime="{{ batch.progress_at|date:'c' }}">{{ batch.progress_at|date:'j M Y, H:i T' }}</time></p>{% endif %}
+      {% if can_edit and not batch.document.is_archived and batch.is_running %}
+        {% include 'ui/components/import_recovery.html' with progress_at=batch.progress_at attempt=batch.attempt_id can_retry=can_retry csrf_token=csrf_token only %}
       {% endif %}
     </section>
   {% elif failed %}
     {% if not processing_error %}<p class="notice" role="alert">The import could not finish. The original CSV is available for review.</p>{% endif %}
     {% if can_retry %}
       <form method="post">
-        {% csrf_token %}
+        {% csrf_token %}<input type="hidden" name="expected_attempt" value="{{ batch.attempt_id }}">
         <button class="button button-primary" type="submit" name="action" value="retry">Retry import</button>
       </form>
     {% elif can_edit and not batch.document.is_archived %}
@@ -66,6 +61,20 @@
       {% endfor %}
     </nav>
     <section class="content-section" id="call-review-choices" aria-labelledby="call-review-heading">
+      {% if confirming %}
+        <h2 id="call-review-heading">Confirm publication</h2>
+        <p>Across all pages, {{ counts.linked }} call{{ counts.linked|pluralize }} with a linked participant · {{ counts.unlinked }} with an unlinked participant · {{ counts.skipped }} skipped · {{ counts.held }} held for review.</p>
+        <p>The source line is {% if batch.selection.source_person %}linked to a case person{% else %}unlinked{% endif %}. Only saved choices are applied.</p>
+        {% processing_notice case 'phone-call' 'facetime' %}
+        {% if not overlaps_need_confirmation and counts.ready %}
+        <form method="post" class="actions">
+          {% csrf_token %}
+          <input type="hidden" name="reviewed_attempt" value="{{ batch.attempt_id }}">
+          <button class="button button-primary" type="submit" name="action" value="confirm">Confirm publication</button>
+          <a class="record-link" href="{% querystring view='people' page=None %}#call-review-choices">Back to matches</a>
+        </form>
+        {% endif %}
+      {% else %}
       <h2 id="call-review-heading">{% if view == "people" %}Choose person matches{% elif view == "held" %}Rows held for review{% elif view == "overlaps" %}Review possible overlaps{% else %}Source rows{% endif %}</h2>
       {% if form %}
         <form method="post" class="form-layout" data-unsaved-form>
@@ -74,15 +83,20 @@
           {{ form.reviewed_attempt }}
       {% endif %}
       {% if view == "people" %}
+        <p>All identifier groups · {{ match_summary.linked }} saved matches · {{ match_summary.suggested }} unique suggestions · {{ match_summary.ambiguous }} ambiguous · {{ match_summary.unmatched }} without a match · {{ match_summary.unlinked }} left unlinked</p>
         {% if form %}
+          <input type="hidden" name="matches_revision" value="{{ match_summary.revision }}">
+          {% if match_summary.suggested %}
+            <p class="help-text">Apply remaining unique matches saves this page and accepts suggestions on every page. Saved choices, unlinked participants and row exceptions are kept.</p>
+          {% endif %}
           <p>Save person matches before changing pages. Each choice applies to every row with that identifier. Use Source rows for exceptions.{% if counts.overlaps %} Then review possible overlaps before publishing.{% endif %}</p>
           {% include 'ui/components/form_field.html' with field=form.source_person only %}
         {% endif %}
         {% if automatic_groups %}
-          {% with groups=automatic_groups heading="Automatic person matches" heading_id="call-automatic-matches" %}{% partial person_match_section %}{% endwith %}
+          {% with groups=automatic_groups heading="Unique phone matches" heading_id="call-automatic-matches" %}{% partial person_match_section %}{% endwith %}
         {% endif %}
         {% if unmatched_groups %}
-          {% with groups=unmatched_groups heading="Identifiers without an automatic match" heading_id="call-unmatched-identifiers" %}{% partial person_match_section %}{% endwith %}
+          {% with groups=unmatched_groups heading="Other identifiers" heading_id="call-unmatched-identifiers" %}{% partial person_match_section %}{% endwith %}
         {% endif %}
         {% if not automatic_groups and not unmatched_groups %}<p>This export has no reported identifiers available for group matching.</p>{% endif %}
       {% else %}
@@ -134,18 +148,19 @@
       {% endif %}
       {% if form %}
         {% if can_publish %}
-          <p>Publishing includes {{ counts.ready }} eligible row{{ counts.ready|pluralize }} across all pages, subject to your overlap choices. Held rows stay in review.</p>
-          {% processing_notice case 'phone-call' 'facetime' %}
+          <p>Publishing includes {{ counts.ready }} eligible row{{ counts.ready|pluralize }} across all pages, subject to your overlap choices. Check totals before confirming. Unsaved suggestions on other pages stay unlinked.</p>
         {% endif %}
         {% if form.visible_fields or can_publish %}
           <div class="actions">
             {% if form.visible_fields %}<button class="button button-secondary" type="submit" name="action" value="save">Save choices</button>{% endif %}
+            {% if match_summary.suggested %}<button class="button button-secondary" type="submit" name="action" value="apply">Apply remaining unique matches</button>{% endif %}
             {% if can_publish %}<button class="button button-primary" type="submit" name="action" value="publish">Publish calls</button>{% endif %}
           </div>
         {% endif %}
         </form>
       {% endif %}
       {% include 'ui/components/pagination.html' with page=page_obj label='Call history review pages' query=request.GET anchor='call-review-choices' only %}
+      {% endif %}
     </section>
   {% endif %}
 </div>

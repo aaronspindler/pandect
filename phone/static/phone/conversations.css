@@ -151,6 +151,10 @@
   .conversation-close-narrow { display:none; }
 }
 @media(max-width:47.999rem) {
+  .conversation-header { gap:.5rem; margin-bottom:.5rem; padding-bottom:.5rem; }
+  .conversation-reader-tools { gap:.5rem; margin-bottom:.5rem; }
+  .conversation-reader-tools form { flex-basis:100%; min-width:0; }
+  .conversation-reader-tools .field { min-width:0; }
   .conversation-daily-row { grid-template-columns:minmax(0,1fr); }
   .conversation-stream { padding:.5rem; }
   .conversation-message { max-width:94%; }

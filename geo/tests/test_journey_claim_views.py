@@ -86,6 +86,25 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
         process_run(run.pk)
         self.assertEqual(run.result.data["items"][0]["label"], "Supporting observation")
 
+    def test_reader_preselects_only_the_matching_role_until_cleared(self):
+        for role, source in self.picked.items():
+            with self.subTest(role=role):
+                url = reverse(
+                    "core:analysis:create",
+                    args=[self.case.pk],
+                    query={
+                        "operation": "journey_claims",
+                        "source": source,
+                    },
+                )
+                self.assertContains(
+                    self.client.get(url), f'name="{role}" value="{source}" checked'
+                )
+                cleared = self.client.post(
+                    url, {"operation": "journey_claims", "browse": role + "-search"}
+                )
+                self.assertNotContains(cleared, f'value="{source}" checked')
+
     def test_reader_origin_survives_restart_validation_and_result_navigation(self):
         filters = {
             "q": "Calendar & appointments",

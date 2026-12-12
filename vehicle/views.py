@@ -5,8 +5,9 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import F
+from django.db.models import F, Q, Value
 from django.db.models.deletion import RestrictedError
+from django.db.models.functions import Concat
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_safe
@@ -56,7 +57,16 @@ def vehicle_list(request, case_id):
 
     results = discover(case, request.user, query, kind="vehicle", records=True)
     if query:
-        vehicles = vehicles.filter(pk__in=results.records["vehicle"])
+        if results.notice:
+            vehicles = vehicles.alias(name=Concat("make", Value(" "), "model")).filter(
+                Q(name__icontains=query)
+                | Q(license_plate__icontains=query)
+                | Q(vin__icontains=query)
+                | Q(color__icontains=query)
+                | Q(year__icontains=query)
+            )
+        else:
+            vehicles = vehicles.filter(pk__in=results.records["vehicle"])
     page = Paginator(vehicles, 25).get_page(request.GET.get("page"))
     return render_live(
         request,

@@ -7,7 +7,9 @@ Matching names or contact details establish neither identity nor a link.
 
 Open **Case Tools → People**. Owners and editors can **Add person** with at
 least one name, phone number or email. All case members can browse and, when
-enabled, use [hosted search](cloudflare-search.md). Return links retain search
+enabled, use [hosted search](cloudflare-search.md). If hosted search is off
+or unavailable, the directory filters this case locally by name, phone number,
+email, social platform or username. Return links retain search
 and page during record changes. The full-page edit form also links back to
 the person being edited.
 
@@ -15,7 +17,9 @@ the person being edited.
 draft beside newer values for **Save reviewed changes**. Records belong to
 their original case.
 
-The person page shows reported contact details, social accounts, and POIs first.
+The person page shows reported contact details. Empty social account and POI
+sections start closed. Expand either section to add records. Social accounts
+are listed 25 per page.
 **Record details** holds saved read-only notes, name components, and timestamps.
 **Related evidence** and **Related findings** follow these sections. Owner-only
 **Delete person** opens a separate confirmation from the bottom of the page.
@@ -33,8 +37,8 @@ people and evidence. See [location observations](evidence.md#location-observatio
 ### Related evidence and findings
 
 Details show 25 related evidence records and 25 findings per page, paginated
-independently of POIs and People. **Findings** beside the person's name jumps to
-the findings section when results are available. Browse links retain the person filter.
+independently of POIs and People. **Evidence** and **Findings** beside the
+person's name show counts and jump to records when available. Browse links retain the person filter.
 The detail view uses active evidence. Sender, Recipient, Both, and Location labels describe
 explicit text-message, phone-call, FaceTime, or person-location relationships.
 Self-messages appear once; call additions/extractions retain their parent
@@ -96,7 +100,9 @@ with the person. A hit shows that Sherlock detected a profile for the username.
 **Attach to person** records your association in **Social accounts**. You can
 link an existing item in the case to support the decision. **Dismiss** records
 your decision and keeps the result available to reopen. Leave an uncertain
-result under **Needs review** for later.
+result under **Needs review** for later. Each decision keeps the current filter
+and moves to the next undecided profile, returning to **Username matches**
+when none remain.
 If a decision changes while you choose supporting evidence, Pandect returns you
 to the profile to review the latest decision.
 

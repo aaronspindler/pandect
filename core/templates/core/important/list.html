@@ -5,6 +5,7 @@
 {% block content %}
 <header class="page-header">
   <h1>Important items</h1>
+  {% if can_edit %}<a class="button button-secondary" href="{% url 'core:evidence:packet' case.pk %}?important=1">Prepare packet from important evidence</a>{% endif %}
   <a class="button button-secondary" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>
 </header>
 {% partialdef collection inline %}

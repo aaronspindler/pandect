@@ -3,6 +3,7 @@
 <section class="timeline-day" aria-labelledby="timeline-day-{{ iso_day }}" data-timeline-day="{{ iso_day }}" data-timeline-page="{{ page_number }}">
   <div class="section-header day-heading">
     <h2 id="timeline-day-{{ iso_day }}">{{ day|date:'l, j F Y' }}</h2>
+    <a data-workspace-link data-day-records class="record-link" href="{{ recorded_url }}">Recorded events<span class="visually-hidden"> for {{ day|date:'j F Y' }}</span></a>
   </div>
   {% if rows %}
   <ol class="day-timeline">

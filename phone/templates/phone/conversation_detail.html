@@ -25,7 +25,13 @@
 {% if page_obj.object_list and not instances_tab or day_form.has_dates or day_form.is_bound %}
 <div class="conversation-reader-tools">
 {% if not instances_tab and page_obj.object_list %}
-<form data-workspace-form method="get" action="{{ request.path }}#conversation-search-result" class="conversation-search-form">
+  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="conversation-search-form" hidden>Find in chat</button>
+{% endif %}
+{% if day_form.has_dates or day_form.is_bound %}
+  <button type="button" class="button button-secondary" data-conversation-tool aria-controls="{% if day_message %}conversation-day-form{% else %}conversation-day-result{% endif %}" hidden>Jump to date</button>
+{% endif %}
+{% if not instances_tab and page_obj.object_list %}
+<form data-workspace-form method="get" action="{{ request.path }}#conversation-search-result" class="conversation-search-form" id="conversation-search-form"{% if search_query or search_form.q.errors %} data-active-filter{% endif %}>
   {% if list_page > 1 %}<input type="hidden" name="list_page" value="{{ list_page }}">{% endif %}
   {% if request.GET.weak == '1' %}<input type="hidden" name="weak" value="1">{% endif %}
   {% if transcript_query.source_return %}<input type="hidden" name="source_return" value="{{ transcript_query.source_return }}">{% endif %}
@@ -45,7 +51,7 @@
 </form>
 {% endif %}
 {% if day_form.has_dates or day_form.is_bound %}
-<form data-workspace-form method="get" action="{{ request.path }}#conversation-day-result" class="conversation-day-form"{% if not day_message %} id="conversation-day-result" tabindex="-1"{% endif %}>
+<form data-workspace-form method="get" action="{{ request.path }}#conversation-day-result" class="conversation-day-form"{% if day_message %} id="conversation-day-form"{% else %} id="conversation-day-result" tabindex="-1"{% endif %}{% if day_form.is_bound %} data-active-filter{% endif %}>
   {% if day_form.has_dates %}
   {% if instances_tab %}<input type="hidden" name="tab" value="instances">{% endif %}
   {% if instance_query.contains %}<input type="hidden" name="contains" value="{{ instance_query.contains }}">{% endif %}
@@ -84,7 +90,7 @@
   {% endif %}
   <div class="section-header conversation-section-header conversation-compare-entry">
     <h2 id="conversation-messages-heading">Messages</h2>
-    <p class="muted">{{ page_obj.paginator.count }} message{{ page_obj.paginator.count|pluralize }}</p>
+    <p class="muted">All channels · {% if active_message_count > page_obj.paginator.count %}{{ active_message_count }} active message records grouped into {{ page_obj.paginator.count }} timeline row{{ page_obj.paginator.count|pluralize }}{% else %}{{ page_obj.paginator.count }} message{{ page_obj.paginator.count|pluralize }}{% endif %}</p>
     <button type="button" class="button button-secondary" data-compare-open data-list-url="{% url 'phone:conversation_list' case.pk %}" data-pane-url="{% url 'phone:conversation_compare_pane' case.pk first_person.pk second_person.pk %}" aria-haspopup="dialog" hidden>Compare with…</button>
   </div>
   {% partialdef transcript_rows inline %}

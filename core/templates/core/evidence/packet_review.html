@@ -4,7 +4,7 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'core/packet.css' %}">{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{{ picker_url }}">Back to selected sources</a>
+  {% if unavailable %}<a class="back-link" href="{{ picker_url }}">Back to selected sources</a>{% endif %}
   <header class="page-header"><div><p class="eyebrow">Step {% if preview %}3{% else %}2{% endif %} of 3</p><h1>{% if preview %}Review evidence packet{% else %}Prepare exhibits{% endif %}</h1></div></header>
   {% if unavailable %}
   <p role="alert">The selection could not be opened, or some evidence is no longer available. Go back to select sources again.</p>
@@ -25,9 +25,9 @@
       <button class="button button-secondary" type="submit" name="action" value="edit">Edit packet</button>
     </form>
   {% else %}
-    {% if removed %}<p role="alert" class="error-summary" data-error-summary tabindex="-1">Removed {{ removed }} unavailable source{{ removed|pluralize }}. Check the remaining exhibits and their numbering, then preview the packet again.</p>{% endif %}
-    <p>Review the text and optional source checksums for disclosure. Drafts are temporary. Returning to the source picker discards your exhibit edits.</p>
-    <form method="post" class="form-layout" data-unsaved-form{% if form.is_bound %} data-dirty{% endif %}>
+    {% if removed %}<p role="alert" class="error-summary" data-error-summary tabindex="-1">Removed {{ removed }} unavailable source{{ removed|pluralize }} after a change or removal. Check the remaining exhibits and their numbering, then preview the packet again.</p>{% endif %}
+    <p>Review the text and optional source checksums for disclosure. Change sources to keep edits for unchanged exhibits. Leaving this workflow discards the draft.</p>
+    <form method="post" class="form-layout" data-unsaved-form{% if form.is_bound or resumed %} data-dirty{% endif %}>
       {% csrf_token %}
       <input type="hidden" name="selection" value="{{ selection }}">
       {% include 'ui/components/form_errors.html' with form=form %}
@@ -40,7 +40,7 @@
           {% for field in exhibit %}{% include 'ui/components/form_field.html' with field=field only %}{% endfor %}
         </fieldset>
       {% endfor %}
-      <div class="actions form-actions"><button class="button button-primary" type="submit" name="action" value="preview">Preview packet</button><a class="button button-secondary" href="{{ picker_url }}">Cancel</a></div>
+      <div class="actions form-actions"><button class="button button-primary" type="submit" name="action" value="preview">Preview packet</button><button class="button button-secondary" type="submit" formnovalidate formaction="{{ picker_url }}" name="action" value="change">Change sources</button></div>
     </form>
   {% endif %}
 </div>

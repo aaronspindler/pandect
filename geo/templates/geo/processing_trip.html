@@ -11,11 +11,13 @@
     </div>
     <p>{{ item.processed_sources }} of {{ item.total_sources }} observations processed</p>
     <p class="processing-meta">{% if item.started_at and item.status == 'running' %}Started <time datetime="{{ item.started_at|date:'c' }}">{{ item.started_at|date:'j M Y, H:i T' }}</time>{% else %}Requested <time datetime="{{ item.created_at|date:'c' }}">{{ item.created_at|date:'j M Y, H:i T' }}</time>{% endif %}{% if not item.is_latest %} · Earlier attempt{% endif %}</p>
+    {% if item.progress_at %}<p class="processing-meta">Last progress <time datetime="{{ item.progress_at|date:'c' }}">{{ item.progress_at|date:'j M Y, H:i T' }}</time>{% if item.status == 'complete' and item.geocode_cursor %} · Address preparation through observation {{ item.geocode_cursor }}{% endif %}</p>{% endif %}
+    {% if item.error_code == 'interrupted' or item.geocode_error_code == 'interrupted' %}<p>The final attempt was interrupted. Ask an operator to review it.</p>{% endif %}
     {% if item.total_sources and item.status == 'running' or item.total_sources and item.status == 'queued' %}
       <progress aria-label="Observations processed for {{ item.vehicle }}" value="{{ item.processed_sources|unlocalize }}" max="{{ item.total_sources|unlocalize }}"></progress>
     {% endif %}
     {% if item.status == 'failed' %}
-      <p>Trip processing stopped. {% if item.error_code == 'access_removed' %}The requester no longer has the required access.{% elif item.is_latest %}Review the source evidence and worker status before retrying.{% endif %}</p>
+      <p>Trip processing stopped. {% if item.error_code == 'access_removed' %}The requester no longer has the required access.{% elif item.is_latest and item.recovery %}Review the source evidence before retrying.{% endif %}</p>
     {% endif %}
     {% if item.status == 'complete' %}
       {% if item.geocode_status == 'queued' or item.geocode_status == 'running' %}<p>Preparing local address lookups. Trips are ready to inspect.</p>{% elif item.geocode_status == 'failed' %}<p>Local address lookup preparation needs attention. Trips remain available.</p>{% endif %}
@@ -25,6 +27,8 @@
       {% with recovery=item.recovery %}
         {% if recovery.status == 'failed' %}
           {% partial recovery_form %}
+        {% elif recovery.status == 'running' and not item.progress_at %}
+          <p>If this earlier attempt has stopped progressing, ask an operator to review it.</p>
         {% elif recovery %}
           <details class="disclosure" id="trip-recovery-{{ item.pk }}">
             <summary>Recovery options</summary>
@@ -42,8 +46,8 @@
     <input type="hidden" name="vehicle_id" value="{{ item.vehicle_id }}">
     <input type="hidden" name="expected_recovery" value="{{ recovery.snapshot }}">
     {% if recovery.status == 'running' %}
-      <label class="checkbox-label"><input type="checkbox" name="worker_stopped" value="1" required> I confirmed the previous worker has stopped.</label>
+      <p>Active work will continue. {% if recovery.final %}This is the final attempt. If interrupted, it will be marked as failed.{% else %}Only interrupted work will be retried.{% endif %}</p>
     {% endif %}
-    <button class="button button-secondary" type="submit">{% if recovery.status == 'running' %}Recover{% else %}Retry{% endif %} {% if recovery.stage == 'addresses' %}address lookup preparation{% else %}trip processing{% endif %}</button>
+    <button class="button button-secondary" type="submit">{% if recovery.final %}Check{% elif recovery.status == 'running' %}Check and retry{% else %}Retry{% endif %} {% if recovery.stage == 'addresses' %}address lookup preparation{% else %}trip processing{% endif %}</button>
   </form>
 {% endpartialdef %}

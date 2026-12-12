@@ -116,11 +116,22 @@ duration limit. The browser decodes it. If it cannot play the recording, the
 original is available to download.
 
 Seeking supports one HTTP byte range, including open-ended/suffix ranges.
-Invalid or multiple ranges return `416`. Each request rechecks access, byte size,
-and SHA-256 before an isolated parser checks the recording format and duration.
-The response streams the requested bytes from that same verified file. Hosted
-R2 reads spool the original to temporary storage for verification and seeking,
-with up to four active recording spools per web process.
+Invalid or multiple ranges return `416`. Every request rechecks current case
+access, the evidence or attachment, the private storage key, expected size,
+checksum and storage version. A new version requires reading and verifying
+the entire original against its SHA-256 before the isolated parser checks
+format and duration. Each web process can reuse four verified recordings for
+up to five minutes. A different process or expired entry repeats verification.
+
+For local files, only parser metadata is reused. Pandect opens the original
+and checks the device, inode, size and nanosecond modification and change
+times. A change during a read stops the stream. For R2, Pandect checks the
+object tag, modification time, size and any version ID before reuse. It keeps
+a read-only handle to the unlinked, verified temporary file for objects up to
+64 MiB. Larger objects or missing version metadata require full verification
+per request. Up to four remote streams can be active per process. Concurrent
+listeners read independent byte ranges. Expired handles close on the next
+cache lookup or process exit. No recording becomes a public URL.
 
 The full audio metadata check accepts at most 16 MiB of original data and decoded
 PCM and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)

@@ -11,19 +11,28 @@
     <a class="record-link" href="#pick-sources-heading">Case evidence</a>
     <a class="record-link" href="#selected-sources-heading">Selected sources ({{ selected_sources|length }})</a>
   </nav>
-  <div class="packet-picker">
+  <form method="post" action="{{ picker_url }}" class="packet-picker" data-unsaved-form{% if draft or error %} data-dirty{% endif %}>
+  {% csrf_token %}
+  <input type="hidden" name="selection" value="{{ selection }}">
+  {% for name,value in draft.items %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
   <section class="packet-sources" aria-labelledby="pick-sources-heading">
     <h2 id="pick-sources-heading" tabindex="-1">Case evidence</h2>
-    <form method="get" class="packet-filters" role="search" aria-label="Find sources">
-      {% if selection %}<input type="hidden" name="selection" value="{{ selection }}">{% endif %}
-      <div class="field"><label for="packet-query">Search evidence</label><input id="packet-query" name="q" type="search" maxlength="200" value="{{ query }}"></div>
+    <div class="packet-filters" role="search" aria-label="Find sources">
+      {% if search_permitted %}<div class="field"><label for="packet-query">Search evidence</label><input id="packet-query" name="q" type="search" maxlength="200" value="{{ query }}"></div>{% endif %}
       <div class="field"><label for="packet-type">Evidence type</label><select id="packet-type" name="type"><option value="">All types</option>{% for value,label in kind_choices %}<option value="{{ value }}"{% if selected_kind == value %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-      <div class="actions"><button class="button button-secondary" type="submit">Apply filters</button>{% if query or selected_kind %}<a class="record-link" href="{{ clear_filters_url }}">Clear filters</a>{% endif %}</div>
-    </form>
+      <div class="field-checkbox"><label><input type="checkbox" name="important" value="1"{% if important_only %} checked{% endif %}> Important originals only</label></div>
+      <div class="actions">
+        <button class="button button-secondary" type="submit" name="action" value="filter">Apply filters</button>
+        {% if query or selected_kind or important_only %}
+          {% if draft %}<button class="button button-secondary" formaction="{{ clear_filters_url }}" name="action" value="browse">Clear filters</button>
+          {% else %}<a class="record-link" href="{{ clear_filters_url }}">Clear filters</a>{% endif %}
+        {% endif %}
+      </div>
+    </div>
     <small class="muted">{% if search_permitted %}Cloudflare AI Search uses up to 50 ranked passages from active evidence.{% else %}Hosted keyword search is off. Browse active evidence by type.{% endif %}</small>
-    {% if search_notice %}{% include "ui/components/search_notice.html" %}
-    {% elif rows %}
-      {% if can_add_from_page %}<p class="muted">Add checked records to the packet before changing page or search.</p><form method="post" action="{{ picker_url }}" data-unsaved-form{% if error %} data-dirty{% endif %}>{% csrf_token %}{% endif %}
+    {% if search_notice %}{% include "ui/components/search_notice.html" %}<p>Showing evidence without keyword filtering.</p>{% endif %}
+    {% if rows %}
+      {% if can_add_from_page %}<p class="muted">Add checked records to the packet before changing page or search.</p>{% endif %}
         <ul class="record-list">
           {% for row in rows %}
           <li class="record-row">
@@ -34,33 +43,32 @@
           </li>
           {% endfor %}
         </ul>
-      {% if can_add_from_page %}<button class="button button-secondary" type="submit">Add selected sources</button></form>{% endif %}
+      {% if can_add_from_page %}<button class="button button-secondary" type="submit" name="action" value="add">Add selected sources</button>{% endif %}
       {% if page_obj.has_other_pages %}
       <nav aria-label="Evidence pages" class="actions">
-        {% if pagination.previous %}<a class="button button-secondary" href="{{ pagination.previous }}">Previous page</a>{% endif %}
+        {% if pagination.previous %}{% if draft %}<button class="button button-secondary" name="action" value="browse" formaction="{{ pagination.previous }}">Previous page</button>{% else %}<a class="button button-secondary" href="{{ pagination.previous }}">Previous page</a>{% endif %}{% endif %}
         <span>Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }}</span>
-        {% if pagination.next %}<a class="button button-secondary" href="{{ pagination.next }}">Next page</a>{% endif %}
+        {% if pagination.next %}{% if draft %}<button class="button button-secondary" name="action" value="browse" formaction="{{ pagination.next }}">Next page</button>{% else %}<a class="button button-secondary" href="{{ pagination.next }}">Next page</a>{% endif %}{% endif %}
       </nav>
       {% endif %}
     {% else %}
-      <p>{% if query or selected_kind %}No active evidence matches your filters.{% else %}There’s no active evidence in this case.{% endif %}</p>
+      <p>{% if query or selected_kind or important_only %}No active evidence matches your filters.{% else %}There’s no active evidence in this case.{% endif %}</p>
     {% endif %}
   </section>
   <section class="packet-selected" aria-labelledby="selected-sources-heading">
     <h2 id="selected-sources-heading" tabindex="-1">Selected sources ({{ selected_sources|length }} of {{ limit }})</h2>
     {% if not can_add_sources %}<p>Remove a selected source to add a different one.</p>{% endif %}
     {% if selected_sources %}
-    <p><a class="button button-primary" href="{{ review_url }}">Prepare exhibits</a></p>
-    <form method="post" action="{{ picker_url }}">
-      {% csrf_token %}
+    {% if draft %}<p>Removing a source discards its exhibit. Check numbering and preview again after changing sources.</p>
+    <button class="button button-primary" type="submit" name="action" value="resume" formaction="{{ review_url }}">Return to exhibits</button>
+    {% else %}<p><a class="button button-primary" href="{{ review_url }}">Prepare exhibits</a></p>{% endif %}
       <ol class="packet-selected-list">
         {% for source in selected_sources %}
         <li><div><a class="record-link" href="{{ source.url }}" target="_blank" rel="noopener">{{ source.title }} (opens in a new tab)</a><small class="muted">{{ source.label }} · {{ source.short_id }}</small></div><button class="button button-secondary" type="submit" name="remove" value="{{ source.ref }}" aria-label="Remove {{ source.title }} from packet · {{ source.short_id }}">Remove</button></li>
         {% endfor %}
       </ol>
-    </form>
     {% else %}<p class="muted">Choose records from Case evidence and select Add selected sources.</p>{% endif %}
   </section>
-  </div>
+  </form>
 </div>
 {% endblock %}

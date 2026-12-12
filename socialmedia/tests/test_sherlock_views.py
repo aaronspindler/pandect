@@ -205,6 +205,36 @@ class SherlockViewTests(TestCase):
         self.assertContains(history, "source unavailable")
         self.assertNotContains(history, evidence_url)
 
+    def test_decision_follows_next_pending_profile_and_keeps_scope(self):
+        self.client.force_login(self.owner)
+        next_candidate = SherlockCandidate.objects.create(
+            person=self.person,
+            site="Second",
+            username="riverfox",
+            profile_url="https://second.test/riverfox",
+        )
+        SherlockSiteResult.objects.create(
+            scan=self.scan,
+            candidate=next_candidate,
+            status="found",
+            site=next_candidate.site,
+        )
+        url = (
+            self.url("decide", self.scan.pk, self.candidate.pk)
+            + "?results=all&scan_page=2"
+        )
+        response = self.client.post(
+            url, {"decision": "dismissed", "expected_status": "pending"}
+        )
+        self.assertIn("results=all", response.url)
+        self.assertIn("scan_page=2", response.url)
+        self.assertTrue(response.url.endswith(f"#profile-{next_candidate.pk}"))
+        follow = self.client.post(
+            self.url("decide", self.scan.pk, next_candidate.pk),
+            {"decision": "attached", "expected_status": "pending"},
+        )
+        self.assertTrue(follow.url.endswith("#profiles"))
+
     def test_reopened_profile_retains_the_earlier_dismissal(self):
         self.client.force_login(self.owner)
         url = self.url("decide", self.scan.pk, self.candidate.pk)

@@ -1,5 +1,6 @@
 """Current case authorization shared by investigator-facing entry points."""
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import F, FilteredRelation, Q
@@ -18,6 +19,14 @@ def accessible_cases(user):
     return Case.objects.filter(
         pk__in=owned_ids.union(shared_ids, all=True), deletion_requested_at__isnull=True
     )
+
+
+def searchable_cases(user):
+    from core.case_search.cloudflare import configured_destination
+
+    if settings.PANDECT_AIRGAP or not configured_destination():
+        return Case.objects.none()
+    return accessible_cases(user).filter(external_ai_enabled=True)
 
 
 def case_role(case, user):

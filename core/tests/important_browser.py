@@ -11,6 +11,7 @@ from config.tests.browser_base import BrowserTestCase
 from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
+from core.case_search.tests.fixtures import indexed
 from core.models import ImportantItem
 from text.models import TextEvidence
 
@@ -71,7 +72,8 @@ class ImportantBrowserTests(BrowserTestCase):
         for engine in self.engines:
             with self.subTest(engine=engine):
                 case, source, _ = self._make_case(f"Evidence filter case ({engine})")
-                self._walk_through_evidence_filters(engine, case, source)
+                with indexed(case, [("original", "text", source.pk)]):
+                    self._walk_through_evidence_filters(engine, case, source)
 
     def _walk_through_evidence_filters(self, engine, case, source):
         detail = self.url(
@@ -171,7 +173,7 @@ class ImportantBrowserTests(BrowserTestCase):
             self.db(self._fill_first_page, case)
 
             page.goto(self.url("core:analysis:index", case_id=case.pk))
-            page.get_by_role("main").get_by_role(
+            page.get_by_role("navigation", name="Case destinations").get_by_role(
                 "link", name="Important items", exact=True
             ).press("Enter")
             expect(

@@ -503,6 +503,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 self.db(vehicle.delete)
 
     def test_workspace_pagination_without_javascript(self):
+        self.enterContext(indexed(self.case, []))
         evidence_url = self.url("core:evidence:list", case_id=self.case.pk)
         for engine in self.engines:
             with (

@@ -123,6 +123,7 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
 
     def publish(self, batch, query="", **choices):
         self.choose(batch, query, action="publish", **choices)
+        self.choose(batch, "?view=confirm", action="confirm")
         self.assertEqual(
             process_call_history.call(str(batch.pk), str(batch.attempt_id)), "completed"
         )
@@ -262,6 +263,128 @@ class CallHistoryViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.person.refresh_from_db()
         self.assertEqual(self.person.phone_number, saved_number)
+
+    def test_remaining_suggestions_preserve_corrections_unlinked_and_row_exceptions(
+        self,
+    ):
+        self.login("editor")
+        numbers = [f"+1705555{line:04d}" for line in range(100, 126)]
+        for number in numbers:
+            Person.objects.create(case=self.case, phone_number=number)
+        batch = self.prepare(call_history_csv(*({"Number": n} for n in numbers)))
+        url = self.review_url(batch)
+        first = self.client.get(url)
+        self.assertContains(first, "26 unique suggestions")
+        fields = {
+            field.name: field.value() for _, field in first.context["automatic_groups"]
+        }
+        self.choose(batch, action="publish", **fields)
+        preview = self.client.get(url + "?view=confirm")
+        self.assertContains(preview, "25 calls with a linked participant")
+        self.assertContains(preview, "1 with an unlinked participant")
+        self.assertFalse(PhoneCallEvidence.objects.exists())
+        self.choose(batch, group_2=self.person.pk, group_3="")
+        self.choose(batch, "?view=rows", person_4="")
+        second = self.client.get(url + "?page=2")
+        self.assertContains(second, "1 unique suggestion")
+        revision = second.context["match_summary"]["revision"]
+        self.choose(batch, "?page=2", action="apply", matches_revision=revision)
+        preview = self.client.get(url + "?view=confirm")
+        self.assertContains(preview, "24 calls with a linked participant")
+        self.assertContains(preview, "2 with an unlinked participant")
+        self.publish(batch)
+        calls = PhoneCallEvidence.objects.filter(import_row__batch=batch)
+        self.assertEqual(calls.filter(sender__isnull=False).count(), 24)
+        self.assertEqual(calls.get(import_row__number=2).sender, self.person)
+        self.assertEqual(
+            calls.get(import_row__number=27).sender.phone_number, numbers[-1]
+        )
+
+    def test_remaining_matches_reject_changed_phone_mapping(self):
+        self.login("editor")
+        self.person.phone_number = NUMBER
+        self.person.save(update_fields=("phone_number",))
+        batch = self.prepare(call_history_csv())
+        url = self.review_url(batch)
+        review = self.client.get(url)
+        revision = review.context["match_summary"]["revision"]
+        self.assertContains(review, f'name="matches_revision" value="{revision}"')
+        _, field = review.context["automatic_groups"][0]
+        self.assertEqual(field.value(), str(self.person.pk))
+        Person.objects.create(case=self.case, phone_number=NUMBER)
+        for action in ("save", "publish", "apply"):
+            with self.subTest(action=action):
+                rejected = self.client.post(
+                    url,
+                    {
+                        "action": action,
+                        "matches_revision": revision,
+                        "reviewed_attempt": batch.attempt_id,
+                        field.name: field.value(),
+                    },
+                )
+                self.assertContains(rejected, "Phone matches changed", status_code=400)
+                self.assertContains(rejected, "1 ambiguous", status_code=400)
+                self.assertFalse(rejected.context["form"][field.name].value())
+                batch.refresh_from_db()
+                self.assertNotIn("group_people", batch.selection)
+                self.assertEqual(batch.status, "review")
+
+    def test_pending_blank_is_not_saved_when_a_new_suggestion_appears(self):
+        self.login("editor")
+        batch = self.prepare(call_history_csv())
+        url = self.review_url(batch)
+        review = self.client.get(url)
+        revision = review.context["match_summary"]["revision"]
+        self.assertContains(review, f'name="matches_revision" value="{revision}"')
+        _, field = review.context["unmatched_groups"][0]
+        self.assertFalse(field.value())
+        person = Person.objects.create(case=self.case, phone_number=NUMBER)
+        for action in ("save", "publish"):
+            with self.subTest(action=action):
+                rejected = self.client.post(
+                    url,
+                    {
+                        "action": action,
+                        "matches_revision": revision,
+                        "reviewed_attempt": batch.attempt_id,
+                        field.name: "",
+                    },
+                )
+                self.assertContains(rejected, "Phone matches changed", status_code=400)
+                self.assertEqual(
+                    rejected.context["form"][field.name].value(), str(person.pk)
+                )
+                batch.refresh_from_db()
+                self.assertNotIn("group_people", batch.selection)
+                self.assertEqual(batch.status, "review")
+
+    def test_changed_suggestion_requires_fresh_review_before_and_after_queueing(self):
+        self.login("editor")
+        self.person.phone_number = NUMBER
+        self.person.save(update_fields=["phone_number"])
+        batch = self.prepare(call_history_csv())
+        url = self.review_url(batch)
+        for queued in (False, True):
+            revision = self.client.get(url).context["match_summary"]["revision"]
+            self.choose(batch, action="apply", matches_revision=revision)
+            self.choose(batch, action="publish")
+            if queued:
+                self.choose(batch, "?view=confirm", action="confirm")
+            extra = Person.objects.create(case=self.case, phone_number=NUMBER)
+            if queued:
+                self.assertEqual(
+                    process_call_history.call(str(batch.pk), str(batch.attempt_id)),
+                    "review",
+                )
+                batch.refresh_from_db()
+            else:
+                self.choose(batch, "?view=confirm", action="confirm")
+            self.assertEqual(batch.status, "review")
+            self.assertEqual(batch.error, "matches_changed")
+            self.assertNotIn(NUMBER, batch.selection["group_people"])
+            self.assertFalse(PhoneCallEvidence.objects.exists())
+            extra.delete()
 
     def test_review_prioritizes_automatic_matches_and_ranks_remaining_groups(self):
         self.login("editor")

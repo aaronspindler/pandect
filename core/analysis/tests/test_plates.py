@@ -159,10 +159,10 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             ],
         )
         self.assertNotIn("NOISE987", resolve_inputs(derived, self.case)[0].text)
-        self.assertNotContains(
-            self.client.get(self.url("list"), {"q": "NOISE987"}),
-            "Synthetic scored scene",
-        )
+        with indexed(self.case, [("passage", "", run.result.passages.get().pk)]):
+            search = self.client.get(self.url("list"), {"q": "NOISE987"})
+            self.assertFalse(search.context["search_notice"])
+            self.assertNotContains(search, "Synthetic scored scene")
         self.login("outsider")
         self.assertEqual(self.client.get(url, {"weak": "1"}).status_code, 404)
 

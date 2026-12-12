@@ -11,7 +11,7 @@
   {% if evidence_title %}<p>Evidence: {{ evidence_title }} · <a data-collection-context data-collection-reset-page class="record-link" href="{% querystring evidence=None kind=None page=None %}">Clear evidence filter</a></p>{% endif %}
   {% include 'ui/components/search_scope.html' %}
   <div class="catalogue-toolbar">
-    {% include 'ui/components/compact_collection_query.html' with field=form.q submit_label='Submit findings search' only %}
+    {% if search_permitted %}{% include 'ui/components/compact_collection_query.html' with field=form.q submit_label='Submit findings search' only %}{% endif %}
     <details class="catalogue-menu" data-disclosure{% if advanced_filters or form.errors %} open{% endif %}>
       <summary class="button button-secondary">{% include 'ui/components/icon.html' with name='filter' %}Filters and sort{% if advanced_filters %} · Applied{% endif %}</summary>
       <div class="catalogue-fields">
@@ -33,16 +33,18 @@
 <div data-collection-kind="findings" data-collection-count="{{ page_obj.paginator.count }}">
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
-{% elif rows or timing_only_count %}
+  <p>Showing findings without keyword filtering.</p>
+{% endif %}
+{% if rows or timing_only_count %}
 <header class="catalogue-results-heading">
-  <h2>{{ page_obj.paginator.count }} finding{{ page_obj.paginator.count|pluralize }}{% if filters.q %} in ranked results{% endif %}</h2>
+  <h2>{{ page_obj.paginator.count }} finding{{ page_obj.paginator.count|pluralize }}{% if filters.q and not search_notice %} in ranked results{% endif %}</h2>
   {% if filters.history == 'all' %}<p class="result-count">Includes earlier results.</p>{% endif %}
 </header>
 {% if timing_only_count %}<p class="muted">{% if show_timing_only %}Including {{ timing_only_count }} timing-only finding{{ timing_only_count|pluralize }}. <a href="{{ timing_visibility_url }}">Hide timing-only findings</a>{% else %}{{ timing_only_count }} timing-only finding{{ timing_only_count|pluralize }} hidden. <a href="{{ timing_visibility_url }}">Show all findings</a>{% endif %}</p>{% endif %}
 {% include 'core/analysis/_catalogue_rows.html' with rows=rows history=filters.history timing_only_count=timing_only_count show_timing_only=show_timing_only only %}
 {% elif form.errors %}
   {% include 'ui/components/empty_state.html' with compact=True heading='Check the search and filters' message='Correct the highlighted fields or reset the filters.' actions_template='core/analysis/catalogue.html#reset_action' %}
-{% elif filters.q %}
+{% elif filters.q and not search_notice %}
   {% include 'ui/components/empty_state.html' with compact=True heading='No matching findings in ranked results' message='Try different keywords or clear the search to keep your filters.' actions_template='core/analysis/catalogue.html#reset_action' %}
 {% elif advanced_filters or evidence_title %}
   {% include 'ui/components/empty_state.html' with compact=True heading='No matching findings' message='Try a name or a short phrase from a source, such as “delivery receipt”, or reset the filters.' actions_template='core/analysis/catalogue.html#reset_action' %}

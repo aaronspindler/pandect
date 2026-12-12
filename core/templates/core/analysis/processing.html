@@ -28,15 +28,20 @@
 </div>
 {% endpartialdef %}
 <div class="processing-toolbar">
-  <a class="record-link" data-workspace-link href="{% querystring history=1 outcome=None %}#processing-history">History</a>
+  {% if show_history %}
+    <a class="record-link" data-workspace-link href="{% url 'core:analysis:processing' case.pk %}#processing-summary">Hide history</a>
+  {% else %}
+    <a class="record-link" data-workspace-link href="{% querystring history=1 outcome=None %}#processing-history">History</a>
+  {% endif %}
   {% include 'ui/components/live_updates.html' %}
 </div>
 
 {% partialdef activity inline %}
-<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if scan_refresh_ms %} data-live-refresh-after="{{ scan_refresh_ms|unlocalize }}"{% endif %}{% if not live_pending %} data-live-outcome="Processing activity finished. Check reviews, results and failures for updates."{% endif %}>
-  <section class="processing-panel" aria-labelledby="review-heading">
+<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if refresh_ms %} data-live-refresh-after="{{ refresh_ms|unlocalize }}"{% endif %}{% if not live_pending %} data-live-outcome="Processing activity finished. Check reviews, results and failures for updates."{% endif %}>
+  <section class="processing-panel{% if not pending_reviews %} processing-panel-empty{% endif %}" aria-labelledby="review-heading">
     <h2 id="review-heading" tabindex="-1">Needs review</h2>
     {% if pending_reviews %}
+    {% with reviews=instagram.draft action="Resume review" %}{% partial instagram_rows %}{% endwith %}
     <div class="processing-group">
       {% for run in message_reviews %}
         {% include 'core/analysis/processing_run.html' with history_suffix='?reviews=messages' message_review=True row_action='Review import' %}
@@ -67,8 +72,16 @@
     </div>
     {% else %}<p class="processing-empty muted">Nothing is waiting for review.</p>{% endif %}
   </section>
-  <section class="processing-panel" aria-labelledby="pending-heading">
+</div>
+{% endpartialdef %}
+
+{% partial failures %}
+
+{% partialdef active inline %}
+<div id="processing-active" class="processing-activity" data-live-region data-live-poll="false">
+  <section class="processing-panel{% if not waiting_count %} processing-panel-empty{% endif %}" aria-labelledby="pending-heading">
     <h2 id="pending-heading" tabindex="-1">Waiting</h2>
+    {% with reviews=instagram.queued action="View progress" %}{% partial instagram_rows %}{% endwith %}
     {% if address_pending_count %}
     <p class="processing-meta">{{ address_pending_count }} trip address check{{ address_pending_count|pluralize }} in progress.</p>
     {% endif %}
@@ -88,12 +101,12 @@
         <a class="record-link" href="#case-search-index-progress">View search indexing progress</a>
       </div>
     {% endif %}
-    {% if not pending_work.present and not active_batches and not search_pending and not address_pending_count %}
+    {% if not instagram.queued and not pending_work.present and not active_batches and not search_pending and not address_pending_count %}
       <p class="processing-empty muted">Nothing is queued.</p>
     {% endif %}
   </section>
 
-  <section class="processing-panel" aria-labelledby="in-progress-heading">
+  <section class="processing-panel{% if not running_count %} processing-panel-empty{% endif %}" aria-labelledby="in-progress-heading">
     <h2 id="in-progress-heading" tabindex="-1">Processing</h2>
     {% with work=running_work heading="in-progress-heading" pager_prefix="Running" row_action="View progress" %}
       {% partial active_work %}
@@ -110,7 +123,9 @@
 <section id="processing-completed-live" class="processing-panel" aria-labelledby="completed-heading" data-live-region data-live-saved="{{ completed_count|yesno:'true,false' }}">
   <h2 id="completed-heading" tabindex="-1">Finished</h2>
   {% if completed_count %}
-    <p class="processing-meta">Includes partial and unsupported checks. Finished preparation means checks were queued.</p>
+    {% if partial_count or unsupported_count %}
+      <p class="processing-meta">{% if partial_count %}<a href="?status=partial#processing-history">{{ partial_count }} partial check{{ partial_count|pluralize }}</a>{% endif %}{% if partial_count and unsupported_count %} · {% endif %}{% if unsupported_count %}<a href="?status=unsupported#processing-history">{{ unsupported_count }} unsupported check{{ unsupported_count|pluralize }}</a>{% endif %}</p>
+    {% endif %}
     {% if completed_runs %}
     <div class="processing-group">
       <h3>Recent checks</h3>
@@ -129,9 +144,11 @@
     {% if completed_batches %}
     <div class="processing-group">
       <h3>Recently prepared work</h3>
+      <p class="processing-meta">Finished preparation means checks were queued.</p>
       {% for item in completed_batches %}{% with row_action='View checks' %}{% partial preparation_row %}{% endwith %}{% endfor %}
     </div>
     {% endif %}
+    {% with reviews=instagram.complete action="Open conversation" %}{% partial instagram_rows %}{% endwith %}
     {% if completed_imports or completed_calls %}
     <div class="processing-group">
       <h3>Recent imports</h3>
@@ -167,9 +184,10 @@
 </section>
 {% endpartialdef %}
 
-{% partialdef failures inline %}
+{% partialdef failures %}
 <section id="processing-failures-live" class="processing-panel" aria-labelledby="needs-attention-heading" data-live-region data-live-poll="false">
   <h2 id="needs-attention-heading" tabindex="-1">Failed</h2>
+  {% with reviews=instagram.failed action="Review failed import" %}{% partial instagram_rows %}{% endwith %}
   {% if failed_checks %}
   <div class="processing-group">
     <h3>Failed checks</h3>
@@ -264,6 +282,7 @@
   {% endpartialdef %}
 </details>
 {% partialdef history inline %}
+{% if show_history %}
 <section class="processing-history" aria-labelledby="processing-history-heading">
 <h2 id="processing-history-heading">{% if completed_only %}Completed work history{% elif failed_only %}Failed work history{% else %}History{% endif %}</h2>
 <div id="processing-results">
@@ -362,7 +381,14 @@
 </details>
 
 <div class="processing-history-support">
-<div id="processing-other-history" data-live-region data-live-saved="{% if trip_history or import_history or call_import_history or batches or daily_history or scan_history %}true{% else %}false{% endif %}">
+<div id="processing-other-history" data-live-region data-live-saved="{% if chat_failure_history or trip_history or import_history or call_import_history or batches or daily_history or scan_history %}true{% else %}false{% endif %}">
+{% if chat_failure_history %}
+<details data-workspace-region class="disclosure processing-disclosure" id="chat-failure-history"{% if request.GET.chat_failures_page or failed_only %} open{% endif %}>
+  <summary>Failed evidence chat attempts · {{ chat_failure_history.paginator.count }}</summary>
+  {% for turn in chat_failure_history %}{% partial chat_row %}{% endfor %}
+  {% include 'ui/components/pagination.html' with page=chat_failure_history label='Failed chat pages' query=request.GET parameter='chat_failures_page' anchor='chat-failure-history' only %}
+</details>
+{% endif %}
 {% if scan_history.paginator.count %}
 <details data-workspace-region class="disclosure processing-disclosure" id="sherlock-history"{% if request.GET.sherlock_page or completed_only or failed_only %} open{% endif %}>
   <summary>Sherlock scan history · {{ scan_history.paginator.count }}</summary>
@@ -388,7 +414,7 @@
 {% if import_history.paginator.count or showing_import_reviews %}
 <details data-workspace-region class="disclosure processing-disclosure" id="import-history"{% if request.GET.imports_page or showing_import_reviews %} open{% endif %}>
   <summary>{% if showing_import_reviews %}Pending vehicle imports{% else %}Vehicle import history{% endif %} · {{ import_history.paginator.count }}</summary>
-  {% if showing_import_reviews %}<p><a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#import-history">Vehicle import history</a></p>{% endif %}
+  {% if showing_import_reviews %}<p><a class="record-link" href="{% url 'core:analysis:processing' case.pk %}?imports_page=1#import-history">Vehicle import history</a></p>{% endif %}
   {% for item in import_history %}{% include 'core/analysis/processing_import.html' %}{% empty %}<p class="processing-empty muted">No vehicle imports are waiting for preparation or review.</p>{% endfor %}
   {% include 'ui/components/pagination.html' with page=import_history label='Vehicle import history pages' query=request.GET parameter='imports_page' anchor='import-history' only %}
 </details>
@@ -423,11 +449,12 @@
 </div>
 </div>
 </section>
+{% endif %}
 {% endpartialdef %}
 </div>
 {% endblock %}
 
-{% partialdef live %}{% partial overview %}{% partial activity %}{% partial completed %}{% partial failures %}{% partial search_progress %}{% partial history %}{% endpartialdef %}
+{% partialdef live %}{% partial overview %}{% partial activity %}{% partial failures %}{% partial active %}{% partial completed %}{% partial search_progress %}{% partial history %}{% endpartialdef %}
 
 {% partialdef active_work %}
   {% if work.sherlock.page %}
@@ -493,6 +520,23 @@
       {% if row_action %}<span class="processing-row-action">{{ row_action }}</span>{% endif %}
     </div>
   </a>
+{% endpartialdef %}
+
+{% partialdef instagram_rows %}
+  {% if reviews %}
+  <div class="processing-group">
+    <h3>Your Instagram imports</h3>
+    {% for review in reviews %}
+      <a class="record-row analysis-history-row" href="{% if review.state == 'complete' %}{% url 'phone:instagram_thread' case.pk review.thread_id %}{% else %}{% url 'phone:instagram_review' case.pk review.pk %}{% endif %}">
+        <div><strong>{{ review.thread.title|default:review.source_title|default:"Instagram conversation" }}</strong>
+          <p class="processing-meta"><time datetime="{{ review.created_at|date:'c' }}">{{ review.created_at|date:'j M Y, H:i T' }}</time></p>
+        </div>
+        <span class="processing-row-action">{{ action }}</span>
+      </a>
+    {% endfor %}
+    <a class="record-link" href="{% url 'phone:instagram_start' case.pk %}">All your Instagram imports</a>
+  </div>
+  {% endif %}
 {% endpartialdef %}
 
 {% partialdef chat_row %}

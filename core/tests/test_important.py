@@ -194,6 +194,21 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
         saved.refresh_from_db()
         self.assertIsNotNone(saved.marked_at)
 
+    def test_home_links_recent_marks_and_omits_archived_sources(self):
+        saved = self.mark_evidence()
+        self.add_note(saved, "Unpublished note body")
+        home = reverse("core:analysis:index", args=[self.case.pk])
+        notes = self.important_url("notes", item_id=saved.pk)
+        response = self.client.get(home)
+        self.assertContains(response, notes)
+        self.assertContains(response, "Notes (1)")
+        self.assertNotContains(response, "Unpublished note body")
+        self.client.post(self.url("archive", self.source), {"confirm": "on"})
+        self.assertNotContains(self.client.get(home), notes)
+        self.assertNotContains(
+            self.client.get(home, headers={"X-Pandect-Live": "collection"}), notes
+        )
+
     def test_archive_hides_mark_and_notes_until_restored(self):
         saved = self.mark_evidence()
         self.assertEqual(self.add_note(saved, "Retained annotation.").status_code, 302)

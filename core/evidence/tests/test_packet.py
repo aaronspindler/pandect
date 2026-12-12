@@ -4,6 +4,7 @@ from django.test import TestCase
 
 from cases.models import CaseMembership
 from core.evidence.packet import MAX_EXHIBITS
+from core.important.services import set_evidence_mark
 from core.tests.testing import EvidenceViewTestMixin
 from text.models import TextEvidence
 
@@ -36,6 +37,89 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
                 **fields,
             }.items()
         }
+
+    def test_important_filter_lists_only_marked_active_originals(self):
+        self.login("editor")
+        marked, archived, other = self.text(), self.text(), self.text()
+        for item in (marked, archived):
+            set_evidence_mark(
+                self.users["editor"], self.case.pk, "text", item.pk, action="mark"
+            )
+        self.client.post(self.url("archive", archived))
+        picker = self.client.get(self.url("packet"), {"important": "1"})
+        self.assertEqual([row["id"] for row in picker.context["rows"]], [marked.pk])
+        self.assertNotContains(picker, self.ref(other))
+        self.assertContains(picker, 'name="important" value="1" checked')
+        added = self.client.post(
+            picker.context["picker_url"], {"source": self.ref(marked)}, follow=True
+        )
+        self.assertTrue(added.context["important_only"])
+        self.assertIn("important=1", added.context["review_url"])
+
+    def test_source_changes_keep_only_the_corresponding_exhibit_drafts(self):
+        self.login("editor")
+        removed, kept, added = self.text(), self.text(), self.text()
+        selection = self.prepare(removed, kept)
+        data = {
+            "selection": selection,
+            "title": "Disclosure draft",
+            "action": "change",
+            **self.exhibit(1, excerpt="Discard this"),
+            **self.exhibit(2, excerpt="Private draft", number=1, include_checksum="on"),
+        }
+        picker = self.client.post(self.url("packet"), data)
+        self.assertNotIn("Private", picker.context["picker_url"])
+
+        def update(previous, **fields):
+            return self.client.post(
+                previous.context["picker_url"],
+                {
+                    **previous.context["draft"].dict(),
+                    **fields,
+                },
+            )
+
+        fewer = update(picker, remove=self.ref(removed))
+        self.assertNotContains(fewer, "Discard this")
+        filtered = update(fewer, action="filter", type="text")
+        more = update(filtered, source=self.ref(added))
+        self.assertNotIn("Private", more.context["review_url"])
+        response = self.client.post(
+            more.context["review_url"],
+            {
+                **more.context["draft"].dict(),
+                "selection": more.context["selection"],
+                "action": "resume",
+            },
+        )
+        first, second = response.context["forms_with_sources"]
+        self.assertEqual(first[1]["ref"], self.ref(kept))
+        self.assertEqual(first[0]["excerpt"].value(), "Private draft")
+        self.assertEqual(first[0]["include_checksum"].value(), "on")
+        self.assertEqual(second[1]["ref"], self.ref(added))
+        self.assertFalse(second[0]["excerpt"].value())
+        self.assertEqual(second[0]["number"].value(), "2")
+        self.assertNotContains(response, "This field is required")
+        self.assertIsNone(response.context.get("preview"))
+
+    def test_changed_original_requires_reselection_even_without_printed_checksum(self):
+        self.login("editor")
+        item = self.text()
+        data = {
+            "selection": self.prepare(item),
+            "title": "Disclosure",
+            **self.exhibit(1),
+        }
+        preview = self.client.post(
+            self.url("packet_review"), data | {"action": "preview"}
+        )
+        TextEvidence.objects.filter(pk=item.pk).update(sha256="1" * 64)
+        response = self.client.post(
+            self.url("packet_review"),
+            data | {"action": "download", "review": preview.context["review"]},
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertFalse(response.has_header("Content-Disposition"))
 
     def test_preview_binds_download_to_reviewed_fields(self):
         item = self.text(source="Private source metadata")
@@ -219,7 +303,7 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
         replacement = self.text()
         picker = self.client.get(self.url("packet"), {"selection": selection})
         self.assertNotIn(selection, picker.context["picker_url"])
-        self.assertContains(picker, f'action="{picker.context["picker_url"]}"', count=2)
+        self.assertContains(picker, f'action="{picker.context["picker_url"]}"', count=1)
         added = self.client.post(
             picker.context["picker_url"], {"source": self.ref(replacement)}, follow=True
         )

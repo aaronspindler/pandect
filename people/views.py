@@ -5,8 +5,9 @@ from urllib.parse import urlencode
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import OuterRef, Q, Subquery, Value
 from django.db.models.deletion import RestrictedError
+from django.db.models.functions import Concat
 from django.http import QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -53,7 +54,20 @@ def person_list(request, case_id):
 
     results = discover(case, request.user, query, kind="person", records=True)
     if query:
-        people = people.filter(pk__in=results.records["person"])
+        if results.notice:
+            people = (
+                people.alias(full_name=Concat("first_name", Value(" "), "last_name"))
+                .filter(
+                    Q(full_name__icontains=query)
+                    | Q(phone_number__icontains=query)
+                    | Q(email__icontains=query)
+                    | Q(social_accounts__username__icontains=query)
+                    | Q(social_accounts__platform__icontains=query)
+                )
+                .distinct()
+            )
+        else:
+            people = people.filter(pk__in=results.records["person"])
     page = Paginator(people, 25).get_page(request.GET.get("page"))
     return render_live(
         request,
@@ -105,10 +119,15 @@ def person_detail(request, case_id, person_id):
         "people/detail.html",
         {
             **context,
-            "social_accounts": person.social_accounts.annotate(
-                sherlock_scan_id=Subquery(attachment.values("scan_id")[:1]),
-                sherlock_candidate_id=Subquery(attachment.values("candidate_id")[:1]),
-            ),
+            "social_accounts": Paginator(
+                person.social_accounts.annotate(
+                    sherlock_scan_id=Subquery(attachment.values("scan_id")[:1]),
+                    sherlock_candidate_id=Subquery(
+                        attachment.values("candidate_id")[:1]
+                    ),
+                ),
+                25,
+            ).get_page(request.GET.get("account_page")),
             "has_sherlock_scans": person.sherlock_scans.exists(),
             "related_evidence": related_evidence,
             "related_findings": related_findings,

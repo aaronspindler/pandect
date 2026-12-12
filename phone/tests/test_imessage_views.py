@@ -538,7 +538,7 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
     def test_import_review_has_no_processing_choices_and_queues_nothing(self):
         preview = self.prepare()
         response = self.client.get(self.review_url(preview))
-        self.assertContains(response, "Local checks run when evidence is saved")
+        self.assertContains(response, "Local checks only.")
         self.assertNotContains(response, 'name="mode"')
         self.assertNotContains(response, 'name="execution_confirmation"')
         self.assertNotContains(response, 'name="external_processing"')
@@ -1214,6 +1214,37 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(
             AnalysisRun.objects.filter(parameters__phase="import").exists()
         )
+
+    def test_retained_exports_are_filtered_paged_and_scoped(self):
+        self.login("editor")
+        for n in range(26):
+            DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["editor"],
+                title=f"Message {n}",
+                file=SimpleUploadedFile("example.CSV", b"synthetic"),
+            )
+        for case, owner in ((self.case, "editor"), (self.other_case, "outsider")):
+            atypical = DocumentEvidence.objects.create(
+                case=case,
+                uploaded_by=self.users[owner],
+                title="Legacy export",
+                file=SimpleUploadedFile("export.dat", b"synthetic"),
+            )
+        response = self.client.get(self.upload_url())
+        self.assertNotContains(response, "Legacy export")
+        self.assertEqual(
+            response.context["form"].fields["document"].queryset.count(), 25
+        )
+        response = self.client.get(self.upload_url(), {"document_page": 2})
+        self.assertEqual(
+            response.context["form"].fields["document"].queryset.count(), 1
+        )
+        response = self.client.get(
+            self.upload_url(), {"document_query": "Legacy", "other_files": "1"}
+        )
+        self.assertContains(response, "Legacy export", count=1)
+        self.assertNotContains(response, str(atypical.pk))
 
     def test_retained_export_choices_distinguish_identical_titles_and_files(self):
         self.login("editor")

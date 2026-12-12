@@ -593,16 +593,49 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         with self.assertRaises(ValidationError):
             prepare_case_trips(self.users["owner"], self.case.pk, retry=True)
 
-    def test_running_recovery_requires_worker_confirmation_and_invalidations_are_atomic(
+    def test_final_interruption_never_queues_a_fourth_trip_or_address_attempt(self):
+        self.observations(2)
+        generation = self.prepare()
+        for address in (False, True):
+            VehicleTripGeneration.objects.filter(pk=generation.pk).update(
+                status="complete" if address else "running",
+                attempts=3,
+                geocode_status="running" if address else "pending",
+                geocode_attempts=3,
+                progress_at=INSTANT,
+            )
+            generation.refresh_from_db()
+            old_token = generation.token
+            deliveries = TaskDelivery.objects.count()
+            [closed] = prepare_case_trips(
+                self.users["owner"],
+                self.case.pk,
+                vehicle_ids=[self.vehicle.pk],
+                expected_recovery=generation.recovery["snapshot"],
+            )
+            self.assertEqual(
+                closed.geocode_status if address else closed.status, "failed"
+            )
+            self.assertIsNone(closed.recovery)
+            self.assertNotEqual(closed.token, old_token)
+            self.assertEqual(TaskDelivery.objects.count(), deliveries)
+
+    def test_running_recovery_requires_current_claim_and_invalidations_are_atomic(
         self,
     ):
         self.observations(2)
         generation = self.prepare()
-        VehicleTripGeneration.objects.filter(pk=generation.pk).update(status="running")
+        VehicleTripGeneration.objects.filter(pk=generation.pk).update(
+            status="running", progress_at=INSTANT
+        )
+        generation.refresh_from_db()
         with self.assertRaises(ValidationError):
             prepare_case_trips(self.users["owner"], self.case.pk, retry=True)
         replacement = prepare_case_trips(
-            self.users["owner"], self.case.pk, retry=True, worker_stopped=True
+            self.users["owner"],
+            self.case.pk,
+            vehicle_ids=[self.vehicle.pk],
+            expected_recovery=generation.recovery["snapshot"],
         )[0]
         self.drain(replacement)
         state = VehicleTripState.objects.get(vehicle=self.vehicle)
@@ -796,8 +829,12 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
             )
             with self.assertRaises(ValidationError):
                 prepare_case_trips(self.users["owner"], self.case.pk, retry=True)
+            replaced.refresh_from_db()
             recovered = prepare_case_trips(
-                self.users["owner"], self.case.pk, retry=True, worker_stopped=True
+                self.users["owner"],
+                self.case.pk,
+                vehicle_ids=[self.vehicle.pk],
+                expected_recovery=replaced.recovery["snapshot"],
             )[0]
             self.assertEqual(recovered.geocode_attempts, 3)
             with patch("core.analysis.services.start_run"):

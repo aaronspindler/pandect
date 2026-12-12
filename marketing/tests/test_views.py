@@ -385,15 +385,19 @@ class MarketingPageTests(TestCase):
                 html = response.content.decode()
                 header = html.split("<header", 1)[1].split("</header>", 1)[0]
                 footer = html.split("<footer", 1)[1].split("</footer>", 1)[0]
-                for nav in ("home", "evidence", "investigations", "trust"):
+                for nav in ("home", "evidence", "investigations"):
                     self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', header)
+                self.assertNotIn('href="/trust/"', header)
+                self.assertIn('href="/getting-started/"', header)
+                self.assertIn("Data and access", footer)
                 for nav in ("trust", "roadmap", "self_hosting"):
                     self.assertIn(f'href="{NAVIGATION_PAGES[nav]}"', footer)
                 directory = f'href="{NAVIGATION_PAGES["investigations"]}"'
                 self.assertEqual(footer.count(directory), 1)
                 for path in PRACTICAL_PAGES.values():
                     self.assertIn(f'href="{path}"', footer)
-                    self.assertNotIn(f'href="{path}"', header)
+                    if path != PRACTICAL_PAGES["first_case"]:
+                        self.assertNotIn(f'href="{path}"', header)
                 for path in EXAMPLE_PAGES.values():
                     self.assertNotIn(f'href="{path}"', footer)
                     self.assertNotIn(f'href="{path}"', header)

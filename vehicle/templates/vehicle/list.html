@@ -12,10 +12,10 @@
 {% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='vehicles-search' label='Search vehicles' placeholder='Make, model, year, plate, VIN, or color' clear_url=clear_url search_permitted=search_permitted only %}
 {% partialdef collection inline %}
 <div data-collection-kind="vehicles" data-collection-count="{{ page_obj.paginator.count }}"{% if not page_obj.object_list and not query and not search_notice %} data-collection-empty{% endif %}>
-{% if query and not search_notice %}<p class="muted">Matches are drawn from up to 50 ranked passages.</p>{% endif %}
-{% if search_notice %}
-  {% include "ui/components/search_notice.html" %}
-{% elif page_obj.object_list %}
+{% if search_notice and search_permitted %}
+  <p class="notice" data-search-notice>{{ search_notice }} Showing local field matches.</p>
+{% endif %}
+{% if page_obj.object_list %}
 <p class="result-count secondary">{{ page_obj.paginator.count }} vehicle{{ page_obj.paginator.count|pluralize }}</p>
 <ul class="record-list" aria-label="Vehicles in {{ case }}">
 {% for vehicle in page_obj %}

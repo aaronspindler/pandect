@@ -27,7 +27,7 @@ def audio_reader(context, item, attachment=None, *, review=False):
     try:
         with inspect_recording(
             item, actor_id=request.user.pk, attachment=attachment
-        ) as (_, _, parsed):
+        ) as (_, _, parsed, _):
             duration = parsed["duration_seconds"]
     except AnalysisError as error:
         source_ok = error.code not in {

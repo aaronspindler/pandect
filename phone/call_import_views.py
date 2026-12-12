@@ -1,5 +1,6 @@
 """Prepare, review, and publish call history from a retained case CSV."""
 
+from hashlib import sha256
 from uuid import UUID
 
 from django.contrib import messages
@@ -18,12 +19,19 @@ from core.evidence.navigation import import_intake_url, intake_params, query_suf
 from core.evidence.queries import get_evidence
 from core.evidence.responses import detail_url
 from core.evidence.types import CALL_KINDS
+from core.storage import canonical_bytes
 from people.models import Person
-from phone.call_history import MAX_ROWS, import_file_limit, phone_match_key
+from phone.call_history import (
+    MAX_ROWS,
+    import_file_limit,
+    phone_match_key,
+    phone_matches,
+)
 from phone.call_history_jobs import (
     ERROR_MESSAGES,
     MAX_ATTEMPTS,
     confirm_call_history,
+    publication_choice,
     retain_call_history,
     retain_call_history_upload,
     retry_call_history,
@@ -207,10 +215,7 @@ def _row_number(value):
 
 
 def _review_people(request, rows, people):
-    matches = {}
-    for person in people:
-        if key := phone_match_key(person.phone_number):
-            matches[key] = None if key in matches else str(person.pk)
+    matches = phone_matches(people)
     groups = list(
         rows.filter(issue="")
         .exclude(identifier="")
@@ -219,7 +224,9 @@ def _review_people(request, rows, people):
         .order_by("-call_count", "identifier")
     )
     for group in groups:
-        group["automatic_person"] = matches.get(phone_match_key(group["identifier"]))
+        key = phone_match_key(group["identifier"])
+        group["automatic_person"] = matches.get(key)
+        group["ambiguous"] = key in matches and matches[key] is None
         group["field_name"] = f"group_{group['group_row']}"
     groups.sort(key=lambda group: group["automatic_person"] is None)
     page = Paginator(groups, ROWS_PER_PAGE).get_page(request.GET.get("page"))
@@ -235,6 +242,39 @@ def _review_people(request, rows, people):
     if len(submitted_groups) != len(submitted_names):
         return page, None
     return page, submitted_groups
+
+
+def _match_summary(groups, selection):
+    saved = selection.get("group_people", {})
+    remaining = {}
+    counts = {"linked": 0, "unlinked": 0, "ambiguous": 0, "unmatched": 0}
+    for group in groups:
+        identifier = group["identifier"]
+        if identifier in saved:
+            counts["linked" if saved[identifier] else "unlinked"] += 1
+        elif group["automatic_person"]:
+            remaining[identifier] = group["automatic_person"]
+        else:
+            counts["ambiguous" if group["ambiguous"] else "unmatched"] += 1
+    counts["suggested"] = len(remaining)
+    counts["revision"] = sha256(canonical_bytes(remaining)).hexdigest()
+    return counts, remaining
+
+
+def _publication_counts(rows, selection):
+    counts = {"linked": 0, "unlinked": 0, "skipped": 0}
+    ready = (
+        rows.filter(issue="")
+        .order_by()
+        .values_list("number", "identifier", ~Q(overlap_candidates=[]))
+    )
+    for number, identifier, overlap in ready.iterator():
+        keep, person = publication_choice(selection, number, identifier, overlap)
+        if not keep:
+            counts["skipped"] += 1
+        else:
+            counts["linked" if person else "unlinked"] += 1
+    return counts
 
 
 def _review_rows(request, rows, view):
@@ -342,7 +382,8 @@ def call_history_review(request, case_id, import_id):
         batch.status == status_values.REVIEW and not batch.document.is_archived
     )
     view = request.GET.get("view", "rows" if completed else "people")
-    if view not in REVIEW_TABS or (completed and view == "people"):
+    confirming = view == "confirm" and review_ready and context["can_edit"]
+    if (view not in REVIEW_TABS and not confirming) or (completed and view == "people"):
         view = "rows"
     rows = batch.rows.order_by("number")
     counts = rows.aggregate(
@@ -364,25 +405,42 @@ def call_history_review(request, case_id, import_id):
     can_choose = review_ready and context["can_edit"]
     people = (
         list(Person.objects.filter(case=case))
-        if can_choose or (review_ready and view == "people")
+        if (can_choose and view in {"people", "rows"})
+        or (review_ready and view == "people")
         else ()
     )
     page_obj = None
     groups = []
     groups_changed = False
-    if review_ready and view == "people":
+    summary = None
+    remaining = {}
+    if confirming:
+        counts.update(_publication_counts(rows, batch.selection))
+    elif review_ready and view == "people":
         page_obj, groups = _review_people(request, rows, people)
+        summary, remaining = _match_summary(
+            page_obj.paginator.object_list, batch.selection
+        )
         if groups is None:
             groups_changed = True
             groups = list(page_obj)
     elif review_ready or completed:
         page_obj = _review_rows(request, page_rows_query, view)
+    action = request.POST.get("action")
+    matches_changed = (action == "apply" or "matches_revision" in request.POST) and (
+        not summary or request.POST.get("matches_revision") != summary["revision"]
+    )
+    if matches_changed and summary:
+        # Discard old prefills so they cannot become manual choices on resubmission.
+        groups = list(page_obj)
     page_number = page_obj.number if page_obj else 1
     page_rows = list(page_obj) if page_obj and view != "people" else []
     form = None
-    if can_choose:
+    if can_choose and not confirming:
         form = CallHistorySelectionForm(
-            request.POST if is_post and not groups_changed else None,
+            request.POST
+            if is_post and not (groups_changed or matches_changed)
+            else None,
             batch=batch,
             view=view,
             groups=groups,
@@ -395,12 +453,12 @@ def call_history_review(request, case_id, import_id):
             CALL_HISTORY_REVIEW, args=(case.pk, batch.pk), query=import_origin(request)
         )
         status = 400
-        action = request.POST.get("action")
         try:
             if batch.document.is_archived:
                 raise ValidationError("Restore this CSV before continuing the import.")
             if completed or (
-                batch.status == status_values.PUBLISHING and action == "publish"
+                batch.status == status_values.PUBLISHING
+                and action in {"publish", "confirm"}
             ):
                 return redirect(review_url)
             if action == "retry":
@@ -408,12 +466,24 @@ def call_history_review(request, case_id, import_id):
                     request.user,
                     case.pk,
                     batch.pk,
-                    worker_stopped=request.POST.get("worker_stopped") == "on",
+                    expected_attempt=request.POST.get("expected_attempt"),
                 )
                 return redirect(review_url)
-            if not form or action not in {"save", "publish"}:
+            if confirming and action == "confirm":
+                confirm_call_history(
+                    request.user,
+                    case.pk,
+                    batch.pk,
+                    reviewed_attempt=request.POST.get("reviewed_attempt"),
+                )
+                return redirect(review_url)
+            if not form or action not in {"save", "publish", "apply"}:
                 raise ValidationError(
                     "Refresh this import to see the available actions."
+                )
+            if matches_changed:
+                raise ValidationError(
+                    "Phone matches changed. Review the refreshed choices to continue."
                 )
             if groups_changed:
                 raise ValidationError(
@@ -431,21 +501,20 @@ def call_history_review(request, case_id, import_id):
                     raise ValidationError(
                         "Choose how to handle possible overlaps before publishing."
                     )
-                saved = save_call_history_selection(
+                choices = form.choices()
+                if action == "apply":
+                    # The current page can include corrections and explicit blanks.
+                    choices["group_people"] = remaining | choices["group_people"]
+                save_call_history_selection(
                     request.user,
                     case.pk,
                     batch.pk,
                     reviewed_attempt=reviewed_attempt,
-                    **form.choices(),
+                    suggestions=remaining,
+                    **choices,
                 )
                 if action == "publish":
-                    confirm_call_history(
-                        request.user,
-                        case.pk,
-                        batch.pk,
-                        reviewed_attempt=saved.attempt_id,
-                    )
-                    return redirect(review_url)
+                    return redirect(_review_url(request, batch, "confirm", 1))
                 messages.success(request, "Review choices saved.")
                 return redirect(_review_url(request, batch, view, page_number))
         except ValidationError as error:
@@ -466,6 +535,8 @@ def call_history_review(request, case_id, import_id):
             "tabs": REVIEW_TABS,
             "form": form,
             "page_obj": page_obj,
+            "match_summary": summary,
+            "confirming": confirming,
             "automatic_groups": automatic_groups,
             "unmatched_groups": unmatched_groups,
             "rows": _row_details(request, page_rows, batch, case, form)

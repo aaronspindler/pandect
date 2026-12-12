@@ -1,6 +1,7 @@
 """Review and download a bounded disclosure packet from active case evidence."""
 
 from dataclasses import asdict
+from hashlib import sha256
 from uuid import UUID
 
 from django import forms
@@ -25,7 +26,7 @@ EXHIBIT_LIMIT_MESSAGE = (
     f"Choose up to {MAX_EXHIBITS} sources per packet. "
     "Choose fewer new sources or remove a selected source."
 )
-SELECTION_SALT = "pandect.evidence-packet.selection.v1"
+SELECTION_SALT = "pandect.evidence-packet.selection.v2"
 REVIEW_SALT = "pandect.evidence-packet.review.v1"
 ROLES = (
     ("source", "Source excerpt"),
@@ -94,14 +95,20 @@ def _sources(case, refs):
         row = (
             scoped_evidence(case, kind)
             .filter(pk=pk, is_archived=False)
-            .values("title", "sha256")
+            .values("title", "sha256", "edited_at", "archive_changed_at")
             .first()
         )
         if row is None:
             continue
+        version = sha256(
+            f"{row['sha256']}:{row['edited_at']}:{row['archive_changed_at']}".encode()
+        ).hexdigest()
+        if refs[ref] and refs[ref] != version:
+            continue
         sources.append(
             {
                 "ref": ref,
+                "version": version,
                 "short_id": str(pk)[:8],
                 "title": row["title"],
                 "label": KIND_LABELS[kind],
@@ -115,14 +122,17 @@ def _sources(case, refs):
     return sources
 
 
-def _signed_refs(case, actor, refs):
-    return signing.dumps([str(case.pk), str(actor.pk), refs], salt=SELECTION_SALT)
+def _signed_refs(case, actor, sources):
+    refs = {source["ref"]: source["version"] for source in sources}
+    return signing.dumps(
+        [str(case.pk), str(actor.pk), refs], salt=SELECTION_SALT, compress=True
+    )
 
 
 def _refs(token, case, actor):
     if not token:
-        return []
-    if len(token) > 1800:
+        return {}
+    if len(token) > 3000:
         raise signing.BadSignature
     case_id, actor_id, refs = signing.loads(token, salt=SELECTION_SALT)
     if (case_id, actor_id) != (str(case.pk), str(actor.pk)):
@@ -132,7 +142,7 @@ def _refs(token, case, actor):
 
 def _picker_url(case, token, params=None, *, review=False):
     query = QueryDict(mutable=True)
-    for name in ("q", "type", "page"):
+    for name in ("q", "type", "page", "important"):
         if params and params.get(name):
             query[name] = params[name]
     if token:
@@ -146,63 +156,75 @@ def _picker_url(case, token, params=None, *, review=False):
 @never_cache
 def packet_picker(request, case_id):
     case = get_case(request.user, case_id, edit=True)
-    token = request.GET.get("selection", "")
+    data = request.POST
+    token = data.get("selection", request.GET.get("selection", ""))
+    action = data.get("action", "add")
+    editing = "title" in data
     error = ""
     pending = set()
     try:
         refs = _refs(token, case, request.user)
     except signing.BadSignature:
         error = "This selection could not be opened. Start a new packet."
-        refs = []
+        refs = {}
+    sources = _sources(case, refs)
+    if len(sources) != len(refs):
+        error = "Selected evidence changed or became unavailable. Review your sources."
+        token = ""
+    filters = request.GET.copy()
+    if action == "filter":
+        filters = data.copy()
+        filters.pop("page", None)
+    for key in set(filters) - {"q", "type", "page", "important"}:
+        del filters[key]
     if request.method == "POST" and not error:
-        remove = request.POST.get("remove")
+        remove = data.get("remove")
         if remove in refs:
-            refs = [ref for ref in refs if ref != remove]
-        else:
-            incoming = request.POST.getlist("source")
-            pending = set(incoming)
-            if len(incoming) > MAX_EXHIBITS:
+            sources = [source for source in sources if source["ref"] != remove]
+        elif action == "add":
+            pending = set(data.getlist("source"))
+            if len(pending) > MAX_EXHIBITS:
                 error = EXHIBIT_LIMIT_MESSAGE
             else:
                 try:
-                    new_refs = [
-                        f"{kind}:{pk}" for kind, pk in map(_source_ref, incoming)
-                    ]
-                    if len(_sources(case, new_refs)) != len(new_refs):
+                    incoming = {
+                        f"{kind}:{pk}": None
+                        for kind, pk in map(_source_ref, data.getlist("source"))
+                        if f"{kind}:{pk}" not in refs
+                    }
+                    new_sources = _sources(case, incoming)
+                    if len(new_sources) != len(incoming):
                         raise ValueError
                 except ValueError:
                     error = "Choose active evidence from this case."
                 else:
-                    chosen = list(dict.fromkeys([*refs, *new_refs]))
-                    if len(chosen) > MAX_EXHIBITS:
+                    if len(sources) + len(new_sources) > MAX_EXHIBITS:
                         error = EXHIBIT_LIMIT_MESSAGE
                     else:
-                        refs = chosen
+                        sources.extend(new_sources)
         if not error:
-            return redirect(
-                _picker_url(case, _signed_refs(case, request.user, refs), request.GET)
-            )
-
-    sources = _sources(case, refs)
-    if len(sources) != len(refs):
-        error = "Some selected evidence is no longer active or available."
-        refs = [source["ref"] for source in sources]
-        token = ""
-    if not token or not refs:
-        token = _signed_refs(case, request.user, refs) if refs else ""
-    filters = request.GET.copy()
-    allowed = {"q", "type", "page"}
-    for key in set(filters) - allowed:
-        del filters[key]
-    context = collection_context(case, filters, actor=request.user)
+            token = _signed_refs(case, request.user, sources) if sources else ""
+            if not editing:
+                return redirect(_picker_url(case, token, filters))
+    if not token or not sources:
+        token = _signed_refs(case, request.user, sources) if sources else ""
+    # Draft text travels only in POST bodies. Remap slots after every source change.
+    draft = _remaining_draft(data, refs, sources) if editing else None
+    important_only = filters.get("important") == "1"
+    context = collection_context(
+        case, filters, actor=request.user, important_only=important_only
+    )
+    selected = {source["ref"] for source in sources}
     for row in context["rows"]:
         row["ref"] = f"{row['kind']}:{row['id']}"
-        row["selected"] = row["ref"] in refs
+        row["selected"] = row["ref"] in selected
         row["checked"] = row["ref"] in pending
     can_add_sources = len(sources) < MAX_EXHIBITS
     for direction, href in context["pagination"].items():
         context["pagination"][direction] = _picker_url(
-            case, token, QueryDict(href.removeprefix("?"))
+            case,
+            token,
+            {**filters.dict(), "page": QueryDict(href.removeprefix("?"))["page"]},
         )
     return render(
         request,
@@ -212,6 +234,8 @@ def packet_picker(request, case_id):
         | {
             "nav_section": "evidence",
             "selection": token,
+            "important_only": important_only,
+            "draft": draft,
             "selected_sources": sources,
             "clear_filters_url": _picker_url(case, token),
             "picker_url": _picker_url(case, token, filters),
@@ -270,7 +294,11 @@ def _remaining_draft(data, refs, sources):
     draft = QueryDict(mutable=True)
     draft["title"] = data.get("title", "")
     for slot, source in enumerate(sources, 1):
-        previous = refs.index(source["ref"]) + 1
+        if source["ref"] not in refs:
+            draft[f"exhibit-{slot}-number"] = str(slot)
+            draft[f"exhibit-{slot}-kind"] = "source"
+            continue
+        previous = list(refs).index(source["ref"]) + 1
         for name in ExhibitForm.base_fields:
             key = f"exhibit-{previous}-{name}"
             if key in data:
@@ -291,7 +319,7 @@ def packet_review(request, case_id):
         try:
             refs = _refs(token, case, request.user)
         except signing.BadSignature:
-            refs = []
+            refs = {}
         sources = _sources(case, refs)
         if not sources:
             return render(
@@ -309,16 +337,32 @@ def packet_review(request, case_id):
         if removed:
             if data is not None:
                 data = _remaining_draft(data, refs, sources)
-            token = _signed_refs(case, request.user, [s["ref"] for s in sources])
+            token = _signed_refs(case, request.user, sources)
             action = None
-        packet_form = PacketForm(data)
+        # Resuming an unfinished draft must not trigger required-field errors.
+        resume = data if action == "resume" else None
+        if resume is not None:
+            data = None
+        packet_form = PacketForm(
+            data,
+            initial={"title": resume["title"]}
+            if resume and "title" in resume
+            else None,
+        )
         forms_with_sources = [
             (
                 ExhibitForm(
                     data,
                     prefix=f"exhibit-{number}",
                     source=source,
-                    initial={"number": number, "kind": "source"},
+                    initial=(
+                        {
+                            key: resume.get(f"exhibit-{number}-{key}", "")
+                            for key in ExhibitForm.base_fields
+                        }
+                        if resume is not None
+                        else {"number": number, "kind": "source"}
+                    ),
                 ),
                 source,
             )
@@ -328,6 +372,7 @@ def packet_review(request, case_id):
             "nav_section": "evidence",
             "selection": token,
             "removed": removed,
+            "resumed": resume is not None,
             "picker_url": _picker_url(case, token, request.GET),
             "form": packet_form,
             "forms_with_sources": forms_with_sources,

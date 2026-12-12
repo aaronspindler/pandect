@@ -61,6 +61,8 @@ COMMON_PAGES = (
     "results_page",
 )
 ROUTE_PAGES = {
+    "cases:case_settings": ("invitations_page",),
+    "phone:instagram_start": ("reviews", "completed"),
     "core:analysis:processing": tuple(ProcessingPage),
     "core:analysis:report": ("pair_page",),
     "core:analysis:detail": ("source_page", "layout_page"),
@@ -75,6 +77,7 @@ ROUTE_PAGES = {
     "core:evidence:delete": ("review_page",),
     "geo:case_map": ("gap_page",),
     "geo:trip_detail": ("gap_page", "sources_page"),
+    "people:detail": ("account_page",),
     "people:writing_style": ("writing_page",),
     "phone:call_history_review": ("earlier_page",),
     "phone:conversation_detail": (
@@ -127,6 +130,10 @@ def _reader_selectors(route):
     )
     if route.view_name == "phone:conversation_detail":
         selectors.update(CONVERSATION_SELECTION)
+    elif route.view_name == "core:analysis:browse":
+        selectors["sort"] = "value"
+    elif route.view_name == "core:evidence:packet":
+        selectors["important"] = "1"
     elif route.view_name == "core:analysis:processing":
         selectors.update(PROCESSING_SELECTION)
     elif route.view_name == "core:analysis:report":

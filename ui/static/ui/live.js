@@ -78,7 +78,7 @@
     function showCollectionChange() {
       if (!notice || !displayed || !versions) return;
       const kind = collection.dataset.collectionKind;
-      const keys = kind === "case-tools" ? ["evidence", "findings"] :
+      const keys = kind === "case-tools" ? ["evidence", "findings", "important", "work"] :
         kind === "important" ? ["important", "evidence", "findings"] : [kind];
       notice.href = location.href;
       const upToDate = keys.every(key => versions[key] <= displayed[key]);

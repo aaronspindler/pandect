@@ -10,7 +10,7 @@
     <div class="actions">
       <a class="button button-primary" data-collection-context href="{{ create_case_url }}">Create case</a>
       {% if import_case_url %}<a class="button button-secondary" data-collection-context href="{{ import_case_url }}">Import case</a>{% endif %}
-      <a class="back-link" href="{% url 'cases:search_evidence' %}">Search evidence across cases</a>
+      {% if can_search_evidence %}<a class="back-link" href="{% url 'cases:search_evidence' %}">Search evidence across cases</a>{% endif %}
     </div>
   {% endif %}
 </header>

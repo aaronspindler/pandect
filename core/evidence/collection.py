@@ -18,6 +18,7 @@ from core.evidence.types import (
     KINDS,
 )
 from core.evidence.workspace_rows import attach_workspace_rows
+from core.models import ImportantItem
 from people.choices import record_labels
 from people.models import Person
 from phone.presentation import message_labels
@@ -38,7 +39,59 @@ def person_attribution(kind, person):
     )
 
 
-def collection_context(case, params, *, actor=None, workspace_rows=False):
+def _collection_rows(queryset, kind, person=None):
+    return (
+        queryset.order_by()
+        .annotate(
+            kind=Value(kind, output_field=CharField()),
+            association=person_attribution(kind, person),
+        )
+        .values(
+            "id",
+            "title",
+            "created_at",
+            "is_archived",
+            "kind",
+            "sha256",
+            "association",
+        )
+    )
+
+
+def _message_titles(case, rows):
+    message_ids = [row["id"] for row in rows if row["kind"] == "text-message"]
+    message_titles = message_labels(case, message_ids)
+    for row in rows:
+        if row["kind"] == "text-message":
+            row["title"] = message_titles.get(row["id"], row["title"])
+
+
+def latest_evidence(case, limit=3):
+    """Bound each evidence type before merging. The home page needs no count."""
+    queries = [
+        _collection_rows(
+            scoped_evidence(case, kind).filter(is_archived=False), kind
+        ).order_by("-created_at", "id")[:limit]
+        for kind in KINDS
+    ]
+    rows = list(
+        queries[0]
+        .union(*queries[1:], all=True)
+        .order_by("-created_at", "kind", "id")[:limit]
+    )
+    _message_titles(case, rows)
+    for row in rows:
+        row["label"] = KIND_LABELS[row["kind"]]
+        row["record_type"] = "Evidence"
+        row["url"] = reverse(
+            "core:evidence:detail", args=[case.pk, row["kind"], row["id"]]
+        )
+    return rows
+
+
+def collection_context(
+    case, params, *, actor=None, workspace_rows=False, important_only=False
+):
     query = params.get("q", "")[:200].strip()
     checksum = params.get("checksum", "")[:64]
     selected_kind = params.get("type", "")
@@ -49,12 +102,7 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
         state = "active"
     person = selected_person(case, params.get("person"))
     if query and state == "archived":
-        results = Discovery(
-            notice=(
-                "Keyword search covers active evidence only. "
-                "Clear keywords to browse archived originals."
-            )
-        )
+        results = Discovery(notice="Keyword search covers active evidence only.")
     else:
         results = discover(case, actor, query, kind=selected_kind)
     queries = []
@@ -62,30 +110,21 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
         if selected_kind and kind != selected_kind:
             continue
         queryset = scoped_evidence(case, kind)
+        if important_only:
+            queryset = queryset.filter(
+                pk__in=ImportantItem.objects.filter(
+                    case=case, marked_at__isnull=False, evidence_kind=kind
+                ).values("evidence_id")
+            )
         if checksum:
             queryset = matching_checksum(queryset, checksum)
         if person:
             queryset = person_evidence(queryset, person)
         if state != "all":
             queryset = queryset.filter(is_archived=state == "archived")
-        if query:
+        if query and not results.notice:
             queryset = queryset.filter(pk__in=results.evidence[kind])
-        queries.append(
-            queryset.order_by()
-            .annotate(
-                kind=Value(kind, output_field=CharField()),
-                association=person_attribution(kind, person),
-            )
-            .values(
-                "id",
-                "title",
-                "created_at",
-                "is_archived",
-                "kind",
-                "sha256",
-                "association",
-            )
-        )
+        queries.append(_collection_rows(queryset, kind, person))
     combined = (
         queries[0].union(*queries[1:], all=True).order_by("-created_at", "kind", "id")
     )
@@ -103,11 +142,7 @@ def collection_context(case, params, *, actor=None, workspace_rows=False):
     if workspace_rows:
         attach_workspace_rows(case, rows)
     else:
-        message_ids = [row["id"] for row in rows if row["kind"] == "text-message"]
-        message_titles = message_labels(case, message_ids)
-        for row in rows:
-            if row["kind"] == "text-message":
-                row["title"] = message_titles.get(row["id"], row["title"])
+        _message_titles(case, rows)
     params = collection_params(params)
     suffix = "?" + params.urlencode() if params else ""
     for row in rows:

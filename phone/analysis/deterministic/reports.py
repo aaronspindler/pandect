@@ -1,7 +1,7 @@
 """Complete call summaries with bounded database reads and paginated sources."""
 
 from collections import Counter
-from datetime import UTC
+from datetime import UTC, timedelta
 from heapq import merge
 from itertools import groupby
 
@@ -23,6 +23,8 @@ from core.evidence.types import CALL_KINDS, KIND_LABELS
 from people.models import Person
 from phone.conversations import reported_pair
 from phone.presentation import call_party_labels
+
+MICROSECOND = timedelta(microseconds=1)
 
 
 def _pairs(queries):
@@ -81,7 +83,7 @@ def call_report(
     durations = Counter()
     counts = Counter()
     known_count = unknown_times = 0
-    duration_total = 0
+    total_microseconds = 0
     minimum = maximum = None
     for kind, queryset in queries:
         for duration, occurred_at in (
@@ -97,7 +99,7 @@ def call_report(
             seconds = duration.total_seconds() if duration is not None else None
             if seconds is not None:
                 known_count += 1
-                duration_total += seconds
+                total_microseconds += duration // MICROSECOND
                 minimum = seconds if minimum is None else min(minimum, seconds)
                 maximum = seconds if maximum is None else max(maximum, seconds)
             bucket = (
@@ -146,10 +148,10 @@ def call_report(
                 kind_label=KIND_LABELS[kind],
             )
         )
-    median_duration = _median(
+    median_microseconds = _median(
         [queryset for _, queryset in queries],
         "duration",
-        value=lambda duration: duration.total_seconds(),
+        value=lambda duration: duration // MICROSECOND,
     )
     metrics = _base_metrics(total, start, end, "Recorded call time")
     metrics.update(
@@ -164,11 +166,14 @@ def call_report(
             "FaceTime calls": counts["facetime"],
             "Unknown duration": total - known_count,
             "Zero duration": durations["Zero"],
-            "Reported duration total (seconds, known only)": duration_total
+            "Reported duration total (seconds, known only)": total_microseconds
+            / 1_000_000
             if known_count
             else "Unknown",
             "Reported duration median (seconds, known only)": (
-                median_duration if median_duration is not None else "Unknown"
+                median_microseconds / 1_000_000
+                if median_microseconds is not None
+                else "Unknown"
             ),
             "Reported duration minimum (seconds, known only)": minimum
             if minimum is not None

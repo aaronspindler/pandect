@@ -51,6 +51,73 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.post(self.index, self.form_data).status_code, 302)
         return ChatTurn.objects.get(submission_id=self.form_data["submission_id"])
 
+    def test_failed_question_retry_and_ask_again_follow_current_chat(self):
+        self.form_data["review"] = "text-message"
+        turn = self._ask()
+        ChatTurn.objects.filter(pk=turn.pk).update(status="failed")
+        args = [self.case.pk, turn.chat_id, turn.pk]
+        reply = reverse("core:chat:reply", args=args)
+        retry = reverse("core:chat:retry", args=args)
+        thread = reverse("core:chat:detail", args=args[:2])
+        processing = reverse("core:analysis:processing", args=args[:1])
+        latest = self.client.get(reply)
+        self.assertContains(latest, "Retry question")
+        self.assertEqual(self.client.get(processing).context["failed_count"], 1)
+        route = {"route": latest.context["route_token"]}
+        self.assertEqual(self.client.post(retry, route).status_code, 302)
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, "queued")
+        ChatTurn.objects.filter(pk=turn.pk).update(status="failed")
+        followup = self.form_data | {
+            "question": "Another question?",
+            "submission_id": uuid4(),
+        }
+        self.assertEqual(self.client.post(thread, followup).status_code, 302)
+        busy = self.client.get(reply)
+        self.assertNotContains(busy, "Retry question")
+        self.assertNotContains(busy, "Ask again")
+        self.assertEqual(self.client.post(retry, route).status_code, 302)
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, "failed")
+        ChatTurn.objects.filter(submission_id=followup["submission_id"]).update(
+            status="complete"
+        )
+        previous = self.client.get(reply)
+        self.assertNotContains(previous, "Retry question")
+        self.assertContains(previous, "Ask again")
+        self.assertEqual(self.client.get(processing).context["failed_count"], 0)
+        history = self.client.get(processing, {"outcome": "failed"})
+        self.assertContains(history, reply)
+        prepared = self.client.get(thread, {"again": turn.pk})
+        self.assertEqual(prepared.context["form"].initial["question"], turn.question)
+        self.assertEqual(ChatTurn.objects.count(), 2)
+        self.login("viewer")
+        self.assertNotContains(self.client.get(reply), "Ask again")
+        self.assertEqual(self.client.post(retry, route).status_code, 403)
+
+    def test_retry_requires_unchanged_settings_and_an_eligible_requester(self):
+        turn = self._ask()
+        ChatTurn.objects.filter(pk=turn.pk).update(status="failed")
+        args = [self.case.pk, turn.chat_id, turn.pk]
+        reply = reverse("core:chat:reply", args=args)
+        retry = reverse("core:chat:retry", args=args)
+        self.login("owner")
+        route = {"route": self.client.get(reply).context["route_token"]}
+        with patch.object(
+            ai, "turn_execution", return_value=(turn.execution, "changed")
+        ):
+            changed = self.client.get(reply)
+            self.assertNotContains(changed, "Retry question")
+            self.assertContains(changed, "Ask again")
+            self.client.post(retry, route)
+        CaseMembership.objects.filter(case=self.case, user=turn.asked_by).delete()
+        revoked = self.client.get(reply)
+        self.assertNotContains(revoked, "Retry question")
+        self.assertContains(revoked, "Ask again")
+        self.client.post(retry, route)
+        turn.refresh_from_db()
+        self.assertEqual(turn.status, "failed")
+
     def test_wider_review_prefills_a_verified_question_and_waits_for_send(self):
         turn = self._ask()
         answer = {"clarification": "Please choose a scope."}

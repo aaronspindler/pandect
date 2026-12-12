@@ -276,8 +276,8 @@ RESET_FIELDS = {
         "deletion_requested_at deletion_error"
     ),
     "socialmedia.sherlockscan": "expires_at",
-    "geo.vehiclelocationimport": ("job_token"),
-    "phone.callhistoryimport": ("attempt_id is_running"),
+    "geo.vehiclelocationimport": "job_token progress_at",
+    "phone.callhistoryimport": "attempt_id is_running progress_at",
     "core.caseanalysisbatch": "source_cursor source_checkpoint",
     "core.analysisfinding": "catalogue_visibility",
     "phone.conversationpairrevision": (
@@ -286,7 +286,7 @@ RESET_FIELDS = {
     ),
     "phone.dailyconversationreport": ("execution"),
     "phone.conversationgrouping": ("cursor"),
-    "geo.vehicletripgeneration": ("token cursor carry geocode_cursor"),
+    "geo.vehicletripgeneration": "token cursor carry geocode_cursor progress_at",
     "core.chatturn": ("approval_revision rerank_started_at delivery_token"),
     "core.chatsource": ("cursor"),
 }

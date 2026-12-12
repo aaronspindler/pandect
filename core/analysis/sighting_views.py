@@ -90,7 +90,7 @@ def _evidence_page(case, kinds, query, page, actor):
     sources = []
     for kind in kinds:
         queryset = scoped_evidence(case, kind).filter(is_archived=False).order_by()
-        if query:
+        if query and not results.notice:
             queryset = queryset.filter(pk__in=results.evidence[kind])
         sources.append(
             queryset.annotate(kind=Value(kind, output_field=CharField())).values(
@@ -235,7 +235,11 @@ def create(request, case_id):
         candidates = candidate_links(case, anchor_token)
     except ValidationError, AnalysisError, Http404:
         candidates = []
-    query = data.get("context_query", "").strip()[:200] if is_post else ""
+    query = (
+        data.get("context_query", "").strip()[:200]
+        if is_post and browse_context != "clear"
+        else ""
+    )
     page, context["search_notice"] = _evidence_page(
         case, tuple(KIND_LABELS), query, browse_context, request.user
     )

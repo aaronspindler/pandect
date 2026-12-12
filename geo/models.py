@@ -210,6 +210,7 @@ class VehicleLocationImport(models.Model):
     job_token = models.UUIDField(default=uuid4, editable=False)
     attempts = models.PositiveSmallIntegerField(default=0)
     started_at = models.DateTimeField(null=True, blank=True)
+    progress_at = models.DateTimeField(null=True, editable=False)
     finished_at = models.DateTimeField(null=True, blank=True)
     row_count = models.PositiveIntegerField(default=0)
     processed_rows = models.PositiveIntegerField(default=0)

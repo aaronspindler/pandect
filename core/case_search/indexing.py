@@ -149,7 +149,8 @@ def result_published(result):
             changed(result.case_id, surface, "", chunk)
 
 
-def search_index_status(case, *, count_passages=True):
+def search_index_state(case):
+    """Read the current index and recheck state without scanning passages."""
     index = None
     enabled = external_services_allowed(case)
     if enabled:
@@ -169,6 +170,12 @@ def search_index_status(case, *, count_passages=True):
         and not (status == "failed" and index.failures and code)
     ):
         status, code = "queued", ""
+    return index, status, code
+
+
+def search_index_status(case, *, count_passages=True):
+    index, status, code = search_index_state(case)
+    recheck = getattr(index, "recheck", None)
     if code == "search_unavailable":
         reason = "The last Cloudflare indexing request did not complete."
     elif code == "search_item_failed":

@@ -18,7 +18,7 @@ from core.analysis.form_base import (
     EXTRACTIONS_BY_KIND,
 )
 from core.analysis.forms import analysis_form
-from core.analysis.manual import start_selected_analysis
+from core.analysis.manual import selected_analysis_variants, start_selected_analysis
 from core.analysis.navigation import query_suffix, run_url
 from core.analysis.operations import (
     CASE_OPERATIONS,
@@ -29,6 +29,8 @@ from core.analysis.operations import (
 from core.analysis.readiness import (
     COORDINATE_OPERATIONS,
     TEXT_OPERATIONS,
+    ConfigurationBlocker,
+    configuration_readiness,
     source_readiness,
 )
 from core.analysis.sources import selection
@@ -37,24 +39,32 @@ from core.evidence.queries import get_evidence
 from core.evidence.types import CALL_KINDS, KIND_LABELS
 
 
-def operation_groups(operations, params, *, base_url=""):
-    return [
-        (
-            group,
-            [
-                {
-                    "key": key,
-                    "label": operations[key].label,
-                    "description": description,
-                    "url": base_url + query_suffix({"operation": key} | params),
-                }
-                for key, description in choices.items()
-                if key in operations
-            ],
-        )
-        for group, choices in OPERATION_GROUPS.items()
-        if operations.keys() & choices.keys()
-    ]
+def operation_groups(case, operations, params, *, base_url=""):
+    """Use the same routes as the submission form without loading source records."""
+    ready = []
+    unavailable = {}
+    for group, choices in OPERATION_GROUPS.items():
+        available = []
+        for key, description in choices.items():
+            if key not in operations:
+                continue
+            choice = {
+                "key": key,
+                "label": operations[key].label,
+                "description": description,
+                "url": base_url + query_suffix({"operation": key} | params),
+            }
+            if next(selected_analysis_variants(case, key, {}), None) is not None:
+                available.append(choice)
+            else:
+                reason = (
+                    configuration_readiness(key, case=case)
+                    or ConfigurationBlocker.MISSING_SERVICE
+                )
+                unavailable.setdefault(reason, []).append(choice)
+        if available:
+            ready.append((group, available))
+    return {"operation_groups": ready, "unavailable_groups": list(unavailable.items())}
 
 
 @product_login_required
@@ -125,7 +135,6 @@ def create(request, case_id, kind=None, evidence_id=None):
         result_query["return_evidence"] = urlencode({"reader": "list"} | reader_params)
     chooser_context = case_context(case, request.user) | {
         "nav_section": "analysis",
-        "operation_groups": operation_groups(operations, chooser_params),
         "evidence": evidence[1] if evidence else None,
         "evidence_url": evidence_url,
         "collection_query": chooser_params.get("return_collection"),
@@ -141,6 +150,7 @@ def create(request, case_id, kind=None, evidence_id=None):
     )
     if operation not in operations:
         if request.method == "GET" or not operations:
+            chooser_context.update(operation_groups(case, operations, chooser_params))
             return render(request, "core/analysis/create.html", chooser_context)
         operation = next(iter(operations))
     if operation == "proximity":

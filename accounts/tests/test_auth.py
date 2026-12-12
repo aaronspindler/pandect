@@ -255,6 +255,8 @@ class AuthenticationTests(TestCase):
             "scan_page": "3",
             "results": "all",
             "result_page": "2",
+            "sort": "value",
+            "important": "1",
             "source_return": "opaque",
             "next": "//other.example",
         }
@@ -264,6 +266,8 @@ class AuthenticationTests(TestCase):
                 [case_id, first, second],
                 ("message", "instance", "match", "compare"),
             ),
+            ("core:analysis:browse", [case_id], ("sort",)),
+            ("core:evidence:packet", [case_id], ("important",)),
             ("geo:case_map", [case_id], ("mode",)),
             ("geo:trip_detail", [case_id, first], ("sources_page", "mode")),
             ("core:evidence:detail", [case_id, "document", first], ("document_page",)),
@@ -312,6 +316,10 @@ class AuthenticationTests(TestCase):
         self.client.force_login(self.user)
         case_id, record = uuid4(), uuid4()
         for route, args, pager in (
+            ("people:detail", (case_id, record), "account_page"),
+            ("phone:instagram_start", (case_id,), "reviews"),
+            ("phone:instagram_start", (case_id,), "completed"),
+            ("cases:case_settings", (case_id,), "invitations_page"),
             ("core:analysis:processing", (case_id,), "batches_page"),
             ("core:analysis:processing", (case_id,), "imports_page"),
             ("core:analysis:processing", (case_id,), "sherlock_page"),

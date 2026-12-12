@@ -8,8 +8,14 @@ up to four verified ranked passages per case. Open a case's search for up to
 eight-second lookup budget, including provider connection and response time.
 Cases skipped when the budget runs out keep their direct search links. Counts
 reflect the ranked passages returned. **Browse case evidence** opens the
-retained collection. Clear the query to browse collections when hosted search
-is unavailable.
+retained collection. When external services are off or the installation lacks
+a search destination, case-wide keyword controls are hidden. **Search evidence
+across cases** appears when at least one accessible case is enabled and the
+installation can use the configured destination. People and
+Vehicles use local case fields when hosted search is disabled or unavailable.
+Other collections retain structural filters and show a notice if a keyword
+query cannot run. A temporary outage or an index still preparing its first
+passages leaves those collections browsable.
 
 Quick matches show up to six passages. Opening all results from a filtered
 search carries the selected record type and dates forward. **Search evidence

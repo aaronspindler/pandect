@@ -131,19 +131,21 @@ settings for the original processing backend, and reports reviewed, queued and
 unavailable checks. Retries and follow-ups retain the parent batch even when
 another editor retries.
 
-Processing offers trip and address recovery for the current attempt. During
-active work, **Recovery options** keeps the recovery action beside progress.
-Recovering a running attempt requires confirmation that the prior worker
-stopped. If the attempt or source revision changes, reopen Processing and
-review the current status before retrying.
+Use **Recovery options** beside a trip or address attempt, or **Check
+interrupted processing** on a vehicle or call history import. Last progress
+shows when Pandect recorded the claim or last completed chunk. **Check and
+retry** leaves active work alone. If processing was interrupted, it queues a
+replacement or returns changed choices for review. Checking an interrupted
+third attempt records the failure and does not queue more work. If the
+attempt or source revision changes, reopen the current status before retrying.
+Pre-upgrade claims can require [operator review](#interrupted-imports-and-trips).
 
 Vehicle and message CSV publication queues analysis for newly published rows.
 Preview, excluded and reused rows start no analysis batch. Vehicle trip
 preparation runs independently. Call history publication reloads and locks the
 requester's account. It rechecks edit access, source integrity, people and
 overlap candidates before committing calls. Changed
-overlaps return the import to review. Recover running imports only after the
-original worker has stopped. See [vehicle CSV imports](vehicle-location-imports.md)
+overlaps return the import to review. See [vehicle CSV imports](vehicle-location-imports.md)
 and [call history CSV imports](evidence.md#call-history-csv-import).
 
 Screenshot preparation checks the case's vision approval before each image
@@ -176,8 +178,7 @@ Source changes invalidate saved trip generations and queue successors for
 authorized editors. Each task stages up to 500 observations with its cursor and
 continuation. It rechecks access, retained inputs and revision. Only complete,
 current generations publish. Use **Prepare trips** to initialize trips for
-existing evidence. Running-work recovery requires confirmation the old worker
-stopped. Complete-inventory deletion includes dependent generations. A
+existing evidence. Complete-inventory deletion includes dependent generations. A
 superuser with viewer-only access can delete after review, and a case editor
 then prepares the replacement.
 
@@ -356,6 +357,61 @@ retry schedule.
 
 Exhausted database retries mark an unclaimed delivery failed when PostgreSQL is
 available to record the outcome.
+
+### Interrupted imports and trips
+
+Vehicle CSV, call history, trip and trip address workers hold a PostgreSQL
+session advisory lock for the exact attempt token across their transactions.
+Use a direct database connection or PgBouncer in **session** pooling mode
+for these workers. Transaction and statement pooling cannot retain this lock
+across commits. Drain older workers before switching versions.
+
+A recovery request locks the case and current row, checks the reviewed attempt
+and tries to take the exclusive transaction lock. A busy claim prevents a
+retry regardless of its age. If the database session has ended, rotating the
+token prevents any resumed process from publishing. Standard authorization,
+source, mapping and attempt checks still apply. Delivery history stays intact.
+
+A running record with `progress_at` unset lacks a verifiable claim. For these
+legacy attempts, first drain and stop all earlier workers, check the original
+delivery and verify that the domain operation did not finish. If uncertain,
+leave the record alone. In the trusted Django shell above, use the case UUID,
+domain row UUID and original token from the reviewed delivery's two arguments.
+Choose only the matching operation. This example closes a vehicle import
+without dispatching work or altering its retained choices.
+
+```python
+from uuid import uuid4
+from django.utils import timezone
+from geo.models import VehicleLocationImport
+
+scope = dict(case_id="CASE_UUID", pk="ROW_UUID", progress_at__isnull=True)
+VehicleLocationImport.objects.filter(
+    **scope,
+    job_token="TOKEN_UUID",
+    status="running",
+    completed_at__isnull=True,
+).update(
+    job_token=uuid4(),
+    status="failed",
+    error_code="processing_failed",
+    finished_at=timezone.now(),
+)
+```
+
+For other operations, apply the same guarded update using the fields below.
+Use the model from `phone.models` for calls and `geo.models` for trips.
+
+| Operation | Additional filters on the same scope | Fields to update |
+| --- | --- | --- |
+| `CallHistoryImport` | `attempt_id` equals the reviewed token, `is_running=True` and exact status `preparing` or `publishing` | New `attempt_id`, `is_running=False`, `error="processing_failed"`, `updated_at=timezone.now()`, and the corresponding status `prepare_failed` or `publish_failed` |
+| `VehicleTripGeneration` trips | `token` equals the reviewed token and `status="running"` | New `token`, `status="failed"`, `error_code="processing_failed"`, `finished_at=timezone.now()` |
+| `VehicleTripGeneration` addresses | `token` equals the reviewed token, `status="complete"` and `geocode_status="running"` | New `token`, `geocode_status="failed"`, `geocode_error_code="preparation_failed"` |
+
+Expect exactly one updated row. A zero count means the state no longer
+matches. Reopen the current record and leave its attempt count intact.
+After restarting matching workers, a verified case editor or owner can use
+the normal retry if attempts remain.
 
 ### Recover dispatch to Redis
 

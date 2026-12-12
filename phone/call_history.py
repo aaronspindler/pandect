@@ -101,6 +101,15 @@ def phone_match_key(value):
     return "" if number == "+" else number
 
 
+def phone_matches(people):
+    """Keep ambiguous case numbers separate from unknown numbers."""
+    matches = {}
+    for person in people:
+        if key := phone_match_key(person.phone_number):
+            matches[key] = None if key in matches else str(person.pk)
+    return matches
+
+
 def _parse_row(number, header, cells, zone):
     row = ParsedCall(number, dict(zip(header, cells, strict=False)))
     if len(cells) != len(header):

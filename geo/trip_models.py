@@ -57,6 +57,7 @@ class VehicleTripGeneration(models.Model):
     error_code = models.CharField(max_length=64, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
+    progress_at = models.DateTimeField(null=True, editable=False)
     finished_at = models.DateTimeField(null=True, blank=True)
     geocode_cursor = models.PositiveBigIntegerField(default=0)
     geocode_status = models.CharField(max_length=16, default="pending")
@@ -120,15 +121,17 @@ class VehicleTripGeneration(models.Model):
             )
         else:
             stage, status, attempts = "trips", self.status, self.attempts
-        if (
-            status not in {"queued", "running", "failed"}
-            or attempts >= self.MAX_ATTEMPTS
+        if status not in {"queued", "running", "failed"} or (
+            status != "running" and attempts >= self.MAX_ATTEMPTS
         ):
             return None
         return {
             "stage": stage,
             "status": status,
-            "snapshot": f"{stage}/{self.pk}/{self.revision}/{status}/{attempts}",
+            "final": attempts >= self.MAX_ATTEMPTS,
+            "snapshot": (
+                f"{stage}/{self.pk}/{self.revision}/{status}/{attempts}/{self.token}"
+            ),
         }
 
 

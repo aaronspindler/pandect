@@ -38,7 +38,7 @@ from .forms import (
     ConfirmForm,
 )
 from .models import Case, CaseMembership
-from .permissions import accessible_cases, get_case
+from .permissions import accessible_cases, get_case, searchable_cases
 from .responses import render_case
 
 logger = logging.getLogger("pandect.cases")
@@ -105,6 +105,7 @@ def case_list(request):
             "query_params": parameters,
             "ownership": ownership,
             "ownership_filtered": ownership != "all",
+            "can_search_evidence": searchable_cases(request.user).exists(),
             "create_case_url": reverse("cases:case_create", query=parameters),
             "import_case_url": (
                 reverse("cases:transfer_import", query=parameters)

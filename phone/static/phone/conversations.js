@@ -1,6 +1,37 @@
 window.PandectPage((signal) => {
   "use strict";
 
+  // Plain GET forms stay available when JavaScript is disabled.
+  const compact = matchMedia("(max-width: 47.999rem)");
+  document.querySelectorAll("[data-conversation-tool]").forEach((button) => {
+    const form = document.getElementById(button.getAttribute("aria-controls"));
+    const field = form.querySelector("input:not([type=hidden]), select");
+    const active = form.hasAttribute("data-active-filter");
+
+    function expand(open) {
+      button.setAttribute("aria-expanded", String(open));
+      form.hidden = !open;
+    }
+
+    function layout() {
+      button.hidden = !compact.matches || active;
+      expand(button.hidden || Boolean(field?.value) || form.contains(document.activeElement));
+    }
+
+    button.addEventListener("click", () => {
+      expand(form.hidden);
+      (form.hidden ? button : field)?.focus();
+    }, {signal});
+    form.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape" || button.hidden || event.defaultPrevented) return;
+      event.preventDefault();
+      expand(false);
+      button.focus();
+    }, {signal});
+    compact.addEventListener("change", layout, {signal});
+    layout();
+  });
+
   function enableMessageSelection(workspace, transcript) {
     const panel = workspace.querySelector("[data-message-panel]");
     const initialDay = new URL(location.href).searchParams.get("day");

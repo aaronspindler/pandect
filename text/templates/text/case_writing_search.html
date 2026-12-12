@@ -7,7 +7,7 @@
   <a class="back-link" href="{% url 'people:list' case.pk %}">Back to people</a>
   <header class="page-header">
     <div><h1>Find similar writers</h1>
-      <p>Compare a sample with writing attributed to people in this case.</p>
+      <p>Compare a sample with writing attributed to people in this case. The saved report includes your sample.</p>
     </div>
     <div class="actions"><a class="button button-secondary" href="{% url 'people:written_attribution_list' case.pk %}">Attribute writing</a></div>
   </header>
@@ -67,7 +67,7 @@
       <summary>Rule out people{% if form.rule_out.value %} · {{ form.rule_out.value|length }} selected{% endif %}</summary>
       {% include 'ui/components/form_field.html' with field=form.rule_out only %}
     </details>
-    <button type="submit" class="button button-primary" name="action" value="analyze">Search case writers</button>
+    <button type="submit" class="button button-primary" name="action" value="analyze">Find similar writers and save report</button>
   </form>
 </div>
 {% endblock %}

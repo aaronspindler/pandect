@@ -459,7 +459,7 @@ class BaseAnalysisForm(forms.Form):
         self.source_page, retained = _source_choice_page(
             case,
             operation,
-            query,
+            "" if results.notice else query,
             evidence=evidence,
             matched=results.evidence,
             page=sources_page,

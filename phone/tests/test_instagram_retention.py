@@ -96,6 +96,36 @@ class InstagramRetentionTests(EvidenceViewTestMixin, TestCase):
     def thread_url(self, thread):
         return reverse("phone:instagram_thread", args=(self.case.pk, thread.pk))
 
+    def test_pair_counts_dates_reader_and_search_include_all_active_channels(self):
+        thread = self.thread()
+        _, context = self.page(thread, 1, "Mixed channel Instagram")
+        message = context.message
+        regular = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            sender=message.sender,
+            recipient=message.recipient,
+            title="Synthetic ordinary",
+            body="Mixed channel ordinary",
+            occurred_at=message.occurred_at - timedelta(days=1),
+        )
+        self.login("viewer")
+        url = reverse("phone:conversation_list", args=(self.case.pk,))
+        row = self.client.get(url).context["page_obj"][0]
+        self.assertEqual(row["message_count"], 2)
+        self.assertEqual(row["last_recorded_at"], message.occurred_at)
+        reader = self.client.get(row["url"], {"q": "Mixed channel"})
+        self.assertEqual(reader.context["page_obj"].paginator.count, 2)
+        self.assertContains(reader, "Match 1 of 2")
+        set_archive_attribution(message, self.users["editor"], True)
+        message.save(
+            update_fields=["is_archived", "archive_changed_at", "archive_changed_by"]
+        )
+        row = self.client.get(url).context["page_obj"][0]
+        self.assertEqual(row["message_count"], 1)
+        self.assertEqual(row["last_recorded_at"], regular.occurred_at)
+        self.assertNotContains(self.client.get(row["url"]), "Mixed channel Instagram")
+
     def test_separate_thread_entries_exact_source_links_and_private_video(self):
         thread = self.thread()
         second, later = self.page(thread, 2, "Second exported message")
@@ -112,7 +142,8 @@ class InstagramRetentionTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(listing, self.thread_url(thread))
         self.assertContains(listing, self.thread_url(separate))
-        self.assertEqual(listing.context["page_obj"].paginator.count, 0)
+        self.assertContains(listing, "Person pairs · All channels")
+        self.assertEqual(listing.context["page_obj"][0]["message_count"], 3)
 
         transcript = self.client.get(self.thread_url(thread))
         self.assertEqual(

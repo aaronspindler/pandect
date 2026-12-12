@@ -240,7 +240,7 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(saved_trips(self.case).filter(generation=unrelated).exists())
 
-    def test_processing_trip_recovery_refuses_stale_work_and_requires_confirmation(
+    def test_processing_trip_recovery_refuses_stale_and_unverified_work(
         self,
     ):
         owner = self.users["owner"]
@@ -249,7 +249,7 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.login("owner")
         processing = reverse("core:analysis:processing", args=(self.case.pk,))
         prepare = reverse("geo:prepare_trips", args=(self.case.pk,))
-        queued_snapshot = f"trips/{generation.pk}/{generation.revision}/queued/1"
+        queued_snapshot = generation.recovery["snapshot"]
         payload = {
             "vehicle_id": self.vehicle.pk,
             "expected_recovery": queued_snapshot,
@@ -265,14 +265,19 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(VehicleTripGeneration.objects.count(), 1)
 
         VehicleTripGeneration.objects.filter(pk=generation.pk).update(status="running")
+        legacy = self.client.get(processing)
+        self.assertContains(legacy, "ask an operator to review it")
+        self.assertNotContains(legacy, "Check and retry trip processing")
         payload["expected_recovery"] = (
-            f"trips/{current.pk}/{current.revision}/running/1"
+            f"trips/{current.pk}/{current.revision}/running/1/{current.token}"
         )
         response = self.client.post(prepare, payload, HTTP_ACCEPT="application/json")
         self.assertEqual(response.status_code, 400)
         self.assertEqual(VehicleTripGeneration.objects.count(), 1)
 
-        payload["worker_stopped"] = "1"
+        VehicleTripGeneration.objects.filter(pk=current.pk).update(
+            progress_at=timezone.now()
+        )
         response = self.client.post(prepare, payload)
         self.assertRedirects(response, processing, fetch_redirect_response=False)
         replacement = VehicleTripGeneration.objects.get(previous_generation=generation)
@@ -302,7 +307,7 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
             payload = {
                 "vehicle_id": self.vehicle.pk,
                 "expected_recovery": (
-                    f"addresses/{generation.pk}/{generation.revision}/failed/1"
+                    f"addresses/{generation.pk}/{generation.revision}/failed/1/{generation.token}"
                 ),
             }
             self.assertContains(
@@ -335,7 +340,8 @@ class TripEvidenceIntegrationTests(EvidenceViewTestMixin, TestCase):
             for role in ("owner", "editor", "viewer"):
                 self.login(role)
                 response = self.client.get(
-                    reverse("core:analysis:processing", args=(self.case.pk,))
+                    reverse("core:analysis:processing", args=(self.case.pk,)),
+                    {"history": "1"},
                 )
                 self.assertContains(response, str(self.vehicle))
                 self.assertContains(

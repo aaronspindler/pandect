@@ -1,6 +1,6 @@
 {% if query %}
   <div class="muted search-coverage">
-    {% if not search_notice %}Matches come from up to 50 ranked passages in active evidence. Archived originals are excluded.{% endif %}
+    {% if search_notice %}Showing evidence without keyword filtering.{% else %}Matches come from up to 50 ranked passages in active evidence. Archived originals are excluded.{% endif %}
     <a class="record-link" href="{% querystring q=None page=None %}">Clear keywords and keep filters</a>
   </div>
 {% endif %}

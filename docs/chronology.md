@@ -10,7 +10,10 @@ Days follow the account or browser timezone and its daylight-saving transitions.
 
 Use the Chronology views links to switch between the daily timeline, recorded
 chronology, unplaced evidence and time claims, and extracted date references.
-The current view is marked.
+Opening **Recorded chronology** from a day sets both date filters to that day.
+While scrolling, use **Recorded events** beside a date to open that exact day.
+Switching back from a single-day range reopens that date. Both links keep your
+local or UTC display choice.
 
 ## Reading a day
 

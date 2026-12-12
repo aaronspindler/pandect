@@ -41,6 +41,7 @@ from geo.models import (
     VehicleTripState,
 )
 from geo.trip_processing import METHOD_VERSION
+from phone.models import InstagramReview, InstagramThread
 from text.models import TextEvidence
 
 
@@ -338,6 +339,93 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             timezone="America/Toronto",
             status=status,
         )
+
+    def test_closed_history_skips_rows_and_queries_on_initial_and_live_requests(self):
+        self.login("editor")
+        source = self.document()
+        for _ in range(25):
+            self.retained_run(source, status="complete")
+        self.retained_run(source, status="partial")
+        self.retained_run(source, status="unsupported")
+        for headers in ({}, {"X-Pandect-Live": "1"}):
+            with self.subTest(headers=headers):
+                with CaptureQueriesContext(connection) as closed:
+                    current = self.client.get(self.processing_url(), headers=headers)
+                self.assertNotContains(current, 'id="processing-history"')
+                self.assertNotContains(current, 'id="processing-other-history"')
+                self.assertContains(current, "1 partial check")
+                self.assertContains(current, "1 unsupported check")
+                with CaptureQueriesContext(connection) as opened:
+                    history = self.client.get(
+                        self.processing_url(),
+                        {"history": "1", "page": "2"},
+                        headers=headers,
+                    )
+                self.assertContains(history, 'id="processing-history" open')
+                self.assertContains(history, "Page 2 of 2")
+                self.assertLess(len(closed), len(opened))
+                self.assertLess(len(current.content), len(history.content))
+
+    def test_private_instagram_staging_follows_requester_and_current_role(self):
+        review = InstagramReview.objects.create(
+            case=self.case,
+            requested_by=self.users["editor"],
+            expires_at=timezone.now() + timedelta(hours=2),
+        )
+        jump = reverse("phone:instagram_review", args=[self.case.pk, review.pk])
+        home = reverse("core:analysis:index", args=[self.case.pk])
+        for role in ("owner", "viewer"):
+            self.login(role)
+            response = self.client.get(self.processing_url())
+            self.assertEqual(response.context["pending_reviews"], 0)
+            self.assertNotContains(response, jump)
+            self.assertNotContains(self.client.get(home), jump)
+        self.login("editor")
+        self.assertContains(self.client.get(home), jump)
+        response = self.client.get(self.processing_url())
+        self.assertContains(response, jump)
+        self.assertEqual(response.context["pending_reviews"], 1)
+        for state in ("failed", "queued"):
+            InstagramReview.objects.filter(pk=review.pk).update(state=state)
+            response = self.client.get(
+                self.processing_url(), headers={"X-Pandect-Live": "1"}
+            )
+            self.assertContains(response, jump)
+            self.assertEqual(response.context["failed_count"], 1)
+        InstagramReview.objects.filter(pk=review.pk).update(expires_at=timezone.now())
+        self.assertNotContains(self.client.get(self.processing_url()), jump)
+        thread = InstagramThread.objects.create(
+            case=self.case, title="Synthetic", thread_path="fixture"
+        )
+        InstagramReview.objects.filter(pk=review.pk).update(
+            state="complete", thread=thread
+        )
+        self.assertContains(
+            self.client.get(self.processing_url()),
+            reverse("phone:instagram_thread", args=[self.case.pk, thread.pk]),
+        )
+
+    def test_home_surfaces_failed_imports_without_a_failed_check(self):
+        self.login("editor")
+        self.vehicle_import(status="failed")
+        home = self.client.get(reverse("core:analysis:index", args=[self.case.pk]))
+        self.assertContains(home, self.processing_url() + "#needs-attention-heading")
+
+    def test_case_tools_omits_superseded_preparation_failures(self):
+        self.login("editor")
+        tools = reverse("core:analysis:index", args=[self.case.pk])
+        link = self.processing_url() + "#needs-attention-heading"
+        for status in ("failed", "complete"):
+            CaseAnalysisBatch.objects.create(
+                case=self.case, requested_by=self.case.owner, status=status
+            )
+            self.assertContains(
+                self.client.get(tools), link, count=int(status == "failed")
+            )
+            self.assertEqual(
+                self.client.get(self.processing_url()).context["failed_count"],
+                int(status == "failed"),
+            )
 
     def test_case_tools_links_current_decisions_for_editors_only(self):
         tools = reverse("core:analysis:index", args=[self.case.pk])
@@ -696,6 +784,10 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         for role in ("owner", "editor"):
             self.login(role)
             response = self.client.get(self.processing_url())
+            self.assertContains(
+                self.client.get(reverse("core:analysis:index", args=[self.case.pk])),
+                self.processing_url() + "#needs-attention-heading",
+            )
             self.assertContains(response, "Resume indexing")
             self.assertNotContains(response, "Nudge indexing")
             self.assertNotContains(response, "Recheck and resync index")
@@ -919,7 +1011,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.login("owner")
         before = (AnalysisRun.objects.count(), CaseAnalysisBatch.objects.count())
         response = self.client.get(
-            self.processing_url(), {"kind": "untrusted", "status": "invented"}
+            self.processing_url(),
+            {"history": "1", "kind": "untrusted", "status": "invented"},
         )
         self.assertEqual(response.context["history_filters"], {})
         self.assertEqual(response.context["page_obj"].paginator.count, 0)
@@ -940,7 +1033,9 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             (AnalysisRun.objects.count(), CaseAnalysisBatch.objects.count()), before
         )
         self.assertContains(response, "Run checks again")
-        fragment = self.client.get(self.processing_url(), HTTP_X_PANDECT_LIVE="1")
+        fragment = self.client.get(
+            self.processing_url(), {"history": "1"}, HTTP_X_PANDECT_LIVE="1"
+        )
         for result in (response, fragment):
             self.assertContains(result, 'id="processing-analysis-runs"')
             self.assertNotContains(result, "Analysis run counts")
@@ -1056,7 +1151,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, "Retry trip processing")
         self.assertContains(
             response,
-            f'value="trips/{stopped_trip.pk}/2/failed/{stopped_trip.attempts}"',
+            f'value="trips/{stopped_trip.pk}/2/failed/{stopped_trip.attempts}/{stopped_trip.token}"',
         )
         self.assertNotContains(response, f'value="trips/{obsolete_trip.pk}/')
         selected = self.client.get(self.processing_url(), {"batch": stopped.pk})
@@ -1097,8 +1192,9 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             [item.pk for item in response.context["failed_batches"]],
             [other.pk, stopped.pk],
         )
+        history = self.client.get(self.processing_url(), {"history": "1"})
         self.assertEqual(
-            [item.pk for item in response.context["batches"]],
+            [item.pk for item in history.context["batches"]],
             [newer.pk, other.pk, stopped.pk],
         )
         CaseAnalysisBatch.objects.create(
@@ -1135,7 +1231,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         legacy, first, *_ = previews
         self.login("viewer")
         overview = self.client.get(self.processing_url())
-        self.assertEqual([run.pk for run in overview.context["page_obj"]], [legacy.pk])
+        history = self.client.get(self.processing_url(), {"history": "1"})
+        self.assertEqual([run.pk for run in history.context["page_obj"]], [legacy.pk])
         totals = {
             state["label"]: state["count"]
             for state in overview.context["processing_summary"]

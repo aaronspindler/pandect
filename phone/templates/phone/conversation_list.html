@@ -40,7 +40,8 @@
 </section>
 {% endif %}
 {% if page_obj.object_list %}
-{% if instagram_page.object_list %}<h2>Person pairs</h2>{% endif %}
+<h2>Person pairs · All channels</h2>
+<p class="muted">Counts include each active message record. The transcript groups exact copies and confirmed matches.</p>
 <p class="result-count secondary">{{ page_obj.paginator.count }} conversation{{ page_obj.paginator.count|pluralize }}</p>
 <section data-conversation-scroll data-scroll-label="conversations" aria-label="Conversations in {{ case }}">
   {% include 'phone/conversation_paging.html' with direction='previous' %}

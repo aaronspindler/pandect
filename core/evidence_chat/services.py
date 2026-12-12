@@ -21,8 +21,8 @@ from . import ai, checkpoints, corpus
 from .search_scope import review_restart_code
 
 
-def _edit_case(actor, case_id):
-    case = get_case(actor, case_id, edit=True, lock=True)
+def _edit_case(actor, case_id, *, lock=True):
+    case = get_case(actor, case_id, edit=True, lock=lock)
     require_verified_email(actor, "Verify your email before asking a case question.")
     return case
 
@@ -133,6 +133,32 @@ def submit_turn(
     return turn
 
 
+def validate_retry(case, turn, selected_route, *, lock=False):
+    """Check a failed turn for display and again under the case lock on retry."""
+    if turn.include_archived:
+        raise ValidationError("Ask a new question to use active evidence.")
+    if code := review_restart_code(turn):
+        raise AnalysisError(code)
+    if turn.chat.turns.filter(ordinal__gt=turn.ordinal).exists():
+        raise ValidationError("Ask the question again at the end of this chat.")
+    _require_idle(turn.chat)
+    if selected_route[:2] != (
+        turn.execution,
+        turn.approval_revision,
+    ):
+        raise ValidationError(
+            "AI settings changed. Ask a new question using the current settings."
+        )
+    # The worker continues under the person who asked the question. Revoked
+    # requesters can never be revived by a collaborator retrying a delivery.
+    try:
+        _edit_case(turn.asked_by, case.pk, lock=lock)
+    except Http404, PermissionDenied:
+        raise ValidationError(
+            "The original investigator has lost access. Ask a new question."
+        ) from None
+
+
 @transaction.atomic
 def retry_turn(actor, case_id, chat_id, turn_id, *, expected_route=None):
     case = _edit_case(actor, case_id)
@@ -145,28 +171,7 @@ def retry_turn(actor, case_id, chat_id, turn_id, *, expected_route=None):
     )
     if turn.status != "failed":
         return turn
-    if turn.include_archived:
-        raise ValidationError("Ask a new question to use active evidence.")
-    if code := review_restart_code(turn):
-        raise AnalysisError(code)
-    if turn.chat.turns.filter(ordinal__gt=turn.ordinal).exists():
-        raise ValidationError("Ask the question again at the end of this chat.")
-    _require_idle(turn.chat)
-    if _route(case, expected_route, turn=turn)[:2] != (
-        turn.execution,
-        turn.approval_revision,
-    ):
-        raise ValidationError(
-            "AI settings changed. Ask a new question using the current settings."
-        )
-    # The worker continues under the person who asked the question. Revoked
-    # requesters can never be revived by a collaborator retrying a delivery.
-    try:
-        _edit_case(turn.asked_by, case.pk)
-    except Http404, PermissionDenied:
-        raise ValidationError(
-            "The original investigator has lost access. Ask a new question."
-        ) from None
+    validate_retry(case, turn, _route(case, expected_route, turn=turn), lock=True)
     turn.status = "queued"
     turn.delivery_token = uuid4()
     turn.error_code = ""

@@ -1018,7 +1018,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
             [item.pk for item in pending.context["import_reviews"]], [batch.pk]
         )
         self.client.post(archive_url)
-        history = self.client.get(processing)
+        history = self.client.get(processing, {"history": "1"})
         self.assertFalse(history.context["import_reviews"])
         self.assertContains(history, "Restore the source before continuing this import")
         create_vehicle = reverse(
@@ -1090,7 +1090,9 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.upload().status_code, 302)
         running = VehicleLocationImport.objects.latest("created_at")
         old_token = str(running.job_token)
-        VehicleLocationImport.objects.filter(pk=running.pk).update(status="running")
+        VehicleLocationImport.objects.filter(pk=running.pk).update(
+            status="running", progress_at=datetime.now(UTC)
+        )
         self.assertEqual(
             self.client.post(self.review_url(running), {"action": "retry"}).status_code,
             400,
@@ -1098,7 +1100,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             self.client.post(
                 self.review_url(running),
-                {"action": "retry", "worker_stopped": "on"},
+                {"action": "retry", "expected_attempt": old_token},
             ).status_code,
             302,
         )

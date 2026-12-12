@@ -7,8 +7,8 @@ from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.db import DEFAULT_DB_ALIAS, transaction
-from django.db.models import Count, Q, Sum
-from django.db.models.fields.json import KeyTransform
+from django.db.models import Count, OuterRef, Q, Subquery, Sum
+from django.db.models.fields.json import KT, KeyTransform
 from django.db.models.functions import Coalesce
 from django.http import Http404
 from django.utils import timezone
@@ -262,12 +262,16 @@ def _retained_media(review, *, path=None):
     )
 
 
-def review_snapshot(review):
-    files = list(
-        review.files.filter(
-            case_id=review.case_id, uploaded_by_id=review.requested_by_id
-        )
+def review_files(review, *, lock=False):
+    files = review.files.filter(
+        case_id=review.case_id, uploaded_by_id=review.requested_by_id
     )
+    return files.select_for_update() if lock else files
+
+
+def review_snapshot(review, *, files=None):
+    if files is None:
+        files = review_files(review)
     entries = _source_entries(review, files)
     pages = [item["details"] for item in entries]
     errors, issues = _page_issues(entries)
@@ -576,6 +580,36 @@ def interrupted_publications():
             delivery__status=TaskStatus.RUNNING,
             delivery__started_at__lte=timezone.now() - PUBLICATION_RECOVERY_DELAY,
         )
+    )
+
+
+def investigator_reviews(case, actor):
+    """List this editor's work without loading manifests or opening private files."""
+    pages = InstagramStagedFile.objects.filter(
+        review_id=OuterRef("pk"),
+        case=case,
+        uploaded_by=actor,
+        ready=True,
+        kind=FileKind.SOURCE,
+    ).order_by("path")
+    return (
+        InstagramReview.objects.filter(case=case, requested_by=actor)
+        .filter(Q(thread__isnull=True) | Q(thread__case=case))
+        .annotate(
+            interrupted=Coalesce(interrupted_publications(), False),
+            source_title=Subquery(pages.values(title=KT("details__title"))[:1]),
+        )
+        .filter(
+            Q(state=ReviewState.COMPLETE, thread__isnull=False)
+            | Q(state=ReviewState.QUEUED, interrupted=False)
+            | Q(
+                state__in=(ReviewState.DRAFT, ReviewState.FAILED, ReviewState.QUEUED),
+                expires_at__gt=timezone.now(),
+            )
+        )
+        .defer("retained_sources", "confirmation", "result")
+        .select_related("thread")
+        .order_by("-created_at", "pk")
     )
 
 

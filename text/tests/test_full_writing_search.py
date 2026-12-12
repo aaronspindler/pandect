@@ -17,7 +17,11 @@ from document.models import DocumentEvidence
 from people.models import Person
 from phone.models import TextMessageEvidence
 from text.analysis.attributed_sources import verify_membership
-from text.analysis.full_writing_search import OPERATION, start_full_writing_search
+from text.analysis.full_writing_search import (
+    OPERATION,
+    freeze_full_writing_request,
+    start_full_writing_search,
+)
 from text.analysis.written_communication import assign_writing
 from text.models import TextEvidence
 from text.tests.test_writing_match import message
@@ -38,6 +42,26 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
             title=f"Writing {seed}",
             body=message(seed) if body is None else body,
         )
+
+    def test_inventory_requires_unchanged_case_before_publication(self):
+        self.original(self.person, self.peer, 1)
+
+        def change_roster(*args):
+            result = freeze_full_writing_request(*args)
+            Person.objects.create(case=self.case, first_name="New writer")
+            return result
+
+        with (
+            patch(
+                "core.analysis.services.freeze_full_writing_request",
+                side_effect=change_roster,
+            ),
+            self.assertRaisesMessage(ValidationError, "case changed"),
+        ):
+            start_full_writing_search(
+                self.users["owner"], self.case.pk, pasted_text="A synthetic passage."
+            )
+        self.assertFalse(AnalysisRun.objects.filter(case=self.case).exists())
 
     def test_retained_paste_and_full_inventory_across_source_types(self):
         author = self.person

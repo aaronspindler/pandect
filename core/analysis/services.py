@@ -10,7 +10,8 @@ from django.http import Http404
 from django.utils import timezone
 
 from cases.external import external_services_allowed
-from cases.permissions import get_case
+from cases.models import CaseActivity
+from cases.permissions import get_case, get_case_for_verified_user
 from core.analysis.capacity import check_submission_capacity
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
@@ -73,7 +74,9 @@ def start_run(
     prepared=False,
     source_cache=None,
 ):
-    case = get_case(actor, case_id, edit=True, lock=True)
+    # A full writer search reads the case-wide inventory before serializing
+    # with other editors. It is local and has no side effects during selection.
+    case = get_case(actor, case_id, edit=True, lock=operation != FULL_WRITING_SEARCH)
     if previous_run and previous_run.case_id != case.pk:
         raise Http404("Processing not found.")
     if batch is INHERIT_BATCH:
@@ -155,9 +158,22 @@ def start_run(
         )
         parameters = {"writing_scope": attributed}
     elif operation == FULL_WRITING_SEARCH:
+        revision = (case.activity.evidence, case.activity.people)
         attributed, snapshots = freeze_full_writing_request(
             case, parameters, selections, previous_run, existing
         )
+        case = get_case_for_verified_user(actor.pk, case_id, edit=True, lock=True)
+        current = (
+            CaseActivity.objects.select_for_update()
+            .values_list("evidence", "people")
+            .get(case=case)
+        )
+        if current != revision:
+            raise ValidationError(
+                "The case changed while selecting writing. Try again."
+            )
+        # A matching submission may have committed while we read the inventory.
+        existing = submissions.first()
         parameters = {"writing_scope": attributed}
     elif ranked_pair:
         from text.analysis.ranked_pair import freeze_ranked_pair

@@ -7,6 +7,10 @@
   <h1>Case search</h1>
   <a class="button button-secondary" href="{% url 'core:evidence:list' case.pk %}" data-workspace-link>Browse case evidence</a>
 </header>
+{% if not search_permitted %}
+<p class="notice" role="status">{{ notice }}</p>
+<p>Filter evidence by type, person or state. You can also look up <a href="{% url 'people:list' case.pk %}">people</a> or <a href="{% url 'vehicle:list' case.pk %}">vehicles</a> locally.</p>
+{% else %}
 <p class="muted">Cloudflare AI Search returns up to 30 ranked passages from indexed case material. Archived originals are excluded.</p>
 {% include 'ui/components/form_errors.html' with form=search_form %}
 {% if search_form.q.errors %}<div id="case-query-errors">{{ search_form.q.errors }}</div>{% endif %}
@@ -33,5 +37,6 @@
     <div class="empty-state"><h3>No verified passages found</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>
   {% endif %}
 </section>
+{% endif %}
 {% endif %}
 {% endblock %}

@@ -13,21 +13,29 @@
 
 <nav class="section-nav" aria-label="Case Tools sections">
   <a href="#latest-records">Latest records</a>
-  <a href="#explore-case">Explore evidence</a>
+  <a class="case-tools-shortcut" href="#explore-case">Explore evidence</a>
   <a href="#analysis-reports">Reports</a>
-  {% if operation_groups %}<a href="#analysis-methods">Analyze evidence</a>{% endif %}
+  {% if can_edit %}<a href="#analysis-methods">Analyze evidence</a>{% endif %}
 </nav>
 <div class="case-tools-desk">
-<section class="case-tools-section" id="latest-records" tabindex="-1" aria-labelledby="latest-records-heading">
-  <h2 id="latest-records-heading">Latest records</h2>
-  {% partialdef collection inline %}
-  <div data-collection-kind="case-tools">
-    {% if needs_review or needs_recovery %}
-    <div class="actions">
-      {% if needs_review %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#review-heading">Review waiting imports and addresses</a>{% endif %}
-      {% if needs_recovery %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#needs-attention-heading">Review failed checks</a>{% endif %}
-    </div>
-    {% endif %}
+{% partialdef collection inline %}
+<div data-collection-kind="case-tools">
+  {% if needs_review or needs_recovery or private_imports or latest_records %}
+    <section aria-labelledby="resume-work-heading" class="case-tools-resume">
+      <h2 id="resume-work-heading">Continue investigating</h2>
+      <div class="actions">
+        {% if needs_review %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#review-heading">Review waiting imports and addresses</a>{% endif %}
+        {% if needs_recovery %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#needs-attention-heading">Review failed work</a>{% endif %}
+        {% for review in private_imports %}
+          <a class="record-link" href="{% url 'phone:instagram_review' case.pk review.pk %}">{% if review.state == 'failed' or review.interrupted %}Review failed Instagram import{% elif review.state == 'queued' %}View Instagram progress{% else %}Resume Instagram review{% endif %} · {{ review.thread.title|default:review.source_title|default:review.created_at }}</a>
+        {% endfor %}
+        {% if latest_records %}<a class="record-link" data-workspace-link href="{% url 'core:analysis:browse' case.pk %}?sort=value">Review top findings</a>{% endif %}
+      </div>
+    </section>
+  {% endif %}
+  <div class="case-tools-records">
+  <section id="latest-records" tabindex="-1" aria-labelledby="latest-records-heading">
+    <h2 id="latest-records-heading">Latest records</h2>
     {% if latest_records %}
     <table class="case-tools-latest" aria-labelledby="latest-records-heading">
       <thead><tr><th scope="col">Record</th><th scope="col">Type or source</th><th scope="col">Added or saved</th></tr></thead>
@@ -55,10 +63,27 @@
     {% else %}
     <p class="muted">No recent evidence or findings.{% if can_edit %} Add evidence to start checking files and records.{% endif %}</p>
     {% endif %}
+  </section>
+  {% if recent_marks %}
+  <section aria-labelledby="recent-important-heading">
+    <h2 id="recent-important-heading">Recently marked Important</h2>
+    <ul class="record-list">
+      {% for row in recent_marks %}
+        <li class="record-row">
+          {% if row.target %}
+          <div><a class="record-link" href="{{ row.source_url }}">{{ row.target.title }}</a>
+          <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small></div>
+          <a class="record-link" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.title }} ({{ row.note_count }})">Notes ({{ row.note_count }})</a>
+          {% else %}Source unavailable{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   </div>
-  {% endpartialdef %}
-</section>
-<nav class="case-tools-directory" id="explore-case" aria-label="Explore case">
+</div>
+{% endpartialdef %}
+<nav class="case-tools-directory case-tools-shortcut" id="explore-case" aria-label="Explore case">
   <section class="case-tools-primary" aria-labelledby="explore-evidence-heading">
     <h2 id="explore-evidence-heading">{% include 'ui/components/icon.html' with name='search' %}Explore evidence</h2>
     <div class="case-tools-explore">
@@ -119,8 +144,8 @@
   <section aria-labelledby="case-records-heading">
     <h2 id="case-records-heading">{% include 'ui/components/icon.html' with name='users' %}Case records</h2>
     <div class="case-tools-links">
-      <a href="{% url 'people:list' case.pk %}">People</a>
-      <a href="{% url 'vehicle:list' case.pk %}">Vehicles</a>
+      <a class="case-tools-shortcut" href="{% url 'people:list' case.pk %}">People</a>
+      <a class="case-tools-shortcut" href="{% url 'vehicle:list' case.pk %}">Vehicles</a>
       <a href="{% url 'core:analysis:connections' case.pk %}">Repeated identifiers</a>
       <a href="{% url 'core:analysis:relationships' case.pk %}">Narrative relationships</a>
       <a href="{% url 'core:analysis:sighting_groups' case.pk %}">Sighting groups</a>
@@ -134,7 +159,7 @@
   </section>
 </nav>
 
-{% if operation_groups %}
+{% if can_edit %}
 <section class="case-tools-section" id="analysis-methods" tabindex="-1" aria-labelledby="analysis-methods-heading">
   <div class="section-header">
     <h2 id="analysis-methods-heading">Analyze evidence</h2>
@@ -150,6 +175,7 @@
     </details>
     {% endfor %}
   </div>
+  {% include 'core/analysis/unavailable_methods.html' %}
 </section>
 {% endif %}
 

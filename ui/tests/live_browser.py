@@ -348,7 +348,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     status="running",
                     stage=AnalysisRun.Stage.PUBLICATION,
                 )
-                expect(page.locator("#processing-activity")).to_contain_text(
+                expect(page.locator("#processing-active")).to_contain_text(
                     "Saving results", timeout=15000
                 )
                 expect(counts_by_state).to_have_text(
@@ -823,7 +823,14 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                     )
                     page.clock.install()
                     with page.expect_response(activity_url):
-                        page.goto(self.url(route, **kwargs))
+                        page.goto(
+                            self.url(route, **kwargs)
+                            + (
+                                "?history=1"
+                                if route == "core:analysis:processing"
+                                else ""
+                            )
+                        )
                     page.evaluate("window.liveSentinel = 42")
                     history = page.locator(
                         "#processing-check-history .analysis-history-row"
@@ -1093,6 +1100,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(search).to_have_value("")
 
     def test_case_collection_access_loss_stops_in_flight_activity(self):
+        self.enterContext(indexed(self.case, [("original", "text", self.source.pk)]))
         activity_url = self.url("cases:activity", case_id=self.case.pk)
         evidence_url = self.url("core:evidence:list", case_id=self.case.pk)
         for engine in self.engines:
@@ -1160,33 +1168,30 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 self.assertEqual(page.evaluate("window.activityRequests"), 1)
                 self.capture(page, engine, "case-collection-access-recovery")
 
-    def test_typing_reports_disabled_search_and_clearing_restores_the_collection(self):
+    def test_offline_browsing_keeps_structural_filters_without_keyword_controls(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
-        disabled_message = "External services are off"
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page, self.viewer)
-                page.goto(self.url("core:evidence:list", case_id=self.case.pk))
-                results = page.locator("#evidence-records")
-                source = results.get_by_role("link", name=self.source.title)
-                original = page.locator("#evidence-records").element_handle()
-                expect(source).to_be_visible()
-                query = page.get_by_role("searchbox", name="Search evidence content")
-                query.fill("meeting")
-                notice = results.locator("[data-search-notice]")
-                expect(notice).to_contain_text(disabled_message)
+                page.goto(
+                    self.url("core:evidence:list", case_id=self.case.pk)
+                    + "?q=meeting&type=text"
+                )
                 expect(
-                    page.get_by_role("status").filter(has_text=disabled_message)
-                ).to_have_count(1)
-                expect(
-                    page.get_by_role("heading", name="No matching evidence")
+                    page.locator("#case-search-query, #evidence-query")
                 ).to_have_count(0)
-                query.fill("")
-                expect(source).to_be_visible()
-                expect(notice).to_have_count(0)
-                self.assertTrue(original.evaluate("node => node.isConnected"))
-                expect(query).to_be_focused()
+                results = page.locator("#evidence-records")
+                expect(
+                    results.get_by_role("link", name=self.source.title)
+                ).to_be_visible()
+                results.get_by_role(
+                    "link", name="Clear keywords and keep filters"
+                ).click()
+                expect(page).to_have_url(
+                    self.url("core:evidence:list", case_id=self.case.pk) + "?type=text"
+                )
+                expect(page.locator("#evidence-type")).to_have_value("text")
 
     def test_mobile_typing_in_people_vehicles_findings_and_images(self):
         person = Person.objects.create(case=self.case, first_name="Collection fixture")

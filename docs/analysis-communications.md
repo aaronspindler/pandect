@@ -240,8 +240,8 @@ evidence history, even when the report does not use the message as an example.
 
 ### Compare a pasted writing sample
 
-From **People**, a person's **Writing style** page or a saved profile, choose
-**Compare a writing sample**. Owners and editors can paste a passage and compare
+From a person’s **Writing style** page or a saved profile, choose
+**Quick comparison**. This saves no report or sample to the case. Owners and editors can paste a passage and compare
 it with active messages attributed to senders in the same case. The person
 whose report you opened stays in view. Each comparison runs locally for that
 request. It requires no saved profiles, external service or new evidence record.
@@ -332,7 +332,11 @@ the rest of the case. Paste a passage, select original messages, or choose
 attributed passages. A direct conversation and the **Writing style** page
 also open a picker for a particular contact. Choose their whole side, select
 messages, or enter a count to preview evenly spaced originals. Review and
-adjust the selection before starting the search.
+adjust the selection before choosing **Find similar writers and save report**.
+Pandect reads the bounded candidate inventory before locking the case for
+submission. It checks current edit access and the evidence and people revisions
+under lock. A changed inventory requires a fresh review. Scoring runs in the
+background on the saved selection.
 
 A report retains the exact pasted text as a private analysis input. Pandect
 explains this before submission. Authorized case members can reopen it in the
@@ -596,8 +600,11 @@ upload form returns to that entry point. The review and results keep the
 Conversations list page or the Add evidence selection and filters.
 
 Upload or select one active CSV and confirm its export timezone. The retained
-CSV and HTML pickers show the original filename, source when supplied, date
-added and a short record ID to distinguish similar titles. Type a city to
+CSV and HTML pickers list up to 25 matching documents per page, plus the
+selected export. **Find a retained export** filters by title, filename or
+source. **Include other file extensions** finds atypically named files.
+The original filename, source when supplied, date added and short record ID
+help distinguish similar titles. Type a city to
 narrow the timezone suggestions. Before publishing, compare the sample
 timestamps with their display times and offsets. Dates alone have no converted
 time. To continue with a CSV archived during review, restore it first. You
@@ -785,14 +792,16 @@ The two-second allowance applies only across HTML and iMazing CSV.
 
 Owners and editors can choose **Import Instagram messages** in **Conversations
 → Import messages** or Add evidence. Choose the extracted export or one
-conversation folder, then choose the conversations to review. Keep the original folder structure. Pandect
+conversation folder, then choose the conversations to review. Check **Full path**
+when folder names are similar. Keep the original folder structure. Pandect
 recognizes numbered `message_N.json` pages with Instagram thread metadata and
 uploads only selected pages and their referenced photos and videos. Without
 JavaScript, choose **Review files individually**, stage the numbered pages of one
 conversation, and supply each attachment using its displayed path.
 
-Review the reported names and associate them with people in the case. The
-review identifies page numbering gaps, unresolved senders, and unavailable or
+Check the message count and missing attachments at the top of the review.
+Associate reported names with people in the case. The review identifies
+page numbering gaps, unresolved senders, and unavailable or
 unsupported attachments. A gap describes the selected pages. Check the original
 export when judging coverage. The result reports what was published and omitted.
 An unresolved message remains in the JSON source. A message with available media
@@ -800,9 +809,11 @@ can be published without text. Missing timestamps remain unknown.
 
 JSON and media stay in private staging until you confirm. The review and its
 completion result belong to the case and the account that started it.
-Return to **Import Instagram messages → Your open reviews** to see the files
-staged and expiry time for each draft. Resume an interrupted upload in that
-review or choose **Cancel review** and confirm. Canceling an unconfirmed review or
+Return to **Import Instagram messages → Your open reviews** or **Processing**
+to find your drafts, queued publications and failed attempts. Resume an
+interrupted draft before its expiry, or choose **Cancel review** and confirm.
+Open a failed attempt and choose **Retry import** while the files are available.
+**Completed imports** lists links to the conversations in reverse start order. Canceling an unconfirmed review or
 letting it expire after 24 hours clears the staged files. Start a fresh review
 and upload the files again. On installations with [Request activity](request-activity.md)
 enabled, request body copies follow that feature’s own retention policy.
@@ -813,6 +824,10 @@ be up to 1 GiB. Staging allows up to 16 GiB per review, subject to shared
 capacity and [retained evidence limits](evidence.md#creating-and-editing-records).
 
 After confirmation, the review updates when publication finishes or fails.
+The worker verifies and copies files privately before taking the case lock
+for final publication. It rechecks edit access, the current delivery, original
+sources and confirmed choices in that transaction. Only the committed import
+appears in Evidence. Unused copies are cleared on completion or expiry.
 New photos queue the same [checks as image uploads](analysis.md#retained-processing).
 New messages trigger automatic message lead scans and daily reports when the
 case has those services enabled and configured. Reused photos keep their

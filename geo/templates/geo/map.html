@@ -108,10 +108,10 @@
   <div class="section-header"><h2 id="poi-list" tabindex="-1">Points of interest</h2>{% if can_edit %}<a class="record-link" href="{{ poi_create_url }}">Add POI</a>{% endif %}</div>
   {% if poi_search_notice %}<p class="notice" role="status">POI search is unavailable. Showing all points of interest. {{ poi_search_notice }}</p>{% endif %}
   {% if poi_clear_url %}<a class="record-link poi-clear" href="{{ poi_clear_url }}">Clear POI search</a>{% endif %}
-  {% if form %}
+  {% if form and search_permitted %}
   <details class="map-search"{% if query %} open{% endif %}>
     <summary>Search POIs{% if query %} · {{ query }}{% endif %}</summary>
-    <p class="help-text">{% if search_permitted %}Cloudflare AI Search uses your keywords to return up to 50 ranked passages. Clear the search to browse all places.{% else %}Hosted keyword search is off. Browse the places below.{% endif %}</p>
+    <p class="help-text">Cloudflare AI Search uses your keywords to return up to 50 ranked passages. Clear the search to browse all places.</p>
     <form method="get" action="{{ map_url }}#poi-list" class="map-filters" aria-label="Search points of interest">
       {% for key,value in map_params.items %}{% if key != 'q' and key != 'poi_page' %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endif %}{% endfor %}
       <div class="field"><label for="poi-search">Search POIs</label><input type="search" id="poi-search" name="q" value="{{ query }}" maxlength="200"></div>

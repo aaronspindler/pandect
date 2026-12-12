@@ -50,9 +50,9 @@ class ImportantNoteForm(forms.Form):
     )
 
 
-def _page_rows(case, page):
+def _page_rows(case, items, number):
     evidence_ids = defaultdict(list)
-    for item in page:
+    for item in items:
         if item.evidence_kind in KIND_LABELS:
             evidence_ids[item.evidence_kind].append(item.evidence_id)
     evidence = {
@@ -64,14 +64,14 @@ def _page_rows(case, page):
     }
     message_titles = message_labels(case, evidence_ids.get("text-message", []))
     counts = dict(
-        ImportantNote.objects.filter(item__in=page.object_list)
+        ImportantNote.objects.filter(item__in=items)
         .values_list("item_id")
         .annotate(total=Count("pk"))
     )
     rows = []
     cached_result_id = None
     source_cache = None
-    for item in page:
+    for item in items:
         try:
             if item.chat_turn_id:
                 target = reply_target(case, item.chat_turn)
@@ -100,7 +100,7 @@ def _page_rows(case, page):
         except Http404, KeyError:
             rows.append({"item": item})
             continue
-        params = {"important_page": page.number, "important_item": str(item.pk)}
+        params = {"important_page": number, "important_item": str(item.pk)}
         rows.append(
             {
                 "item": item,
@@ -109,7 +109,7 @@ def _page_rows(case, page):
                 "notes_url": reverse(
                     "core:important:notes",
                     args=[case.pk, item.pk],
-                    query={"important_page": page.number},
+                    query={"important_page": number},
                 ),
                 "note_count": counts.get(item.pk, 0),
             }
@@ -117,10 +117,7 @@ def _page_rows(case, page):
     return rows
 
 
-@product_login_required
-@require_safe
-def index(request, case_id):
-    case = get_case(request.user, case_id)
+def _visible_marks(case):
     archived = Q(pk__in=[])
     for kind in KIND_LABELS:
         archived |= Q(
@@ -129,7 +126,7 @@ def index(request, case_id):
             .filter(is_archived=True)
             .values("pk"),
         )
-    items = (
+    return (
         ImportantItem.objects.filter(case=case, marked_at__isnull=False)
         .exclude(archived)
         .exclude(finding_result_id__in=archived_result_ids(case))
@@ -143,12 +140,24 @@ def index(request, case_id):
         .annotate(raw_item=raw_finding_item("finding_result__data"))
         .order_by("-marked_at", "-pk")
     )
-    page = Paginator(items, PER_PAGE).get_page(page_number(request.GET.get("page", "")))
+
+
+def recent_marks(case):
+    return _page_rows(case, list(_visible_marks(case)[:3]), 1)
+
+
+@product_login_required
+@require_safe
+def index(request, case_id):
+    case = get_case(request.user, case_id)
+    page = Paginator(_visible_marks(case), PER_PAGE).get_page(
+        page_number(request.GET.get("page", ""))
+    )
     return render_live(
         request,
         "core/important/list.html",
         case_context(case, request.user)
-        | {"rows": _page_rows(case, page), "page_obj": page},
+        | {"rows": _page_rows(case, list(page), page.number), "page_obj": page},
         collection=True,
     )
 
