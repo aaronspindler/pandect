@@ -14,9 +14,10 @@ from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
-from django.db import OperationalError, connections, transaction
+from django.db import OperationalError, connection, connections, transaction
 from django.http import Http404
 from django.test import TestCase, TransactionTestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
@@ -27,6 +28,7 @@ from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import evidence_findings_context
 from core.analysis.tests.test_gateway import CONFIG
+from core.evidence.capacity import MEDIA_MODELS
 from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletion
 from core.models import CaseAnalysisBatch, TaskDelivery
 from core.storage import open_private_file
@@ -53,6 +55,7 @@ from phone.instagram_publication import (
 from phone.models import (
     CommunicationContext,
     InstagramReview,
+    InstagramStagedFile,
     MessageImageAttachment,
     TextMessageEvidence,
 )
@@ -135,6 +138,61 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
         owner.is_superuser = True
         owner.save(update_fields=["is_superuser"])
         return owner
+
+    def test_manual_upload_name_must_match_the_path_even_on_retry(self):
+        raw = source_page(message(photos=[{"uri": PICTURE}]))
+        photo = picture()
+
+        def mismatched(path, name, kind, content):
+            with self.assertRaisesMessage(InstagramImportError, "exact name"):
+                stage_upload(
+                    self.case,
+                    self.actor,
+                    self.review.pk,
+                    path=path,
+                    kind=kind,
+                    upload=SimpleUploadedFile(name, content),
+                )
+
+        mismatched("message_1.json", "message_2.json", "source", raw)
+        self.assertFalse(self.review.files.exists())
+        self.stage("message_1.json", raw)
+        mismatched(PICTURE, "different.jpg", "media", photo)
+        self.assertFalse(self.review.files.filter(path=PICTURE).exists())
+        self.stage(PICTURE, photo, kind="media")
+        mismatched(PICTURE, "different.jpg", "media", photo)
+        self.assertEqual(self.review.files.count(), 2)
+
+    def test_publication_checks_capacity_once_for_distinct_used_originals(self):
+        paths = [f"photos/{number}.jpg" for number in range(4)]
+        raw = source_page(
+            message(photos=[{"uri": path} for path in [*paths[:3], paths[0]]]),
+            message("Unknown", photos=[{"uri": paths[3]}]),
+        )
+        self.stage("message_1.json", raw)
+        photo = picture()
+        for path in paths:
+            self.stage(path, photo, kind="media")
+        self.confirm(people={"River": {"name": "River"}})
+        size = len(raw) + 3 * len(photo)
+        with patch("core.evidence.capacity.MEDIA_LIMITS", ((size, 3),) * 3):
+            self.assertIsNone(self.publish())
+        self.assertEqual(self.review.state, InstagramReview.State.FAILED)
+        self.assertFalse(ImageEvidence.objects.exists())
+        self.assertFalse(DocumentEvidence.objects.exists())
+        self.assertFalse(self.review.files.filter(permanent_key="").exists())
+        unused = self.review.files.get(path=paths[3])
+        retry_review(self.case, self.actor, self.review.pk)
+        with (
+            patch("core.evidence.capacity.MEDIA_LIMITS", ((size, 4),) * 3),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            self.assertEqual(self.publish(), 1)
+        aggregates = [q for q in queries if 'AS "installation_bytes"' in q["sql"]]
+        self.assertEqual(len(aggregates), len(MEDIA_MODELS))
+        self.assertEqual(ImageEvidence.objects.count(), 3)
+        self.assertEqual(MessageImageAttachment.objects.count(), 4)
+        self.assertFalse(unused.file.storage.exists(unused.permanent_key))
 
     def test_retains_originals_only_after_confirming_frozen_selection(self):
         original1 = source_page(message(photos=[{"uri": f"{THREAD_PATH}/{PICTURE}"}]))
@@ -818,7 +876,7 @@ class InstagramIntakeTests(EvidenceViewTestMixin, TestCase):
 
 
 class InstagramConfirmationConcurrencyTests(TransactionTestCase):
-    def test_copying_private_files_leaves_case_unlocked_and_rechecks_access(self):
+    def editor_review(self):
         directory = self.enterContext(TemporaryDirectory())
         self.enterContext(self.settings(MEDIA_ROOT=directory))
         actor = get_user_model().objects.create_user(
@@ -828,9 +886,52 @@ class InstagramConfirmationConcurrencyTests(TransactionTestCase):
         case = Case.objects.create(
             owner=get_user_model().objects.create_user(username="owner")
         )
-        membership = CaseMembership.objects.create(case=case, user=actor, role="editor")
+        CaseMembership.objects.create(case=case, user=actor, role="editor")
         review = create_review(case, actor)
         self.addCleanup(self._clear_review, case, actor, review.pk)
+        return case, actor, review
+
+    def revoke_during_io(self, case, actor):
+        def revoke_access():
+            try:
+                with transaction.atomic():
+                    Case.objects.select_for_update(nowait=True).get(pk=case.pk)
+                    CaseMembership.objects.filter(case=case, user=actor).delete()
+            finally:
+                connections.close_all()
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pool.submit(revoke_access).result(timeout=10)
+
+    def test_staging_leaves_case_unlocked_and_rechecks_access_before_ready(self):
+        case, actor, review = self.editor_review()
+        storage = InstagramStagedFile._meta.get_field("file").storage
+        save = storage.save
+
+        def save_during_edit(*args):
+            self.revoke_during_io(case, actor)
+            return save(*args)
+
+        with patch.object(storage, "save", side_effect=save_during_edit):
+            with self.assertRaises(Http404):
+                stage_upload(
+                    case,
+                    actor,
+                    review.pk,
+                    kind="source",
+                    path="message_1.json",
+                    upload=SimpleUploadedFile(
+                        "message_1.json", source_page(message(content="Synthetic"))
+                    ),
+                )
+        staged = review.files.get()
+        self.assertFalse(staged.ready)
+        self.assertTrue(storage.exists(staged.file.name))
+        review.delete()
+        self.assertFalse(storage.exists(staged.file.name))
+
+    def test_supplement_read_leaves_case_unlocked_and_rechecks_access(self):
+        case, actor, review = self.editor_review()
         stage_upload(
             case,
             actor,
@@ -849,17 +950,42 @@ class InstagramConfirmationConcurrencyTests(TransactionTestCase):
             people={"River": {"name": "River"}, "Lake": {"name": "Lake"}},
         )
 
-        def revoke_access():
-            try:
-                with transaction.atomic():
-                    Case.objects.select_for_update(nowait=True).get(pk=case.pk)
-                    membership.delete()
-            finally:
-                connections.close_all()
+        self.assertEqual(publish_review.call(str(case.pk), str(review.pk)), 1)
+        review.refresh_from_db()
 
         def open_during_edit(*args):
-            with ThreadPoolExecutor(max_workers=1) as pool:
-                pool.submit(revoke_access).result(timeout=10)
+            self.revoke_during_io(case, actor)
+            return open_private_file(*args)
+
+        with patch(
+            "phone.instagram_imports.open_private_file", side_effect=open_during_edit
+        ):
+            with self.assertRaises(Http404):
+                create_review(case, actor, thread=review.thread)
+        self.assertEqual(InstagramReview.objects.count(), 1)
+
+    def test_copying_private_files_leaves_case_unlocked_and_rechecks_access(self):
+        case, actor, review = self.editor_review()
+        stage_upload(
+            case,
+            actor,
+            review.pk,
+            kind="source",
+            path="message_1.json",
+            upload=SimpleUploadedFile(
+                "message_1.json", source_page(message(content="Synthetic"))
+            ),
+        )
+        confirm_review(
+            case,
+            actor,
+            review.pk,
+            manifest=review_snapshot(review)["manifest"],
+            people={"River": {"name": "River"}, "Lake": {"name": "Lake"}},
+        )
+
+        def open_during_edit(*args):
+            self.revoke_during_io(case, actor)
             return open_private_file(*args)
 
         with patch(

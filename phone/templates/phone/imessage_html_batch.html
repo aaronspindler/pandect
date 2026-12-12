@@ -1,7 +1,8 @@
 {% extends 'ui/base.html' %}
 {% load static %}
 {% block title %}Review HTML conversations · {{ case.name }}{% endblock %}
-{% block extra_head %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/import_upload.js' %}" defer></script>
+<script src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-content">
   <a class="back-link" href="{{ back_url }}">{{ back_label|default:"Back to Add evidence" }}</a>

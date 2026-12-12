@@ -343,10 +343,7 @@ def _group_imported_messages(messages, case, document, run, summary):
     )
 
 
-@product_login_required
-@require_http_methods(["GET", "POST"])
-def imessage_review(request, case_id, run_id):
-    case = get_case(request.user, case_id, edit=request.method == "POST")
+def _review_runs(case, run_id):
     requested = get_object_or_404(
         AnalysisRun.objects.select_related("result", "previous_run").filter(
             case=case, operation="imessage_import"
@@ -373,7 +370,10 @@ def imessage_review(request, case_id, run_id):
         .select_related("result")
         .first()
     )
-    current = final or preview
+    return requested, preview, final
+
+
+def _review_navigation(request, case, requested, preview):
     review_query = history_query(request.GET)
     back_query = processing_back_query(review_query, batch_id=requested.batch_id)
     if "batch" not in back_query:
@@ -393,30 +393,29 @@ def imessage_review(request, case_id, run_id):
         else "",
         "review_suffix": query_suffix(review_query),
     }
-    if (
-        request.method in {"GET", "HEAD"}
-        and request.headers.get("X-Pandect-Live") == "1"
-    ):
-        # Poll only authorized run state and leave row navigation to the reader.
-        return render_live(
-            request,
-            "phone/imessage_progress.html",
-            {"case": case, "run": current, "final": final} | review_navigation,
-        )
+    return review_query, review_navigation
+
+
+def _sample_display_times(samples, timezone_name):
+    for sample in samples:
+        raw = sample["values"].get("raw_timestamp", "")
+        if raw and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, raw):
+            try:
+                instant = interpret_message_time(raw, ZoneInfo(timezone_name))
+                if instant:
+                    local_time = timezone.localtime(instant)
+                    sample["display_time"] = local_time
+                    sample["display_zone"] = local_time.strftime("%Z %z")
+            except ValueError, OverflowError, ZoneInfoNotFoundError:
+                pass
+
+
+def _review_report(request, case, preview, final, *, show_rows):
+    current = final or preview
     is_html = preview.parameters.get("source_format") == "html"
     row_mode = request.GET.get("rows")
     unavailable_only = is_html and row_mode == "unavailable"
     excluded_only = row_mode == "excluded"
-    show_rows = excluded_only or unavailable_only or request.GET.get("page") is not None
-    if show_rows or request.method == "POST":
-        limited = ratelimit.consume_or_429(
-            request,
-            action="imessage_row_review",
-            key=str(case.pk),
-            limit_get=True,
-        )
-        if limited is not None:
-            return limited
     document = None
     source_error = ""
     try:
@@ -491,23 +490,9 @@ def imessage_review(request, case_id, run_id):
     # Interpret only the bounded CSV samples, using the importer's own rules.
     # A calendar date has no instant to convert to a display timezone.
     if not is_html and not final and not show_rows:
-        for sample in samples:
-            raw = sample["values"].get("raw_timestamp", "")
-            if raw and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, raw):
-                try:
-                    instant = interpret_message_time(
-                        raw, ZoneInfo(preview.parameters["timezone"])
-                    )
-                    if instant:
-                        local_time = timezone.localtime(instant)
-                        sample["display_time"] = local_time
-                        sample["display_zone"] = local_time.strftime("%Z %z")
-                except ValueError, OverflowError, ZoneInfoNotFoundError:
-                    pass
+        _sample_display_times(samples, preview.parameters["timezone"])
     metrics = report_metrics if data else {}
     summary = data.get("imessage", {})
-    is_group = bool(summary.get("is_group"))
-    source_label = "HTML" if is_html else "CSV"
     expired = (
         is_html
         and not final
@@ -523,99 +508,114 @@ def imessage_review(request, case_id, run_id):
         and preview.status in ("complete", "partial")
         and metrics.get("ready_rows", 0) > 0
     )
-    form = None
-    person_forms = {}
-    status = 200
-    if ready and (request.method == "POST" or final is None):
-        posted = request.POST if request.method == "POST" else None
-        form = IMessageConfirmForm(posted, is_group=is_group)
-        sender_identifiers = {
-            sender["key"]: sender["id"] for sender in summary.get("senders", ())
-        }
-        if not is_group:
-            sender_identifiers["correspondent"] = summary.get("sender_id", "")
-        labels = IMessagePersonForm.person_labels(case)
-        person_forms = {
-            role: IMessagePersonForm(
-                posted,
-                case=case,
-                preview=preview,
-                role=role,
-                prefix=role,
-                labels=labels,
-                sender_identifier=sender_identifiers.get(role, ""),
-            )
-            for role in message_import_roles(summary)
-        }
-        if request.method == "POST":
-            valid = all(
-                [candidate.is_valid() for candidate in (form, *person_forms.values())]
-            )
-            if valid:
-                try:
-                    final, created = confirm_import(
-                        request.user,
-                        case.pk,
-                        preview.pk,
-                        {
-                            role: person.specification()
-                            for role, person in person_forms.items()
-                        },
-                        reviewed_manifest=request.POST.get(
-                            "attachment_manifest_sha256"
-                        ),
-                    )
-                except ValidationError as error:
-                    form.add_error(None, error.messages)
-                    status = 409
-                except AnalysisError as error:
-                    form.add_error(None, error_message(error.code))
-                    status = 409
-                except DatabaseError:
-                    form.add_error(
-                        None,
-                        "The import request could not be confirmed. "
-                        "Retry these same selections.",
-                    )
-                    status = 503
-                else:
-                    messages.success(
-                        request,
-                        "Message import queued."
-                        if created
-                        else "This message import was already queued.",
-                    )
-                    return redirect(
-                        reverse(
-                            "phone:imessage_review",
-                            args=(case.pk, final.pk),
-                            query=review_query,
-                        )
-                    )
-            else:
-                status = 400
-    elif request.method == "POST":
-        status = 409
-        source_error = (
-            source_error
-            or (
-                f"Restore this {source_label} before importing messages."
-                if document and document.is_archived
-                else ""
-            )
-            or (
-                f"Prepare another review from the retained {source_label} "
-                "before importing "
-                "this earlier format."
-                if legacy_preview
-                else ""
-            )
-            or (error_message("message_images_expired") if expired else "")
-            or "There are no ready messages to import. "
-            f"Review the source and prepare another {source_label} review."
+    return ready, {
+        "document": document,
+        "source_error": source_error,
+        "summary": summary,
+        "format_label": IMPORT_FORMAT_LABELS.get(summary.get("parser_version")),
+        "samples": samples,
+        "metrics": metrics,
+        "rows": rows,
+        "excluded_count": excluded_count if metrics else 0,
+        "legacy_preview": legacy_preview,
+        "image_review_expired": expired,
+        "source_label": "HTML" if is_html else "CSV",
+    }
+
+
+def _review_forms(request, case, preview, summary):
+    is_group = bool(summary.get("is_group"))
+    posted = request.POST if request.method == "POST" else None
+    form = IMessageConfirmForm(posted, is_group=is_group)
+    sender_identifiers = {
+        sender["key"]: sender["id"] for sender in summary.get("senders", ())
+    }
+    if not is_group:
+        sender_identifiers["correspondent"] = summary.get("sender_id", "")
+    labels = IMessagePersonForm.person_labels(case)
+    person_forms = {
+        role: IMessagePersonForm(
+            posted,
+            case=case,
+            preview=preview,
+            role=role,
+            prefix=role,
+            labels=labels,
+            sender_identifier=sender_identifiers.get(role, ""),
         )
+        for role in message_import_roles(summary)
+    }
+    return form, person_forms
+
+
+def _submit_review(request, case, preview, form, person_forms, review_query):
+    # Run every form so all validation errors appear on the same page.
+    valid = [candidate.is_valid() for candidate in (form, *person_forms.values())]
+    if not all(valid):
+        return None, 400
+    try:
+        final, created = confirm_import(
+            request.user,
+            case.pk,
+            preview.pk,
+            {role: person.specification() for role, person in person_forms.items()},
+            reviewed_manifest=request.POST.get("attachment_manifest_sha256"),
+        )
+    except ValidationError as error:
+        form.add_error(None, error.messages)
+        return None, 409
+    except AnalysisError as error:
+        form.add_error(None, error_message(error.code))
+        return None, 409
+    except DatabaseError:
+        form.add_error(
+            None,
+            "The import request could not be confirmed. Retry these same selections.",
+        )
+        return None, 503
+    messages.success(
+        request,
+        "Message import queued."
+        if created
+        else "This message import was already queued.",
+    )
+    return redirect(
+        reverse(
+            "phone:imessage_review",
+            args=(case.pk, final.pk),
+            query=review_query,
+        )
+    ), 302
+
+
+def _unavailable_review_message(report):
+    if report["source_error"]:
+        return report["source_error"]
+    source_label = report["source_label"]
+    document = report["document"]
+    if document and document.is_archived:
+        return f"Restore this {source_label} before importing messages."
+    if report["legacy_preview"]:
+        return (
+            f"Prepare another review from the retained {source_label} "
+            "before importing this earlier format."
+        )
+    if report["image_review_expired"]:
+        return error_message("message_images_expired")
+    return (
+        "There are no ready messages to import. "
+        f"Review the source and prepare another {source_label} review."
+    )
+
+
+def _publication_context(request, case, current, report):
+    summary = report["summary"]
+    is_group = bool(summary.get("is_group"))
+    document = report["document"]
     result_data = (
-        current.result.data if not source_error and hasattr(current, "result") else {}
+        current.result.data
+        if not report["source_error"] and hasattr(current, "result")
+        else {}
     )
     retained_messages = scoped_evidence(case, "text-message")
     imported = retained_messages.none()
@@ -658,50 +658,96 @@ def imessage_review(request, case_id, run_id):
         imported = retained_messages.filter(pk__in=message_ids)
         first_message = imported.filter(is_archived=False).first()
     imported = Paginator(imported, 25).get_page(request.GET.get("messages_page"))
-    media_context = {}
+    return _message_links(case, first_message) | {
+        "imported": imported,
+        "publication_metrics": result_data.get("metrics", {}),
+        "publication_version": result_data.get("import_publication_version"),
+    }
+
+
+def _media_context(request, case, preview, summary):
+    paths = summary.get("image_paths", [])
+    staged = review_files(preview)
+    return {
+        "attachment_manifest_sha256": attachment_manifest_sha256(preview, files=staged),
+        "supplied_count": len(staged),
+        "expected_count": len(paths),
+        "attachment_file_limit": settings.PANDECT_MAX_FILE_BYTES,
+        "manifest_url": html_manifest_url(case.pk, preview.pk),
+        "path_page": Paginator(
+            [{"path": path, "supplied": path in staged} for path in paths], 15
+        ).get_page(request.GET.get("images_page")),
+    }
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+def imessage_review(request, case_id, run_id):
+    case = get_case(request.user, case_id, edit=request.method == "POST")
+    requested, preview, final = _review_runs(case, run_id)
+    current = final or preview
+    review_query, review_navigation = _review_navigation(
+        request, case, requested, preview
+    )
+    if (
+        request.method in {"GET", "HEAD"}
+        and request.headers.get("X-Pandect-Live") == "1"
+    ):
+        # Poll only authorized run state and leave row navigation to the reader.
+        return render_live(
+            request,
+            "phone/imessage_progress.html",
+            {"case": case, "run": current, "final": final} | review_navigation,
+        )
+    is_html = preview.parameters.get("source_format") == "html"
+    row_mode = request.GET.get("rows")
+    unavailable_only = is_html and row_mode == "unavailable"
+    excluded_only = row_mode == "excluded"
+    show_rows = excluded_only or unavailable_only or request.GET.get("page") is not None
+    if show_rows or request.method == "POST":
+        limited = ratelimit.consume_or_429(
+            request,
+            action="imessage_row_review",
+            key=str(case.pk),
+            limit_get=True,
+        )
+        if limited is not None:
+            return limited
+    ready, report = _review_report(request, case, preview, final, show_rows=show_rows)
+    form = None
+    person_forms = {}
+    status = 200
+    if ready and (request.method == "POST" or final is None):
+        form, person_forms = _review_forms(request, case, preview, report["summary"])
+        if request.method == "POST":
+            response, status = _submit_review(
+                request, case, preview, form, person_forms, review_query
+            )
+            if response is not None:
+                return response
+    elif request.method == "POST":
+        status = 409
+        report["source_error"] = _unavailable_review_message(report)
     if is_html and ready and not final:
-        paths = summary.get("image_paths", [])
-        staged = review_files(preview)
-        media_context = {
-            "attachment_manifest_sha256": attachment_manifest_sha256(
-                preview, files=staged
-            ),
-            "supplied_count": len(staged),
-            "expected_count": len(paths),
-            "attachment_file_limit": settings.PANDECT_MAX_FILE_BYTES,
-            "manifest_url": html_manifest_url(case.pk, preview.pk),
-            "path_page": Paginator(
-                [{"path": path, "supplied": path in staged} for path in paths], 15
-            ).get_page(request.GET.get("images_page")),
-        }
+        report.update(_media_context(request, case, preview, report["summary"]))
     return render_live(
         request,
         "phone/imessage_review.html",
         case_context(case, request.user)
         | review_navigation
-        | _message_links(case, first_message)
-        | media_context
+        | _publication_context(request, case, current, report)
+        | report
         | {
             "is_html": is_html,
-            "image_review_expired": expired,
-            "source_label": source_label,
             "source_upload_view": "phone:imessage_html_upload"
             if is_html
             else "phone:imessage_upload",
             "nav_section": "evidence",
             "preview": preview,
             "run": current,
-            "document": document,
-            "source_error": source_error,
-            "summary": summary,
-            "format_label": IMPORT_FORMAT_LABELS.get(summary.get("parser_version")),
-            "samples": samples,
-            "metrics": metrics,
-            "rows": rows,
             "show_rows": show_rows,
             "excluded_only": excluded_only,
             "unavailable_only": unavailable_only,
-            "excluded_count": excluded_count if metrics else 0,
             "processing_details_url": reverse(
                 "core:analysis:detail",
                 args=(case.pk, current.pk),
@@ -712,17 +758,13 @@ def imessage_review(request, case_id, run_id):
             "correspondent_form": person_forms.get("correspondent"),
             "sender_forms": [
                 (sender, person_forms[sender["key"]])
-                for sender in summary.get("senders", ())
+                for sender in report["summary"].get("senders", ())
                 if sender["key"] in person_forms
             ],
             "can_confirm": ready and final is None,
             "final": final,
             "published": final is not None
             and current.status in ("complete", "partial"),
-            "legacy_preview": legacy_preview,
-            "imported": imported,
-            "publication_metrics": result_data.get("metrics", {}),
-            "publication_version": result_data.get("import_publication_version"),
             "processing_error": error_message(current.error_code)
             if current.error_code
             else "",

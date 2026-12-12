@@ -123,7 +123,11 @@ def _editable_preview(actor, case_id, run_id):
     return preview, document
 
 
-def _recognized_attachment(upload, kind):
+def upload_matches_path(upload, path):
+    return upload.name == PurePosixPath(path).name
+
+
+def recognized_attachment(upload, kind):
     position = upload.tell()
     try:
         upload.seek(0)
@@ -240,15 +244,14 @@ def update_review_files(
             return
         require_fresh_image_review(preview)
         summary = preview.result.data.get("imessage", {})
-        if (
-            path not in summary.get("image_paths", ())
-            or upload.name != PurePosixPath(path).name
+        if path not in summary.get("image_paths", ()) or not upload_matches_path(
+            upload, path
         ):
             raise ValidationError(
                 "Choose the file at the exact path listed in this conversation.",
                 code=ATTACHMENT_FILE_REJECTED,
             )
-        if not _recognized_attachment(
+        if not recognized_attachment(
             upload, summary.get("media_paths", {}).get(path, "image")
         ):
             raise ValidationError(

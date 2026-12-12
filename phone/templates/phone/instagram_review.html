@@ -1,7 +1,8 @@
 {% extends 'ui/base.html' %}
 {% load l10n static %}
 {% block title %}Review Instagram messages · {{ case.name }}{% endblock %}
-{% block extra_head %}<script data-workspace-document src="{% static 'phone/instagram_intake.js' %}" defer></script>{% endblock %}
+{% block extra_head %}<script data-workspace-document src="{% static 'phone/import_upload.js' %}" defer></script>
+<script src="{% static 'phone/instagram_intake.js' %}" defer></script>{% endblock %}
 {% block content %}
 {% partialdef live inline %}
 <div class="page-content" id="instagram-review" data-live-region data-live-poll="{% if state == 'queued' %}true{% else %}false{% endif %}">

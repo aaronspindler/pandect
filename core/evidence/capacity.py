@@ -41,6 +41,7 @@ def _check_limits(
     size,
     limits,
     *,
+    count=1,
     message="The retained evidence storage limit has been reached.",
 ):
     filters = {
@@ -68,7 +69,7 @@ def _check_limits(
     for scope, (max_bytes, max_count) in zip(filters, limits, strict=True):
         if (
             totals[f"{scope}_bytes"] + size > max_bytes
-            or totals[f"{scope}_count"] >= max_count
+            or totals[f"{scope}_count"] + count > max_count
         ):
             raise EvidenceCapacityError(message)
 
@@ -88,11 +89,19 @@ def check_media_disk_capacity(record):
 
 def check_media_capacity(record, using):
     check_media_disk_capacity(record)
-    check_retained_media_capacity(record, using)
+    check_retained_media_capacity([record], using)
 
 
-def check_retained_media_capacity(record, using):
-    """Enforce retained quotas, including files already copied into private storage."""
+def check_retained_media_capacity(records, using):
+    """Check one publication's new files under the same transaction lock."""
+    if not records:
+        return
+    first = records[0]
+    if any(
+        record.case_id != first.case_id or record.uploaded_by_id != first.uploaded_by_id
+        for record in records
+    ):
+        raise ValueError("A media reservation requires one case and uploader.")
     _lock_capacity(using, CapacityLock.MEDIA_STORAGE)
     sources = (
         (
@@ -101,7 +110,14 @@ def check_retained_media_capacity(record, using):
         )
         for identity in MEDIA_MODELS
     )
-    _check_limits(record, using, sources, record.byte_size, MEDIA_LIMITS)
+    _check_limits(
+        first,
+        using,
+        sources,
+        sum(record.byte_size for record in records),
+        MEDIA_LIMITS,
+        count=len(records),
+    )
 
 
 def check_message_attachment_capacity(record, using):
@@ -110,7 +126,10 @@ def check_message_attachment_capacity(record, using):
     _check_limits(
         record,
         using,
-        ((type(record)._base_manager.all(), "byte_size"),),
+        (
+            (apps.get_model("phone", name)._base_manager.all(), "byte_size")
+            for name in ("MessageImportFile", "InstagramStagedFile")
+        ),
         record.byte_size,
         MEDIA_LIMITS,
         message=(

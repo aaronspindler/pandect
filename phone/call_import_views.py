@@ -46,6 +46,7 @@ from phone.call_import_forms import (
 from phone.import_navigation import import_back, import_origin
 from phone.models import CallHistoryImport, CallHistoryRow
 from phone.models import link_imported_person as save_person_link
+from phone.processing import case_call_imports
 from ui.live import render_live
 
 CALL_HISTORY_REVIEW = "phone:call_history_review"
@@ -355,22 +356,7 @@ def _row_details(request, rows, batch, case, form):
     ]
 
 
-@product_login_required
-@require_http_methods(["GET", "POST"])
-def call_history_review(request, case_id, import_id):
-    is_post = request.method == "POST"
-    case = get_case(request.user, case_id, edit=is_post)
-    batch = get_object_or_404(
-        CallHistoryImport.objects.filter(
-            case=case,
-            document__case=case,
-            source__case=case,
-            source_sha256=F("document__sha256"),
-        ).select_related("document", "source"),
-        pk=import_id,
-    )
-    context = case_context(case, request.user)
-    status = 200
+def _review_page(request, case, batch, *, can_edit):
     status_values = CallHistoryImport.Status
     processing = batch.status in {status_values.PREPARING, status_values.PUBLISHING}
     failed = batch.status in {
@@ -382,7 +368,7 @@ def call_history_review(request, case_id, import_id):
         batch.status == status_values.REVIEW and not batch.document.is_archived
     )
     view = request.GET.get("view", "rows" if completed else "people")
-    confirming = view == "confirm" and review_ready and context["can_edit"]
+    confirming = view == "confirm" and review_ready and can_edit
     if (view not in REVIEW_TABS and not confirming) or (completed and view == "people"):
         view = "rows"
     rows = batch.rows.order_by("number")
@@ -402,7 +388,7 @@ def call_history_review(request, case_id, import_id):
         if completed
         else rows
     )
-    can_choose = review_ready and context["can_edit"]
+    can_choose = review_ready and can_edit
     people = (
         list(Person.objects.filter(case=case))
         if (can_choose and view in {"people", "rows"})
@@ -430,107 +416,36 @@ def call_history_review(request, case_id, import_id):
     matches_changed = (action == "apply" or "matches_revision" in request.POST) and (
         not summary or request.POST.get("matches_revision") != summary["revision"]
     )
+    choice_error = ""
+    if matches_changed:
+        choice_error = (
+            "Phone matches changed. Review the refreshed choices to continue."
+        )
+    elif groups_changed:
+        choice_error = (
+            "Person matches changed. Review the refreshed choices to continue."
+        )
     if matches_changed and summary:
         # Discard old prefills so they cannot become manual choices on resubmission.
         groups = list(page_obj)
-    page_number = page_obj.number if page_obj else 1
     page_rows = list(page_obj) if page_obj and view != "people" else []
     form = None
     if can_choose and not confirming:
         form = CallHistorySelectionForm(
-            request.POST
-            if is_post and not (groups_changed or matches_changed)
-            else None,
+            request.POST if request.method == "POST" and not choice_error else None,
             batch=batch,
             view=view,
             groups=groups,
             rows=page_rows,
             people=people,
         )
-    error_message = ""
-    if is_post:
-        review_url = reverse(
-            CALL_HISTORY_REVIEW, args=(case.pk, batch.pk), query=import_origin(request)
-        )
-        status = 400
-        try:
-            if batch.document.is_archived:
-                raise ValidationError("Restore this CSV before continuing the import.")
-            if completed or (
-                batch.status == status_values.PUBLISHING
-                and action in {"publish", "confirm"}
-            ):
-                return redirect(review_url)
-            if action == "retry":
-                retry_call_history(
-                    request.user,
-                    case.pk,
-                    batch.pk,
-                    expected_attempt=request.POST.get("expected_attempt"),
-                )
-                return redirect(review_url)
-            if confirming and action == "confirm":
-                confirm_call_history(
-                    request.user,
-                    case.pk,
-                    batch.pk,
-                    reviewed_attempt=request.POST.get("reviewed_attempt"),
-                )
-                return redirect(review_url)
-            if not form or action not in {"save", "publish", "apply"}:
-                raise ValidationError(
-                    "Refresh this import to see the available actions."
-                )
-            if matches_changed:
-                raise ValidationError(
-                    "Phone matches changed. Review the refreshed choices to continue."
-                )
-            if groups_changed:
-                raise ValidationError(
-                    "Person matches changed. Review the refreshed choices to continue."
-                )
-            if form.is_valid():
-                reviewed_attempt = form.cleaned_data["reviewed_attempt"]
-                if action == "publish" and not counts["ready"]:
-                    raise ValidationError("This CSV has no calls ready to publish.")
-                if (
-                    action == "publish"
-                    and overlaps_need_confirmation
-                    and view != "overlaps"
-                ):
-                    raise ValidationError(
-                        "Choose how to handle possible overlaps before publishing."
-                    )
-                choices = form.choices()
-                if action == "apply":
-                    # The current page can include corrections and explicit blanks.
-                    choices["group_people"] = remaining | choices["group_people"]
-                save_call_history_selection(
-                    request.user,
-                    case.pk,
-                    batch.pk,
-                    reviewed_attempt=reviewed_attempt,
-                    suggestions=remaining,
-                    **choices,
-                )
-                if action == "publish":
-                    return redirect(_review_url(request, batch, "confirm", 1))
-                messages.success(request, "Review choices saved.")
-                return redirect(_review_url(request, batch, view, page_number))
-        except ValidationError as error:
-            error_message = " ".join(error.messages)
     automatic_groups = []
     unmatched_groups = []
     for group in groups:
         section = automatic_groups if group["automatic_person"] else unmatched_groups
         section.append((group, form[group["field_name"]] if form else None))
-    return render_live(
-        request,
-        "phone/call_history_review.html",
+    return (
         {
-            **context,
-            **import_back(request, case.pk),
-            "batch": batch,
             "view": view,
             "tabs": REVIEW_TABS,
             "form": form,
@@ -539,9 +454,6 @@ def call_history_review(request, case_id, import_id):
             "confirming": confirming,
             "automatic_groups": automatic_groups,
             "unmatched_groups": unmatched_groups,
-            "rows": _row_details(request, page_rows, batch, case, form)
-            if page_rows
-            else (),
             "counts": counts,
             "overlaps_need_confirmation": overlaps_need_confirmation,
             "can_publish": counts["ready"]
@@ -549,12 +461,121 @@ def call_history_review(request, case_id, import_id):
             "review_ready": review_ready,
             "processing": processing,
             "can_retry": (
-                context["can_edit"]
+                can_edit
                 and not batch.document.is_archived
                 and batch.attempts < MAX_ATTEMPTS
             ),
             "failed": failed,
             "completed": completed,
+        },
+        page_rows,
+        remaining,
+        choice_error,
+    )
+
+
+def _submit_review(request, batch, review, remaining, choice_error):
+    review_url = reverse(
+        CALL_HISTORY_REVIEW,
+        args=(batch.case_id, batch.pk),
+        query=import_origin(request),
+    )
+    action = request.POST.get("action")
+    form = review["form"]
+    if batch.document.is_archived:
+        raise ValidationError("Restore this CSV before continuing the import.")
+    if batch.status == CallHistoryImport.Status.COMPLETED or (
+        batch.status == CallHistoryImport.Status.PUBLISHING
+        and action in {"publish", "confirm"}
+    ):
+        return redirect(review_url)
+    if action == "retry":
+        retry_call_history(
+            request.user,
+            batch.case_id,
+            batch.pk,
+            expected_attempt=request.POST.get("expected_attempt"),
+        )
+        return redirect(review_url)
+    if review["confirming"] and action == "confirm":
+        confirm_call_history(
+            request.user,
+            batch.case_id,
+            batch.pk,
+            reviewed_attempt=request.POST.get("reviewed_attempt"),
+        )
+        return redirect(review_url)
+    if not form or action not in {"save", "publish", "apply"}:
+        raise ValidationError("Refresh this import to see the available actions.")
+    if choice_error:
+        raise ValidationError(choice_error)
+    if not form.is_valid():
+        return None
+    view = review["view"]
+    page_number = review["page_obj"].number if review["page_obj"] else 1
+    reviewed_attempt = form.cleaned_data["reviewed_attempt"]
+    if action == "publish" and not review["counts"]["ready"]:
+        raise ValidationError("This CSV has no calls ready to publish.")
+    if (
+        action == "publish"
+        and review["overlaps_need_confirmation"]
+        and view != "overlaps"
+    ):
+        raise ValidationError(
+            "Choose how to handle possible overlaps before publishing."
+        )
+    choices = form.choices()
+    if action == "apply":
+        # The current page can include corrections and explicit blanks.
+        choices["group_people"] = remaining | choices["group_people"]
+    save_call_history_selection(
+        request.user,
+        batch.case_id,
+        batch.pk,
+        reviewed_attempt=reviewed_attempt,
+        suggestions=remaining,
+        **choices,
+    )
+    if action == "publish":
+        return redirect(_review_url(request, batch, "confirm", 1))
+    messages.success(request, "Review choices saved.")
+    return redirect(_review_url(request, batch, view, page_number))
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+def call_history_review(request, case_id, import_id):
+    is_post = request.method == "POST"
+    case = get_case(request.user, case_id, edit=is_post)
+    batch = get_object_or_404(
+        case_call_imports(case).select_related("document", "source"),
+        pk=import_id,
+    )
+    context = case_context(case, request.user)
+    review, page_rows, remaining, choice_error = _review_page(
+        request, case, batch, can_edit=context["can_edit"]
+    )
+    error_message = ""
+    status = 200
+    if is_post:
+        status = 400
+        try:
+            response = _submit_review(request, batch, review, remaining, choice_error)
+            if response is not None:
+                return response
+        except ValidationError as error:
+            error_message = " ".join(error.messages)
+    return render_live(
+        request,
+        "phone/call_history_review.html",
+        {
+            **context,
+            **import_back(request, case.pk),
+            "batch": batch,
+            **review,
+            "rows": _row_details(request, page_rows, batch, case, review["form"])
+            if page_rows
+            else (),
             "error_message": error_message,
             "processing_error": ERROR_MESSAGES.get(batch.error),
             "nav_section": "evidence",

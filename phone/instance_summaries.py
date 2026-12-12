@@ -25,12 +25,7 @@ from phone.analysis.ai import summary_chunks
 from phone.analysis.deterministic.conversations import DEFAULT_SESSION_GAP_MINUTES
 from phone.conversation_instances import get_session_instance
 from phone.conversations import pair_messages
-from phone.models import ConversationSessionMember
-from phone.saved_summary_ranges import (
-    attach_range_summaries,
-    coverage_url,
-    prepare_summary_range,
-)
+from phone.saved_summary_ranges import prepare_summary_range
 
 OPERATION = "session_summaries"
 INSTANCES_PER_STEP = 10
@@ -380,69 +375,3 @@ def prepare_instance_summaries(batch, case):
             batch.unavailable_sources += 1
         batch.processed_sources += 1
     return batch.processed_sources < len(scope["instances"])
-
-
-def attach_saved_summaries(
-    case,
-    instances,
-    *,
-    full_summary_id=None,
-    include_statements=True,
-    preview_only=False,
-    executions=None,
-):
-    """Attach reports whose verified ordinal ranges cover this saved membership."""
-    from phone.conversation_instances import attach_instance_summaries
-
-    instances = list(instances)
-    if not instances:
-        return
-    executions = executions or {}
-    legacy = []
-    reports = AnalysisRun.objects.filter(
-        case=case, operation=OPERATION, result__case=case
-    )
-    limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
-    small = {
-        instance["id"]: instance for instance in instances if instance["count"] <= limit
-    }
-    if small and reports.exclude(parameters__has_key="_saved_session_range").exists():
-        memberships = {}
-        rows = (
-            ConversationSessionMember.objects.filter(
-                case=case, session_id__in=small, ordinal__lte=limit
-            )
-            .order_by("session_id", "ordinal")
-            .values_list("session_id", "message_id")
-        )
-        for session_id, message_id in rows:
-            memberships.setdefault(session_id, []).append(message_id)
-        legacy = [
-            {"id": session_id, "member_ids": tuple(ids), "summary": None}
-            for session_id, ids in memberships.items()
-            if len(ids) == small[session_id]["count"]
-        ]
-    for instance in instances:
-        instance["summary"] = None
-        instance["summary_routes"] = set()
-        instance["coverage_url"] = coverage_url(case, instance["saved_session"])
-    if legacy:
-        attach_instance_summaries(
-            case,
-            legacy,
-            full_summary_id=full_summary_id,
-            include_statements=include_statements,
-            preview_only=preview_only,
-            executions=executions,
-        )
-    historical = {row["id"]: row for row in legacy}
-    for instance in instances:
-        if previous := historical.get(instance["id"]):
-            instance["summary"] = previous["summary"]
-            instance["summary_routes"].update(previous["summary_routes"])
-    attach_range_summaries(case, instances, executions, include_statements)
-    for instance in instances:
-        instance["summary_missing"] = (
-            not instance["summary"]
-            or not instance["summary_routes"] >= executions.keys()
-        )

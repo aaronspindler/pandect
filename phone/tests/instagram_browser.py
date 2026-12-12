@@ -159,6 +159,7 @@ class InstagramImportBrowserTests(BrowserTestCase):
                         seen.append(request.post_data_buffer or b"")
 
                 self.sign_in(page)
+                page.clock.install()
                 page.goto(self.url("phone:conversation_list", case_id=self.case.pk))
                 page.get_by_text("Import messages", exact=True).click()
                 page.get_by_role("link", name="Import Instagram messages").click()
@@ -180,6 +181,20 @@ class InstagramImportBrowserTests(BrowserTestCase):
                 prepare = page.get_by_role(
                     "button", name="Prepare selected conversations"
                 )
+                manifest = re.compile(
+                    r"/instagram/reviews/[0-9a-f-]+/manifest/(?:\?.*)?$"
+                )
+                page.route(manifest, lambda route: None, times=1)
+                with page.expect_request(manifest):
+                    prepare.click()
+                expect(prepare).to_be_disabled()
+                page.clock.fast_forward(11000)
+                expect(page.locator("[data-instagram-errors]")).to_contain_text(
+                    "timed out"
+                )
+                expect(export_folder).to_be_enabled()
+                expect(prepare).to_be_enabled()
+                self.assertFalse(posted_source)
                 prepare.click()
                 expect(
                     page.get_by_text(

@@ -5,36 +5,7 @@ window.PandectPage((signal) => {
   const sourceName = /^message_([1-9][0-9]{0,5})\.json$/;
   const collections = new Set(["inbox", "archived_threads", "message_requests", "filtered_threads"]);
 
-  async function requestJSON(url, {body, token} = {}) {
-    let response;
-    try {
-      response = await fetch(url, {
-        method: body ? "POST" : "GET",
-        headers: {Accept: "application/json", ...(token && {"X-CSRFToken": token})},
-        cache: "no-store",
-        redirect: "manual",
-        body,
-        signal,
-      });
-    } catch {
-      throw new Error("The connection was interrupted. Retry to continue.");
-    }
-    const session = window.PandectPrivateSession;
-    if (session.clearIfAccessDenied(response) ||
-        (response.ok && !session.matches(response.headers.get("X-Pandect-Session")))) {
-      throw new Error("Case access is unavailable.");
-    }
-    const json = response.headers.get("content-type")?.includes("application/json");
-    const result = json ? await response.json() : {};
-    if (!response.ok || !json) {
-      const error = new Error(result.error || (response.status === 413
-        ? "The file exceeds the upload limit."
-        : "The upload could not be confirmed. Retry to continue."));
-      error.rejected = [400, 413, 415].includes(response.status);
-      throw error;
-    }
-    return result;
-  }
+  const {requestJSON, addError} = window.PandectPhoneImport(signal, status => [400, 413, 415].includes(status));
 
   function fileIndex(files) {
     const result = new Map();
@@ -75,14 +46,6 @@ window.PandectPage((signal) => {
     }));
   }
 
-  function showError(list, label, error) {
-    if (list.children.length >= 10) return;
-    const item = document.createElement("li");
-    item.textContent = label ? `${label} — ${error.message}` : error.message;
-    list.append(item);
-    list.hidden = false;
-  }
-
   function upload(url, path, file, token) {
     const body = new FormData();
     body.set("file", file);
@@ -99,8 +62,8 @@ window.PandectPage((signal) => {
         await upload(url, item.path, resolveFile(item.path), token);
         uploaded += 1;
       } catch (error) {
-        if (!error.rejected) throw error;
-        showError(errors, item.path, error);
+        if (!error.fileRejected) throw error;
+        addError(errors, item.path, error);
       }
     }
     return uploaded;
@@ -135,7 +98,7 @@ window.PandectPage((signal) => {
         selections = conversationChoices(files, rootName);
         if (!selections.length) feedback.textContent = "No numbered Instagram message JSON pages were found in this folder.";
       } catch (error) {
-        showError(errors, "", error);
+        addError(errors, "", error);
       }
       for (const [index, choice] of selections.entries()) {
         const item = document.createElement("div");
@@ -214,7 +177,7 @@ window.PandectPage((signal) => {
             choice.progress.textContent = " · Check staged files";
           } catch (error) {
             if (choice.progress) choice.progress.textContent = " · Preparation interrupted";
-            showError(errors, choice.label, error);
+            addError(errors, choice.label, error);
           }
           if (signal.aborted) return;
         }
@@ -281,7 +244,7 @@ window.PandectPage((signal) => {
             : "No unstaged attachments matched this folder.";
         }
       } catch (error) {
-        showError(errors, "", error);
+        addError(errors, "", error);
         status.textContent = "";
       } finally {
         folder.disabled = false;

@@ -3,6 +3,7 @@
 from itertools import batched
 from uuid import UUID
 
+from django.conf import settings
 from django.contrib.postgres.expressions import ArraySubquery
 from django.contrib.postgres.fields import ArrayField
 from django.core.paginator import Paginator
@@ -42,6 +43,7 @@ from phone.saved_sessions import (
     saved_row,
     valid_sessions,
 )
+from phone.saved_summary_ranges import attach_range_summaries, coverage_url
 
 INSTANCES_PER_PAGE = 25
 MESSAGES_PER_PAGE = 50
@@ -265,24 +267,88 @@ def attach_instance_summaries(
     preview_only=False,
     executions=None,
 ):
-    instances = list(instances)
-    saved = [row for row in instances if "saved_session" in row]
-    if saved:
-        from phone.instance_summaries import attach_saved_summaries
+    saved, legacy = [], []
+    for row in instances:
+        if "saved_session" in row:
+            saved.append(row)
+        else:
+            legacy.append(row)
+    for rows, attach in (
+        (legacy, _attach_member_summaries),
+        (saved, _attach_saved_summaries),
+    ):
+        if rows:
+            attach(
+                case,
+                rows,
+                full_summary_id=full_summary_id,
+                include_statements=include_statements,
+                preview_only=preview_only,
+                executions=executions or {},
+            )
 
-        attach_saved_summaries(
+
+def _attach_saved_summaries(
+    case, instances, *, full_summary_id, include_statements, preview_only, executions
+):
+    """Attach reports whose verified ordinal ranges cover this saved membership."""
+    legacy = []
+    reports = AnalysisRun.objects.filter(
+        case=case, operation="session_summaries", result__case=case
+    )
+    limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
+    small = {
+        instance["id"]: instance for instance in instances if instance["count"] <= limit
+    }
+    if small and reports.exclude(parameters__has_key="_saved_session_range").exists():
+        memberships = {}
+        rows = (
+            ConversationSessionMember.objects.filter(
+                case=case, session_id__in=small, ordinal__lte=limit
+            )
+            .order_by("session_id", "ordinal")
+            .values_list("session_id", "message_id")
+        )
+        for session_id, message_id in rows:
+            memberships.setdefault(session_id, []).append(message_id)
+        legacy = [
+            {"id": session_id, "member_ids": tuple(ids), "summary": None}
+            for session_id, ids in memberships.items()
+            if len(ids) == small[session_id]["count"]
+        ]
+    for instance in instances:
+        instance["summary"] = None
+        instance["summary_routes"] = set()
+        instance["coverage_url"] = coverage_url(case, instance["saved_session"])
+    if legacy:
+        _attach_member_summaries(
             case,
-            saved,
+            legacy,
             full_summary_id=full_summary_id,
             include_statements=include_statements,
             preview_only=preview_only,
             executions=executions,
         )
-        instances = [row for row in instances if "saved_session" not in row]
+    historical = {row["id"]: row for row in legacy}
+    for instance in instances:
+        if previous := historical.get(instance["id"]):
+            instance["summary"] = previous["summary"]
+            instance["summary_routes"].update(previous["summary_routes"])
+    attach_range_summaries(case, instances, executions, include_statements)
+    for instance in instances:
+        instance["summary_missing"] = (
+            not instance["summary"]
+            or not instance["summary_routes"] >= executions.keys()
+        )
+
+
+def _attach_member_summaries(
+    case, instances, *, full_summary_id, include_statements, preview_only, executions
+):
+    """Look up pre-range reports by their exact verified message membership."""
     missing = {frozenset(instance["member_ids"]): instance for instance in instances}
     if not missing:
         return
-    executions = executions or {}
     for instance in missing.values():
         instance["summary_routes"] = set()
         instance["summary_missing"] = True

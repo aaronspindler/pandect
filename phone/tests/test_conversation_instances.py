@@ -18,6 +18,7 @@ from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 from phone.conversation_instances import (
+    attach_instance_summaries,
     get_session_instance,
     instance_page,
     result_instance_url,
@@ -26,7 +27,6 @@ from phone.conversation_sessions import attach_session_groups
 from phone.conversations import MESSAGE_PREVIEW_LENGTH, pair_messages
 from phone.daily_chronology import attach_daily_message_previews, daily_message_rows
 from phone.grouping_jobs import grouping_scope, start_grouping
-from phone.instance_summaries import attach_saved_summaries
 from phone.models import ConversationGrouping, TextMessageEvidence
 from phone.saved_sessions import saved_row
 
@@ -284,10 +284,10 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
             )
         options = {"include_statements": False, "executions": {"gateway": route}}
         with CaptureQueriesContext(connection) as one:
-            attach_saved_summaries(self.case, [saved_row(sessions[1])], **options)
+            attach_instance_summaries(self.case, [saved_row(sessions[1])], **options)
         rows = [saved_row(session) for session in sessions]
         with CaptureQueriesContext(connection) as many:
-            attach_saved_summaries(self.case, rows, **options)
+            attach_instance_summaries(self.case, rows, **options)
         self.assertEqual(len(many), len(one))
         self.assertEqual(
             [row["summary_routes"] for row in rows], [{"gateway"}, set(), {"gateway"}]
@@ -295,7 +295,9 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             rows[0]["summary"]["coverage_label"], "1 of 1 messages covered"
         )
-        attach_saved_summaries(self.case, rows)
+        legacy = {"id": uuid4(), "member_ids": (second.pk,), "summary": None}
+        attach_instance_summaries(self.case, [*rows, legacy])
+        self.assertEqual(legacy["summary"]["preview"], "Historical summary")
         self.assertEqual(
             [row["summary"]["preview"] for row in rows],
             [
