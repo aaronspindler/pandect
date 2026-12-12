@@ -174,6 +174,11 @@ that distinguishes its result from the previous page.
 Reproduce suspected timing failures with a delayed script or response in a
 local fixture. Keep fixed sleeps and blanket retries out of the journeys.
 
+Use `BrowserTestCase` for investigator journeys or `BrowserLiveServerTestCase`
+for suites that manage their own Playwright sessions. Both wait for active
+requests to finish before Django flushes PostgreSQL. Closing the browser
+can leave a request holding database locks.
+
 For journeys that begin after sign-in, the shared `authenticate` helper sets
 the session and device timezone cookies before opening the first page. Use
 the sign-in UI to test login or automatic timezone detection itself.
