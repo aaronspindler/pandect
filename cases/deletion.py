@@ -20,7 +20,7 @@ from core.storage import case_storage_key
 from core.task_delivery import task
 from core.usage_budget import CapacityLock, lock_capacity, reserve
 
-from .models import Case
+from .models import Case, CaseActivity
 from .transfer_attribution import delete_unused_actors
 
 logger = logging.getLogger("pandect.cases")
@@ -234,7 +234,8 @@ def case_deletion_review(case):
 
     # Committed revisions cover the large collections, including same-size
     # replacements. A background job starting does not change the inventory.
-    versions = case.activity.versions()
+    # The joined activity row may predate a wait for the case lock.
+    versions = CaseActivity.objects.get(case_id=case.pk).versions()
     versions.pop("work")
     evidence = [
         model.objects.filter(case=case).aggregate(

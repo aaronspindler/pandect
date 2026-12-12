@@ -5,10 +5,12 @@ from django.db import transaction
 from django.forms.models import BaseInlineFormSet
 from django.http import Http404
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare, salted_hmac
 
 from core.evidence.types import KINDS
 
 from .admin_access import CaseAdminCascadeMixin, CaseScopedReadOnlyAdmin
+from .deletion import case_deletion_review
 from .models import Case, CaseActivity, CaseInvitation, CaseMembership
 from .permissions import accessible_cases, get_case
 
@@ -135,6 +137,31 @@ class CaseAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
         super().save_model(request, obj, form, change)
         case_setting_changed(obj)
 
+    @transaction.atomic
+    def delete_view(self, request, object_id, extra_context=None):
+        # Lock before Django loads the object it will display or delete. A
+        # concurrent rename must not leave the old name on a fresh review.
+        try:
+            get_case(request.user, unquote(object_id), owner=True, lock=True)
+        except Http404:
+            return self._get_obj_does_not_exist_redirect(request, self.opts, object_id)
+        return super().delete_view(request, object_id, extra_context)
+
+    def _bounded_case_review(self, collector, case, request):
+        review = super()._bounded_case_review(collector, case, request)
+        # Admin shows per-model counts beyond the ordinary owner summary.
+        # Bind those rows too, including replacements with the same counts.
+        inventory = sorted(
+            (model._meta.label_lower, str(record.pk))
+            for model, records in collector.model_objs.items()
+            for record in records
+        )
+        _, revision = case_deletion_review(case)
+        request.case_deletion_revision = salted_hmac(
+            "cases.admin.deletion", (revision, inventory), algorithm="sha256"
+        ).hexdigest()
+        return review
+
     def get_deleted_objects(self, objs, request):
         deleted, counts, permissions, protected = super().get_deleted_objects(
             objs, request
@@ -145,6 +172,16 @@ class CaseAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
             opts = model._meta
             if request.user.has_perm(f"{opts.app_label}.delete_{opts.model_name}"):
                 permissions.discard(opts.verbose_name)
+        if (
+            request.method == "POST"
+            and not permissions
+            and not protected
+            and not constant_time_compare(
+                request.POST.get("revision", ""), request.case_deletion_revision
+            )
+        ):
+            request.stale_case_review = True
+            protected = ["Review the current case before deleting it."]
         return deleted, counts, permissions, protected
 
 

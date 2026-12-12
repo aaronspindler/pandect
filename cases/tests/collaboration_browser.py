@@ -19,6 +19,44 @@ from text.models import TextEvidence
 
 
 class CaseCollaborationBrowserTests(CaseBrowserTestCase):
+    def test_admin_case_deletion_requires_review_of_a_concurrent_change(self):
+        self.owner.is_staff = self.owner.is_superuser = True
+        self.owner.save(update_fields=["is_staff", "is_superuser"])
+        for engine in self.engines:
+            case = Case.objects.create(owner=self.owner, name="Synthetic case")
+            person = Person.objects.create(case=case, first_name="Before")
+            url = self.url("admin:cases_case_delete", object_id=case.pk)
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(url)
+                submit = page.get_by_role("button", name="Yes, delete this case")
+                expect(submit).to_be_visible()
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"admin-case-deletion-{width}x{height}")
+                person.first_name = "After"
+                self.db(person.save)
+                submit.focus()
+                submit.press("Enter")
+                review = page.get_by_role("link", name="Review the current case")
+                expect(review).to_be_visible()
+                expect(submit).to_have_count(0)
+                self.assertTrue(self.db(Case.objects.filter(pk=case.pk).exists))
+                review.click()
+                expect(submit).to_be_visible()
+                submit.click()
+                page.wait_for_url(self.url("admin:cases_case_changelist"))
+                self.assertFalse(self.db(Case.objects.filter(pk=case.pk).exists))
+
     def test_read_only_admin_invitation_journey(self):
         self.owner.is_staff = True
         self.owner.save(update_fields=["is_staff"])

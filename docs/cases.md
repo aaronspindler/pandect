@@ -305,6 +305,8 @@ and manage global account records, passwords, and email verification. Delegated
 staff can inspect user, group, and email records when granted the relevant model
 permissions. Case deletion also requires permissions for contained records, such
 as `people.delete_person` and `vehicle.delete_vehicle`, as listed on confirmation.
+The admin confirmation covers the owner's case review and the exact records
+in that cascade. If either changes, review the current case again.
 Account deletion summarizes the selected accounts. Retained case records can
 block deletion. The confirmation includes details of those records only when
 the operator currently has access to their cases.

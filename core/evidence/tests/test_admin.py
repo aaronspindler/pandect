@@ -578,9 +578,10 @@ class EvidenceAdminTests(TestCase):
         self.assertEqual(self.client.post(url, {"post": "yes"}).status_code, 403)
         self.owner.user_permissions.add(permission)
         self.client.force_login(self.owner)
+        revision = self.client.get(url).wsgi_request.case_deletion_revision
         files = [self.items[kind].file for kind in FILE_KINDS]
         with self.captureOnCommitCallbacks(execute=True):
-            response = self.client.post(url, {"post": "yes"})
+            response = self.client.post(url, {"post": "yes", "revision": revision})
         self.assertRedirects(response, reverse("admin:cases_case_changelist"))
         self.assertFalse(Case.objects.filter(pk=self.case.pk).exists())
         for original in files:

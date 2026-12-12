@@ -54,7 +54,8 @@ class CaseAdminCascadeMixin(AdminCascadeMixin):
     def get_deleted_objects(self, objs, request):
         obj = objs[0]
         case_id = obj.pk if isinstance(obj, Case) else obj.case_id
-        if request.method == "POST":
+        # CaseAdmin locks the case before Django loads the confirmation object.
+        if request.method == "POST" and not isinstance(obj, Case):
             get_case(request.user, case_id, owner=True, lock=True)
         if blocker := retained_import_blocker(obj):
             return [], {}, set(), [blocker]
@@ -174,6 +175,25 @@ class CaseScopedAdmin(CaseAdminCascadeMixin, admin.ModelAdmin):
         return super().has_delete_permission(request, obj) and (
             obj is None or obj.case.owner_id == request.user.pk
         )
+
+
+class CaseRecordAdmin(CaseScopedAdmin):
+    """People and vehicles retain existing notes and skip unchanged saves."""
+
+    readonly_fields = ("created_at", "updated_at", "notes")
+
+    def save_model(self, request, obj, form, change):
+        if not change or form.has_changed():
+            super().save_model(request, obj, form, change)
+
+    def get_fieldsets(self, request, obj=None):
+        fieldsets = super().get_fieldsets(request, obj)
+        if obj is not None and obj.notes:
+            return (
+                *fieldsets,
+                ("Saved notes", {"fields": ("notes",), "classes": ("collapse",)}),
+            )
+        return fieldsets
 
 
 class CaseScopedReadOnlyAdmin(admin.ModelAdmin):
