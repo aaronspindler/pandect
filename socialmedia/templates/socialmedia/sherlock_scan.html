@@ -38,6 +38,7 @@
       </nav>
     </div>
     {% if results.object_list %}
+    <p class="muted">A matching username is a possible lead. Check the profile and supporting evidence before associating it with this person.</p>
     <ul class="record-list">
       {% for row in results %}
       {% with candidate=row.candidate %}

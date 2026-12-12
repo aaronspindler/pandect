@@ -3,7 +3,7 @@
 {% block page_search_notice %}{% endblock %}
 {% block title %}{% if item %}{{ display_title|default:item.title }}{% else %}Evidence{% endif %} · {{ case.name }}{% endblock %}
 {% block body_class %}workspace-page{% endblock %}
-{% block extra_head %}{% if images_workspace %}<link rel="stylesheet" href="{% static 'image/viewer.css' %}">{% endif %}{% if item %}<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">{% endif %}{% if kind == 'audio' or is_call %}<link rel="stylesheet" href="{% static 'audio/review.css' %}">{% endif %}<link rel="stylesheet" href="{% static 'core/workspace.css' %}">{% endblock %}
+{% block extra_head %}{% if kind == 'image' %}<link rel="stylesheet" href="{% static 'image/viewer.css' %}">{% endif %}{% if item %}<link rel="stylesheet" href="{% static 'core/analysis-results.css' %}">{% endif %}{% if kind == 'audio' or is_call %}<link rel="stylesheet" href="{% static 'audio/review.css' %}">{% endif %}<link rel="stylesheet" href="{% static 'core/workspace.css' %}">{% endblock %}
 {% block extra_js %}{% include 'core/evidence/assets.html' only %}{% include 'ui/components/collection_script.html' %}{% endblock %}
 {% block content %}
 <div class="evidence-workspace{% if item %} has-selection{% endif %}">
@@ -14,22 +14,25 @@
     <div class="evidence-list-toolbar">
       <div class="evidence-list-heading">
         {% if item %}<h2>{% if images_workspace %}Images{% else %}Evidence{% endif %}</h2>{% else %}<h1>Evidence</h1>{% endif %}
+        {% if evidence_summary %}
+          {% partialdef summary inline %}
+          <details class="evidence-breakdown" data-collection-summary>
+            <summary>{{ record_total }} {% if state != 'all' %}{{ state }} {% endif %}record{{ record_total|pluralize }} · {{ type_total }} type{{ type_total|pluralize }}</summary>
+            {% include 'ui/case_summary.html' with summary_heading=evidence_summary_heading summary_id='evidence-summary' summary_items=evidence_summary only %}
+          </details>
+          {% endpartialdef %}
+        {% endif %}
         {% if can_edit %}<a data-collection-context class="button button-primary" href="{% url 'core:evidence:create' case.pk %}{% if item %}{% querystring intake_query from_kind=kind from_evidence=item.pk %}{% elif intake_query %}{% querystring intake_query %}{% endif %}">Add evidence</a>{% endif %}
         {% if can_edit and not item %}<a class="record-link evidence-packet-link" href="{% url 'core:evidence:packet' case.pk %}">Prepare evidence packet</a>{% endif %}
       </div>
-      {% if evidence_summary %}
-        {% partialdef summary inline %}
-        {% include 'ui/case_summary.html' with summary_heading=evidence_summary_heading summary_id='evidence-summary' summary_items=evidence_summary collection_summary=True only %}
-        {% endpartialdef %}
-      {% endif %}
       {% if checksum %}<p class="muted">Matching original checksum. <a href="{% url 'core:evidence:list' case.pk %}">Show all evidence</a></p>{% endif %}
       <form data-collection-form method="get" action="{% url 'core:evidence:list' case_id=case.pk %}" class="evidence-search" role="search" aria-label="Evidence list filter">
         {% if selected_kind == 'image' and request.GET.view == 'gallery' %}<input type="hidden" name="view" value="gallery">{% endif %}
         {% if checksum %}<input type="hidden" name="checksum" value="{{ checksum }}">{% endif %}
         <div class="evidence-search-row">
-          {% include 'ui/components/compact_collection_query.html' with input_id='evidence-query' label='Filter evidence' query=query submit_label='Apply evidence filter' only %}
+          {% include 'ui/components/compact_collection_query.html' with input_id='evidence-query' label='Search evidence content' query=query submit_label='Submit evidence search' only %}
           <details class="evidence-filters" data-disclosure{% if selected_kind and request.GET.view != 'gallery' or selected_person or state != 'active' %} open{% endif %}>
-            <summary class="button button-secondary" aria-label="Filters{% if selected_kind or selected_person or state != 'active' %}, applied{% endif %}" title="Filters" data-tooltip="Filters">{% include 'ui/components/icon.html' with name='filter' %}<span>Filters</span></summary>
+            <summary class="button button-secondary" aria-label="Filters{% if selected_kind or selected_person or state != 'active' %}, applied{% endif %}" title="Filters" data-tooltip="Filters">{% include 'ui/components/icon.html' with name='filter' %}<span>Filters{% if selected_kind or selected_person or state != 'active' %} · On{% endif %}</span></summary>
             <div class="evidence-filter-panel">
               <div class="evidence-filter-field">
                 <label for="evidence-type">Evidence type</label>
@@ -37,7 +40,7 @@
               </div>
               <div class="evidence-filter-field">
                 <label for="evidence-person">Related person</label>
-                <select name="person" id="evidence-person"><option value="">All people</option>{% for person in person_choices %}<option value="{{ person.pk }}"{% if selected_person.pk == person.pk %} selected{% endif %}>{{ person }}</option>{% endfor %}</select>
+                <select name="person" id="evidence-person"><option value="">All people</option>{% for key,label in person_choices %}<option value="{{ key }}"{% if selected_person.pk|stringformat:"s" == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
               </div>
               <div class="evidence-filter-field">
                 <label for="evidence-state">State</label>
@@ -47,10 +50,12 @@
             </div>
           </details>
         </div>
+        {% include 'ui/components/search_scope.html' %}
       </form>
     </div>
     {% partialdef records inline %}
     <div data-collection-kind="evidence" data-collection-count="{{ page_obj.paginator.count }}" id="evidence-records" class="evidence-records" tabindex="0" role="region" aria-label="Evidence records">
+      {% include "core/evidence/search_scope.html" %}
       {% if search_notice %}
         {% include "ui/components/search_notice.html" %}
       {% elif rows %}
@@ -69,7 +74,8 @@
       </table>
       {% else %}
       <div class="empty-state compact-empty">
-        {% if query or selected_kind or selected_person %}<h2>No matching evidence</h2><p>Try another search or clear your filters.</p><a href="{% url 'core:evidence:list' case_id=case.pk %}">Clear filters</a>
+        {% if query %}<h2>No matching evidence in the ranked results</h2><p>Try different keywords or broaden the filters.</p>
+        {% elif checksum or selected_kind or selected_person %}<h2>No matching evidence</h2><p>Try another search or clear your filters.</p><a href="{% url 'core:evidence:list' case_id=case.pk %}">Clear filters</a>
         {% elif state == 'archived' %}<h2>No archived evidence</h2>
         {% else %}<h2>No evidence yet</h2>{% if can_edit %}<p>Add files, text, communications, or locations.</p>{% endif %}{% endif %}
       </div>
@@ -77,7 +83,7 @@
     </div>
     <nav data-collection-pagination class="evidence-pagination" aria-label="Evidence pages">
       {% if pagination.previous %}<a class="button button-secondary icon-button" href="{{ pagination.previous }}" aria-label="Previous page" data-tooltip="Previous page" title="Previous page">{% include 'ui/components/icon.html' with name='chevron-left' %}</a>{% else %}<span class="pagination-placeholder"></span>{% endif %}
-      <span aria-live="polite">{% if page_obj.paginator.count %}{{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}{% else %}0 records{% endif %}</span>
+      <span aria-live="polite">{% if search_notice %}Search unavailable{% elif page_obj.paginator.count %}{{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}{% else %}0 records{% endif %}</span>
       {% if pagination.next %}<a class="button button-secondary icon-button" href="{{ pagination.next }}" aria-label="Next page" data-tooltip="Next page" title="Next page">{% include 'ui/components/icon.html' with name='chevron-right' %}</a>{% else %}<span class="pagination-placeholder"></span>{% endif %}
     </nav>
     {% endpartialdef %}
@@ -85,7 +91,7 @@
   {% if item %}
   <section class="evidence-reader" id="evidence-reader" tabindex="0" aria-label="Selected evidence">
     <div class="evidence-content">
-    {% if important_back_url %}<a class="record-link" href="{{ important_back_url }}">Back to Important</a>{% elif citation_back_url %}<a class="back-link" data-workspace-link href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% elif selected_kind == 'image' and request.GET.view == 'gallery' %}<a data-collection-context class="record-link" href="{{ list_url }}#image-{{ item.pk }}">Back to images</a>{% else %}<a data-collection-context class="back-link" href="{{ list_url }}">Back to evidence</a>{% endif %}
+    {% if important_back_url %}<a class="record-link" href="{{ important_back_url }}">Back to Important items</a>{% elif citation_back_url %}<a class="back-link" data-workspace-link href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% elif selected_kind == 'image' and request.GET.view == 'gallery' %}<a data-collection-context class="record-link" href="{{ list_url }}#image-{{ item.pk }}">Back to images</a>{% else %}<a data-collection-context class="back-link" href="{{ list_url }}">Back to evidence</a>{% endif %}
     <header class="evidence-reader-header">
       {% partialdef record_heading inline %}<div id="evidence-record-title" data-record-part data-record-title="{{ item.title }}"><h1>{{ display_title|default:item.title }}</h1><p class="evidence-meta">{{ kind_label }}{% if item.source %} · {{ item.source }}{% endif %}{% if item.collected_at %} · Collected {{ item.collected_at|date:"d M Y" }}{% endif %}{% if item.is_archived %} · Archived{% endif %}</p></div>
       {% endpartialdef %}<div class="actions">
@@ -98,11 +104,13 @@
       {% partialdef findings_link inline %}<span id="evidence-findings-link" data-live-region data-live-poll="false"><a class="record-link" href="#evidence-findings-heading">Findings ({{ findings_page.paginator.count }})</a></span>{% endpartialdef %}
       {% if not item.is_archived %}{% include 'core/important/reader_actions.html' with important_status_only=important_marked %}{% endif %}
       {% if can_edit and not item.is_archived %}
-      {% if images_workspace %}<a class="button button-primary" href="{% url 'phone:screenshot_import_retained' case.pk %}?image={{ item.pk }}">Extract messages</a>{% endif %}
-      <a data-quick-form="Edit evidence details" data-collection-context class="button button-secondary" href="{% url 'core:evidence:edit' case_id=case.pk kind=kind evidence_id=item.pk %}{{ list_suffix }}">Edit details</a>
+      {% if kind == 'image' %}<a class="record-link" href="{% url 'phone:screenshot_import_retained' case.pk %}?image={{ item.pk }}">Extract messages</a>{% endif %}
+      <a data-quick-form="Edit evidence details" data-collection-context class="record-link" href="{% url 'core:evidence:edit' case_id=case.pk kind=kind evidence_id=item.pk %}{{ edit_suffix }}">Edit details</a>
       <details class="evidence-analyze" data-disclosure>
         <summary class="button button-secondary">Analyze evidence</summary>
         <div class="evidence-more-panel evidence-analysis-panel">
+          {% if kind == 'text' %}<a class="record-link" href="{% url 'people:written_attribution' case.pk 'text' item.pk %}">Attribute writing</a>{% endif %}
+          {% if kind == 'document' %}<a class="record-link" href="{% url 'people:written_attribution_list' case.pk %}?kind=passage&amp;source={{ item.pk }}">Attribute writing</a>{% endif %}
           {% if kind == 'text-message' and item.body and not item.image_source_anchor and not item.screenshot_provenance %}<a class="record-link" data-collection-context="return_collection" href="{% url 'people:contact_writing_search' case.pk item.sender_id %}?message={{ item.pk }}{% if list_suffix %}&amp;return_collection={{ list_suffix|slice:'1:'|urlencode }}{% endif %}">Find similar writers</a>{% endif %}
           {% if identifier_check %}<a class="record-link" data-workspace-link data-collection-context="return_collection" href="{% url 'core:analysis:create' case.pk %}?operation=entities&amp;source={{ kind|urlencode }}:{{ item.pk }}{% if list_suffix %}&amp;return_collection={{ list_suffix|slice:'1:'|urlencode }}{% endif %}">{{ identifier_check.label }}</a>{% endif %}
           {% for key,spec in additional_operations %}<a class="record-link" data-collection-context="return_collection" href="{% url 'core:analysis:external_evidence' case.pk kind item.pk %}?operation={{ key }}{% if list_suffix %}&amp;return_collection={{ list_suffix|slice:'1:'|urlencode }}{% endif %}">{{ spec.label }}</a>{% endfor %}

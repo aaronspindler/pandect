@@ -110,6 +110,35 @@ class CaseTransferBrowserTests(BrowserTestCase):
             )
         )
 
+    def test_recovery_code_copy_confirms_and_offers_manual_fallback(self):
+        self.enable_transfer()
+        self.owner = self.make_user("copy-owner")
+        for engine in self.engines:
+            case = Case.objects.create(owner=self.owner, name=f"Copy test {engine}")
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page, self.owner)
+                # Exercise the copy control without changing the system clipboard.
+                page.add_init_script("""
+                    Object.defineProperty(navigator, "clipboard", {value:{
+                      async writeText(text) {
+                        if (window.copied) throw new Error("Permission denied");
+                        const code = document.getElementById("case-transfer-recovery");
+                        window.copied = text === code.value;
+                      }
+                    }});
+                """)
+                page.goto(self.url("cases:transfer_export", case_id=case.pk))
+                page.get_by_role("button", name="Prepare export").press("Enter")
+                copy = page.get_by_role("button", name="Copy recovery code")
+                copy.press("Enter")
+                expect(page.get_by_text("Recovery code copied.")).to_be_visible()
+                self.assertTrue(page.evaluate("window.copied"))
+                copy.press("Enter")
+                expect(
+                    page.get_by_text("Select and copy the recovery code manually.")
+                ).to_be_visible()
+                self.db(self.run_worker, CaseTransfer.Direction.EXPORT)
+
     def test_keyboard_import_and_export_use_native_forms(self):
         self.enable_transfer()
         self.owner = self.make_user("receiving-owner")

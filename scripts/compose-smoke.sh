@@ -74,15 +74,10 @@ PANDECT_CELERY_BROKER_URL=redis://redis:6379/0
 PANDECT_REQUEST_ACTIVITY_ENABLED=true
 ENV
 # Prevent inherited development/CI environment values from overriding isolation.
-for variable in $(python3 -c 'import os; print(" ".join(key for key in os.environ if key.startswith(("DJANGO_", "POSTGRES_"))))'); do
+for variable in $(python3 -c 'import os; print(" ".join(key for key in os.environ if key.startswith(("DJANGO_", "POSTGRES_", "COMPOSE_", "PANDECT_"))))'); do
     unset "$variable"
 done
-unset COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES COMPOSE_ENV_FILES
 unset OPENAI_API_KEY ANTHROPIC_API_KEY
-# Include future settings too; never carry operator endpoints or tokens into tests.
-for variable in $(python3 -c 'import os; print(" ".join(key for key in os.environ if key.startswith("PANDECT_")))'); do
-    unset "$variable"
-done
 # Verify every disposable volume is local to this unique synthetic project.
 compose config --format json | python3 -c '
 import json, sys

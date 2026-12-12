@@ -146,6 +146,19 @@ class NarrativeRelationshipsTests(EvidenceTestMixin, TestCase):
         )
         self.assertRedirects(response, f"{relationships}?page=2#relationship-{edge.pk}")
         self.assertContains(response, "Denied · Accepted")
+        saved = result.reviews.get()
+        self.assertContains(response, f'name="review_id" value="{saved.pk}"')
+        url = reverse("core:analysis:relationship_review", args=[self.case.pk, edge.pk])
+        stale = self.client.post(
+            url, {"page": "2", "decision": "rejected", "review_id": ""}, follow=True
+        )
+        self.assertContains(stale, "Check the latest decision")
+        self.assertEqual(result.reviews.get().decision, "accepted")
+        self.client.post(
+            url, {"page": "2", "decision": "rejected", "review_id": saved.pk}
+        )
+        self.assertEqual(result.reviews.first().decision, "rejected")
+        self.assertEqual(result.reviews.count(), 2)
 
     def test_reanalysis_refreshes_an_exact_passage_and_keeps_its_review(self):
         result = self.result(self.candidate)

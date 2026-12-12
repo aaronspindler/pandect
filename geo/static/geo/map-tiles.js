@@ -1,6 +1,32 @@
 (() => {
   "use strict";
 
+  window.PandectMapPopup = (marker, label) => {
+    const pin = marker.getElement();
+    pin.setAttribute("aria-label", label);
+    pin.setAttribute("aria-expanded", "false");
+    marker.on("popupopen", ({popup}) => {
+      pin.setAttribute("aria-expanded", "true");
+      const panel = popup.getElement();
+      const trigger = document.activeElement;
+      const fromList = trigger?.matches("[data-map-show]");
+      if (trigger === pin || fromList) {
+        const target = panel.querySelector(".leaflet-popup-content a[href]") ||
+          panel.querySelector(".leaflet-popup-close-button");
+        target?.focus({preventScroll: true});
+      }
+      panel.onkeydown = event => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        event.preventDefault();
+        marker.closePopup();
+        if (fromList) trigger.focus();
+        else pin.focus({preventScroll: true});
+      };
+    });
+    marker.on("popupclose", () => pin.setAttribute("aria-expanded", "false"));
+  };
+
   window.PandectMapTiles = (map, {tileUrl, tileAttribution}, status, failureMessage) => {
     let failed = false;
     const tiles = L.tileLayer(tileUrl, {

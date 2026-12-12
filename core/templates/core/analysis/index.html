@@ -15,13 +15,19 @@
   <a href="#latest-records">Latest records</a>
   <a href="#explore-case">Explore evidence</a>
   <a href="#analysis-reports">Reports</a>
-  {% if operation_groups %}<a href="#analysis-methods">Analysis methods</a>{% endif %}
+  {% if operation_groups %}<a href="#analysis-methods">Analyze evidence</a>{% endif %}
 </nav>
 <div class="case-tools-desk">
 <section class="case-tools-section" id="latest-records" tabindex="-1" aria-labelledby="latest-records-heading">
   <h2 id="latest-records-heading">Latest records</h2>
   {% partialdef collection inline %}
   <div data-collection-kind="case-tools">
+    {% if needs_review or needs_recovery %}
+    <div class="actions">
+      {% if needs_review %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#review-heading">Review waiting imports and addresses</a>{% endif %}
+      {% if needs_recovery %}<a class="record-link" href="{% url 'core:analysis:processing' case.pk %}#needs-attention-heading">Review failed checks</a>{% endif %}
+    </div>
+    {% endif %}
     {% if latest_records %}
     <table class="case-tools-latest" aria-labelledby="latest-records-heading">
       <thead><tr><th scope="col">Record</th><th scope="col">Type or source</th><th scope="col">Added or saved</th></tr></thead>
@@ -47,7 +53,7 @@
       </tbody>
     </table>
     {% else %}
-    <p class="muted">No recent evidence or findings.</p>
+    <p class="muted">No recent evidence or findings.{% if can_edit %} Add evidence to start checking files and records.{% endif %}</p>
     {% endif %}
   </div>
   {% endpartialdef %}
@@ -95,13 +101,13 @@
         {% include 'ui/components/icon.html' with name='message' %}
         <span>
           <span id="tool-chat" class="case-tools-tile-title">Evidence chat</span>
-          <span id="tool-chat-description" class="case-tools-tile-description">Review saved questions and cited answers.</span>
+          <span id="tool-chat-description" class="case-tools-tile-description">{% if can_edit %}Ask questions and review cited answers.{% else %}Review saved questions and cited answers.{% endif %}</span>
         </span>
       </a>
       <a href="{% url 'core:important:list' case.pk %}" id="open-tool-important" aria-labelledby="tool-important" aria-describedby="tool-important-description">
         {% include 'ui/components/icon.html' with name='circle-check' %}
         <span>
-          <span id="tool-important" class="case-tools-tile-title">Important</span>
+          <span id="tool-important" class="case-tools-tile-title">Important items</span>
           <span id="tool-important-description" class="case-tools-tile-description">Revisit marked items and their notes.</span>
         </span>
       </a>
@@ -131,18 +137,17 @@
 {% if operation_groups %}
 <section class="case-tools-section" id="analysis-methods" tabindex="-1" aria-labelledby="analysis-methods-heading">
   <div class="section-header">
-    <h2 id="analysis-methods-heading">Analysis methods</h2>
-    <a class="record-link" href="{% url 'core:analysis:create' case.pk %}">Browse methods by evidence type</a>
+    <h2 id="analysis-methods-heading">Analyze evidence</h2>
+    <a class="record-link" href="{% url 'core:analysis:create' case.pk %}">All analysis methods</a>
   </div>
   <div class="case-tools-methods">
     {% for group,choices in operation_groups %}
-    <div>
-      {% cycle 'file-text' 'stack' 'message' 'map' as group_icon silent %}
-      <h3>{% include 'ui/components/icon.html' with name=group_icon %}{{ group }}</h3>
+    <details class="disclosure">
+      <summary>{{ group }}</summary>
       <div class="case-tools-links">
         {% for choice in choices %}<a id="open-method-{{ choice.key }}" href="{{ choice.url }}">{{ choice.label }}</a>{% endfor %}
       </div>
-    </div>
+    </details>
     {% endfor %}
   </div>
 </section>

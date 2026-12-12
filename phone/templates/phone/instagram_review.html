@@ -12,6 +12,9 @@
     {% if state == 'complete' and review.thread_id %}<a class="button button-primary" href="{% url 'phone:instagram_thread' case.pk review.thread_id %}">Open conversation</a>{% endif %}
   </header>
   {% if error %}<div class="error-summary" tabindex="-1" data-error-summary role="alert"><p>{{ error }}</p></div>{% endif %}
+  {% if show_external_notice %}
+    <p class="help-text">After import, configured checks may send photos, messages, reported times and participant references to models through Cloudflare AI Gateway. Cloudflare AI Search can index eligible passages when configured.</p>
+  {% endif %}
   {% if state == 'draft' %}
     <p>Confirm before <time datetime="{{ review.expires_at|date:'c' }}">{{ review.expires_at|date:'j M Y, H:i:s T' }}</time>. Canceling or letting the review expire clears its staged files.</p>
     <section class="form-layout" aria-labelledby="instagram-sources-heading">
@@ -89,11 +92,11 @@
       <div class="actions"><button class="button button-primary" type="submit">Import reviewed messages</button></div>
     </form>
     {% endif %}
-    <form action="{{ cancel_url }}" method="post" class="actions">
+    <form id="cancel-review" action="{{ cancel_url }}" method="post" class="actions">
       {% csrf_token %}<button class="button button-secondary" type="submit">Cancel and clear staged files</button>
     </form>
   {% elif state == 'queued' %}
-    <p role="status">Importing the reviewed conversation and its original files.</p>
+    <p role="status" data-live-refresh-after="30000">Importing the reviewed conversation and its original files.</p>
     {% include 'ui/components/live_updates.html' %}
   {% elif state == 'complete' %}
     {% if review.result %}{% include 'phone/instagram_result.html' with result=review.result only %}{% endif %}

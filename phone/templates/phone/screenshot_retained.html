@@ -77,7 +77,9 @@
       {% endif %}
       {% if selection %}
         {% include 'ui/components/form_field.html' with field=form.app only %}
-        <p>Preparation sends image previews to the configured Cloudflare vision service.</p>
+        {% load evidence_processing %}{% screenshot_destination case as destination %}
+    {% if destination %}<p>Preparation sends image previews to {{ destination }}.</p>
+    {% else %}<p class="notice">Screenshot processing is unavailable. Ask the case owner to check external services and the vision model.</p>{% endif %}
         <div class="actions"><button class="button button-primary" type="submit" name="picker_action" value="prepare">Prepare message review</button></div>
       {% endif %}
     </form>

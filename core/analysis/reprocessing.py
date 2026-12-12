@@ -215,6 +215,8 @@ def _next_page(batch, case):
             continue
         kind, _, additions = phase.partition(":")
         originals = _originals(batch, case, kind)
+        if "image_ids" in batch.scope:
+            originals = originals.filter(pk__in=batch.scope["image_ids"])
         if call_history:
             originals = originals.filter(
                 import_row__batch_id=batch.scope["id"],
@@ -608,6 +610,8 @@ def prepare_reprocessing(batch, case):
 
 
 def prepare_added_evidence(batch, case):
+    if "image_ids" in batch.scope:
+        return prepare_reprocessing(batch, case)
     kind = batch.scope["kind"]
     evidence_id = batch.scope["id"]
     attachment_id = batch.scope.get("attachment_id")

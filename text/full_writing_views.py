@@ -29,6 +29,7 @@ from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.navigation import finding_url
 from core.analysis.services import case_run, start_run
+from people.choices import set_record_choices
 from people.models import Person
 from text.analysis.attributed_sources import (
     MAX_WRITING_MESSAGES,
@@ -117,7 +118,7 @@ class CaseWritingForm(forms.Form):
     def __init__(self, *args, roster, **kwargs):
         super().__init__(*args, **kwargs)
         for name in ("author", "rule_out"):
-            self.fields[name].queryset = roster
+            set_record_choices(self.fields[name], roster)
 
 
 def _source_key(value, allowed):

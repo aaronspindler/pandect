@@ -3,23 +3,36 @@
 {% block content %}
 <div class="form-layout">
 <p class="breadcrumb"><a href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to person</a></p>
+{% if related.rows or writing %}
+<header class="page-header"><div><h1>Cannot delete {{ person }}</h1>{% if related.rows %}<p>This person is linked to retained location evidence or communications. Archived evidence also prevents deletion.</p>{% endif %}</div></header>
 {% if related.rows %}
-<header class="page-header"><div><h1>Cannot delete {{ person }}</h1><p>This person is linked to retained location evidence or communications. Archived evidence also prevents deletion.</p></div></header>
 <ul class="record-list">{% for row in related.rows|slice:":5" %}<li class="record-row"><a class="record-link" href="{{ row.url }}">{{ row.title }}</a>{% if row.is_archived %}<span class="status">Archived</span>{% endif %}</li>{% endfor %}</ul>
 <p><a class="record-link" href="{{ related.list_url }}">View all linked evidence</a></p>
+{% endif %}
+{% if writing %}
+<h2>Retained writing attributions · {{ writing.paginator.count }}</h2>
+<p>These attributions still link to this person, even when the original is archived.</p>
+<ul class="record-list">{% for row in writing %}<li class="record-row">
+  {% if row.text_evidence_id %}<a class="record-link" href="{% url 'core:evidence:detail' case.pk 'text' row.text_evidence_id %}">{{ row.text_evidence.title }}</a>{% if row.text_evidence.is_archived %}<span class="status">Archived</span>{% endif %}
+  {% else %}<a class="record-link" href="{% url 'core:evidence:detail' case.pk row.passage.kind row.passage.evidence_id %}">Source for passage {{ row.passage.item_index|add:1 }}</a>{% endif %}
+  <span>Characters {{ row.start|add:1 }}–{{ row.end }}</span>
+</li>{% endfor %}</ul>
+{% include 'ui/components/pagination.html' with page=writing parameter='writing_page' label='Attribution pages' query=request.GET only %}
+{% endif %}
 {% else %}
 <div class="page-header"><div><p class="eyebrow">{{ case }}</p><h1>Delete {{ person }}?</h1><p>This permanently removes this person record and its notes. There is no in-app undo.</p></div></div>
+<p>{{ person.phone_number }}{% if person.email %} {{ person.email }}{% endif %} · Record {{ person.pk|stringformat:"s"|slice:":8" }}</p>
 <p>Evidence, other people, the case, and login accounts are retained.</p>
-{% with account_count=person.social_accounts.count %}
+{% with account_count=form.counts.accounts %}
 {% if account_count %}<p>This person's {{ account_count }} social account{{ account_count|pluralize }} will also be permanently removed.</p>{% endif %}
 {% endwith %}
-{% with scan_count=person.sherlock_scans.count %}
+{% with scan_count=form.counts.scans %}
 {% if scan_count %}
-<p>This person's {{ scan_count }} Sherlock scan{{ scan_count|pluralize }}, site results, and {{ sherlock_review_count }} review decision{{ sherlock_review_count|pluralize }} will also be permanently removed. This includes any citations saved with those decisions.</p>
+<p>This person's {{ scan_count }} Sherlock scan{{ scan_count|pluralize }}, {{ form.counts.results }} site result{{ form.counts.results|pluralize }}, and {{ form.counts.reviews }} review decision{{ form.counts.reviews|pluralize }} will also be permanently removed. This includes any citations saved with those decisions.</p>
 <p><a class="record-link" href="{% url 'socialmedia:sherlock_scans' case.pk person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">View Sherlock scan history</a></p>
 {% endif %}
 {% endwith %}
-<p>This person's {{ person.points_of_interest.count }} POI{{ person.points_of_interest.count|pluralize }} and their notes will also be permanently removed.</p>
+<p>This person's {{ form.counts.places }} POI{{ form.counts.places|pluralize }} and their notes will also be permanently removed.</p>
 <form method="post" class="form-layout">
   {% csrf_token %}{% include "ui/components/form_fields.html" with form=form %}
   <div class="form-actions"><a class="button button-secondary" href="{% url 'people:detail' case_id=case.pk person_id=person.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Cancel</a><button class="button button-danger" type="submit">Permanently delete person</button></div>

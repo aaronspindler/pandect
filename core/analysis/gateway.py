@@ -3,7 +3,9 @@
 import logging
 import re
 import time
+from functools import partial
 from http.client import HTTPException
+from threading import BoundedSemaphore
 from urllib.error import HTTPError
 from urllib.request import Request, build_opener
 
@@ -16,7 +18,7 @@ from core.analysis import chat_usage
 from core.analysis.capacity import reserve_inference
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import gateway_execution
-from core.analysis.http import NoRedirect, provider_failure_status
+from core.analysis.http import NoRedirect, bounded_transport, provider_failure_status
 from core.analysis.inference_payloads import decode_json, encode_json, evidence_messages
 from core.analysis.model_catalog import (
     MODELS,
@@ -29,6 +31,7 @@ from core.analysis.operations import TRANSCRIPTION_COMPARISON
 from core.models import GatewayRequest
 
 logger = logging.getLogger("pandect.providers")
+_chat_slots = BoundedSemaphore(8)
 
 
 def _inference_target(usage):
@@ -177,6 +180,15 @@ def endpoint_and_headers(execution):
     return url, headers
 
 
+def _exchange(request, timeout, limit):
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=timeout) as response:
+            return response.read(limit + 1), None
+    except HTTPError as error:
+        # Reading a 429 body to distinguish a quota error also uses the deadline.
+        return None, (error.code, *provider_failure_status(error))
+
+
 class GatewayClient:
     def __init__(self, run, authorize, *, chat_turn=None, daily_report=None):
         self.run = run
@@ -184,6 +196,17 @@ class GatewayClient:
         self.chat_turn = chat_turn
         self.daily_report = daily_report
         self.last_receipt_id = None
+        self.deadline = getattr(chat_turn, "gateway_deadline", None)
+        if chat_turn is not None and self.deadline is None:
+            self.deadline = time.monotonic() + chat_usage.CALLBACK_MODEL_SECONDS
+
+    def _timeout(self, execution):
+        timeout = execution["timeout"]
+        if self.deadline is not None:
+            timeout = min(timeout, int(self.deadline - time.monotonic()))
+            if timeout <= 0:
+                raise AnalysisError("gateway_unavailable")
+        return timeout
 
     def _execution(self):
         context = self.chat_turn or self.daily_report
@@ -220,7 +243,8 @@ class GatewayClient:
         content_type = "application/json"
         output_key = "max_output_tokens" if api == "responses" else "max_tokens"
         if self.chat_turn is not None:
-            payload = {output_key: 4096} | payload
+            limit = chat_usage.REQUEST_OUTPUT_LIMIT
+            payload = payload | {output_key: min(limit, payload.get(output_key, limit))}
         try:
             if catalog_audio:
                 from core.analysis.gateway_audio import build_audio_request
@@ -236,8 +260,11 @@ class GatewayClient:
             raise AnalysisError("gateway_input_limit")
         request_size = len(body)
         for attempt in range(2):
+            if attempt:
+                time.sleep(1)
             with transaction.atomic():
                 case = self.authorize(lock=True)
+                self._timeout(execution)
                 reservation = chat_usage.reserve(
                     self.chat_turn,
                     "answer",
@@ -295,13 +322,42 @@ class GatewayClient:
                 self.authorize()
                 if not gateway_route_configured(purpose, execution):
                     raise AnalysisError("gateway_not_configured")
+                timeout = self._timeout(execution)
                 url, headers = endpoint_and_headers(execution)
+                if self.chat_turn is not None:
+                    headers["cf-aig-request-timeout"] = str(timeout * 1000)
                 headers["Content-Type"] = content_type
                 request = Request(url, data=body, headers=headers, method="POST")
-                with build_opener(NoRedirect()).open(
-                    request, timeout=execution["timeout"]
-                ) as response:
-                    raw = response.read(execution["max_response_bytes"] + 1)
+                send = partial(
+                    _exchange, request, timeout, execution["max_response_bytes"]
+                )
+                if self.deadline is None:
+                    raw, failure = send()
+                else:
+                    raw, failure = bounded_transport(
+                        send, slots=_chat_slots, timeout=timeout
+                    )
+                    if time.monotonic() >= self.deadline:
+                        raise TimeoutError
+                if failure:
+                    status, usage.status, usage.response_bytes = failure
+                    usage.save(update_fields=["status", "response_bytes"])
+                    retryable = (
+                        usage.status == "rate_limit"
+                        or status in {502, 503, 504}
+                        or (provider == "anthropic" and status == 529)
+                    )
+                    if (
+                        attempt == 0
+                        and retryable
+                        and (
+                            self.deadline is None
+                            or self.deadline - time.monotonic() >= 2
+                        )
+                    ):
+                        self.authorize()
+                        continue
+                    raise AnalysisError("gateway_" + usage.status)
                 if len(raw) > execution["max_response_bytes"]:
                     raise AnalysisError("gateway_output_limit")
                 result = decode_json(raw)
@@ -362,17 +418,6 @@ class GatewayClient:
                 usage.status = "access_removed"
                 usage.save(update_fields=["status"])
                 raise
-            except HTTPError as error:
-                usage.status, usage.response_bytes = provider_failure_status(error)
-                usage.save(update_fields=["status", "response_bytes"])
-                if attempt == 0 and (
-                    usage.status == "rate_limit"
-                    or error.code in {502, 503, 504}
-                    or (provider == "anthropic" and error.code == 529)
-                ):
-                    self.authorize()
-                else:
-                    raise AnalysisError("gateway_" + usage.status) from None
             except OSError, HTTPException:
                 usage.status = "unavailable"
                 usage.save(update_fields=["status"])
@@ -384,7 +429,9 @@ class GatewayClient:
             except AnalysisError as error:
                 if usage.status == "pending":
                     usage.status = (
-                        "cancelled"
+                        "unavailable"
+                        if error.code == "gateway_unavailable"
+                        else "cancelled"
                         if error.code
                         in {
                             "processing_cancelled",
@@ -413,7 +460,6 @@ class GatewayClient:
                     usage.status if usage.status != "pending" else "interrupted",
                     (time.monotonic() - started) * 1000,
                 )
-            time.sleep(1)
         raise AnalysisError("gateway_unavailable")
 
     def image_json(self, encoded, prompt, *, instructions, reference_image=None):

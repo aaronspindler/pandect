@@ -1,10 +1,17 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if batch.completed_at %}Vehicle locations imported{% else %}Import vehicle locations{% endif %} · {{ case.name }}{% endblock %}
 {% block content %}
-{% load import_checks tz %}
+{% load import_checks tz evidence_processing %}
 {% if not batch.completed_at %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef import_pages %}
   {% include 'ui/components/pagination.html' with page=page_obj label='Vehicle location import pages' query=request.GET anchor=anchor only %}
+{% endpartialdef %}
+{% partialdef preview_link %}
+  {% if form and not invalid %}
+    <button class="button button-secondary" form="vehicle-mapping" name="action" value="browse_rows" formaction="{{ target }}" formnovalidate>{{ label }}</button>
+  {% else %}
+    <a class="record-link" href="{{ target }}#{% if earlier %}source-row-{{ earlier }}{% else %}import-source-rows{% endif %}">{{ label }}</a>
+  {% endif %}
 {% endpartialdef %}
 {% partialdef live inline %}
 {% get_current_timezone as current_timezone %}
@@ -53,11 +60,19 @@
   {% else %}
     {% if invalid %}<p class="notice" role="alert"><a href="{% if correction_only %}#import-source-rows{% else %}{% querystring rows=None page=None %}#import-source-rows{% endif %}">{{ batch.invalid_count }} row{{ batch.invalid_count|pluralize }} need{{ batch.invalid_count|pluralize:"s," }} correction</a> before import. Upload a corrected CSV after reviewing the errors. The original file stays saved.</p>{% endif %}
     {% if batch.duplicate_count %}<p class="notice">{{ batch.duplicate_count }} possible duplicate{{ batch.duplicate_count|pluralize }} · {{ nonduplicate_count }} observation{{ nonduplicate_count|pluralize }} ready without them.</p>{% endif %}
+    {% if batch.duplicate_count and rows and not invalid %}
+      {% if duplicates_only %}
+        {% querystring rows=None page=1 as target %}{% with label='View all source rows' %}{% partial preview_link %}{% endwith %}
+      {% else %}
+        {% querystring rows='duplicates' page=1 as target %}{% with label='Review possible duplicates' %}{% partial preview_link %}{% endwith %}
+      {% endif %}
+    {% endif %}
     {% if can_edit and form and not invalid %}
     <section aria-labelledby="mapping-heading">
     <div class="section-header"><h2 id="mapping-heading" tabindex="-1">Choose the vehicles</h2><button class="button button-secondary" type="submit" form="vehicle-mapping" name="action" value="add_vehicle" formnovalidate>Add a vehicle</button></div>
     <form id="vehicle-mapping" method="post" class="form-layout" data-unsaved-form>
       {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
+      {% processing_notice case 'vehicle-location' 'document' %}
       <div class="actions"><button class="button button-primary" type="submit">Import locations</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
     </form></section>
     {% endif %}
@@ -67,20 +82,34 @@
         <h2 id="import-source-rows" tabindex="-1">Rows to correct</h2>
         <p><a href="{% querystring rows='all' page=None %}#import-source-rows">View all {{ batch.row_count }} source rows</a></p>
       {% else %}
-      <details class="disclosure"{% if invalid or request.GET.page %} open{% endif %}>
-        <summary id="import-source-rows">{{ batch.row_count }} source row{{ batch.row_count|pluralize }} · Preview</summary>
+      <details class="disclosure"{% if invalid or request.GET.page or duplicates_only or focus_row %} open{% endif %}>
+        <summary id="import-source-rows">{% if duplicates_only %}Possible duplicates · {{ batch.duplicate_count }}{% else %}{{ batch.row_count }} source row{{ batch.row_count|pluralize }} · Preview{% endif %}</summary>
       {% endif %}
       <p class="muted">Showing {{ rows.start_index }}–{{ rows.end_index }} of {{ rows.paginator.count }}. Open a row to inspect its original values.</p>
 
-    {% for row in rows %}<details class="import-observation"{% if row.errors %} open{% endif %}>
-      <summary>Row {{ row.number }} · {{ row.asset|default:row.serial }}{% if row.values.observed_at %} · {{ row.values.observed_at|date:"d M Y, H:i:s T" }}{% endif %}{% if row.errors %} · Needs correction{% endif %}{% if row.duplicate %} · Possible duplicate{% endif %}</summary>
+    {% for row in rows %}<details class="import-observation"{% if row.errors or duplicates_only or row.number == focus_row %} open{% endif %}>
+      <summary id="source-row-{{ row.number }}">Row {{ row.number }} · {{ row.asset|default:row.serial }}{% if row.values.observed_at %} · {{ row.values.observed_at|date:"d M Y, H:i:s T" }}{% endif %}{% if row.errors %} · Needs correction{% endif %}{% if row.duplicate %} · Possible duplicate{% endif %}</summary>
       {% if row.errors %}<ul class="errorlist">{% for error in row.errors %}<li>{{ error }}</li>{% endfor %}</ul>{% endif %}
-      {% if row.duplicate %}<p class="notice">An identical source row appears earlier in this CSV or in a retained import using this timezone. It may describe the same event. Check its vehicle association before continuing.</p>{% endif %}
+      {% if row.duplicate %}
+      <div class="notice">
+        <p>Check the vehicle association before keeping this possible duplicate.</p>
+        {% if row.match %}<a class="record-link" href="{% url 'core:evidence:detail' case.pk 'vehicle-location' row.match.pk %}" target="_blank" rel="noopener">First retained match · {{ row.vehicle_label }} · CSV row {{ row.match.source_row }}{% if row.match.is_archived %} · Archived{% endif %} (opens in a new tab)</a>{% endif %}
+        {% if row.earlier_number %}<p>First appears in this CSV on row {{ row.earlier_number }}.</p>
+          {% querystring rows='all' page=None source_row=row.earlier_number as target %}{% with label='Inspect earlier row' earlier=row.earlier_number %}{% partial preview_link %}{% endwith %}
+        {% elif not row.match %}<p>The earlier match is no longer available.</p>{% endif %}
+      </div>
+      {% endif %}
       <dl class="metadata-grid">{% for label,value in row.raw.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}<div><dt>Interpreted observation time</dt><dd>{% if row.values.observed_at %}{{ row.values.observed_at|date:"d M Y, H:i:s T" }}{% else %}Unavailable{% endif %}</dd></div><div><dt>Interpreted receipt time</dt><dd>{% if row.values.received_at %}{{ row.values.received_at|date:"d M Y, H:i:s T" }}{% else %}Not supplied or invalid{% endif %}</dd></div></dl>
     </details>{% endfor %}
     {% if correction_only %}</section>{% else %}</details>{% endif %}
     {% endif %}
-    {% partial import_pages %}
+    {% if form and not invalid and rows.has_other_pages %}
+      <nav class="pagination" aria-label="Vehicle location import pages">
+        {% if rows.has_previous %}{% querystring page=rows.previous_page_number as target %}{% with label='Previous' %}{% partial preview_link %}{% endwith %}{% endif %}
+        <span>Page {{ rows.number }} of {{ rows.paginator.num_pages }}</span>
+        {% if rows.has_next %}{% querystring page=rows.next_page_number as target %}{% with label='Next' %}{% partial preview_link %}{% endwith %}{% endif %}
+      </nav>
+    {% else %}{% partial import_pages %}{% endif %}
   {% endif %}
   {% if can_edit %}<p><a href="{{ upload_url }}">Upload another CSV</a></p>{% endif %}
 </div>

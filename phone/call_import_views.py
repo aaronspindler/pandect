@@ -1,6 +1,5 @@
 """Prepare, review, and publish call history from a retained case CSV."""
 
-from urllib.parse import urlencode
 from uuid import UUID
 
 from django.contrib import messages
@@ -36,6 +35,7 @@ from phone.call_import_forms import (
     CallHistoryUploadForm,
     LinkCallPersonForm,
 )
+from phone.import_navigation import import_back, import_origin
 from phone.models import CallHistoryImport, CallHistoryRow
 from phone.models import link_imported_person as save_person_link
 from ui.live import render_live
@@ -156,7 +156,13 @@ def _review_source(request, case, document):
                 form.add_error(None, "The CSV review could not be prepared. Try again.")
                 status = 503
             else:
-                return redirect(CALL_HISTORY_REVIEW, case.pk, batch.pk)
+                return redirect(
+                    reverse(
+                        CALL_HISTORY_REVIEW,
+                        args=(case.pk, batch.pk),
+                        query=import_origin(request, uploading=True),
+                    )
+                )
     from_intake = request.GET.get("from") == "intake"
     return render(
         request,
@@ -181,13 +187,17 @@ def _review_source(request, case, document):
 
 
 def _review_url(request, batch, view, page):
-    base = reverse(CALL_HISTORY_REVIEW, args=[batch.case_id, batch.pk])
-    parameters = {"view": view, "page": page}
+    parameters = import_origin(request) | {"view": view, "page": page}
     if view == "rows":
         for field in ("row", "group", "earlier_page"):
             if value := _row_number(request.GET.get(field, "")):
                 parameters[field] = value
-    return f"{base}?{urlencode(parameters)}#call-review-choices"
+    return reverse(
+        CALL_HISTORY_REVIEW,
+        args=(batch.case_id, batch.pk),
+        query=parameters,
+        fragment="call-review-choices",
+    )
 
 
 def _row_number(value):
@@ -381,6 +391,9 @@ def call_history_review(request, case_id, import_id):
         )
     error_message = ""
     if is_post:
+        review_url = reverse(
+            CALL_HISTORY_REVIEW, args=(case.pk, batch.pk), query=import_origin(request)
+        )
         status = 400
         action = request.POST.get("action")
         try:
@@ -389,7 +402,7 @@ def call_history_review(request, case_id, import_id):
             if completed or (
                 batch.status == status_values.PUBLISHING and action == "publish"
             ):
-                return redirect(CALL_HISTORY_REVIEW, case.pk, batch.pk)
+                return redirect(review_url)
             if action == "retry":
                 retry_call_history(
                     request.user,
@@ -397,7 +410,7 @@ def call_history_review(request, case_id, import_id):
                     batch.pk,
                     worker_stopped=request.POST.get("worker_stopped") == "on",
                 )
-                return redirect(CALL_HISTORY_REVIEW, case.pk, batch.pk)
+                return redirect(review_url)
             if not form or action not in {"save", "publish"}:
                 raise ValidationError(
                     "Refresh this import to see the available actions."
@@ -432,7 +445,7 @@ def call_history_review(request, case_id, import_id):
                         batch.pk,
                         reviewed_attempt=saved.attempt_id,
                     )
-                    return redirect(CALL_HISTORY_REVIEW, case.pk, batch.pk)
+                    return redirect(review_url)
                 messages.success(request, "Review choices saved.")
                 return redirect(_review_url(request, batch, view, page_number))
         except ValidationError as error:
@@ -447,6 +460,7 @@ def call_history_review(request, case_id, import_id):
         "phone/call_history_review.html",
         {
             **context,
+            **import_back(request, case.pk),
             "batch": batch,
             "view": view,
             "tabs": REVIEW_TABS,

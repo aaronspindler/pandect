@@ -16,6 +16,7 @@ from django.http import Http404, HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_POST
 
+from core.analysis import chat_usage
 from core.analysis.capacity import reserve_inference
 from core.analysis.errors import AnalysisError
 from core.analysis.http import NoRedirect
@@ -26,6 +27,8 @@ from .checkpoints import authorize_turn
 
 SALT = "pandect.investigation.delivery.v1"
 MAX_BODY = 96 * 1024
+# A step can invoke two 180-second Worker callbacks before acknowledging.
+DISPATCH_TIMEOUT = 2 * 180 + 30
 logger = logging.getLogger("pandect.providers")
 
 
@@ -89,7 +92,9 @@ def dispatch(turn):
     started = monotonic()
     outcome = "unavailable"
     try:
-        with build_opener(NoRedirect()).open(request, timeout=360) as response:
+        with build_opener(NoRedirect()).open(
+            request, timeout=DISPATCH_TIMEOUT
+        ) as response:
             if response.status != 204:
                 raise AnalysisError("chat_agent_unavailable")
             outcome = "acknowledged"
@@ -174,6 +179,7 @@ def callback_authority(request, case_id, turn_id):
 @csrf_exempt
 @require_POST
 def callback(request, case_id, turn_id):
+    deadline = monotonic() + chat_usage.CALLBACK_MODEL_SECONDS
     authority = callback_authority(request, case_id, turn_id)
     if authority is None:
         return HttpResponse(status=403)
@@ -202,6 +208,9 @@ def callback(request, case_id, turn_id):
     from .jobs import _fail
 
     try:
+        # A monotonic deadline belongs to this process and must never be saved
+        # in the checkpoint or trusted from an incoming callback.
+        turn.gateway_deadline = deadline
         response = step(turn, body)
         return JsonResponse(response or {}, headers={"Cache-Control": "no-store"})
     except Http404, PermissionDenied:

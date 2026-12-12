@@ -154,6 +154,12 @@ class TextAnalysisForm(BaseAnalysisForm):
             or set(data.get("group_a", [])) & set(data.get("group_b", []))
         ):
             self.add_error("group_b", "Choose two nonempty, separate writing samples.")
+        elif data.get("operation") == "style_change" and chosen.difference(
+            data["group_a"], data["group_b"]
+        ):
+            self.add_error(
+                "sources", "Assign every selected source to a writing sample."
+            )
         if data.get("operation") == "pair_authorship":
             from text.analysis.pair_comparison import selected_groups
 

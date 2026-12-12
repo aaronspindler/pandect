@@ -7,12 +7,13 @@ from django import forms
 from django.utils import timezone
 
 from core.analysis.report_forms import BaseReportForm
+from people.choices import record_labels
 
 
 def _vehicle_choices(case):
     return [
         ("", "All vehicles"),
-        *((str(vehicle.pk), str(vehicle)) for vehicle in case.vehicles.all()),
+        *record_labels(case.vehicles.all()).items(),
     ]
 
 

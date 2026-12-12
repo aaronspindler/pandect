@@ -525,7 +525,6 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 related.focus()
                 related.press("Enter")
-                self.assertIn(f"person={self.person.pk}", page.url)
                 message_path = reverse(
                     "core:evidence:detail",
                     kwargs={
@@ -538,6 +537,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     f'a.evidence-row[href="{message_path}?person={self.person.pk}"]'
                 )
                 expect(message_link).to_be_visible()
+                self.assertIn(f"person={self.person.pk}", page.url)
                 expect(message_link).to_contain_text("person-00@example.test")
                 sender = (
                     page.get_by_role("row")
@@ -642,7 +642,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
                 expect(
                     page.locator("#processing-actions").get_by_role(
-                        "link", name="Choose analysis", exact=True
+                        "link", name="Analyze evidence", exact=True
                     )
                 ).to_be_visible()
                 self.capture_layouts(page, engine, "processing-owner")
@@ -998,7 +998,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("button", name="Retry eligible failed checks")
                 ).to_have_count(0)
-                pending = page.get_by_role("region", name="Pending", exact=True)
+                pending = page.get_by_role("region", name="Needs review", exact=True)
                 expect(
                     pending.get_by_role("link", name=re.compile("View import$"))
                 ).to_be_visible()
@@ -1015,9 +1015,10 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 widths = []
                 panels = []
                 for state, anchor, actions in (
-                    ("Pending", "pending-heading", ("Review import", "View details")),
+                    ("Needs review", "review-heading", ("Review import",)),
+                    ("Waiting", "pending-heading", ("View details",)),
                     ("Processing", "in-progress-heading", ("View progress",)),
-                    ("Completed", "completed-heading", ("View result",)),
+                    ("Finished", "completed-heading", ("View result",)),
                     ("Failed", "needs-attention-heading", ("Review failure",)),
                 ):
                     jump = overview.get_by_role("link", name=re.compile(rf"^{state}\b"))
@@ -1189,7 +1190,7 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 self.sign_in(page, self.viewer)
                 page.goto(url)
                 overview = page.get_by_role("navigation", name="Processing overview")
-                queued = overview.get_by_role("link", name="Pending 24", exact=True)
+                queued = overview.get_by_role("link", name="Waiting 24", exact=True)
                 expect(queued).to_be_visible()
                 preparation = page.get_by_role(
                     "link", name=re.compile(r"^Message analysis\b.*View progress$")

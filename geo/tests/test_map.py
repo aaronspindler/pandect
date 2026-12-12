@@ -214,8 +214,13 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
         self.assertEqual(poi.kind, "work")
 
         delete_url = self.client.get(poi_url).context["delete_url"]
-        self.assertEqual(self.client.get(delete_url).context["back_url"], poi_url)
-        self.assertRedirects(self.client.post(delete_url, {"confirm": "on"}), trip_url)
+        confirmation = self.client.get(delete_url)
+        self.assertEqual(confirmation.context["back_url"], poi_url)
+        revision = confirmation.context["form"]["revision"].value()
+        self.assertRedirects(
+            self.client.post(delete_url, {"confirm": "on", "revision": revision}),
+            trip_url,
+        )
         self.assertFalse(PointOfInterest.objects.filter(pk=poi.pk).exists())
 
     def test_unavailable_trip_origin_returns_to_filtered_map(self):
@@ -252,8 +257,14 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
                         query={"from_map": "1"} | filters,
                     ),
                 )
+                revision = (
+                    self.client.get(delete_url).context["form"]["revision"].value()
+                )
                 self.assertRedirects(
-                    self.client.post(delete_url, {"confirm": "on"}), map_url
+                    self.client.post(
+                        delete_url, {"confirm": "on", "revision": revision}
+                    ),
+                    map_url,
                 )
 
     def test_legacy_archive_filters_and_trip_links_do_not_expose_archived_data(self):
@@ -692,6 +703,7 @@ class InvestigationMapTests(SavedTripFixtures, TestCase):
             response = self.client.get(url)
             self.assertContains(response, f'data-tile-url="{tile_path}?z={{z}}')
             self.assertNotContains(response, template)
+            self.assertContains(response, "<strong>maps.example.test</strong> receives")
             self.assertIn(origin, response["Content-Security-Policy"])
 
         tile = self.client.get(tile_path, coordinates)

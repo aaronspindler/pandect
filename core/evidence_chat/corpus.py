@@ -23,7 +23,7 @@ from core.case_search.retained import (
     resolved_source_identity,
     retained_passages,
 )
-from core.evidence.queries import scoped_evidence, text_sha256
+from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN, message_event_time
 from core.evidence.types import (
     CALL_KINDS,
@@ -33,7 +33,7 @@ from core.evidence.types import (
     KINDS,
 )
 from core.models import AnalysisFindingSource
-from core.storage import private_file
+from core.storage import original_exists, private_file
 from phone.conversations import message_url
 from phone.models import CallEvidenceAttachment
 from phone.presentation import call_party_labels, message_destination
@@ -90,13 +90,16 @@ def rows(
     retained=False,
     after=None,
     include_run_details=False,
+    approved_run=None,
 ):
     """Use current results for searches and pinned versions for saved citations."""
     if surface in ("original", "attachment"):
         originals = scoped_evidence(case, kind)
-        if not include_archived:
+        if not include_archived and through:
+            originals = active_at_cutoff(originals, kind, through)
+        elif not include_archived:
             originals = originals.filter(is_archived=False)
-        if through:
+        elif through:
             originals = originals.filter(created_at__lte=through)
         if surface == "attachment":
             parent = "phone_call" if kind == "phone-call" else "facetime"
@@ -145,7 +148,12 @@ def rows(
         )
         date_field = "result__created_at"
     if through:
-        qs = qs.filter(**{date_field + "__lte": through})
+        eligible = Q(**{date_field + "__lte": through})
+        if surface == "passage" and approved_run:
+            # An approved extraction admits only this result after the cutoff.
+            # Its contributing originals still use the question's cutoff.
+            eligible |= Q(result__run_id=approved_run)
+        qs = qs.filter(eligible)
     if after:
         added = Q(**{date_field + "__gt": after})
         if surface in ("original", "attachment"):
@@ -239,7 +247,13 @@ def lines(fields, *, value_ranges=None):
 
 
 def original_metadata(
-    item, kind, *, value_ranges=None, hosted_metadata=False, legacy_message_clock=False
+    item,
+    kind,
+    *,
+    value_ranges=None,
+    hosted_metadata=False,
+    legacy_message_clock=False,
+    active_through=None,
 ):
     fields = [
         ("Type", KIND_LABELS[kind]),
@@ -325,33 +339,47 @@ def original_metadata(
                 deps.append(dependency("document", context.source_document_id))
             screenshot = getattr(item, "screenshot_context", None)
             if screenshot and screenshot.case_id == item.case_id:
-                region = (
-                    item.screenshot_sources.filter(
-                        case_id=item.case_id,
-                        image__case_id=item.case_id,
-                        source_sha256=F("image__sha256"),
-                    )
-                    .order_by("image__is_archived", "position", "pk")
-                    .first()
+                regions = item.screenshot_sources.filter(
+                    case_id=item.case_id,
+                    image__case_id=item.case_id,
+                    source_sha256=F("image__sha256"),
                 )
+                if active_through:
+                    regions = regions.filter(
+                        image__in=active_at_cutoff(
+                            scoped_evidence(item.case_id, "image"),
+                            "image",
+                            active_through,
+                        )
+                    )
+                region = regions.order_by(
+                    "image__is_archived", "position", "pk"
+                ).first()
+                if active_through and region is None:
+                    return None
                 if region is not None:
                     detail = f"{screenshot.get_app_display()} screenshot"
                     fields.append(("Screenshot app", screenshot.get_app_display()))
                     deps.append(dependency("image", region.image_id))
                 if screenshot.time_source_kind in KINDS and screenshot.time_source_id:
-                    if (
-                        scoped_evidence(item.case, screenshot.time_source_kind)
-                        .filter(
-                            pk=screenshot.time_source_id,
-                            sha256=screenshot.time_source_sha256,
+                    clock = scoped_evidence(
+                        item.case_id, screenshot.time_source_kind
+                    ).filter(
+                        pk=screenshot.time_source_id,
+                        sha256=screenshot.time_source_sha256,
+                    )
+                    if active_through:
+                        clock = active_at_cutoff(
+                            clock, screenshot.time_source_kind, active_through
                         )
-                        .exists()
-                    ):
+                    if clock.exists():
                         reference = dependency(
                             screenshot.time_source_kind, screenshot.time_source_id
                         )
                         if reference not in deps:
                             deps.append(reference)
+                    elif active_through:
+                        return None
     elif kind.endswith("location"):
         values = item.original_data()
         fields.extend(
@@ -396,13 +424,12 @@ def original_metadata(
     return lines(fields, value_ranges=value_ranges), detail, deps
 
 
-def available_file(case, item):
+def available_file(case, item, *, strict_storage=False):
     if not getattr(item, "file", None):
         return True
     try:
-        file = private_file(item, case.pk)
-        return file.storage.exists(file.name)
-    except OSError:
+        return original_exists(private_file(item, case.pk), strict=strict_storage)
+    except FileNotFoundError:
         return False
 
 
@@ -490,17 +517,22 @@ def _original_material(
     value_ranges,
     hosted_metadata,
     legacy_message_clock,
+    strict_storage,
 ):
     gap = ""
     if surface == "original":
         original = item
-        suffix, detail, deps = original_metadata(
+        metadata = original_metadata(
             original,
             kind,
             value_ranges=value_ranges,
             hosted_metadata=hosted_metadata,
             legacy_message_clock=legacy_message_clock,
+            active_through=None if include_archived else through,
         )
+        if metadata is None:
+            return None
+        suffix, detail, deps = metadata
         if kind == "text" and item.body_digest != item.sha256:
             gap = "Original text failed its integrity check."
             if size:
@@ -517,7 +549,7 @@ def _original_material(
         )
         heading = "Supplied transcript" if item.body_length else "Recording"
         label = f"{heading} · {original.title}"
-    if not available_file(case, item):
+    if not available_file(case, item, strict_storage=strict_storage):
         gap = "Original file is unavailable."
         if size:
             return None
@@ -570,13 +602,25 @@ def _original_material(
     return found
 
 
-def result_sources(case, run, include_archived):
+def result_sources(
+    case,
+    run,
+    include_archived,
+    *,
+    through=None,
+    strict_storage=False,
+    with_content=False,
+):
     try:
         sources = resolve_inputs(
             run,
             case,
             cache=SourceResolutionCache(
-                case, with_content=False, active_only=not include_archived
+                case,
+                with_content=with_content,
+                active_only=not include_archived,
+                through=through,
+                strict_storage=strict_storage,
             ),
         )
     except AnalysisError, Http404, ValidationError, TypeError, KeyError, ValueError:
@@ -609,7 +653,9 @@ def _has_usable_passage(case, kind, original, attachment_id, include_archived, t
         .distinct("result_id")
     )
     return any(
-        _passage_original(p, result_sources(case, p.result.run, include_archived))
+        _passage_original(
+            p, result_sources(case, p.result.run, include_archived, through=through)
+        )
         is not None
         for p in versions.iterator(chunk_size=25)
     )
@@ -647,6 +693,7 @@ def material(
     literal=False,
     hosted_metadata=False,
     legacy_message_clock=False,
+    strict_storage=False,
 ):
     value_ranges = [] if literal else None
     if surface in ("original", "attachment"):
@@ -662,9 +709,16 @@ def material(
             value_ranges,
             hosted_metadata,
             legacy_message_clock,
+            strict_storage,
         )
     if sources is None:
-        sources = result_sources(case, item.result.run, include_archived)
+        sources = result_sources(
+            case,
+            item.result.run,
+            include_archived,
+            through=through,
+            strict_storage=strict_storage,
+        )
     if not sources:
         return None
     run = item.result.run
@@ -772,7 +826,9 @@ def discover(
         ).iterator(chunk_size=50):
             if getattr(item, "result_id", None) != last_result:
                 last_result = item.result_id
-                sources = result_sources(case, item.result.run, include_archived)
+                sources = result_sources(
+                    case, item.result.run, include_archived, through=through
+                )
                 scoped = None
             found = material(
                 case,
@@ -801,6 +857,8 @@ def read_window(
     include_archived=False,
     review=False,
     literal=False,
+    through=None,
+    approved_run=None,
 ):
     return _read_window(
         case,
@@ -810,6 +868,8 @@ def read_window(
         include_archived=include_archived,
         review=review,
         literal=literal,
+        through=through,
+        approved_run=approved_run,
     )
 
 
@@ -830,6 +890,8 @@ def _read_window(
     review=False,
     literal=False,
     saved=False,
+    through=None,
+    approved_run=None,
 ):
     if (
         not isinstance(locator, dict)
@@ -853,11 +915,11 @@ def _read_window(
     elif surface == "trip":
         from .trips import read_trip_material
 
-        found = read_trip_material(case, pk, start, size)
+        found = read_trip_material(case, pk, start, size, through=through)
     elif surface == "report":
         from .analysis_reports import read_analysis_material
 
-        found = read_analysis_material(case, pk, start, size)
+        found = read_analysis_material(case, pk, start, size, through=through)
     else:
         if (surface, kind) not in surfaces():
             return None
@@ -866,8 +928,10 @@ def _read_window(
             surface,
             kind,
             include_archived,
+            through,
             retained=True,
             include_run_details=saved,
+            approved_run=approved_run,
         ).filter(pk=pk)
         item = clipped(
             queryset,
@@ -882,6 +946,7 @@ def _read_window(
         options = {
             "literal": literal,
             "hosted_metadata": locator.get("hosted_metadata") is True,
+            "through": through,
         }
         found = material(
             case, surface, kind, item, include_archived, start, size, **options

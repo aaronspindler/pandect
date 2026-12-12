@@ -183,6 +183,7 @@ class ScreenshotMessageForm(ScreenshotRevisionForm):
     )
     time_zone = forms.CharField(
         label="Time zone",
+        widget=forms.TextInput(attrs={"list": "timezones"}),
         required=False,
         max_length=64,
         help_text="Use an IANA time zone such as America/Toronto.",

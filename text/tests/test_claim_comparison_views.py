@@ -195,16 +195,15 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
             }
             | stale.context["picker_state"],
         )
-        self.assertContains(
-            back, "Unavailable sources were cleared from the selection."
-        )
+        self.assertContains(back, "Remove unavailable source")
         self.assertTrue(
             any(
                 option.data["value"] == self.selected[0] and option.data["selected"]
                 for option, _, _ in back.context["source_options"]
             )
         )
-        self.assertNotContains(back, f'value="{self.selected[1]}"')
+        self.assertContains(back, f'name="sources" value="{self.selected[1]}"')
+        self.assertTrue(back.context["has_blocked_selection"])
         retried = self.client.post(
             stale.context["picker_url"],
             {

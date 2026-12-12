@@ -102,6 +102,7 @@ def _sources(case, refs):
         sources.append(
             {
                 "ref": ref,
+                "short_id": str(pk)[:8],
                 "title": row["title"],
                 "label": KIND_LABELS[kind],
                 "checksum": row["sha256"],
@@ -129,15 +130,15 @@ def _refs(token, case, actor):
     return refs
 
 
-def _picker_url(case, token, params=None):
+def _picker_url(case, token, params=None, *, review=False):
     query = QueryDict(mutable=True)
     for name in ("q", "type", "page"):
         if params and params.get(name):
             query[name] = params[name]
     if token:
         query["selection"] = token
-    url = reverse("core:evidence:packet", args=[case.pk])
-    return f"{url}?{query.urlencode()}" if query else url
+    route = "core:evidence:packet_review" if review else "core:evidence:packet"
+    return reverse(route, args=[case.pk], query=query)
 
 
 @product_login_required
@@ -213,6 +214,8 @@ def packet_picker(request, case_id):
             "selection": token,
             "selected_sources": sources,
             "clear_filters_url": _picker_url(case, token),
+            "picker_url": _picker_url(case, token, filters),
+            "review_url": _picker_url(case, token, filters, review=True),
             "limit": MAX_EXHIBITS,
             "can_add_sources": can_add_sources,
             "can_add_from_page": can_add_sources
@@ -262,6 +265,19 @@ def _review_content(token, title, exhibits):
     ]
 
 
+def _remaining_draft(data, refs, sources):
+    """Keep each authorized exhibit with its original source after a removal."""
+    draft = QueryDict(mutable=True)
+    draft["title"] = data.get("title", "")
+    for slot, source in enumerate(sources, 1):
+        previous = refs.index(source["ref"]) + 1
+        for name in ExhibitForm.base_fields:
+            key = f"exhibit-{previous}-{name}"
+            if key in data:
+                draft[f"exhibit-{slot}-{name}"] = data[key]
+    return draft
+
+
 @product_login_required
 @require_http_methods(["GET", "POST"])
 @never_cache
@@ -277,7 +293,7 @@ def packet_review(request, case_id):
         except signing.BadSignature:
             refs = []
         sources = _sources(case, refs)
-        if not sources or len(sources) != len(refs):
+        if not sources:
             return render(
                 request,
                 "core/evidence/packet_review.html",
@@ -285,10 +301,16 @@ def packet_review(request, case_id):
                 | {
                     "nav_section": "evidence",
                     "unavailable": True,
-                    "picker_url": _picker_url(case, token),
+                    "picker_url": _picker_url(case, token, request.GET),
                 },
                 status=409,
             )
+        removed = len(refs) - len(sources)
+        if removed:
+            if data is not None:
+                data = _remaining_draft(data, refs, sources)
+            token = _signed_refs(case, request.user, [s["ref"] for s in sources])
+            action = None
         packet_form = PacketForm(data)
         forms_with_sources = [
             (
@@ -305,7 +327,8 @@ def packet_review(request, case_id):
         context = case_context(case, request.user) | {
             "nav_section": "evidence",
             "selection": token,
-            "picker_url": _picker_url(case, token),
+            "removed": removed,
+            "picker_url": _picker_url(case, token, request.GET),
             "form": packet_form,
             "forms_with_sources": forms_with_sources,
         }
@@ -330,4 +353,9 @@ def packet_review(request, case_id):
                 )
             context["preview"] = packet_context(title, exhibits)
             context["review"] = signature
-    return render(request, "core/evidence/packet_review.html", context)
+    return render(
+        request,
+        "core/evidence/packet_review.html",
+        context,
+        status=409 if removed else 200,
+    )

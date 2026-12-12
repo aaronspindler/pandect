@@ -8,7 +8,9 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from cases.models import CaseMembership
@@ -520,10 +522,23 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             self.client.get(self.review_url(final)), "Messages imported"
         )
 
+    def test_csv_preview_shows_interpretation_only_for_source_times(self):
+        preview = self.prepare(
+            message_csv(
+                {"Message Date": "2026-11-01"},
+                {"Message Date": "2026-11-01T01:30:00-04:00"},
+            )
+        )
+        self.client.cookies["pandect_timezone"] = "America/Toronto"
+        page = self.client.get(self.review_url(preview))
+        self.assertContains(page, "Your display time", count=1)
+        self.assertContains(page, "01 Nov 2026, 01:30:00 EDT -0400")
+        self.assertNotContains(page, "31 Oct 2026")
+
     def test_import_review_has_no_processing_choices_and_queues_nothing(self):
         preview = self.prepare()
         response = self.client.get(self.review_url(preview))
-        self.assertContains(response, "Analysis starts automatically")
+        self.assertContains(response, "Local checks run when evidence is saved")
         self.assertNotContains(response, 'name="mode"')
         self.assertNotContains(response, 'name="execution_confirmation"')
         self.assertNotContains(response, 'name="external_processing"')
@@ -677,7 +692,10 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(preview.status, "partial", preview.error_code)
         review_url = self.review_url(preview)
-        review = self.client.get(review_url)
+        with CaptureQueriesContext(connection) as queries:
+            review = self.client.get(review_url)
+        roster = f"FROM {connection.ops.quote_name(Person._meta.db_table)}"
+        self.assertEqual(sum(roster in item["sql"] for item in queries), 1)
         self.assertContains(review, "Group chat")
         self.assertContains(review, "WhatsApp CSV")
         self.assertContains(review, "First contact")
@@ -1197,6 +1215,31 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             AnalysisRun.objects.filter(parameters__phase="import").exists()
         )
 
+    def test_retained_export_choices_distinguish_identical_titles_and_files(self):
+        self.login("editor")
+        for extension in ("csv", "html"):
+            filename = f"export.{extension}"
+            originals = [
+                DocumentEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.users["editor"],
+                    title="Shared title",
+                    source="Case source",
+                    file=SimpleUploadedFile(filename, b"synthetic"),
+                )
+                for _ in range(2)
+            ]
+            form = IMessageUploadForm(case=self.case, source_format=extension)
+            choices = {
+                str(key): label for key, label in form.fields["document"].choices
+            }
+            labels = [choices[str(document.pk)] for document in originals]
+            self.assertNotEqual(*labels)
+            for document, label in zip(originals, labels, strict=True):
+                self.assertEqual(str(document), "Shared title")
+                self.assertIn(f"Shared title · {filename} · Case source · Added", label)
+                self.assertIn(str(document.pk)[:8], label)
+
     def test_retained_document_intake_timezone_confirmation_and_safe_context(self):
         preview = self.prepare(
             message_csv({"Reactions": '<script>alert("x")</script>'})
@@ -1458,6 +1501,40 @@ class IMessageImportViewTests(EvidenceViewTestMixin, TestCase):
             ready, self.review_url(final) + "?reviews=messages&amp;history_page=2"
         )
         self.assertContains(ready, "?reviews=messages&amp;page=2#processing-history")
+
+    def test_conversation_origin_survives_preparation_and_publication(self):
+        self.login("editor")
+        response = self.client.post(
+            self.upload_url() + "?from=conversations&list_page=3",
+            {
+                "submission_id": uuid4(),
+                "timezone": "UTC",
+                "confirm_timezone": "on",
+                "file": SimpleUploadedFile("messages.csv", message_csv()),
+            },
+        )
+        back = reverse(
+            "phone:conversation_list", args=[self.case.pk], query={"page": 3}
+        )
+        self.assertEqual(self.client.get(response.url).context["back_url"], back)
+        process_run(AnalysisRun.objects.get().pk)
+        review = self.client.get(response.url)
+        self.assertContains(review, f'href="{back}"', count=2)
+        queued = self.client.post(response.url, self.new_people())
+        self.assertEqual(self.client.get(queued.url).context["back_url"], back)
+        unsafe = self.client.get(
+            response.url.split("?")[0],
+            {"return_intake": "next=https://invalid.example&type=text&page=2"},
+        )
+        self.assertEqual(
+            unsafe.context["back_url"],
+            reverse(
+                "core:evidence:create",
+                args=[self.case.pk],
+                query={"type": "text", "page": 2},
+                fragment="import-records-heading",
+            ),
+        )
 
     def test_processing_return_survives_cancel_confirmation_and_recovery(self):
         preview = self.prepare()

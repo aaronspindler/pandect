@@ -77,7 +77,7 @@ class VoiceNoteIntakeTests(EvidenceViewTestMixin, TestCase):
 
         play = reverse("core:evidence:audio_play", args=(self.case.pk, audio.pk))
         self.login("viewer")
-        self.assertEqual(self.client.get(play).content, wav_bytes())
+        self.assertEqual(self.client.get(play).getvalue(), wav_bytes())
         self.login("outsider")
         self.assertEqual(self.client.get(play).status_code, 404)
 

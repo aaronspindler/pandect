@@ -3,7 +3,7 @@
 **Look up geographic context** finds road, venue, building and neighbourhood
 candidates around Location, Person location or Vehicle location observations.
 New eligible observations queue the configured lookup. To select inputs and
-parameters, open **Case Tools → Analysis methods → Look up geographic context**.
+parameters, open **Case Tools → Analyze evidence → Look up geographic context**.
 **Group nearby observations** uses local coordinates without a reference service.
 
 ## From miTrail records to context

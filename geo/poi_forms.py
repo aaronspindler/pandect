@@ -1,6 +1,7 @@
 from django import forms
 
 from geo.models import PointOfInterest
+from people.choices import set_record_choices
 from people.models import Person
 from ui.forms import SignedRevisionForm
 
@@ -45,7 +46,7 @@ class PointOfInterestForm(SignedRevisionForm):
 
     def __init__(self, *args, case, **kwargs):
         super().__init__(*args, **kwargs)
-        self.fields["person"].queryset = Person.objects.filter(case=case)
+        set_record_choices(self.fields["person"], Person.objects.filter(case=case))
 
     def clean(self):
         cleaned = super().clean()
@@ -57,7 +58,15 @@ class PointOfInterestForm(SignedRevisionForm):
         return cleaned
 
 
-class PointOfInterestDeleteForm(forms.Form):
+class PointOfInterestDeleteForm(SignedRevisionForm):
+    revision_salt = "geo.poi-delete"
+    stale_message = (
+        "This POI changed. Review its current details and confirm deletion again."
+    )
     confirm = forms.BooleanField(
         label="I understand this permanently deletes this POI."
     )
+
+    class Meta:
+        model = PointOfInterest
+        fields = ()

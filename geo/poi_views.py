@@ -195,7 +195,7 @@ def poi_delete(request, case_id, poi_id):
         origin, return_url, _ = _navigation(case, request.GET, poi.person_id)
         back_url = reverse("geo:poi_detail", args=(case.pk, poi.pk), query=origin)
         form = PointOfInterestDeleteForm(
-            request.POST if request.method == "POST" else None
+            request.POST if request.method == "POST" else None, instance=poi
         )
         if request.method == "POST" and form.is_valid():
             person_id = poi.person_id
@@ -204,6 +204,9 @@ def poi_delete(request, case_id, poi_id):
             if origin:
                 return redirect(return_url)
             return redirect("people:detail", case_id=case.pk, person_id=person_id)
+        if form.stale:
+            form.refresh_revision()
+            form.data.pop("confirm", None)
     return render(
         request,
         "geo/poi_delete.html",
@@ -213,5 +216,5 @@ def poi_delete(request, case_id, poi_id):
             "form": form,
             "back_url": back_url,
         },
-        status=400 if request.method == "POST" else 200,
+        status=form.response_status,
     )

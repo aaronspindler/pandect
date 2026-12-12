@@ -79,6 +79,11 @@ class RequestHistoryBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("heading", name="Request history")
                 ).to_be_visible()
+                page.get_by_role("button", name="2026-01-01 00:00:00").click()
+                page.get_by_role("button", name="Back to filtered requests").click()
+                expect(page.get_by_label("Pandect account")).to_have_value(
+                    str(record.account_id)
+                )
                 older_gaps = page.get_by_role("button", name="Show older capture gaps")
                 for width, height in ((320, 844), (1440, 900)):
                     page.set_viewport_size({"width": width, "height": height})

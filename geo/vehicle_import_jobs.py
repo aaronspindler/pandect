@@ -52,6 +52,10 @@ ERROR_MESSAGES = {
         "A selected vehicle is no longer available in this case. "
         "Review the vehicle choices."
     ),
+    "confirmation_required": (
+        "Another investigator confirmed this import. Review the vehicle choices "
+        "and duplicate handling, then confirm to retry."
+    ),
     "version_unavailable": (
         "This import's parser version is unavailable. "
         "Restore the matching worker version or upload a new CSV."
@@ -141,7 +145,7 @@ def _locked_batch(actor, case_id, import_id):
     return case, batch
 
 
-def _enqueue(batch, actor):
+def _check_attempt(batch):
     if batch.document.is_archived:
         raise ValidationError(ERROR_MESSAGES["source_archived"])
     if batch.attempts >= 3:
@@ -149,6 +153,10 @@ def _enqueue(batch, actor):
             "This processing step has reached its three-attempt limit. "
             "Upload a new CSV after correcting the problem."
         )
+
+
+def _enqueue(batch, actor):
+    _check_attempt(batch)
     batch.status = "queued"
     batch.requested_by = actor
     batch.job_token = uuid4()
@@ -219,8 +227,9 @@ def enqueue_completion(
     _validate_mapping(batch, vehicle_mapping)
     batch.vehicle_mapping = vehicle_mapping
     batch.duplicates_confirmed = confirm_duplicates
-    batch.phase = "publish"
-    batch.attempts = 0
+    if batch.phase != "publish":
+        batch.phase = "publish"
+        batch.attempts = 0
     return _enqueue(batch, actor)
 
 
@@ -236,7 +245,24 @@ def retry_import(actor, case_id, import_id, worker_stopped=False):
     if batch.status not in {"failed", "running"}:
         raise ValidationError("Only failed or abandoned running work can be retried.")
     if batch.phase == "publish":
-        _validate_mapping(batch, batch.vehicle_mapping)
+        try:
+            _validate_mapping(batch, batch.vehicle_mapping)
+        except ValidationError:
+            review = "vehicle_unavailable"
+        else:
+            review = (
+                "confirmation_required" if actor.pk != batch.requested_by_id else ""
+            )
+        if review:
+            _check_attempt(batch)
+            # Keep the previous confirmer and attempt count until someone
+            # explicitly confirms the displayed choices again.
+            batch.status = "review"
+            batch.error_code = review
+            batch.finished_at = timezone.now()
+            batch.job_token = uuid4()
+            batch.save()
+            return batch
     return _enqueue(batch, actor)
 
 
@@ -525,8 +551,8 @@ def process_import(import_id, job_token):
         # Do not put private CSV values or parser exception messages in task logs.
         code = "processing_failed"
     recovery = {"status": "failed", "error_code": code, "finished_at": timezone.now()}
-    if code == "vehicle_unavailable":
-        recovery.update(status="review", phase="prepare")
+    if code == "vehicle_unavailable" and batch.attempts < 3:
+        recovery.update(status="review")
     VehicleLocationImport.objects.filter(
         pk=batch.pk, job_token=batch.job_token, status="running"
     ).update(**recovery)

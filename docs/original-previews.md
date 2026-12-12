@@ -13,7 +13,8 @@ original and storage before relying on a downloaded copy.
 Open **Images** from the case sidebar or **Case Tools** to browse the private
 image gallery. Photos and stickers imported from conversation HTML appear here
 as image evidence. Their readers link to the messages that carried them.
-Select a title or thumbnail to inspect the image. **Back to images** keeps the
+Select a title or thumbnail to inspect the image. The Evidence reader offers
+the same zoom, pan and fit controls as the gallery reader. **Back to images** keeps the
 gallery filters, page, and selected thumbnail. The parser supports
 JPEG and single-frame PNG up to 16 MiB and 50 million pixels, including 48 MP
 iPhone RAW exports saved as JPEG within those limits. For multi-picture JPEGs
@@ -94,40 +95,46 @@ Use **Play skipped section** to hear the interval. Explicit seeks and citations
 take priority over automatic skipping. A faint sound may fall below the
 measurement threshold, so leave skipping off when listening for low-level detail.
 
-Timeline preparation runs through the existing local audio metadata check. An
-owner or editor can prepare a missing timeline from the reader. Matching queued
-work is reused, and older saved measurements stay available. Native playback and
-the transcript remain available as their source and format allow. A valid
-transcription can exceed inline playback limits. In that state, use the saved
-transcript and the original download. The reader follows existing disclosure
-rules for changed or missing files.
+An owner or editor can choose **Prepare recording timeline** to queue a local
+waveform and signal-marker check. It streams the verified original through the
+isolated parser, including supported recordings that exceed the size or duration
+limits of the full audio metadata check. Matching queued work is reused, and
+older saved measurements stay available. The waveform covers the whole recording
+and the saved marker lists have a fixed maximum size. The reader flags changed
+or missing originals. Returning to the recording restores the saved waveform
+with quiet skipping off. Preparing a timeline alone does not establish readiness
+for full audio inspection. The analysis picker checks the stored byte size.
+When a saved timeline includes decoded measurements, the picker also flags
+recordings that exceed the full inspection duration or decoded size limit.
 
-### Playback and format limits
+### Playback and recording formats
 
-Supported inputs for playback and metadata are intact,
-uncompressed signed 16-bit little-endian PCM WAV or AAC in M4A with one audio
-stream and no video. Both support mono or stereo at 8–48 kHz. Duration must be
-positive and at most 30 minutes. Original bytes and decoded signed 16-bit PCM
-are each bounded to 16 MiB. Playback serves the validated original without
-transcoding. The player explains unsupported formats and flags missing or
-checksum-changed recordings. [Transcription](analysis-extraction.md#other-extraction-anchors)
-uses the same recording profiles with its own size and duration limits.
+Playback supports uncompressed signed 16-bit little-endian PCM WAV or AAC in
+M4A with one audio stream and no video. Both support mono or stereo at 8–48 kHz.
+The original streams to the browser without a playback-specific file size or
+duration limit. The browser decodes it. If it cannot play the recording, the
+original is available to download.
 
 Seeking supports one HTTP byte range, including open-ended/suffix ranges.
-Invalid/multiple ranges return `416`. The bounded parser validates the entire
-recording before returning bytes. Each range request rechecks access and integrity.
-M4A decoding uses PyAV and its wheel's FFmpeg libraries in the isolated parser.
-Metadata and transcription use decoded PCM while retaining the original-byte
-checksum and source timeline. Each transcription run decodes a selected
-recording once in the isolated parser, then sends authorized chunks of at most
-30 seconds. M4A timestamps must be continuous from zero. Ambiguous timelines
-remain unsupported.
+Invalid or multiple ranges return `416`. Each request rechecks access, byte size,
+and SHA-256 before an isolated parser checks the recording format and duration.
+The response streams the requested bytes from that same verified file. Hosted
+R2 reads spool the original to temporary storage for verification and seeking,
+with up to four active recording spools per web process.
+
+The full audio metadata check accepts at most 16 MiB of original data and decoded
+PCM and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)
+has its own size and duration limits. Both decode in the isolated parser and
+retain the original-byte checksum and source timeline. Each transcription run
+decodes a selected recording once and sends authorized chunks of at most 30
+seconds. M4A decoding uses PyAV with bundled FFmpeg libraries and requires
+continuous timestamps from zero.
 
 ## Privacy and validation
 
 Every route requires a verified, currently authorized case member. Viewers may
 inspect archived originals. Call playback checks the attachment's exact case and
-parent. Preview and playback requests verify file size and SHA-256 before decoding.
+parent. Preview and playback requests verify file size and SHA-256 before parsing.
 Responses use private/no-store and `nosniff` and omit storage paths.
 The Linux release image requires Landlock ABI 3 or later (Linux 6.2 or newer
 with Landlock enabled) and libseccomp for file decoding. The child can read

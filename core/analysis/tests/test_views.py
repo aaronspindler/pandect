@@ -20,7 +20,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.form_base import source_choices
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
-from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.test_gateway import CONFIG, TRANSCRIPTION_CONFIG
 from core.analysis.tests.testing import external_grant_kwargs, image_bytes
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
@@ -67,6 +67,27 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             body="hidden@example.test",
         )
 
+    @override_settings(PANDECT_AI_GATEWAY=TRANSCRIPTION_CONFIG)
+    def test_transfer_notice_describes_enabled_routes_and_mixed_analysis(self):
+        self.login("owner")
+        self.case.external_ai_enabled = True
+        self.case.save(update_fields=["external_ai_enabled"])
+        chooser = self.analysis_url("create")
+        for url, params, data in (
+            (chooser, {"operation": "transcription"}, "Audio from selected recordings"),
+            (chooser, {"operation": "text_topics"}, "This runs local checks"),
+            (self.analysis_url("reprocess"), {}, "Selected text"),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(url, params)
+                self.assertContains(response, data)
+                self.assertContains(response, "Workers AI via Cloudflare AI Gateway")
+                self.assertNotContains(response, TRANSCRIPTION_CONFIG["gateway_token"])
+        with self.settings(PANDECT_AIRGAP=True):
+            response = self.client.get(chooser, {"operation": "text_topics"})
+            self.assertNotContains(response, "Workers AI via Cloudflare AI Gateway")
+            self.assertFalse(response.context["form"].processing_unavailable)
+
     def test_empty_supported_source_selection_offers_a_useful_next_action(self):
         self.login("owner")
         response = self.client.get(
@@ -104,7 +125,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.login("editor")
         for query in ({}, {"operation": "unknown"}):
             response = self.client.get(self.analysis_url("create"), query)
-            self.assertContains(response, "Choose an analysis")
+            self.assertContains(response, "All analysis methods")
             self.assertContains(response, 'href="?operation=entities"')
             self.assertNotIn("form", response.context)
             self.assertNotContains(response, 'name="sources"')
@@ -333,9 +354,14 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertFalse(
                     set(names) & {field.name for field in form.assumptions}
                 )
-                self.assertContains(
-                    response, 'class="form-layout analysis-task-fields"'
-                )
+                if operation == "style_change":
+                    self.assertContains(response, 'name="assign:text:')
+                    self.assertContains(response, 'value="group_a"')
+                    self.assertContains(response, 'value="group_b"')
+                else:
+                    self.assertContains(
+                        response, 'class="form-layout analysis-task-fields"'
+                    )
         payload = self.payload(
             operation="location_conflicts",
             sources=[f"location:{point.pk}"],
@@ -441,6 +467,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
 
     def test_title_filter_empty_state_can_be_cleared_without_losing_operation(self):
         self.login("owner")
+        self.enterContext(indexed(self.case, []))
         response = self.client.get(
             self.analysis_url("create"),
             {"operation": "entities", "q": "Unmatched synthetic source"},
@@ -581,7 +608,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
                     self.assertContains(detail, 'id="evidence-findings-heading"')
                     self.assertNotContains(detail, 'aria-label="Evidence sections"')
                     if role == "viewer":
-                        self.assertNotContains(detail, "Additional analysis")
+                        self.assertNotContains(detail, "All analysis methods")
                         self.assertNotContains(detail, ">Run checks</button>")
                     else:
                         self.assertContains(
@@ -1552,7 +1579,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(response.status_code, 200)
                 self.assertEqual(response["Content-Type"], "audio/wav")
                 self.assert_private(response)
-                self.assertEqual(response.content, wav_bytes())
+                self.assertEqual(response.getvalue(), wav_bytes())
                 self.login("outsider")
                 self.assertEqual(self.client.get(url).status_code, 404)
                 self.login("owner")

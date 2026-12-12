@@ -85,6 +85,8 @@ class CallHistoryBrowserTests(BrowserTestCase):
                     page.evaluate("document.documentElement.scrollWidth"), 391
                 )
                 self.capture(page, engine, "source-review-390-844")
+                if page.get_by_label("New source label").is_hidden():
+                    page.get_by_text("Use a new source instead", exact=True).click()
                 page.get_by_label("New source label").fill(f"Synthetic {engine} line")
                 page.get_by_role(
                     "button", name="Prepare call history", exact=True

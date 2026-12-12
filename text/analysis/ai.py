@@ -9,7 +9,7 @@ from django.core.exceptions import ValidationError
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.sources import output
 from text.analysis.deterministic import keywords
-from text.analysis.shared import STOPWORDS, WORD, bounded_sources
+from text.analysis.shared import STOPWORDS, WORD, bounded_sources, reported_record_clock
 
 CITED_SUGGESTION_BASIS = (
     "Model suggestion with verified quotation anchors; "
@@ -226,6 +226,23 @@ def validate_model_citations(
     return anchors, quotes
 
 
+def _cited_source(source):
+    message = source.kind == "text-message"
+    time, day = reported_record_clock(source) if message else (None, None)
+    return {
+        "source_id": str(source.id),
+        "kind": source.kind,
+        "text": source.text,
+        "reported_sender_id": str(source.item.sender_id) if message else None,
+        "reported_recipient_id": str(source.item.recipient_id) if message else None,
+        "reported_event_time": time,
+        "reported_event_date": day,
+        "speaker_attribution": "reported sender association"
+        if message
+        else "unresolved unless explicitly attributed in the source text",
+    }
+
+
 def cited_model_analysis(
     sources,
     parameters,
@@ -359,32 +376,10 @@ def cited_model_analysis(
             "associations. Refer to message participants as 'reported sender "
             "<reported_sender_id>' or 'reported recipient <reported_recipient_id>' "
             "using the supplied IDs, so the interface can display their labels. "
-            "If unsupported, return no items. "
+            "A date alone gives no time of day. If unsupported, return no items. "
             "Evidence:\n"
         )
-        + json.dumps(
-            [
-                {
-                    "source_id": str(s.id),
-                    "kind": s.kind,
-                    "text": s.text,
-                    "reported_sender_id": str(s.item.sender_id)
-                    if s.kind == "text-message"
-                    else None,
-                    "reported_recipient_id": str(s.item.recipient_id)
-                    if s.kind == "text-message"
-                    else None,
-                    "reported_event_time": s.item.occurred_at.isoformat()
-                    if s.kind == "text-message" and s.item.occurred_at
-                    else None,
-                    "speaker_attribution": "reported sender association"
-                    if s.kind == "text-message"
-                    else "unresolved unless explicitly attributed in the source text",
-                }
-                for s in usable
-            ],
-            ensure_ascii=False,
-        )
+        + json.dumps([_cited_source(s) for s in usable], ensure_ascii=False)
     )
     response = infer(prompt, schema)
     if (

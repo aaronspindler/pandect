@@ -261,7 +261,7 @@ window.addEventListener("load", () => {
       const view = map.getBounds();
       const pixels = L.bounds([0, 0], map.getSize());
       if (selected.length && !selected.some(trip => intersectsView(trip, view, pixels))) {
-        message += " All selected trips are outside this map area. Use Fit day to see them.";
+        message += " All selected trips are outside this map area. Use Fit selected trips to see them.";
       }
     }
     if (status.textContent !== message) status.textContent = message;

@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import CharField, Count, F, Func, Q, Value
 from django.http import Http404
 
-from core.evidence.types import FILE_KINDS, KINDS
+from core.evidence.types import CALL_KINDS, FILE_KINDS, KINDS
 from geo.models import PersonLocationEvidence, VehicleLocationEvidence
 from people.models import Person
 from phone.models import CallEvidence, CommunicationEvidence, TextMessageEvidence
@@ -18,6 +18,11 @@ _DIRECT_MESSAGE_DESTINATION = Q(
 _MESSAGE_RECORDING_SCOPE = Q(voice_note__isnull=True) | Q(
     voice_note__case_id=F("case_id")
 )
+IMPORT_DOCUMENT = {
+    **dict.fromkeys(CALL_KINDS, "import_row__batch__document"),
+    "vehicle-location": "import_batch__document",
+    "text-message": "communication_context__source_document",
+}
 
 
 def same_case_evidence(queryset):
@@ -76,6 +81,22 @@ def scoped_evidence(case, kind):
     except KeyError:
         raise Http404("Evidence not found.") from None
     return same_case_evidence(model.objects.filter(case=case))
+
+
+def active_at_cutoff(rows, kind, through):
+    """Exclude late additions and restorations, including the source export."""
+    rows = rows.filter(is_archived=False, created_at__lte=through).exclude(
+        archive_changed_at__gt=through
+    )
+    if kind == "text-message":
+        rows = rows.exclude(communication_context__created_at__gt=through)
+    if document := IMPORT_DOCUMENT.get(kind):
+        rows = rows.exclude(
+            Q(**{document + "__is_archived": True})
+            | Q(**{document + "__created_at__gt": through})
+            | Q(**{document + "__archive_changed_at__gt": through})
+        )
+    return rows
 
 
 def scoped_direct_messages(case):

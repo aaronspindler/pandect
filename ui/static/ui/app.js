@@ -113,7 +113,11 @@ window.PandectPage((signal) => {
       if (!details.contains(event.target) && isOpenDisclosure(details)) closeDisclosure(details);
     });
   }, {signal});
-  document.querySelector("[data-error-summary]")?.focus();
+  const error = document.querySelector("[data-error-summary]");
+  for (let parent = error?.parentElement; parent; parent = parent.parentElement) {
+    if (parent.tagName === "DETAILS") parent.open = true;
+  }
+  error?.focus();
   document.addEventListener("click", event => {
     const link = event.target.closest("[data-error-summary] a");
     if (event.defaultPrevented || !link?.hash) return;
@@ -124,10 +128,10 @@ window.PandectPage((signal) => {
     }
     field.focus();
   }, {signal});
-  const dirtyForms = new Set();
+  const dirtyForms = new Set(document.querySelectorAll("[data-unsaved-form][data-dirty]"));
   document.addEventListener("input", (event) => {
     const form = event.target.closest("[data-unsaved-form]:not([data-evidence-upload])");
-    if (form && !form.closest("dialog")) dirtyForms.add(form);
+    if (form && event.target.name && !form.closest("dialog")) dirtyForms.add(form);
   }, {signal});
   document.addEventListener("submit", (event) => {
     if (!event.defaultPrevented) dirtyForms.delete(event.target);

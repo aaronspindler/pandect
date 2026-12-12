@@ -155,9 +155,21 @@ def file_download(request, case, kind, item, *, attachment=None):
             source.pk,
             case.pk,
         )
-        response = error_response(
-            request, "download_busy", "Downloads are busy. Try again shortly.", 429
-        )
+        if wants_json(request):
+            response = error_response(
+                request,
+                "download_busy",
+                "Downloads are busy. Try again in a minute.",
+                429,
+            )
+        else:
+            response = render(
+                request,
+                "core/evidence/unavailable.html",
+                case_context(case, request.user)
+                | {"item": item, "kind": kind, "busy": True},
+                status=429,
+            )
         response["Retry-After"] = "60"
         return response
     except OSError, ValueError, DatabaseError:

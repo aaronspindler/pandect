@@ -36,8 +36,10 @@ publication. See [case transfer setup and cleanup](operations.md#case-transfer).
 
 Large case deletions run after the owner confirms. While the job is pending,
 the owner can open its status from **All cases**. The worker rechecks the
-owner's verified account and current deletion request. It applies a
-100,000-related-row collection budget and keeps the database deletion atomic.
+owner's verified account, current deletion request and the signed inventory.
+Changes stop the job and restore access for review. A queued request from an
+older version without that signature also requires a fresh review. The worker
+limits collection to 100,000 related rows and keeps the database deletion atomic.
 Each installation processes at most one import or large case deletion at a
 time. If the worker stops before confirming an outcome, the status page offers
 recovery after 45 minutes. Cases above the worker budget require operator
@@ -58,7 +60,7 @@ the inventory still matches. The status page shows whether the work completed
 or needs another review. A delivery that waits more than one hour to start
 requires renewed confirmation.
 
-Automatic analysis and **Reprocess evidence** retain a `CaseAnalysisBatch` with
+Automatic analysis and **Run checks again** retain a `CaseAnalysisBatch` with
 exact source/import membership or reviewed evidence types and eligible AI routes.
 The submitted scope stays separate from the worker's source checkpoint.
 Each continuation commits its cursor and next task together, rechecking edit
@@ -70,6 +72,10 @@ next continuation resumes at the first one that did not fit. An oversized
 individual source is listed as a preparation error. Methods prepared in the
 same step reuse checked originals. Workers still reopen the exact retained
 versions when executing each run.
+
+The delivery claim for a preparation page commits with its checkpoint and
+continuation. If a worker stops before commit, the delivery remains `READY`
+for redelivery or [manual resend](#recover-dispatch-to-redis).
 
 **Message lead scan** prepares the message lead check with a retained cursor.
 Release discovery covers cases with the dedicated message-lead destination
@@ -101,15 +107,15 @@ retry a failed day in [Daily breakdown](evidence.md#daily-breakdown).
 **Processing** shows case-wide work totals that include earlier attempts. A
 preparation batch and each of its checks count separately. Trip preparation and
 address lookup count as one generation. Cancelled and superseded work remains
-in history outside the four totals.
+in history outside the five totals.
 
-- **Pending** includes queued jobs, unresolved trip address checks, and imports
-  that need preparation or review. Repeated observations sharing one address
+- **Needs review** includes unresolved trip address checks and imports that
+  need preparation or review. Repeated observations sharing one address
   check count together.
-  Preparation batches and search indexing can also be doing work under their
-  stored queued state.
+- **Waiting** includes queued jobs. Preparation batches and search indexing can
+  also be doing work under their stored queued state.
 - **Processing** shows work with a running state and available progress.
-- **Completed** includes checks with partial results, no findings, insufficient
+- **Finished** includes checks with partial results, no findings, insufficient
   evidence, or unsupported input. **Checks queued** means preparation finished
   and individual checks or follow-ups may still be running.
 - **Failed** shows current failures and recovery options where available.

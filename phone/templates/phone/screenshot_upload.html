@@ -2,7 +2,7 @@
 {% block title %}Import message screenshots · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{{ back_url }}">Back to Add evidence</a>
+  <a class="back-link" href="{{ back_url }}">{{ back_label|default:"Back to Add evidence" }}</a>
   <header class="page-header">
     <div><h1>Import message screenshots</h1><p>Choose screenshots of one direct chat from a phone.</p></div>
   </header>
@@ -23,7 +23,9 @@
       <a class="record-link" href="{% url 'core:evidence:list' case.pk %}?checksum={{ duplicate.checksum }}">Inspect matching originals</a>
     </div>
     {% endfor %}
-    <p>Preparation sends image previews to the configured Cloudflare vision service.</p>
+    {% load evidence_processing %}{% screenshot_destination case as destination %}
+    {% if destination %}<p>Preparation sends image previews to {{ destination }}.</p>
+    {% else %}<p class="notice">Screenshot processing is unavailable. Ask the case owner to check external services and the vision model.</p>{% endif %}
     <div class="actions"><button class="button button-primary" type="submit">Prepare message review</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>

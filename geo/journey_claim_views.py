@@ -28,6 +28,7 @@ from geo.journey_claim_requests import (
     comparison_selection,
     queue_comparison,
 )
+from people.choices import record_labels
 
 PICKERS = {"claim": "content_events", "movement": "location_conflicts"}
 
@@ -176,33 +177,66 @@ def _interpret(request, case, state, context, action, salt):
             "A selected source or trip changed. Choose the sources again."
         )
     state["digest"] = digest
-    missing = _draft_options(options, state["claims"])
+    claims = state["claims"]
+    missing = _draft_options(options, claims)
+    if "edit" in request.POST or "remove" in request.POST:
+        if (
+            action
+            or "editing" in state
+            or ("edit" in request.POST and "remove" in request.POST)
+        ):
+            raise Http404("Interpretation unavailable.")
+        command = "edit" if "edit" in request.POST else "remove"
+        try:
+            index = int(request.POST[command])
+            if not 0 <= index < len(claims):
+                raise ValueError
+        except ValueError:
+            raise Http404("Interpretation unavailable.") from None
+        if command == "edit":
+            state["editing"] = index
+    editing = state.get("editing")
     option_key = request.POST.get("option") or next(iter(missing or options))
+    if editing is not None:
+        original = claims[editing]
+        option_key = next(
+            key
+            for key, row in options.items()
+            if row["source"].id == original["source_id"]
+            and all(
+                (row["claim"] or {}).get(k) == original.get(k)
+                for k in ("result_id", "item_index")
+            )
+        )
+        anchor = {k: original[k] for k in ("source_id", "start", "end")}
+        context["linked"] = sum(claim.get("applies_to") == anchor for claim in claims)
+        context["editing"] = True
     if option_key not in options:
         raise Http404("Passage source unavailable.")
     option = options[option_key]
     by_id = {source.id: source for source in sources}
     references = {row["source"].id: row["source"] for row in options.values()}
     subjects = {
-        f"person:{p.pk}": str(p)
-        for p in case.people.only("first_name", "last_name", "phone_number", "email")
-    } | {f"vehicle:{v.pk}": str(v) for v in case.vehicles.defer("notes")}
-    claims = state["claims"]
+        f"{kind}:{pk}": label
+        for kind, records in (
+            ("person", case.people.defer("notes", "address")),
+            ("vehicle", case.vehicles.defer("notes")),
+        )
+        for pk, label in record_labels(records).items()
+    }
+    rows = _review_rows(claims, by_id, subjects)
     form = InterpretationForm(
         request.POST if action == "review" else None,
         subjects=subjects,
         option=option,
         references=references,
-        claims=_review_rows(claims, by_id, subjects),
+        claims=rows,
+        editing=rows[editing] if editing is not None else None,
     )
-    review = False
+    review = action == "discard_edit" and editing is not None
+    if review:
+        state.pop("editing")
     if "remove" in request.POST:
-        try:
-            index = int(request.POST["remove"])
-            if not 0 <= index < len(claims):
-                raise ValueError
-        except ValueError:
-            raise Http404("Interpretation unavailable.") from None
         remaining = claims[:index] + claims[index + 1 :]
         try:
             if remaining:
@@ -213,7 +247,11 @@ def _interpret(request, case, state, context, action, salt):
             state["claims"] = remaining
         review = bool(state["claims"])
     if action == "review" and form.is_valid():
-        candidate = claims + [form.cleaned_data["claim"]]
+        candidate = claims.copy()
+        if editing is None:
+            candidate.append(form.cleaned_data["claim"])
+        else:
+            candidate[editing] = form.cleaned_data["claim"]
         try:
             validate_comparison(
                 sources, parameters | {"claims": candidate}, check_size=True
@@ -226,6 +264,7 @@ def _interpret(request, case, state, context, action, salt):
             form.add_error(None, error)
         else:
             state["claims"] = candidate
+            state.pop("editing", None)
             review = True
     missing = _draft_options(options, state["claims"])
     state["reviewed"] = review and not missing

@@ -69,13 +69,13 @@ class ReprocessingBrowserTests(BrowserTestCase):
                 self.sign_in(page)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
                 action = page.locator("#processing-actions").get_by_role(
-                    "link", name="Reprocess evidence", exact=True
+                    "link", name="Run checks again", exact=True
                 )
                 action.focus()
                 expect(action).to_be_focused()
                 action.press("Enter")
                 expect(
-                    page.get_by_role("heading", name="Reprocess evidence", exact=True)
+                    page.get_by_role("heading", name="Run checks again", exact=True)
                 ).to_be_visible()
                 expect(
                     page.get_by_role("navigation", name="Investigation").get_by_role(
@@ -106,9 +106,7 @@ class ReprocessingBrowserTests(BrowserTestCase):
                 expect(page.locator('input[name="external_processing"]')).to_have_count(
                     0
                 )
-                submit = page.get_by_role(
-                    "button", name="Start reprocessing", exact=True
-                )
+                submit = page.get_by_role("button", name="Run checks again", exact=True)
                 text.uncheck()
                 location.uncheck()
                 submit.press("Enter")
@@ -164,10 +162,10 @@ class ReprocessingBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Processing", exact=True, level=1)
                 ).to_be_visible()
                 expect(
-                    page.get_by_role("link", name="Reprocess evidence", exact=True)
+                    page.get_by_role("link", name="Run checks again", exact=True)
                 ).to_have_count(0)
                 expect(
-                    page.get_by_role("link", name="Choose analysis", exact=True)
+                    page.get_by_role("link", name="Analyze evidence", exact=True)
                 ).to_have_count(0)
                 expect(
                     page.get_by_role("link", name="Browse findings", exact=True)

@@ -80,6 +80,7 @@ class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
         reason=None,
         version=None,
         extra_input=None,
+        parameters=None,
     ):
         selected = {
             "id": str(uuid4()),
@@ -94,6 +95,7 @@ class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
             requested_by=self.users["owner"],
             operation=operation,
             method_version=version or get_operation(operation).version,
+            parameters=parameters or {},
             status=status,
             inputs=[selected] + ([extra_input] if extra_input else []),
         )
@@ -194,6 +196,23 @@ class AnalysisReadinessTests(EvidenceViewTestMixin, TestCase):
             self.case, "audio_metadata", [(recording_key, "Recording")]
         )[recording_key]
         self.assertEqual(state["label"], "Unsupported format")
+        self.retained(
+            call,
+            operation="audio_metadata",
+            kind="phone-call",
+            attachment=recording,
+            parameters={"timeline_only": True},
+        )
+        state = source_readiness(
+            self.case, "audio_metadata", [(recording_key, "Recording")]
+        )[recording_key]
+        self.assertEqual(state["label"], "Unsupported format")
+        with override_settings(PANDECT_ANALYSIS_MAX_BYTES=8):
+            state = source_readiness(
+                self.case, "audio_metadata", [(recording_key, "Recording")]
+            )[recording_key]
+        self.assertTrue(state["blocking"])
+        self.assertIn("size limit", state["label"])
         transcript = CallEvidenceAttachment.objects.create(
             case=self.case,
             phone_call=call,

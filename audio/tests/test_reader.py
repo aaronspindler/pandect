@@ -295,7 +295,9 @@ class RecordingReaderTests(EvidenceViewTestMixin, TestCase):
         self.assertIn("duration", mismatch["timeline_message"])
 
     @override_settings(PANDECT_ANALYSIS_MAX_BYTES=100)
-    def test_over_limit_transcript_verifies_call_audio_checksum(self):
+    def test_analysis_byte_limit_leaves_call_playback_and_verified_transcript_available(
+        self,
+    ):
         call = PhoneCallEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -310,16 +312,17 @@ class RecordingReaderTests(EvidenceViewTestMixin, TestCase):
         context = {"request": request, "case": self.case, "kind": "phone-call"}
         valid = audio_reader(context, call, attachment, review=True)
 
-        self.assertIn("16 MiB", valid["error"])
-        self.assertNotIn("play_url", valid)
+        self.assertNotIn("error", valid)
+        self.assertIn("play_url", valid)
         self.assertTrue(valid["review"]["transcript_cues"])
-        self.assertEqual(valid["review"]["transcript_cues"][0]["url"], "")
+        self.assertIn("audio_interval", valid["review"]["transcript_cues"][0]["url"])
 
         original = Path(attachment.file.path)
         content = original.read_bytes()
         original.write_bytes(content[:-1] + bytes([content[-1] ^ 1]))
         invalid = audio_reader(context, call, attachment, review=True)
         self.assertIn("checksum", invalid["error"])
+        self.assertNotIn("play_url", invalid)
         self.assertNotIn("transcript_cues", invalid["review"])
 
     def test_foreign_saved_transcript_and_revocation_do_not_leak_content(self):

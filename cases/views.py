@@ -3,22 +3,20 @@
 import logging
 from functools import partial
 
+from django.conf import settings
 from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import OperationalError, transaction
 from django.db.models import Case as CaseExpression
-from django.db.models import Count, OuterRef, Q, Subquery, Value, When
+from django.db.models import OuterRef, Q, Subquery, Value, When
 from django.db.models.deletion import ProtectedError, RestrictedError
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_http_methods
 
 from config.access import product_login_required
-from core.evidence.types import KINDS
-from core.models import EvidenceChat, ImportantItem, ImportantNote
-from geo.models import PointOfInterest
-from socialmedia.models import SocialAccount
 from ui.live import render_live
 
 from . import transfer
@@ -31,6 +29,7 @@ from .deletion import (
     CaseDeletionBlocked,
     CaseDeletionBusy,
     CaseDeletionTooLarge,
+    case_deletion_review,
     delete_case_record,
     queue_case_deletion,
 )
@@ -43,26 +42,6 @@ from .permissions import accessible_cases, get_case
 from .responses import render_case
 
 logger = logging.getLogger("pandect.cases")
-
-
-def _case_record_counts(case):
-    return {
-        "people_count": case.people.count(),
-        "vehicles_count": case.vehicles.count(),
-        "collaborator_count": case.memberships.count(),
-        "pending_invitation_count": case.invitations.filter(
-            accepted_at__isnull=True,
-            revoked_at__isnull=True,
-            expires_at__gt=timezone.now(),
-        ).count(),
-    }
-
-
-def _archive_counts(queryset):
-    return queryset.aggregate(
-        active=Count("pk", filter=Q(is_archived=False)),
-        archived=Count("pk", filter=Q(is_archived=True)),
-    )
 
 
 def _case_list_query(request):
@@ -162,6 +141,7 @@ def case_create(request):
         "cases/form.html",
         {
             "form": form,
+            "airgap": settings.PANDECT_AIRGAP,
             "case_list_url": reverse(
                 "cases:case_list", query=_case_list_query(request)
             ),
@@ -186,7 +166,18 @@ def case_delete(request, case_id):
         if case.deletion_requested_at is not None and not _deletion_can_retry(case):
             return redirect("cases:case_delete", case_id=case.pk)
         try:
-            pending = _confirmed_case_deletion(request.user, case.pk)
+            pending = _confirmed_case_deletion(
+                request.user, case.pk, request.POST.get("revision", "")
+            )
+        except StaleDeletionReview:
+            case = get_case(request.user, case_id, owner=True, review_deletion=True)
+            form.data = form.data.copy()
+            form.data.pop("confirm", None)
+            form.add_error(
+                None,
+                "The case changed. Review the current inventory and confirm again.",
+            )
+            status = 409
         except CaseDeletionBlocked, ProtectedError, RestrictedError:
             form.add_error(None, CASCADE_CONFLICT)
             status = 409
@@ -199,31 +190,28 @@ def case_delete(request, case_id):
             messages.success(request, "Case deleted. Your account is unchanged.")
             return redirect("cases:case_list")
     if case.deletion_requested_at is not None:
+        can_retry = _deletion_can_retry(case)
+        counts, revision = case_deletion_review(case) if can_retry else ({}, "")
         return render(
             request,
             "cases/deletion_status.html",
-            {"case": case, "form": form, "can_retry": _deletion_can_retry(case)},
+            {
+                "case": case,
+                "form": form,
+                "can_retry": can_retry,
+                "revision": revision,
+                **counts,
+            },
             status=status,
         )
-    evidence_counts = [
-        _archive_counts(model.objects.filter(case=case)) for model in KINDS.values()
-    ]
-    counts = {
-        **_case_record_counts(case),
-        "social_account_count": SocialAccount.objects.filter(person__case=case).count(),
-        "poi_count": PointOfInterest.objects.filter(person__case=case).count(),
-        "active_evidence_count": sum(item["active"] for item in evidence_counts),
-        "archived_evidence_count": sum(item["archived"] for item in evidence_counts),
-        "chat_count": EvidenceChat.objects.filter(case=case).count(),
-        "important_item_count": ImportantItem.objects.filter(case=case).count(),
-        "important_note_count": ImportantNote.objects.filter(item__case=case).count(),
-    }
+    counts, revision = case_deletion_review(case)
     return render_case(
         request,
         "cases/delete.html",
         case,
         form=form,
         status=status,
+        revision=revision,
         deletion_error=CASE_DELETION_MESSAGES.get(case.deletion_error, ""),
         **counts,
     )
@@ -233,16 +221,22 @@ def _deletion_can_retry(case):
     return case.deletion_requested_at <= timezone.now() - CASE_DELETION_RETRY_AFTER
 
 
+class StaleDeletionReview(Exception):
+    pass
+
+
 @transaction.atomic
-def _confirmed_case_deletion(actor, case_id):
+def _confirmed_case_deletion(actor, case_id, revision):
     case = get_case(actor, case_id, owner=True, lock=True, review_deletion=True)
+    if not constant_time_compare(revision, case_deletion_review(case)[1]):
+        raise StaleDeletionReview
     if case.deletion_requested_at is not None:
         if _deletion_can_retry(case):
-            queue_case_deletion(case)
+            queue_case_deletion(case, revision)
         return True
     try:
         delete_case_record(case, case.pk, row_limit=CASE_DELETION_WEB_ROWS)
     except CaseDeletionTooLarge:
-        queue_case_deletion(case)
+        queue_case_deletion(case, revision)
         return True
     return False

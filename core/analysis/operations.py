@@ -156,6 +156,7 @@ OPERATIONS = {
         "Compare a claim",
         compare_claim,
         COMPARISON_KINDS,
+        version="2",
         inference="text",
         context_required=True,
         max_text_characters=CLAIM_CHARACTERS,
@@ -171,13 +172,13 @@ OPERATIONS = {
         "Extract document text", documents.native_text, ("document",), version="3"
     ),
     "image_metadata": Operation(
-        "Inspect image metadata", image_metadata.image_metadata, ("image",), version="3"
+        "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
     ),
     "audio_metadata": Operation(
         "Inspect audio metadata",
         audio_metadata.audio_metadata,
         ("audio", "phone-call", "facetime"),
-        version="2",
+        version="3",
     ),
     "ocr": Operation(
         "Read text in images",
@@ -252,7 +253,7 @@ OPERATIONS = {
         text_workflows.text_topics,
         TEXT,
         additional_on_evidence=True,
-        version="2",
+        version="3",
         inference="text",
         optional_inference=("include_summary", True),
         max_text_characters=MAX_TEXT_CHARS,
@@ -269,6 +270,7 @@ OPERATIONS = {
         text_ai.content_events,
         TEXT,
         additional_on_evidence=True,
+        version="2",
         inference="text",
         max_text_characters=MAX_TEXT_CHARS,
     ),
@@ -277,7 +279,7 @@ OPERATIONS = {
         phone_ai.session_summaries,
         ("text-message",),
         additional_on_evidence=True,
-        version="4",
+        version="5",
         inference="text",
         max_text_characters=MAX_TEXT_CHARS,
     ),
@@ -299,7 +301,7 @@ OPERATIONS = {
         "Compare exchanges across channels",
         phone_workflows.cross_channel_links,
         COMMUNICATIONS,
-        version="2",
+        version="3",
         inference="text",
         optional_inference=("semantic_links", False),
         max_text_characters=MAX_TEXT_CHARS,
@@ -416,7 +418,7 @@ def get_operation(name):
 
 
 OPERATION_GROUPS = {
-    "Extract and inspect files": {
+    "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
@@ -430,7 +432,7 @@ OPERATION_GROUPS = {
             "Read candidate speech with recording timestamps and coverage gaps."
         ),
     },
-    "Read and compare text": {
+    "What does the writing show?": {
         "claim_comparison": (
             "Compare one quoted claim with selected case evidence and review "
             "supporting, conflicting and unresolved passages."
@@ -452,7 +454,7 @@ OPERATION_GROUPS = {
             "quotations."
         ),
     },
-    "Inspect communications": {
+    "How are these messages connected?": {
         "message_leads": (
             "Check a message for possible concealment or coordination and compare "
             "eligible direct accounts."
@@ -470,7 +472,7 @@ OPERATION_GROUPS = {
             "Review source-cited summaries of selected message sessions."
         ),
     },
-    "Compare locations and movement": {
+    "Where and when did events happen?": {
         "journey_claims": (
             "Compare quoted plans or reported events with selected observations, "
             "visits, and possible trips."

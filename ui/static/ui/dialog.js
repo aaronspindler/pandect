@@ -34,7 +34,7 @@
       const notes = trigger.parentElement?.querySelector("[data-notes-for]");
       if (notes) {
         notes.textContent = "Notes · " + result.note_count;
-        notes.setAttribute("aria-label", `Notes for ${notes.dataset.notesFor} (${result.note_count})`);
+        if (notes.dataset.notesFor) notes.setAttribute("aria-label", `Notes for ${notes.dataset.notesFor} (${result.note_count})`);
       }
       return true;
     }

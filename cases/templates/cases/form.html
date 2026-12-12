@@ -9,6 +9,7 @@
 </div>
 <form method="post" class="form-panel" data-unsaved-form>
 {% csrf_token %}{% include "ui/components/form_fields.html" %}
+<p class="help-text">{% if airgap %}This installation blocks external services.{% else %}External services start enabled. Configured providers may receive eligible evidence for search and analysis. You can turn this off in Case settings before adding evidence.{% endif %}</p>
 {% include 'ui/components/form_actions.html' with submit_label='Create case' cancel_url=case_list_url only %}
 </form>
 </div>

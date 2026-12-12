@@ -6,6 +6,10 @@
   {% csrf_token %}
   {% include 'ui/components/form_errors.html' with form=form %}
   {% for field in form.hidden_fields %}{{ field }}{% endfor %}
+  <div class="chat-scope">
+    <label for="{{ form.review.id_for_label }}">Review scope</label>
+    {{ form.review }}{{ form.review.errors }}
+  </div>
   <div class="chat-compose-box">
     <label class="visually-hidden" for="{{ form.question.id_for_label }}">{% if thread %}Follow-up question{% else %}Question{% endif %}</label>
     {{ form.question }}

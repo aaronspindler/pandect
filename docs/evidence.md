@@ -14,6 +14,8 @@ from the full results. **Back to finding** and
 **Back to reply** return from cited originals to their referring screens.
 Marking an original important or opening its notes keeps the quoted text,
 document page, or recording interval when the citation supplies that location.
+Opening notes, marking an item or editing its details also preserves a
+manually selected document page.
 
 Readers keep originals beside their source-linked findings. **Findings (count)**
 near the title jumps to every current finding citing the record or its attachments,
@@ -25,7 +27,8 @@ notes](cases.md#important-items) and [Processing](analysis.md#retained-processin
 
 Text messages use a compact message excerpt, reported sender, and reported time
 as their evidence-list label and reader heading. Times use the current display
-timezone; missing times say **Time not recorded**. Excerpts take the first 80
+timezone. A date without a clock time keeps its source calendar day and
+missing times say **Time not recorded**. Excerpts take the first 80
 source characters, collapse whitespace, and mark longer messages with an ellipsis.
 The full original, saved title and import attribution remain available.
 
@@ -33,7 +36,9 @@ The full original, saved title and import attribution remain available.
 
 Owners and editors can open **Evidence → Prepare evidence packet** to choose up
 to 12 active records across searches and pages. **Case evidence** shows
-available sources. **Selected sources** shows what you have collected and
+available sources. Choose **Add selected sources** before paging or changing
+filters. Checking a box alone leaves the choice on the current page.
+**Selected sources** shows what you have collected and
 lets you remove sources. **Clear filters** keeps those selections.
 **Prepare exhibits** makes one exhibit per
 source. Use the original to check wording and record a page, message or time
@@ -49,8 +54,13 @@ A retained-source checksum identifies the original and cannot verify a redacted
 excerpt or interpretation.
 
 Pandect does not save the packet as case evidence or send it to an external
-service. Keep the editing page open while working. Download rechecks your access
-and the availability of every selected source. Once downloaded, the file is
+service. The three steps are selection, exhibit preparation and final review.
+Use **Edit packet** to revise the draft from the preview. Returning to the
+source picker discards exhibit edits. With JavaScript, leaving a modified
+draft prompts a warning. Download rechecks your access
+and the availability of every selected source. If a source disappears,
+the editor keeps the submitted drafts for the remaining active sources.
+Check the numbering and preview again before downloading. Once downloaded, the file is
 outside Pandect's access controls.
 
 ## Investigator workflow
@@ -67,6 +77,8 @@ locations, [call history CSVs](#call-history-csv-import),
 Message imports retain the originals and let investigators confirm participants
 before publishing ready messages. Instagram import stages its sources privately
 and creates evidence on confirmation. Cancel or expiry clears its staging.
+Before submitting, check the processing notice for configured storage,
+indexing and automatic analysis destinations and the material involved.
 New evidence queues built-in checks and eligible checks using the
 [case's selected AI backend](cases.md#external-ai-and-hosted-search) after publication. Follow
 progress in **Processing**.
@@ -88,17 +100,21 @@ from, the form explains the prerequisite and links to **Add person** or
 Review titles, categories and provenance before uploading. Filenames seed
 titles. Browser-declared image/audio types suggest categories, with Document
 as the fallback. **Shared source details** applies until you edit an individual
-field, including clearing it. **Use shared details** restores the shared value.
-Collection times use the displayed timezone.
+field, including clearing it. **Reset to shared details** restores all four
+shared values for that file. Collection times use the displayed timezone.
 
 Batches send one file at a time. Saved records remain available if another file
-fails. Correct known validation errors or retry the frozen submission when
-confirmation was interrupted. **Stop after this file** pauses pending entries.
+fails. Follow the running totals, open saved records in a new tab or choose
+**Show failed files** to correct and retry a subset. If storage is full or
+busy, remove that file or retry once capacity is available. Retry the frozen
+submission when confirmation was interrupted. **Stop after this file** pauses
+pending entries.
 A reload may require file reselection. Use the single-document form without
 JavaScript and **Change type** for other evidence types. See [batch states and
 fallbacks](interface-design.md#evidence-creation-and-batch-uploads).
 
-**Filter evidence** uses hosted ranked search to narrow the collection.
+**Search evidence content** uses up to 50 ranked active passages to narrow
+the collection. Archived records are excluded from keyword matches.
 A matching transcript or finding can link to its passage. Clear the keyword
 query to browse when hosted search is unavailable. Structured **Filters** for
 type, related person, and active or archived state still work. Related person
@@ -183,7 +199,9 @@ event time separately from collection/upload. Calls accept optional duration suc
 as `00:01:30`: zero is valid, blank unknown. Time, duration, and identity are not inferred.
 
 Forms/display use the labelled [account/device timezone](cases.md#account-settings);
-stored instants/canonical downloads use UTC.
+stored instants/canonical downloads use UTC. Date-only messages keep the
+reported day in the conversation list, reader, original and message selectors.
+No time or timezone conversion is applied to that day.
 
 Participants, event time/duration, and message text are immutable. Display names
 follow current person records; retained UUIDs preserve original, unverified
@@ -196,10 +214,13 @@ evidence; whole-case deletion removes both.
 From **Add evidence → Import records**, choose **Import call history CSV**.
 Choose the CSV file and continue. For a CSV already retained in the case, use
 **Import call history CSV** from its Document actions. **Cancel** returns to
-the selected Document or to Add evidence with its filters and selection. The
-uploaded CSV stays in Evidence if you leave during source review.
+the selected Document or to Add evidence with its filters and selection.
+The prepared review keeps the Add evidence return link across pages, saved
+choices and publication. The uploaded CSV stays in Evidence if you leave
+during source review.
 
-In source review, choose or add the line or account before preparing the calls.
+In source review, select an existing line or account or expand **Use a new
+source instead** and enter a label. Supply exactly one source.
 Source labels are unique within the case regardless of capitalization.
 Pandect defaults the export timezone to your account timezone, or
 `America/Toronto` when the account has no timezone. Use **Change export
@@ -230,7 +251,9 @@ The review flags possible repeats in distinct exports from the same source.
 Inspect both sides, then keep or skip the flagged rows with individual
 exceptions. Both originals and the skipped rows remain available for review. Rows
 with ambiguous or nonexistent times stay in review with the original clock and
-reason while ready calls publish.
+reason while ready calls publish. **Publish calls** covers eligible rows across
+all pages, using the saved person and overlap choices. The result lists
+published, skipped and held totals.
 
 Each published call appears in **Evidence** and **Chronology** and links to its
 source row. Calls can appear with either or both people unlinked. Evidence
@@ -242,7 +265,11 @@ Pair-based analysis requires two linked people.
 
 ### Reading conversations
 
-**Case Tools → Conversations** lists each imported Instagram thread under
+In **Case Tools → Conversations**, owners and editors can open **Import messages**
+for CSV, HTML, Instagram and screenshot imports. When people share a name,
+use the distinguishing details in the person choices before linking records.
+
+The list groups imported Instagram threads under
 **Instagram**, with links to its original JSON pages and attached evidence. Open
 **JSON source** on a message to verify the original object and its page checksum.
 See [Instagram message imports](analysis-communications.md#instagram-message-imports)
@@ -256,7 +283,9 @@ the reader starts loading the next page before you reach the edge. You can also
 use the earlier and later links without JavaScript or after a loading failure.
 If the active messages change, reload the conversation before loading more.
 Open CSV and HTML group messages from the import result or **Evidence**. **Info**
-shows the retained export, source row and sender details.
+shows the retained export, source row and sender details. Archived attachments
+show a count and a link to **Browse archived evidence**. Their names and
+thumbnails stay out of the conversation.
 
 In a conversation between two people, owners and editors can choose **Add voice
 note**. Select the reported sender and recipient, enter the sent time if known,
@@ -300,7 +329,9 @@ ignoring case and counting each matching timeline row once. It works with
 external AI disabled. The search opens directly at the first highlighted match.
 **Previous match** and **Next match** jump to the highlighted text in another
 matching message, with nearby messages available for context. A long matching
-message shows the excerpt around its match. **Clear search** keeps your place.
+message shows the excerpt around its match. From the matching original, choose
+**Back to conversation match** to return to the search and selected message.
+**Clear search** keeps your place.
 Use the earlier and later links for more context, or scroll away from the match
 to resume automatic loading.
 Ctrl+F and Cmd+F still open your browser's Find tool.
@@ -543,6 +574,11 @@ the last attachment of an attachment-only message also includes that message in
 the confirmation inventory. Archiving an attachment hides it from the active
 transcript. Restoring it makes it visible again.
 
+Deleting an Instagram message or source page also removes pending supplements
+for its thread. The confirmation includes staged uploads and any reserved
+publication copies, even if a failed import stopped before writing them.
+The worker skips an old publication request after the review is removed.
+
 Permanently deleting a voice note's Audio original includes the note in the
 confirmation inventory. Deleting the note includes its Audio evidence and file
 unless they also support a surviving imported message.
@@ -731,6 +767,9 @@ backends without a filesystem `.path`. See
 [coordinated backups](operations.md#database-backup-and-restoration) for the
 database and storage requirements.
 
+When downloads are busy, the recovery page links back to the original evidence
+and offers a retry of that download after a minute.
+
 Product upload/detail/download/archive/delete recheck current access and parent
 case. Private readers also validate the stored key against its record's case and
 file namespace before opening it. Attachments use `application/octet-stream`,
@@ -757,6 +796,17 @@ ownership and check for retained database references before removing any file.
 ```sh
 docker compose exec web python manage.py retry_file_cleanup --dry-run
 docker compose exec web python manage.py retry_file_cleanup --limit 1000
+```
+
+If a worker missed the 24-hour deadline for clearing Instagram staging,
+check for overdue drafts, failed reviews and interrupted publications. Run the
+bounded recovery command until none remain. It rechecks each review under the
+case lock and preserves waiting, active and completed publications. A missing
+or failed delivery, or one running for at least 45 minutes, counts as interrupted.
+
+```sh
+docker compose exec web python manage.py expire_instagram_reviews --dry-run
+docker compose exec web python manage.py expire_instagram_reviews --limit 25
 ```
 
 Failed new evidence or call-audio saves roll back the database before removing

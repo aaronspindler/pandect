@@ -62,9 +62,10 @@ def additional_operations(kind, item):
 def evidence_findings_context(case, kind, item, params, *, form=None):
     """Keep analysis outcomes independent from the evidence collection page."""
     runs = evidence_runs(case, kind, item.pk)
-    batches = CaseAnalysisBatch.objects.filter(
-        case=case, scope__contains={"type": "added", "kind": kind, "id": str(item.pk)}
-    )
+    added = Q(scope__contains={"type": "added", "kind": kind, "id": str(item.pk)})
+    if kind == "image":
+        added |= Q(scope__contains={"type": "added", "image_ids": [str(item.pk)]})
+    batches = CaseAnalysisBatch.objects.filter(added, case=case)
     preparing = batches.filter(status=CaseAnalysisBatch.Status.QUEUED).first()
     latest_batch = preparing or batches.first()
     page = Paginator(runs, 25).get_page(params.get("results_page"))

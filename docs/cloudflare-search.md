@@ -11,6 +11,13 @@ reflect the ranked passages returned. **Browse case evidence** opens the
 retained collection. Clear the query to browse collections when hosted search
 is unavailable.
 
+Quick matches show up to six passages. Opening all results from a filtered
+search carries the selected record type and dates forward. **Search evidence
+content** and the packet picker use up to 50 ranked passages from active
+records. Multiple passages can point to one record. Archived-only Evidence
+browsing skips the hosted query. Clear keywords to keep browsing with the
+remaining filters, including archived records.
+
 For retained text, a passage link highlights the verified portion of the
 original. When a search chunk also contains metadata, a phrase in the original
 can still be highlighted. A metadata-only match opens the record. A direct
@@ -160,22 +167,40 @@ items individually. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
 
-With R2, Pandect stages up to 16 exact object changes per Cloudflare source
-sync. It saves the selected keys before changing R2 so an interrupted
-delivery replays the same selection. Smaller syncs limit changes sent to
-Vectorize. Pandect checks small deltas by exact key and can page through the
-inventory for a full recheck. Pandect may cancel its own source job after
-eight minutes without a job heartbeat or a verified upload, or after one
-hour of job runtime. It rechecks the job ID, batch description, and latest
-activity before cancelling. If Cloudflare is running a different job, Pandect
-waits for it to finish.
+With R2, the worker prepares up to 64 passages at a time and reserves up to
+256 upload keys per delivery. Up to 16 threads validate and write passages
+concurrently. Each thread rechecks case access before every upload and can
+hold one database connection. Allow for these connections per active R2
+upload when sizing the worker pool. Pandect saves a separate usage record
+per attempt in one transaction. An interrupted delivery replays only the
+reserved keys without a confirmed write.
+During initial discovery, a large case gets an early source sync after at
+least 256 staged uploads so investigators can search the first results.
+Pandect then stages the remaining backlog for one bulk sync. Removals take
+priority in groups of up to 16 and can trigger an earlier sync. A requested
+full recheck first finishes any outstanding writes and sync.
+
+Pandect checks small changes by exact key. For large uploads it pages through
+the Cloudflare inventory when that takes fewer requests. Verified passages
+become searchable as the job runs. A stable scan after the job ends confirms
+coverage and removals. Retrying the final pause preserves that verified scan.
+The Processing panel can show many passages awaiting indexing while the
+worker fills R2. Upgrading an active worker keeps its current job and
+receipts. The next uploads use bulk staging automatically.
+
+Pandect may cancel its own source job after eight minutes without a heartbeat
+or a verified upload, or after an hour without new verified uploads on a bulk
+job. Small jobs have a one-hour limit. Pandect rechecks the job ID, batch
+description and latest activity before cancelling. If Cloudflare is running
+a different job, Pandect waits for it to finish.
 When a finished job reports `vectorize_rate_limited`, misses an upload, or
 retains an item whose R2 object is gone, Pandect requests one fresh source
 sync for that batch after a cooldown. It can retry an exact item for other
 transient indexing errors and delete residual items whose R2 objects are
 verified absent. A repair pass spends a retry only when it submits work or
-schedules a source sync. The staged keys, retry budget, and batch deadline
-carry over to the replacement job. Pandect verifies receipts and inventory
+schedules a source sync. The staged keys, retry budget and deadline carry
+over to the replacement job. Verified bulk progress extends the one-day
+deadline. Pandect verifies receipts and inventory
 before reporting coverage or removal.
 Pandect checks current case permissions before requesting a sync. It checks
 that indexing is paused before staging and reapplies the pause after verifying
@@ -208,6 +233,12 @@ recorded status check for an individual passage. Previously indexed passages
 under recheck can still supply results after Pandect verifies the current source.
 An indexing request can time out while removing an obsolete passage. The panel
 reports the indexing error and shows how many known passages await removal.
+
+If Pandect cannot check storage for an original or a contributor to a passage,
+the worker keeps its receipt and retries after 15, 60 and 240 seconds.
+Processing shows incomplete coverage if those retries fail. Restore access to
+the files and select **Resume indexing**. A confirmed missing original still
+retires the affected passage.
 
 Case owners and editors can select **Recheck and resync index**, including while
 ordinary indexing is underway. The worker compares the current eligible case

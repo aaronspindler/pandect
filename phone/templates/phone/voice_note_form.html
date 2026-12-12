@@ -1,4 +1,5 @@
 {% extends 'ui/base.html' %}
+{% load evidence_processing %}
 {% block title %}Add voice note · {{ first_person }} and {{ second_person }}{% endblock %}
 {% block content %}
 <div class="page-content">
@@ -7,6 +8,7 @@
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
     {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
     {% if form.errors %}<p class="muted">Select the original file again before retrying.</p>{% endif %}
+    {% processing_notice case 'audio' 'text-message' %}
     <div class="actions"><button class="button button-primary" type="submit">Save voice note</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>
 </div>

@@ -79,13 +79,27 @@ def span_for(form, field, occurrence, source):
     return None
 
 
-def offset_time(value):
+def offset_time(value, local_zone=""):
     if not value:
         return None
     try:
-        instant = parse_datetime(value)
+        instant = (
+            parse_datetime(value) if re.search(r"[T ]\d{2}:\d{2}", value) else None
+        )
     except ValueError:
         instant = None
+    if instant and timezone.is_naive(instant) and local_zone:
+        if local_zone != timezone.get_current_timezone_name():
+            raise ValidationError(
+                "Your timezone changed. Check the time and choose the timezone again."
+            )
+        try:
+            instant = forms.DateTimeField().clean(instant)
+        except ValidationError as error:
+            raise ValidationError(
+                "This clock time occurs twice or does not exist. "
+                "Check the source and enter the UTC offset."
+            ) from error
     if instant is None or timezone.is_naive(instant):
         raise ValidationError(
             "Enter a date and time with its UTC offset, such as 2026-11-21 14:00-05:00."
@@ -132,11 +146,18 @@ class InterpretationForm(forms.Form):
             ("anchored_relative", "Relative time with a cited reference"),
         ),
     )
+    local_zone = forms.ChoiceField(
+        label="Times without a UTC offset",
+        required=False,
+    )
     time_start = forms.CharField(
         label="Start time",
         max_length=48,
         required=False,
-        help_text="Include the UTC offset, for example 2026-11-21 14:00-05:00.",
+        help_text=(
+            "Required for explicit and relative times. "
+            "Enter 2026-11-21 14:00-05:00 or choose the local timezone above."
+        ),
     )
     time_end = forms.CharField(
         label="End time",
@@ -159,8 +180,16 @@ class InterpretationForm(forms.Form):
         label="Statement cancelled or corrected", required=False
     )
 
-    def __init__(self, data=None, *, subjects, option, references, claims):
+    def __init__(
+        self, data=None, *, subjects, option, references, claims, editing=None
+    ):
         super().__init__(data)
+        zone = timezone.get_current_timezone_name()
+        self.fields["local_zone"].choices = [
+            ("", "Require an offset in each time"),
+            (zone, f"Interpret in {zone}"),
+        ]
+        self.editing = editing
         self.option = option
         self.references = references
         self.claims = claims
@@ -176,20 +205,41 @@ class InterpretationForm(forms.Form):
         if option["claim"]:
             self.fields["quote"].disabled = True
             self.initial.update(quote=option["quote"], status=option["claim"]["status"])
+        if editing:
+            original = editing["claim"]
+            self.fields["quote"].disabled = True
+            self.initial.update(original)
+            self.initial.update(
+                quote=editing["quote"], subject=original.get("subjects", [])
+            )
+            if original.get("time_end") == original.get("time_start"):
+                self.initial["time_end"] = ""
+            if reference := original.get("reference"):
+                self.initial.update(
+                    reference_source=reference["source_id"],
+                    reference_quote=editing["reference"],
+                    reference_occurrence=str(reference["start"]),
+                )
+            if target := original.get("applies_to"):
+                self.initial["applies_to"] = next(
+                    str(i)
+                    for i, row in enumerate(claims)
+                    if all(row["claim"][key] == value for key, value in target.items())
+                )
         self.positions = {}
         for name, source, quote_field in (
             ("occurrence", option["source"], "quote"),
             (
                 "reference_occurrence",
-                references.get(self.data.get("reference_source")),
+                references.get(self["reference_source"].value()),
                 "reference_quote",
             ),
         ):
             positions = (
-                occurrence_choices(source.text, self.data.get(quote_field, ""))
+                occurrence_choices(source.text, self[quote_field].value())
                 if source
-                and self.is_bound
-                and not (name == "occurrence" and option["claim"])
+                and (self.is_bound or editing)
+                and not (name == "occurrence" and (option["claim"] or editing))
                 else []
             )
             self.positions[name] = positions
@@ -200,20 +250,27 @@ class InterpretationForm(forms.Form):
             )
             if not self.fields[name].choices:
                 self.fields[name].widget = forms.HiddenInput()
+                self.initial.pop(name, None)
         if not claims:
             self.fields["applies_to"].widget = forms.HiddenInput()
 
     def clean_time_start(self):
-        return offset_time(self.cleaned_data["time_start"])
+        return offset_time(
+            self.cleaned_data["time_start"], self.cleaned_data.get("local_zone")
+        )
 
     def clean_time_end(self):
-        return offset_time(self.cleaned_data["time_end"])
+        return offset_time(
+            self.cleaned_data["time_end"], self.cleaned_data.get("local_zone")
+        )
 
     def clean(self):
         data = super().clean()
         claim = self.option["claim"]
         if claim:
             claim = dict(claim)
+        elif self.editing:
+            claim = {k: self.editing["claim"][k] for k in ("source_id", "start", "end")}
         else:
             claim = span_for(self, "quote", "occurrence", self.option["source"]) or {}
         if data.get("subject"):

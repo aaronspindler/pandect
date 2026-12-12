@@ -11,7 +11,7 @@
     <div><dt>Receiving installation</dt><dd>{{ receiving_host }}</dd></div>
     <div><dt>Maximum package size</dt><dd>{{ max_package_bytes|filesizeformat }} ({{ max_package_bytes }} bytes)</dd></div>
   </dl>
-  <p>Have the <code>.pandect</code> file and its recovery code ready.</p>
+  <p>Upload the package, unlock it and review the inventory before importing. Have the <code>.pandect</code> file and its recovery code ready.</p>
   <form method="post">
     {% csrf_token %}
     <button class="button button-primary" type="submit">Start import</button>

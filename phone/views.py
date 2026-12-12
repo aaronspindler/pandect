@@ -144,6 +144,7 @@ def add_attachment(request, case_id, kind, evidence_id):
         case_context(case, request.user)
         | {
             "item": item,
+            "kind": kind,
             "reader_url": reader_url,
             "form": form,
             "max_text_bytes": settings.PANDECT_MAX_TEXT_BYTES,

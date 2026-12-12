@@ -205,6 +205,24 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
             self.client.get(queued.url).context["back_to_analysis"], collection
         )
 
+    def test_local_time_requires_an_explicit_zone_and_unambiguous_instant(self):
+        from django.core.exceptions import ValidationError
+        from django.utils import timezone
+
+        from geo.journey_claim_forms import offset_time
+
+        with timezone.override("America/Toronto"):
+            self.assertTrue(
+                offset_time("2026-07-01 14:30", "America/Toronto").endswith("-04:00")
+            )
+            for when in ("2026-11-01 01:30", "2026-03-08 02:30", "2026-11-01"):
+                with self.assertRaises(ValidationError):
+                    offset_time(when, "America/Toronto")
+            with self.assertRaises(ValidationError):
+                offset_time("2026-07-01 14:30")
+            with self.assertRaises(ValidationError):
+                offset_time("2026-07-01 14:30", "UTC")
+
     def test_no_js_retains_earlier_interpretation_and_links_cancellation(self):
         first = self.interpret(self.prepare(), quote="First plan.")
         added = self.post(action="add", draft=first.context["draft"])
@@ -215,10 +233,17 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
             applies_to="0",
         )
         self.assertContains(second, "Applies to")
-        self.post(action="queue", draft=second.context["draft"])
+        edit = self.post(edit="0", draft=second.context["draft"])
+        self.assertContains(edit, "Edit interpretation")
+        self.assertContains(edit, "1 linked cancellation")
+        self.assertEqual(edit.context["form"]["quote"].value(), "First plan.")
+        revised = self.interpret(edit.context["draft"], address="Changed reading")
+        self.assertContains(revised, "Changed reading")
+        self.post(action="queue", draft=revised.context["draft"])
         run = AnalysisRun.objects.get(operation="journey_claims")
         proposal, cancellation = run.parameters["claims"]
         self.assertEqual(cancellation["applies_to"]["start"], proposal["start"])
+        self.assertEqual(proposal["address"], "Changed reading")
 
     def test_cannot_queue_unreviewed_or_cross_case_inputs_or_forged_subject(self):
         draft = self.prepare()
@@ -379,6 +404,22 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
             reference_quote="20 November 2026 in UTC",
         )
         self.assertContains(referenced, "Time reference")
+        edit = self.post(edit="0", draft=referenced.context["draft"])
+        form = edit.context["form"]
+        self.assertFalse(form["reference_occurrence"].value())
+        self.assertFalse(form["time_end"].value())
+        self.assertContains(
+            self.interpret(
+                edit.context["draft"],
+                time_basis="anchored_relative",
+                reference_source=form["reference_source"].value(),
+                reference_quote=form["reference_quote"].value(),
+            ),
+            "Queue comparison",
+        )
+        self.assertEqual(
+            self.post(remove="0", draft=edit.context["draft"]).status_code, 404
+        )
         queued = self.post(action="queue", draft=referenced.context["draft"])
         self.assertEqual(queued.status_code, 302)
         removed = self.post(remove="0", draft=referenced.context["draft"])

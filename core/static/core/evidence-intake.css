@@ -9,3 +9,20 @@
   line-height:1.35;
   overflow-wrap:anywhere;
 }
+[data-intake-method] > summary { min-height:44px; cursor:pointer; }
+[data-intake-method] > summary h2 { display:inline; font-size:1.25rem; }
+[data-intake-method] > summary span { display:block; font-size:.875rem; margin-block:.25rem; }
+
+@media (min-height: 40rem) {
+  .upload-queue.is-uploading [data-upload-status] {
+    position:sticky;
+    top:0;
+    z-index:1;
+    padding:.5rem 0;
+    background:var(--surface);
+    border-bottom:1px solid var(--divider);
+  }
+  .upload-queue.is-uploading :is(input, textarea, select, summary, button, a) {
+    scroll-margin-top:6rem;
+  }
+}

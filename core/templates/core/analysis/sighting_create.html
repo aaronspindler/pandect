@@ -26,7 +26,7 @@
       </details>
     </div>
     {% empty %}
-    <p>No direct connections from available comparisons. Choose another anchor or run an applicable check in Additional analysis.</p>
+    <p>No direct connections from available comparisons. Choose another anchor or run a comparison first.</p>
     {% endfor %}
     {{ form.links.errors }}
   </fieldset>
@@ -58,7 +58,7 @@
   </details>
   <div class="form-actions"><button class="button button-primary" type="submit">Save proposal</button></div>
   {% else %}
-  <p><a class="record-link" href="{% url 'core:analysis:create' case.pk %}">Additional analysis</a></p>
+  <p><a class="record-link" href="{% url 'core:analysis:create' case.pk %}">All analysis methods</a></p>
   {% endif %}
 </form>
 <details class="disclosure">

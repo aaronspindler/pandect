@@ -1,6 +1,6 @@
 from contextlib import ExitStack, nullcontext
 from io import BytesIO
-from tempfile import SpooledTemporaryFile
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.error import HTTPError
@@ -43,7 +43,6 @@ class PrivateR2StorageTests(SimpleTestCase):
     def test_reads_use_a_short_lived_sigv4_url_and_return_seekable_media(self):
         response = ObjectResponse(b"abcdef", content_length=6)
         with (
-            patch("core.r2_storage.SPOOL_MEMORY_BYTES", 2),
             patch(
                 "core.r2_storage._read_opener.open", return_value=response
             ) as request,
@@ -52,7 +51,7 @@ class PrivateR2StorageTests(SimpleTestCase):
             self.assertEqual(original.read(3), b"abc")
             original.seek(1)
             self.assertEqual(original.read(), b"bcdef")
-            self.assertTrue(original.file._rolled)
+            self.assertFalse(original.file.writable())
         self.assertTrue(original.closed)
         self.assertTrue(response.closed)
         request.assert_called_once()
@@ -223,7 +222,7 @@ class PrivateR2StorageTests(SimpleTestCase):
             (b"12345", None),
             (b"12", 3),
         ):
-            spool = SpooledTemporaryFile(mode="w+b")
+            spool = NamedTemporaryFile(delete=False)
             with (
                 self.subTest(payload=payload, announced_size=announced_size),
                 self.settings(PANDECT_MAX_FILE_BYTES=4),
@@ -232,7 +231,7 @@ class PrivateR2StorageTests(SimpleTestCase):
                     return_value=ObjectResponse(payload, announced_size),
                 ),
                 patch(
-                    "core.r2_storage.SpooledTemporaryFile",
+                    "core.r2_storage.NamedTemporaryFile",
                     return_value=spool,
                 ),
                 self.assertRaisesMessage(

@@ -2,12 +2,11 @@
 
 from itertools import groupby
 
-from core.parser_contract import MAX_AUDIO_SECONDS
-
 TIMELINE_VERSION = 1
 PEAKS_PER_SECOND = 10
 MAX_WAVEFORM_POINTS = 512
 MAX_MARKERS = 96
+MAX_QUIET_RANGES = 900
 MIN_QUIET_SECONDS = 2
 QUIET_MAX_PEAK = 8  # About -72 dBFS. Check every sample, including both channels.
 RISE_MIN_PEAK = 6554  # 20% of full scale.
@@ -26,7 +25,15 @@ def pcm_peaks(samples, rate, channels):
     return peaks
 
 
-def recording_timeline(peaks, rate, frames, quality_intervals):
+def add_clipping_marker(markers, start, end):
+    """Merge consecutive near-full-scale windows, keeping the earliest ranges."""
+    if markers and markers[-1]["end"] == start:
+        markers[-1]["end"] = end
+    elif len(markers) < MAX_MARKERS:
+        markers.append({"start": start, "end": end, "label": "Near-full-scale samples"})
+
+
+def recording_timeline(peaks, rate, frames, clipping):
     def bounds(first, last):
         return first * rate // PEAKS_PER_SECOND, min(
             last * rate // PEAKS_PER_SECOND, frames
@@ -42,32 +49,21 @@ def recording_timeline(peaks, rate, frames, quality_intervals):
             quiet.append(
                 {"start": (start + padding) / rate, "end": (end - padding) / rate}
             )
+            if len(quiet) == MAX_QUIET_RANGES:
+                break
         index = end_index
 
-    markers = []
-    for interval in quality_intervals:
-        if interval["full_scale_fraction"] < 0.01:
-            continue
-        if markers and markers[-1]["end"] == interval["start"]:
-            markers[-1]["end"] = interval["end"]
-        else:
-            markers.append(
-                {
-                    "start": interval["start"],
-                    "end": interval["end"],
-                    "label": "Near-full-scale samples",
-                }
-            )
-
+    rises = []
     last_rise = -PEAKS_PER_SECOND
-    for index, peak in enumerate(peaks[1:], 1):
+    for index in range(1, len(peaks)):
+        peak = peaks[index]
         if (
             index - last_rise >= PEAKS_PER_SECOND
             and peak >= RISE_MIN_PEAK
             and peak >= 4 * peaks[index - 1]
         ):
             start, end = bounds(index, index + 1)
-            markers.append(
+            rises.append(
                 {
                     "start": start / rate,
                     "end": end / rate,
@@ -75,6 +71,8 @@ def recording_timeline(peaks, rate, frames, quality_intervals):
                 }
             )
             last_rise = index
+            if len(rises) == MAX_MARKERS:
+                break
 
     count = min(len(peaks), MAX_WAVEFORM_POINTS)
     waveform = []
@@ -83,6 +81,7 @@ def recording_timeline(peaks, rate, frames, quality_intervals):
         end = (index + 1) * len(peaks) // count
         waveform.append(round(max(peaks[start:end]) / 32768, 6))
 
+    markers = clipping + rises
     markers.sort(key=lambda marker: (marker["start"], marker["end"]))
     return {
         "version": TIMELINE_VERSION,
@@ -98,7 +97,7 @@ def _number(value, ceiling):
 
 
 def _valid_ranges(entries, duration, *, markers=False):
-    limit = MAX_MARKERS if markers else MAX_AUDIO_SECONDS // MIN_QUIET_SECONDS
+    limit = MAX_MARKERS if markers else MAX_QUIET_RANGES
     keys = {"start", "end", "label"} if markers else {"start", "end"}
     if not isinstance(entries, list) or len(entries) > limit:
         return False
@@ -133,8 +132,8 @@ def valid_timeline(data):
         return False
     duration, waveform = data["duration_seconds"], data["waveform"]
     return (
-        _number(duration, MAX_AUDIO_SECONDS)
-        and duration > 0
+        type(duration) in (int, float)
+        and 0 < duration < float("inf")
         and isinstance(waveform, list)
         and 0 < len(waveform) <= MAX_WAVEFORM_POINTS
         and all(_number(peak, 1) for peak in waveform)

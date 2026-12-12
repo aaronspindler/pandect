@@ -13,9 +13,10 @@
   </div>{% endif %}
 </div>
 {% url 'people:list' case_id=case.pk as clear_url %}
-{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='people-search' label='Search people' placeholder='Name, contact, or username' clear_url=clear_url only %}
+{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='people-search' label='Search people' placeholder='Name, contact, or username' clear_url=clear_url search_permitted=search_permitted only %}
 {% partialdef collection inline %}
 <div data-collection-kind="people" data-collection-count="{{ page_obj.paginator.count }}"{% if not page_obj.object_list and not query and not search_notice %} data-collection-empty{% endif %}>
+{% if query and not search_notice %}<p class="muted">Matches are drawn from up to 50 ranked passages.</p>{% endif %}
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
 {% elif page_obj.object_list %}

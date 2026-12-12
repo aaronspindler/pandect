@@ -8,8 +8,8 @@
   <h1>Processing</h1>
   <div class="actions" id="processing-actions" tabindex="-1">
     {% if can_edit %}
-    <a class="button button-primary" href="{% url 'core:analysis:create' case.pk %}">Choose analysis</a>
-    <a class="button button-secondary" href="{% url 'core:analysis:reprocess' case.pk %}">Reprocess evidence</a>
+    <a class="button button-primary" href="{% url 'core:analysis:create' case.pk %}">Analyze evidence</a>
+    <a class="button button-secondary" href="{% url 'core:analysis:reprocess' case.pk %}">Run checks again</a>
     {% endif %}
     <a class="record-link" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
   </div>
@@ -33,12 +33,11 @@
 </div>
 
 {% partialdef activity inline %}
-<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if scan_refresh_ms %} data-live-refresh-after="{{ scan_refresh_ms|unlocalize }}"{% endif %}{% if not live_pending %} data-live-outcome="Processing activity finished. Check Pending, Completed, and Failed for updates."{% endif %}>
-  <section class="processing-panel" aria-labelledby="pending-heading">
-    <h2 id="pending-heading" tabindex="-1">Pending</h2>
+<div id="processing-activity" class="processing-activity" data-live-region data-live-poll="{{ live_pending|yesno:'true,false' }}"{% if scan_refresh_ms %} data-live-refresh-after="{{ scan_refresh_ms|unlocalize }}"{% endif %}{% if not live_pending %} data-live-outcome="Processing activity finished. Check reviews, results and failures for updates."{% endif %}>
+  <section class="processing-panel" aria-labelledby="review-heading">
+    <h2 id="review-heading" tabindex="-1">Needs review</h2>
     {% if pending_reviews %}
     <div class="processing-group">
-      <h3>Needs review</h3>
       {% for run in message_reviews %}
         {% include 'core/analysis/processing_run.html' with history_suffix='?reviews=messages' message_review=True row_action='Review import' %}
       {% endfor %}
@@ -55,7 +54,7 @@
       {% for item in call_reviews %}
         {% include 'phone/call_history_processing_row.html' with row_action='Review call import' %}
       {% endfor %}
-      {% include 'ui/components/pagination.html' with page=call_reviews label='Call import review pages' query=request.GET parameter='call_reviews_page' anchor='pending-heading' only %}
+      {% include 'ui/components/pagination.html' with page=call_reviews label='Call import review pages' query=request.GET parameter='call_reviews_page' anchor='review-heading' only %}
       {% if address_reviews %}
         <div id="trip-address-reviews">
           <h4>Trip addresses</h4>
@@ -66,11 +65,14 @@
         </div>
       {% endif %}
     </div>
-    {% endif %}
+    {% else %}<p class="processing-empty muted">Nothing is waiting for review.</p>{% endif %}
+  </section>
+  <section class="processing-panel" aria-labelledby="pending-heading">
+    <h2 id="pending-heading" tabindex="-1">Waiting</h2>
     {% if address_pending_count %}
     <p class="processing-meta">{{ address_pending_count }} trip address check{{ address_pending_count|pluralize }} in progress.</p>
     {% endif %}
-    {% with work=pending_work heading="pending-heading" pager_prefix="Pending" row_action="View details" %}
+    {% with work=pending_work heading="pending-heading" pager_prefix="Waiting" row_action="View details" %}
       {% partial active_work %}
     {% endwith %}
     {% if active_batches %}
@@ -86,8 +88,8 @@
         <a class="record-link" href="#case-search-index-progress">View search indexing progress</a>
       </div>
     {% endif %}
-    {% if not pending_work.present and not active_batches and not pending_reviews and not search_pending and not address_pending_count %}
-      <p class="processing-empty muted">Nothing is queued or waiting for review.</p>
+    {% if not pending_work.present and not active_batches and not search_pending and not address_pending_count %}
+      <p class="processing-empty muted">Nothing is queued.</p>
     {% endif %}
   </section>
 
@@ -106,8 +108,9 @@
 {% include 'ui/components/refresh_saved.html' with saved_scope='processing history' %}
 {% partialdef completed inline %}
 <section id="processing-completed-live" class="processing-panel" aria-labelledby="completed-heading" data-live-region data-live-saved="{{ completed_count|yesno:'true,false' }}">
-  <h2 id="completed-heading" tabindex="-1">Completed</h2>
+  <h2 id="completed-heading" tabindex="-1">Finished</h2>
   {% if completed_count %}
+    <p class="processing-meta">Includes partial and unsupported checks. Finished preparation means checks were queued.</p>
     {% if completed_runs %}
     <div class="processing-group">
       <h3>Recent checks</h3>
@@ -125,7 +128,7 @@
     {% endif %}
     {% if completed_batches %}
     <div class="processing-group">
-      <h3>Recent preparation</h3>
+      <h3>Recently prepared work</h3>
       {% for item in completed_batches %}{% with row_action='View checks' %}{% partial preparation_row %}{% endwith %}{% endfor %}
     </div>
     {% endif %}
@@ -245,10 +248,9 @@
     {% for scan in failed_scans %}{% with row_action='Review failure' %}{% partial sherlock_row %}{% endwith %}{% endfor %}
   </div>
   {% endif %}
-  {% if failed_count %}
-    <div class="processing-section-actions"><a class="record-link" href="?outcome=failed#processing-history">Browse failed attempts</a></div>
-  {% else %}
-    <p class="processing-empty muted">No failed work.</p>
+  {% if not failed_count %}<p class="processing-empty muted">No current failures.</p>{% endif %}
+  {% if failure_history %}
+    <div class="processing-section-actions"><a class="record-link" href="?outcome=failed#processing-history">Browse failed attempts</a> · Includes acknowledged and earlier failures</div>
   {% endif %}
 </section>
 {% endpartialdef %}
@@ -318,7 +320,7 @@
   <a class="record-link" href="?status=failed#processing-history">Review failed checks</a>
   {% endif %}
   {% else %}
-  <p><strong>Selected batch · {{ batch.get_status_display }}</strong></p><p>Requested {{ batch.created_at|date:'j M Y, H:i T' }} · {% if batch.scope.type == 'messages' %}{% include 'core/analysis/message_preparation_progress.html' with batch=batch only %}{% else %}{{ batch.processed_sources }} sources prepared · {{ batch.queued_runs }} initial checks queued.{% endif %}</p>
+  <p><strong>Selected batch · {{ batch.get_status_display }}{% if batch.method_label %} · {{ batch.method_label }} · {{ batch.route_label }}{% endif %}</strong></p><p>Requested {{ batch.created_at|date:'j M Y, H:i T' }} · {% if batch.scope.type == 'messages' %}{% include 'core/analysis/message_preparation_progress.html' with batch=batch only %}{% else %}{{ batch.processed_sources }} sources prepared · {{ batch.queued_runs }} initial checks queued.{% endif %}</p>
   {% if batch.scope.type == 'message_leads' %}<p>Message lead scan</p>{% endif %}
   {% if batch.scope.type == 'reprocess' %}<p>Reprocessing{% if reprocessing_mode %} · {{ reprocessing_mode }}{% endif %}</p>{% endif %}
   {% if batch.status == 'queued' %}<p role="status">Preparing checks</p>{% elif batch.status == 'failed' %}<p role="status">Preparation stopped. {% if batch.error_code == 'access_removed' %}The requester no longer has the required access.{% else %}Review the checks below before making another request.{% endif %}</p>{% endif %}
@@ -506,7 +508,7 @@
 {% partialdef preparation_row %}
   <a class="record-row analysis-history-row" href="{% querystring history_filters batch=item.pk %}#processing-history">
     <div>
-      {% partialdef preparation_name %}{% if item.scope.type == 'conversation_grouping' %}conversation grouping{% elif item.scope.type == 'search_generation' %}{% if item.scope.feature == 'briefs' %}document briefs{% else %}conversation summaries{% endif %} for search{% elif item.scope.type == 'instance_summaries' %}session summaries{% elif item.scope.type == 'failed_retries' %}failed check retries{% elif item.scope.type == 'reprocess' %}{% if item.status == 'queued' %}selected checks{% else %}reprocessing{% endif %}{% elif item.scope.type == 'message_leads' %}message lead scan{% elif item.scope.type == 'messages' %}message analysis{% elif item.scope.type == 'vehicle' %}vehicle location analysis{% elif item.scope.analysis_version %}evidence analysis{% else %}local checks{% endif %}{% endpartialdef %}
+      {% partialdef preparation_name %}{% if item.scope.type == 'selected_analysis' %}{{ item.method_label }} · {{ item.route_label }}{% elif item.scope.type == 'conversation_grouping' %}conversation grouping{% elif item.scope.type == 'search_generation' %}{% if item.scope.feature == 'briefs' %}document briefs{% else %}conversation summaries{% endif %} for search{% elif item.scope.type == 'instance_summaries' %}session summaries{% elif item.scope.type == 'failed_retries' %}failed check retries{% elif item.scope.type == 'reprocess' %}{% if item.status == 'queued' %}selected checks{% else %}reprocessing{% endif %}{% elif item.scope.type == 'message_leads' %}message lead scan{% elif item.scope.type == 'messages' %}message analysis{% elif item.scope.type == 'vehicle' %}vehicle location analysis{% elif item.scope.analysis_version %}evidence analysis{% else %}local checks{% endif %}{% endpartialdef %}
       <strong>{% filter capfirst %}{% partial preparation_name %}{% endfilter %}</strong>
       <p>
         {% if item.scope.type == 'conversation_grouping' %}{{ item.processed_sources }} of {{ item.scope.source_count }} messages grouped

@@ -44,9 +44,12 @@ def citation_link(url, origin, case_id, label):
         or referring_screen.view_name
         not in {
             "core:analysis:detail",
+            "core:analysis:browse",
+            "core:analysis:report",
             "core:chat:reply",
             "core:search:results",
             "geo:case_map",
+            "phone:conversation_detail",
         }
         or referring_screen.kwargs["case_id"] != case_id
     ):

@@ -1,3 +1,2 @@
 {% load search_matches %}
-{% if can_edit and not item.is_archived %}<p><a class="record-link" href="{% url 'people:written_attribution' case.pk 'text' item.pk %}">Attribute writing</a></p>{% endif %}
 <div class="original-text">{% if request.GET.passage %}{{ item.body|highlight_passage:request.GET.passage }}{% else %}{{ item.body }}{% endif %}</div>

@@ -12,11 +12,12 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.approval import transfer_details
 from core.analysis.automatic import start_evidence_reprocessing
 from core.analysis.bulk import resume_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.forms import EvidenceAnalysisForm
-from core.analysis.reprocessing import start_reprocessing
+from core.analysis.reprocessing import analysis_scope, start_reprocessing
 from core.analysis.retries import start_failed_retries
 from core.evidence.navigation import list_params
 from core.evidence.queries import get_evidence, scoped_evidence
@@ -134,6 +135,11 @@ def reprocess(request, case_id):
             "nav_section": "processing",
             "form": form,
             "active_count": sum(counts.values()),
+            "transfers": transfer_details(
+                analysis_scope(case, [kind for kind, count in counts.items() if count])[
+                    "executions"
+                ].values()
+            ),
         },
     )
 

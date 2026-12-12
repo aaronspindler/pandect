@@ -769,11 +769,14 @@
   border-block-start: 1px solid var(--divider);
 }
 .case-tools-methods {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+  gap: .25rem 1rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr));
 }
+.analysis-source-option .field { min-width: 0; padding-block-end: .5rem; }
+.analysis-source-option .field select { width: min(100%, 20rem); }
+.analysis-source-option .field label { min-height: 0; padding-block: .5rem; }
 .case-tools-directory h2,
-.case-tools-support h2,
-.case-tools-methods h3 {
+.case-tools-support h2 {
   display: flex;
   align-items: flex-start;
   gap: .75rem;

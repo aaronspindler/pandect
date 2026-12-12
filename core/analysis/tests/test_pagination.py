@@ -40,6 +40,12 @@ class CollectionPaginationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(second.context["data"]["page_obj"].number, 2)
         self.assertEqual(second.context["data"]["metrics"]["Selected records"], 30)
         self.assertEqual(len(second.context["data"]["items"]), 5)
+        first = second.context["tables"][0]["items"][0]
+        linked = self.client.get(first["url"])
+        self.assertEqual(
+            linked.context["citation_back_url"], f"{url}?page=2#{first['anchor']}"
+        )
+        self.assertContains(linked, "Back to report")
         self.assertEqual(
             self.client.get(url, {"pair_page": 2}).context["data"]["metrics"][
                 "Selected records"

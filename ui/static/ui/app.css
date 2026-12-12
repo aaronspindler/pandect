@@ -1708,3 +1708,22 @@ audio { width: 100%; max-width: 42rem; }
   .case-summary-card { border-color:CanvasText; }
   .ui-tooltip { background:Canvas; color:CanvasText; border-color:CanvasText; box-shadow:none; }
 }
+
+.rail-heading {
+  color:var(--secondary);
+  font-size:.875rem;
+  font-weight:600;
+  padding:.5rem .75rem .125rem;
+}
+@media (min-width:80rem) {
+  .case-page .app-navigation { gap:.75rem; }
+  .case-shortcuts { padding-top:0; }
+}
+@media (max-width:47.999rem) {
+  .case-page .app-rail-links { display:flex; flex-wrap:wrap; }
+  .case-page .app-rail-links .icon { display:none; }
+  .case-page .app-rail-links .app-rail-link { flex:1 0 auto; padding:.25rem .125rem; max-width:100%; }
+}
+.processing-notice { overflow-wrap:anywhere; }
+.processing-notice :is(p, ul) { margin-block:.25rem; }
+.processing-notice ul { padding-inline-start:1.25rem; }

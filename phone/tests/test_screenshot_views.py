@@ -57,6 +57,16 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
     def upload(self):
         return reverse("phone:screenshot_upload", args=[self.case.pk])
 
+    def test_upload_explains_the_effective_vision_destination(self):
+        self.login("editor")
+        self.assertContains(
+            self.client.get(self.upload()), "Preparation sends image previews to"
+        )
+        with override_settings(PANDECT_AIRGAP=True):
+            response = self.client.get(self.upload())
+            self.assertContains(response, "Screenshot processing is unavailable")
+            self.assertNotContains(response, "Preparation sends image previews to")
+
     def review(self, run_id, **query):
         return reverse(
             "phone:screenshot_review", args=[self.case.pk, run_id], query=query
@@ -174,6 +184,28 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(self.review(run_id))
         self.assertContains(response, "Approve 1 ready message")
         self.assertContains(response, "1 to review")
+        held_page = self.client.get(
+            self.review(
+                run_id, state="held", page=1, return_intake="page=2&state=archived"
+            )
+        )
+        self.assertContains(
+            held_page, "Approve 1 ready message across all pages and filters"
+        )
+        self.assertContains(held_page, "Review all ready messages")
+        (held_row,) = held_page.context["rows_page"]
+        detail = self.client.get(held_row["review_url"])
+        self.assertContains(detail, "state=held&amp;page=1")
+        returned = self.client.get(detail.context["review_url"])
+        self.assertEqual(
+            returned.context["back_url"],
+            reverse(
+                "core:evidence:create",
+                args=[self.case.pk],
+                query={"page": 2, "state": "archived"},
+                fragment="import-records-heading",
+            ),
+        )
         approval = {
             "revision": response.context["review"]["revision"],
             "action": "publish",
@@ -219,9 +251,16 @@ class ScreenshotReviewViewTests(EvidenceViewTestMixin, TestCase):
                     "time_source": self.url("detail", original_time),
                 },
                 message=held["id"],
+                state="held",
+                page=1,
             ),
-            self.review(run_id),
+            self.review(run_id, state="held", page=1, reviewed=held["id"])
+            + f"#review-{held['id']}",
         )
+        returned = self.client.get(
+            self.review(run_id, state="held", page=1, reviewed=held["id"])
+        )
+        self.assertContains(returned, "outside the current view")
         self.assertRedirects(self.action(run_id, "publish", {}), self.review(run_id))
         self.assertEqual(TextMessageEvidence.objects.filter(case=self.case).count(), 2)
         self.assertContains(

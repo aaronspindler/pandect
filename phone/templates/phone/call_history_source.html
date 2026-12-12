@@ -1,4 +1,5 @@
 {% extends "ui/base.html" %}
+{% load ui_timezones %}
 {% block title %}Review call history source · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
@@ -10,8 +11,20 @@
   <form method="post" class="form-layout" data-unsaved-form>
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}
-    {% include 'ui/components/form_field.html' with field=form.source only %}
-    {% include 'ui/components/form_field.html' with field=form.source_label only %}
+    {% if form.has_sources %}
+    <fieldset class="form-layout">
+      <legend>Which line or account supplied these calls? Choose one.</legend>
+      {% include 'ui/components/form_field.html' with field=form.source required_group=True only %}
+      <details class="disclosure"{% if form.source_label.value or form.source_label.errors %} open{% endif %}>
+        <summary>Use a new source instead</summary>
+        {% include 'ui/components/form_field.html' with field=form.source_label required_group=True only %}
+      </details>
+    </fieldset>
+    {% else %}
+      {% include 'ui/components/form_field.html' with field=form.source_label only %}
+      {{ form.source.errors }}
+    {% endif %}
+    {% timezone_options %}
     <p>Default export timezone <strong>{{ default_timezone }}</strong></p>
     <details class="disclosure"{% if form.timezone.errors or form.timezone.value and form.timezone.value != default_timezone %} open{% endif %}>
       <summary>Change export timezone</summary>

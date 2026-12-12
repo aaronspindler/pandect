@@ -1,7 +1,8 @@
 """Retain one message export, review its people, and follow atomic publication."""
 
+import re
 from uuid import UUID
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from allauth.core import ratelimit
 from django.conf import settings
@@ -14,6 +15,7 @@ from django.db.models.functions import TruncDate
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.views.decorators.http import require_http_methods, require_safe
 
 from cases.permissions import case_context, get_case
@@ -24,6 +26,7 @@ from core.analysis.navigation import history_query, processing_back_query, query
 from core.analysis.operations import OPERATIONS
 from core.evidence.navigation import import_intake_url
 from core.evidence.queries import get_evidence, scoped_evidence
+from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN
 from core.models import AnalysisRun, CaseAnalysisBatch
 from phone.analysis.deterministic.imessage import (
     MAX_READY_ROWS,
@@ -31,7 +34,7 @@ from phone.analysis.deterministic.imessage import (
     message_import_roles,
     read_import_page,
 )
-from phone.conversations import conversation_list_page, conversation_url, reported_pair
+from phone.conversations import conversation_url, reported_pair
 from phone.imessage_forms import (
     IMessageConfirmForm,
     IMessagePersonForm,
@@ -44,7 +47,12 @@ from phone.imessage_html_batch import (
     html_manifest_url,
 )
 from phone.imessage_imports import confirm_import, preview_source, start_preview
-from phone.message_csv import IMPORT_FORMAT_LABELS, import_file_limit
+from phone.import_navigation import import_back, import_origin
+from phone.message_csv import (
+    IMPORT_FORMAT_LABELS,
+    import_file_limit,
+    interpret_message_time,
+)
 from phone.message_import_files import (
     ATTACHMENT_FILE_REJECTED,
     attachment_manifest_sha256,
@@ -156,16 +164,9 @@ def imessage_upload(request, case_id, source_format="csv"):
     source_label = source_format.upper()
     case = get_case(request.user, case_id, edit=True)
     initial = {"timezone": request.user.timezone or "America/Toronto"}
-    back_url = import_intake_url(request, case.pk)
-    back_label = "Back to Add evidence"
-    if request.GET.get("from") == "conversations":
-        page = conversation_list_page(request.GET.get("list_page"))
-        back_url = reverse(
-            "phone:conversation_list",
-            args=[case.pk],
-            query={"page": page} if page > 1 else None,
-        )
-        back_label = "Back to Conversations"
+    back = import_back(request, case.pk)
+    back_url = back.get("back_url") or import_intake_url(request, case.pk)
+    back_label = back.get("back_label", "Back to Add evidence")
     if value := request.GET.get("document"):
         try:
             document = get_evidence(case, "document", UUID(value))
@@ -233,14 +234,16 @@ def imessage_upload(request, case_id, source_format="csv"):
                 )
                 status = 503
             else:
+                origin = import_origin(request, uploading=True)
+                review_url = reverse(
+                    "phone:imessage_review", args=(case.pk, run.pk), query=origin
+                )
                 if enhanced:
                     return JsonResponse(
                         {
-                            "review_url": reverse(
-                                "phone:imessage_review", args=(case.pk, run.pk)
-                            ),
+                            "review_url": review_url,
                             "manifest_url": html_manifest_url(case.pk, run.pk),
-                            "batch_url": html_batch_url(case.pk, run),
+                            "batch_url": html_batch_url(case.pk, run, query=origin),
                         }
                     )
                 messages.success(
@@ -249,7 +252,7 @@ def imessage_upload(request, case_id, source_format="csv"):
                     if created
                     else f"This {source_label} review was already queued.",
                 )
-                return redirect("phone:imessage_review", case_id=case.pk, run_id=run.pk)
+                return redirect(review_url)
         if enhanced:
             return JsonResponse(
                 {
@@ -374,8 +377,11 @@ def imessage_review(request, case_id, run_id):
     back_query = processing_back_query(review_query, batch_id=requested.batch_id)
     if "batch" not in back_query:
         review_query.pop("batch", None)
+    origin = import_origin(request)
+    review_query.update(origin)
     review_navigation = {
-        "html_batch_url": html_batch_url(case.pk, preview),
+        **import_back(request, case.pk),
+        "html_batch_url": html_batch_url(case.pk, preview, query=origin),
         "processing_back_url": reverse(
             "core:analysis:processing",
             args=(case.pk,),
@@ -481,6 +487,22 @@ def imessage_review(request, case_id, run_id):
             source_error = error_message(error.code)
             data, samples = {}, []
             rows = Paginator([], 25).get_page(1)
+    # Interpret only the bounded CSV samples, using the importer's own rules.
+    # A calendar date has no instant to convert to a display timezone.
+    if not is_html and not final and not show_rows:
+        for sample in samples:
+            raw = sample["values"].get("raw_timestamp", "")
+            if raw and not re.fullmatch(DATE_ONLY_MESSAGE_PATTERN, raw):
+                try:
+                    instant = interpret_message_time(
+                        raw, ZoneInfo(preview.parameters["timezone"])
+                    )
+                    if instant:
+                        local_time = timezone.localtime(instant)
+                        sample["display_time"] = local_time
+                        sample["display_zone"] = local_time.strftime("%Z %z")
+                except ValueError, OverflowError, ZoneInfoNotFoundError:
+                    pass
     metrics = report_metrics if data else {}
     summary = data.get("imessage", {})
     is_group = bool(summary.get("is_group"))
@@ -511,6 +533,7 @@ def imessage_review(request, case_id, run_id):
         }
         if not is_group:
             sender_identifiers["correspondent"] = summary.get("sender_id", "")
+        labels = IMessagePersonForm.person_labels(case)
         person_forms = {
             role: IMessagePersonForm(
                 posted,
@@ -518,6 +541,7 @@ def imessage_review(request, case_id, run_id):
                 preview=preview,
                 role=role,
                 prefix=role,
+                labels=labels,
                 sender_identifier=sender_identifiers.get(role, ""),
             )
             for role in message_import_roles(summary)
@@ -748,6 +772,18 @@ def imessage_image_upload(request, case_id, run_id):
         if enhanced:
             return JsonResponse({"supplied": True} | (state or {}))
         if request.POST.get("action") == "cancel":
+            back = import_back(request, case_id)
+            if back:
+                return redirect(back["back_url"])
+            if history := processing_back_query(history_query(request.GET)):
+                return redirect(
+                    reverse(
+                        "core:analysis:processing",
+                        args=(case_id,),
+                        query=history,
+                        fragment="processing-history",
+                    )
+                )
             return redirect("core:evidence:list", case_id=case_id)
         messages.success(
             request,
@@ -755,6 +791,9 @@ def imessage_image_upload(request, case_id, run_id):
         )
     return redirect(
         reverse(
-            "phone:imessage_review", args=(case_id, run_id), fragment="import-images"
+            "phone:imessage_review",
+            args=(case_id, run_id),
+            query=history_query(request.GET) | import_origin(request),
+            fragment="import-images",
         )
     )
