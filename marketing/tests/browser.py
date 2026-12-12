@@ -9,7 +9,6 @@ from urllib.parse import unquote, urlsplit, urlunsplit
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.urls import reverse
 from playwright.sync_api import expect, sync_playwright
 
@@ -18,6 +17,7 @@ from config.tests.browser_artifacts import (
     capture_browser_failure,
     capture_png,
 )
+from config.tests.browser_base import BrowserLiveServerTestCase
 from core.evidence.types import KINDS
 from marketing.catalogue import ANALYSES, IMPORTS, REPORTS
 from marketing.safety_notice import safety_notice_pdf
@@ -35,7 +35,7 @@ HOME_EXAMPLES = (
 )
 
 
-class MarketingBrowserTests(StaticLiveServerTestCase):
+class MarketingBrowserTests(BrowserLiveServerTestCase):
     def goto(self, page, path):
         response = page.goto(self.live_server_url + path)
         if response is None:

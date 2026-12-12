@@ -12,7 +12,6 @@ from unittest.mock import patch
 from allauth.account.models import EmailAddress
 from django.conf import settings
 from django.contrib.auth import get_user_model
-from django.contrib.staticfiles.testing import StaticLiveServerTestCase
 from django.core.paginator import Paginator
 from django.db import connections
 from django.test import override_settings
@@ -26,7 +25,7 @@ from config.tests.browser_artifacts import (
     capture_failure_png,
     capture_png,
 )
-from config.tests.browser_base import DrainableBrowserLiveServerThread
+from config.tests.browser_base import BrowserLiveServerTestCase
 from core.analysis.address_estimates import set_address_estimate
 from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
@@ -49,13 +48,7 @@ from vehicle.models import Vehicle
     PANDECT_MAP_TILE_URL="https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     PANDECT_MAP_TILE_ORIGIN="https://tile.openstreetmap.org",
 )
-class InvestigationMapBrowserTests(StaticLiveServerTestCase):
-    server_thread_class = DrainableBrowserLiveServerThread
-
-    def _fixture_teardown(self):
-        with self.server_thread.httpd.drained_connections():
-            super()._fixture_teardown()
-
+class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
     def setUp(self):
         self.owner = get_user_model().objects.create_user(
             username="map-investigator", email="map@example.test"

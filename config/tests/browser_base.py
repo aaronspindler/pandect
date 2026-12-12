@@ -69,13 +69,21 @@ class DrainableBrowserLiveServerThread(LiveServerThread):
     server_class = _DrainableBrowserServer
 
 
+class BrowserLiveServerTestCase(StaticLiveServerTestCase):
+    server_thread_class = DrainableBrowserLiveServerThread
+
+    def _fixture_teardown(self):
+        with self.server_thread.httpd.drained_connections():
+            super()._fixture_teardown()
+
+
 @override_settings(
     SESSION_COOKIE_SECURE=False,
     CSRF_COOKIE_SECURE=False,
     ACCOUNT_RATE_LIMITS=False,
     MAILERS={"default": {"BACKEND": "django.core.mail.backends.locmem.EmailBackend"}},
 )
-class BrowserTestCase(StaticLiveServerTestCase):
+class BrowserTestCase(BrowserLiveServerTestCase):
     artifact_subdirectory = "browser"
     password = "synthetic-browser-correct-horse-742!"
 
