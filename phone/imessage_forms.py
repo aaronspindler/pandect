@@ -5,14 +5,29 @@ from uuid import uuid4, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
-from django.forms.models import ModelChoiceIterator
+from django.utils import timezone
+from django.utils.formats import date_format
+from django.utils.text import Truncator
 
 from core.evidence.forms import validate_file
 from document.models import DocumentEvidence
+from people.choices import record_labels
 from people.models import Person
 from phone.message_csv import import_file_limit
 
 CREATE_PERSON = "create"
+
+
+class _RetainedExportField(forms.ModelChoiceField):
+    def label_from_instance(self, document):
+        details = [Truncator(document.title).chars(60)]
+        if document.original_filename != document.title:
+            details.append(Truncator(document.original_filename).chars(60))
+        if document.source:
+            details.append(Truncator(document.source).chars(40))
+        retained = date_format(timezone.localdate(document.created_at), "j M Y")
+        details.extend((f"Added {retained}", str(document.pk)[:8]))
+        return " · ".join(details)
 
 
 class IMessageUploadForm(forms.Form):
@@ -24,7 +39,7 @@ class IMessageUploadForm(forms.Form):
         error_messages={"required": "Choose a CSV."},
         widget=forms.ClearableFileInput(attrs={"accept": ".csv,text/csv"}),
     )
-    document = forms.ModelChoiceField(
+    document = _RetainedExportField(
         queryset=DocumentEvidence.objects.none(),
         required=False,
         label="Retained CSV",
@@ -37,6 +52,7 @@ class IMessageUploadForm(forms.Form):
     timezone = forms.CharField(
         max_length=64,
         label="Export timezone",
+        widget=forms.TextInput(attrs={"list": "timezones"}),
         help_text=(
             "Confirm the timezone used for Message Date in this export, "
             "such as America/Toronto."
@@ -128,18 +144,7 @@ class IMessageUploadForm(forms.Form):
         return data
 
 
-class _PersonChoices(ModelChoiceIterator):
-    def __iter__(self):
-        yield from super().__iter__()
-        yield CREATE_PERSON, "Create a person"
-
-    def __len__(self):
-        return super().__len__() + 1
-
-
 class _PersonChoiceField(forms.ModelChoiceField):
-    iterator = _PersonChoices
-
     def to_python(self, value):
         if value == CREATE_PERSON:
             return value
@@ -170,16 +175,30 @@ class IMessagePersonForm(forms.Form):
         widget=forms.TextInput(attrs={"inputmode": "email"}),
     )
 
-    def __init__(self, *args, case, preview, role, sender_identifier="", **kwargs):
+    @classmethod
+    def person_labels(cls, case):
+        return record_labels(Person.objects.filter(case=case).only(*cls.detail_fields))
+
+    def __init__(
+        self, *args, case, preview, role, sender_identifier="", labels=None, **kwargs
+    ):
         self.preview = preview
         self.role = role
         super().__init__(*args, **kwargs)
-        self.fields["person"].queryset = Person.objects.filter(case=case)
+        field = self.fields["person"]
+        field.queryset = Person.objects.filter(case=case)
+        if labels is None:
+            labels = self.person_labels(case)
+        field.choices = [
+            ("", field.empty_label),
+            *labels.items(),
+            (CREATE_PERSON, "Create a person"),
+        ]
         if self.is_bound and not self.creating_person:
             self.data = self.data.copy()
             for name in self.detail_fields:
                 self.data.pop(self.add_prefix(name), None)
-        if not self.is_bound and not self.fields["person"].queryset.exists():
+        if not self.is_bound and not labels:
             self.fields["person"].initial = CREATE_PERSON
         if len(sender_identifier) <= 64 and re.fullmatch(
             r"[+\d(). -]+", sender_identifier

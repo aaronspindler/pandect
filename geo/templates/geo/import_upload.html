@@ -9,6 +9,8 @@
   </details>
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form>
     {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
+    {% load ui_timezones evidence_processing %}{% timezone_options %}
+    {% processing_notice case 'document' %}
     <p class="muted">Review the locations after processing.</p>
     <div class="actions"><button class="button button-primary" type="submit">Upload CSV</button><a class="button button-secondary" href="{{ back_url }}">Cancel</a></div>
   </form>

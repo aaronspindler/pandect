@@ -7,14 +7,16 @@
 <header class="page-header"><div><h1>Cannot delete {{ vehicle }}</h1><p>{% if locations %}This vehicle is linked to retained location evidence. Archived evidence also prevents deletion.{% else %}This vehicle is linked to a retained location import.{% endif %}</p></div></header>
 {% if locations %}
 <ul class="record-list">{% for location in locations %}<li class="record-row"><a class="record-link" href="{% url 'core:evidence:detail' case_id=case.pk kind='vehicle-location' evidence_id=location.pk %}">{{ location.title }}</a>{% if location.is_archived %}<span class="status">Archived</span>{% endif %}</li>{% endfor %}</ul>
-<p><a class="record-link" href="{% url 'vehicle:detail' case_id=case.pk vehicle_id=vehicle.pk %}?locations_page=1{% if list_query %}&amp;{{ list_query }}{% endif %}#locations-heading">View all linked locations</a></p>
+{% include 'ui/components/pagination.html' with page=locations parameter='locations_page' label='Linked locations' query=request.GET only %}
 {% endif %}
 {% if imports %}
 <h2>Linked location imports</h2>
-<ul class="record-list">{% for item in imports %}<li class="record-row"><a class="record-link" href="{% url 'geo:vehicle_import_review' case.pk item.pk %}">{{ item.document__original_filename }}</a></li>{% endfor %}</ul>
+<ul class="record-list">{% for item in imports %}<li class="record-row"><a class="record-link" href="{% url 'geo:vehicle_import_review' case.pk item.pk %}">{{ item.document__original_filename }}</a>{% if item.document__is_archived %}<span class="status">Archived</span>{% endif %}</li>{% endfor %}</ul>
+{% include 'ui/components/pagination.html' with page=imports parameter='imports_page' label='Linked imports' query=request.GET only %}
 {% endif %}
 {% else %}
 <div class="page-header"><div><p class="eyebrow">{{ case }}</p><h1>Delete {{ vehicle }}?</h1><p>This permanently removes this vehicle record and its notes. There is no in-app undo.</p></div></div>
+<p>{{ vehicle.license_plate }}{% if vehicle.vin %} {{ vehicle.vin }}{% endif %} · Record {{ vehicle.pk|stringformat:"s"|slice:":8" }}</p>
 <p>Evidence, people, other vehicles, the case, and login accounts are retained.</p>
 <form method="post" class="form-layout">
   {% csrf_token %}{% include "ui/components/form_fields.html" with form=form %}

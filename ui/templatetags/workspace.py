@@ -5,13 +5,13 @@ from django import template
 register = template.Library()
 
 SHORTCUTS = (
-    ("core:analysis:browse", "Findings", "file-text"),
-    ("core:chat:list", "Evidence chat", "message"),
-    ("core:important:list", "Important items", "circle-check"),
     ("phone:conversation_list", "Conversations", "phone"),
     ("geo:case_map", "Trips", "map"),
     ("core:evidence:list", "Images", "photo"),
     ("core:evidence:chronology", "Chronology", "stack"),
+    ("core:analysis:browse", "Findings", "file-text"),
+    ("core:chat:list", "Evidence chat", "message"),
+    ("core:important:list", "Important items", "circle-check"),
     ("people:list", "People", "users"),
     ("vehicle:list", "Vehicles", "car"),
 )

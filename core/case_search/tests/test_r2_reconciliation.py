@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timedelta
 from fnmatch import fnmatchcase
 from math import ceil
+from threading import Barrier
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -9,6 +10,7 @@ from uuid import uuid4
 from allauth.account.models import EmailAddress
 from botocore.exceptions import ClientError
 from django.contrib.auth import get_user_model
+from django.db import OperationalError
 from django.test import SimpleTestCase, TransactionTestCase
 from django.urls import reverse
 from django.utils import timezone
@@ -24,7 +26,7 @@ from core.case_search.indexing import (
 from core.case_search.receipt_keys import receipt_signature
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
-from core.models import HostedSearchIndex, HostedSearchItem
+from core.models import GatewayRequest, HostedSearchIndex, HostedSearchItem
 from core.models.task_delivery import TaskDelivery
 from text.models import TextEvidence
 
@@ -519,7 +521,7 @@ class R2IndexReconciliationTests(TransactionTestCase):
     def test_bulk_add_remove_and_case_isolation_through_worker_and_search(self):
         case, index = self.case_index("Synthetic case A")
         other_case, other = self.case_index("Synthetic case B")
-        originals = self.evidence(case, "synthetic-a", 55)
+        originals = self.evidence(case, "synthetic-a", 75)
         self.evidence(other_case, "synthetic-b", 2)
 
         self.provider.hold_jobs = True
@@ -527,24 +529,31 @@ class R2IndexReconciliationTests(TransactionTestCase):
         instance = self.provider.instances[index.instance]
         self.assertIs(instance["paused"], True)
         instance["paused"] = False
-        self.deliver_until(index, lambda: len(self.bucket.objects) > 1)
+        with patch.object(r2_reconciliation, "PUT_PAGE", 64):
+            self.deliver_until(index, lambda: len(self.bucket.objects) > 1)
         self.assertIs(instance["paused"], True)
+        self.assertLess(len(self.bucket.put_keys), len(originals))
+        # A long upload backlog should not force a sync between write deliveries.
+        index.r2_sync["staged_at"] = (timezone.now() - timedelta(hours=1)).isoformat()
+        index.save(update_fields=["r2_sync"])
         self.deliver_until(index, lambda: bool(self.provider.jobs.get(index.instance)))
         self.assertIs(instance["paused"], False)
-        limit = r2_reconciliation.SYNC_CHANGE_LIMIT
-        self.assertEqual(len(self.bucket.objects) - 1, limit)
-        self.assertEqual(self.receipts(index).filter(status="poll").count(), limit)
+        self.assertEqual(len(self.bucket.objects) - 1, len(originals))
+        self.assertEqual(
+            self.receipts(index).filter(status="poll").count(), len(originals)
+        )
         self.assertEqual(self.receipts(index).filter(status="completed").count(), 0)
         self.assertEqual(self.provider.indexed_objects[index.instance], {})
         self.provider.hold_jobs = False
         self.deliver_until(index, lambda: index.status == "ready")
         self.deliver_until(other, lambda: other.status == "ready")
         self.assertIs(instance["paused"], True)
-        self.assertEqual(self.receipts(index).filter(status="completed").count(), 55)
-        addition_jobs = ceil(55 / limit)
-        self.assertEqual(len(self.provider.jobs[index.instance]), addition_jobs)
+        self.assertEqual(
+            self.receipts(index).filter(status="completed").count(), len(originals)
+        )
+        self.assertEqual(len(self.provider.jobs[index.instance]), 1)
         self.assertEqual(len(self.provider.jobs[other.instance]), 1)
-        self.assertNotIn(index.instance, self.provider.unfiltered_inventory_reads)
+        self.assertIn(index.instance, self.provider.unfiltered_inventory_reads)
         self.assertNotIn(other.instance, self.provider.unfiltered_inventory_reads)
 
         foreign_key, foreign = next(
@@ -567,12 +576,15 @@ class R2IndexReconciliationTests(TransactionTestCase):
             case=case, pk__in=[original.pk for original in originals[1:]]
         ).delete()
         self.provider.hold_jobs = True
-        self.deliver_until(
-            index, lambda: len(self.provider.jobs[index.instance]) == addition_jobs + 1
-        )
+        self.deliver_until(index, lambda: len(self.provider.jobs[index.instance]) == 2)
         self.assertTrue(self.receipts(index).exists())
-        self.assertEqual(len(self.provider.indexed_objects[index.instance]), 55)
-        self.assertEqual([len(batch) for batch in self.bucket.deleted_batches], [limit])
+        self.assertEqual(
+            len(self.provider.indexed_objects[index.instance]), len(originals)
+        )
+        delete_limit = r2_reconciliation.SYNC_CHANGE_LIMIT
+        self.assertEqual(
+            [len(batch) for batch in self.bucket.deleted_batches], [delete_limit]
+        )
         self.assertTrue(
             all(
                 key.startswith(r2.prefix(index))
@@ -584,13 +596,16 @@ class R2IndexReconciliationTests(TransactionTestCase):
         self.provider.hold_inventory = True
         self.deliver(index)
         self.assertEqual(index.status, "queued")
-        self.assertEqual(self.receipts(index).count(), 55)
+        self.assertEqual(self.receipts(index).count(), len(originals))
         self.provider.refresh_inventory(index.instance)
         self.provider.hold_inventory = False
         self.deliver_until(index, lambda: index.status == "ready")
         self.assertIs(instance["paused"], True)
         self.assertFalse(self.receipts(index).exists())
-        self.assertEqual(len(self.provider.jobs[index.instance]), 2 * addition_jobs)
+        self.assertEqual(
+            len(self.provider.jobs[index.instance]),
+            1 + ceil(len(originals) / delete_limit),
+        )
         self.assertEqual(self.provider.indexed_objects[index.instance], {})
         self.assertEqual(len(self.provider.indexed_objects[other.instance]), 2)
         self.assertIn("evidence/synthetic-original.txt", self.bucket.objects)
@@ -613,15 +628,287 @@ class R2IndexReconciliationTests(TransactionTestCase):
         self.assertEqual(self.receipts(other).filter(status="completed").count(), 11)
         self.assertNotIn(other.instance, self.provider.unfiltered_inventory_reads)
 
+    def test_one_early_sync_then_all_remaining_uploads_share_a_job(self):
+        case, index = self.case_index("Synthetic initial discovery")
+        self.evidence(case, "synthetic-discovery", 37)
+        with (
+            patch.object(r2_reconciliation, "PUT_PAGE", 6),
+            patch.object(r2_reconciliation, "FIRST_SYNC_SIZE", 12),
+        ):
+            self.deliver_until(index, lambda: "job" in index.r2_sync)
+            self.assertEqual(len(self.bucket.put_keys), 12)
+            self.deliver_until(
+                index, lambda: len(self.provider.jobs[index.instance]) == 2
+            )
+            self.assertEqual(
+                self.receipts(index).filter(status="completed").count(), 12
+            )
+            self.assertEqual(len(self.bucket.put_keys), 37)
+            self.deliver_until(index, lambda: index.status == "ready")
+        self.assertEqual(len(self.provider.jobs[index.instance]), 2)
+        self.assertEqual(self.receipts(index).filter(status="completed").count(), 37)
+
+    def test_bulk_job_exposes_verified_pages_while_other_items_are_running(self):
+        case, index = self.case_index("Synthetic progressive indexing")
+        self.evidence(case, "synthetic-progressive", 17)
+        self.provider.hold_jobs = True
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        self.provider.refresh_inventory(index.instance)
+        receipts = self.receipts(index).order_by("pk")
+        first = receipts.first()
+        running_key = r2.key(index, first.filename)
+        self.provider.item_overrides[running_key] = {"status": "running"}
+
+        with patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 4):
+            self.deliver_until(
+                index, lambda: receipts.filter(status="completed").exists()
+            )
+            # A large sync may run for hours while still making verified progress.
+            old = (timezone.now() - timedelta(hours=2)).isoformat()
+            index.r2_sync.update(job_at=old, started_at=old)
+            index.save(update_fields=["r2_sync"])
+            self.deliver_until(
+                index, lambda: receipts.filter(status="completed").count() == 16
+            )
+            self.assertEqual(index.status, "queued")
+            self.assertEqual(self.provider.cancelled_jobs, [])
+            self.assertEqual(receipts.get(status="poll"), first)
+            hits = hosted.hits(case, self.owner, "synthetic-progressive", limit=20)
+            self.assertEqual(len(hits), 16)
+            self.assertNotIn(
+                str(first.source.source_key),
+                [found.locator["pk"] for found, _, _ in hits],
+            )
+
+            del self.provider.item_overrides[running_key]
+            self.provider.hold_jobs = False
+            self.deliver_until(index, lambda: index.status == "ready")
+        self.assertEqual(receipts.filter(status="completed").count(), 17)
+        self.assertEqual(len(self.provider.jobs[index.instance]), 1)
+
+    def test_bulk_sync_verifies_later_pages_before_rescanning_throttled_keys(self):
+        case, index = self.case_index("Synthetic bulk rate limit")
+        self.evidence(case, "synthetic-bulk-throttle", 17)
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        receipts = self.receipts(index).order_by("pk")
+        first = receipts.first()
+        key = r2.key(index, first.filename)
+        self.provider.item_overrides[key] = {
+            "status": "skipped",
+            "error": "vectorize_rate_limited",
+        }
+        with patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 4):
+            self.deliver_until(
+                index, lambda: receipts.filter(status="completed").count() == 16
+            )
+            self.assertEqual(receipts.get(status="poll"), first)
+            index.r2_sync["repair_at"] = timezone.now().isoformat()
+            index.save(update_fields=["r2_sync"])
+            self.deliver_until(index, lambda: "source_retry_at" in index.r2_sync)
+            self.assertEqual(len(self.provider.jobs[index.instance]), 1)
+            del self.provider.item_overrides[key]
+            index.r2_sync["source_retry_at"] = timezone.now().isoformat()
+            index.save(update_fields=["r2_sync"])
+            self.deliver_until(index, lambda: index.status == "ready")
+
+        self.assertEqual(receipts.filter(status="completed").count(), 17)
+        self.assertEqual(len(self.provider.jobs[index.instance]), 2)
+        self.assertEqual(len(self.bucket.put_keys), 17)
+        self.assertEqual(self.provider.retried_item_keys, [])
+
+    def test_retrying_the_final_pause_preserves_a_verified_inventory(self):
+        case, index = self.case_index("Synthetic final pause")
+        self.evidence(case, "synthetic-pause", 17)
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        with patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 4):
+            with patch.object(
+                cloudflare,
+                "pause_r2_instance",
+                side_effect=HostedSearchError("search_unavailable"),
+            ):
+                self.deliver_until(
+                    index, lambda: index.error_code == "search_unavailable"
+                )
+            self.assertFalse(self.provider.instances[index.instance]["paused"])
+            self.deliver_until(index, lambda: index.status == "ready")
+        self.assertTrue(self.provider.instances[index.instance]["paused"])
+        self.assertEqual(
+            self.provider.unfiltered_inventory_reads.count(index.instance), 5
+        )
+        self.assertEqual(self.receipts(index).filter(status="completed").count(), 17)
+
+    def test_final_scan_retracts_and_repairs_a_retryable_early_result(self):
+        case, index = self.case_index("Synthetic early retry")
+        self.evidence(case, "synthetic-early-retry", 17)
+        self.provider.hold_jobs = True
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        self.provider.refresh_inventory(index.instance)
+        self.deliver(index)
+        item = self.receipts(index).filter(status="completed").first()
+        key = r2.key(index, item.filename)
+        self.provider.item_overrides[key] = {
+            "status": "error",
+            "error": "vectorize_ingestion_timeout",
+        }
+        self.provider.hold_jobs = False
+        self.deliver(index)
+        item.refresh_from_db()
+        self.assertEqual(item.status, "poll")
+        index.r2_sync["repair_at"] = timezone.now().isoformat()
+        index.save(update_fields=["r2_sync"])
+        self.deliver_until(index, lambda: index.status == "ready")
+        self.assertEqual(self.provider.retried_item_keys, [key])
+        self.assertEqual(self.receipts(index).filter(status="completed").count(), 17)
+
+    def test_repeated_throttled_key_cannot_hide_an_exact_retry(self):
+        case, index = self.case_index("Synthetic shifted inventory")
+        self.evidence(case, "synthetic-shift", 17)
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        first, *_, last = sorted(self.bucket.put_keys)
+        self.provider.item_overrides[first] = {
+            "status": "skipped",
+            "error": "vectorize_rate_limited",
+        }
+        self.provider.item_overrides[last] = {
+            "status": "error",
+            "error": "vectorize_ingestion_timeout",
+        }
+        with patch.object(cloudflare, "INVENTORY_PAGE_SIZE", 16):
+            self.deliver(index)
+            rows, total = cloudflare.inventory_page(index, 1)
+            index.r2_sync["repair_at"] = timezone.now().isoformat()
+            index.save(update_fields=["r2_sync"])
+            # The last page repeats the throttle instead of listing the timeout.
+            with patch.object(
+                cloudflare, "inventory_page", return_value=(rows[:1], total)
+            ):
+                self.deliver(index)
+        self.assertEqual(self.provider.retried_item_keys, [last])
+        self.assertIn("source_retry_at", index.r2_sync)
+
+    def test_final_scan_rechecks_metadata_of_early_results(self):
+        case, index = self.case_index("Synthetic metadata drift")
+        self.evidence(case, "synthetic-metadata", 17)
+        self.provider.hold_jobs = True
+        self.deliver_until(index, lambda: "job" in index.r2_sync)
+        self.provider.refresh_inventory(index.instance)
+        self.deliver(index)
+        item = self.receipts(index).filter(status="completed").first()
+        key = r2.key(index, item.filename)
+        self.provider.item_overrides[key] = {"file_size": 0}
+        self.provider.hold_jobs = False
+        self.deliver(index)
+        self.assertEqual(index.error_code, "search_inventory_changed")
+        self.assertEqual(index.status, "queued")
+        del self.provider.item_overrides[key]
+        self.deliver_until(index, lambda: index.status == "ready")
+
+    def test_bulk_recheck_removes_multiple_pages_of_signed_orphans_before_sync(self):
+        case, index = self.case_index("Synthetic orphan recovery")
+        self.evidence(case, "synthetic-orphans", 17)
+        self.deliver_until(index, lambda: index.status == "ready")
+        original_keys = set(self.bucket.objects)
+        for _ in range(19):
+            self.bucket.objects[r2.key(index, receipt_filename(index))] = {
+                "Body": b"orphan",
+                "Metadata": {},
+            }
+        self.assertTrue(recheck_case_search(case, self.owner, index.pk))
+        lifecycle.sync_index.call(str(index.pk), str(index.token))
+        index.refresh_from_db()
+        with patch.object(r2, "BATCH_LIMIT", 18):
+            self.deliver_until(index, lambda: index.status == "ready")
+        self.assertEqual(set(self.bucket.objects), original_keys)
+        self.assertEqual(len(self.provider.jobs[index.instance]), 2)
+        self.assertIsNotNone(index.recheck.rechecked_at)
+
+    def test_parallel_writes_account_for_attempts_and_retry_only_failed_keys(self):
+        case, index = self.case_index("Synthetic parallel writes")
+        self.evidence(case, "synthetic-parallel", 2 * r2.WRITE_WORKERS)
+        self.deliver_until(index, lambda: "staging" in index.r2_sync)
+        receipts = self.receipts(index)
+        failed_key = r2.key(index, receipts.first().filename)
+        put = self.bucket.put_object
+        # Two waves must run concurrently, including the wave with a failure.
+        wave = Barrier(r2.WRITE_WORKERS, timeout=20)
+
+        def put_in_parallel(**kwargs):
+            wave.wait()
+            if kwargs["Key"] == failed_key:
+                raise OSError("Synthetic failure")
+            return put(**kwargs)
+
+        with patch.object(self.bucket, "put_object", put_in_parallel):
+            self.deliver(index)
+        self.assertEqual(index.error_code, "search_unavailable")
+        self.assertEqual(receipts.filter(status="queued").count(), 1)
+        self.assertEqual(
+            receipts.filter(status="poll").count(), 2 * r2.WRITE_WORKERS - 1
+        )
+        usage = GatewayRequest.objects.filter(case=case, operation="search_index")
+        self.assertEqual(usage.filter(status="search_unavailable").count(), 1)
+        self.assertEqual(
+            usage.filter(status="complete").count(), len(self.bucket.put_keys)
+        )
+        self.deliver(index)
+        self.assertNotIn("staging", index.r2_sync)
+        self.assertEqual(self.bucket.put_keys[-1], failed_key)
+        self.assertEqual(len(set(self.bucket.put_keys)), receipts.count())
+        self.assertEqual(len(self.bucket.put_keys), receipts.count())
+        self.assertCountEqual(
+            usage.filter(status="complete").values_list("request_bytes", flat=True),
+            [len(self.bucket.objects[key]["Body"]) for key in self.bucket.put_keys],
+        )
+
+    def test_slow_preparation_yields_after_one_window_without_losing_progress(self):
+        case, index = self.case_index("Synthetic slow file checks")
+        self.evidence(case, "synthetic-slow-prep", 3)
+        with patch.object(lifecycle, "PREPARE_SECONDS", 0):
+            self.deliver_until(index, lambda: self.receipts(index).exists())
+            self.assertEqual(self.receipts(index).count(), 1)
+        self.deliver_until(index, lambda: index.status == "ready")
+        self.assertEqual(len(self.bucket.put_keys), 3)
+        self.assertEqual(self.receipts(index).filter(status="completed").count(), 3)
+
+    def test_thread_connection_loss_keeps_confirmed_writes(self):
+        case, index = self.case_index("Synthetic disconnected thread")
+        self.evidence(case, "synthetic-db-retry", 3)
+        self.deliver_until(index, lambda: "staging" in index.r2_sync)
+        check = cloudflare.check_external_services
+
+        def disconnect_on_second_write(target):
+            if len(self.bucket.put_keys) == 1:
+                raise OperationalError("Synthetic connection lost")
+            return check(target)
+
+        with (
+            patch.object(r2, "WRITE_WORKERS", 1),
+            patch.object(
+                cloudflare, "check_external_services", disconnect_on_second_write
+            ),
+        ):
+            self.deliver(index)
+        self.assertEqual(index.error_code, "search_unavailable")
+        self.assertEqual(self.receipts(index).filter(status="poll").count(), 1)
+        usage = GatewayRequest.objects.filter(case=case, operation="search_index")
+        self.assertEqual(usage.count(), 1)
+        self.deliver(index)
+        self.assertEqual(self.receipts(index).filter(status="poll").count(), 3)
+        self.assertEqual(len(self.bucket.put_keys), 3)
+        self.assertEqual(usage.count(), 3)
+
     def test_worker_replays_only_committed_staging_after_a_lost_write_response(self):
         case, index = self.case_index("Synthetic staging reservation")
-        self.evidence(case, "synthetic-reserved", 1)
+        self.evidence(case, "synthetic-earlier", 16)
+        self.deliver_until(index, lambda: len(self.bucket.put_keys) == 16)
+        earlier_keys = list(self.bucket.put_keys)
+        (reserved,) = self.evidence(case, "synthetic-reserved", 1)
         self.deliver_until(index, lambda: "staging" in index.r2_sync)
-        item = self.receipts(index).get()
+        item = self.receipts(index).get(source__source_key=reserved.pk)
         key = r2.key(index, item.filename)
         reservation = {"operation": "put", "keys": [str(item.pk)]}
         self.assertEqual(index.r2_sync["staging"], reservation)
-        self.assertEqual(self.bucket.put_keys, [])
+        self.assertEqual(self.bucket.put_keys, earlier_keys)
         put_object = self.bucket.put_object
 
         def write_with_one_lost_response(**kwargs):
@@ -629,7 +916,7 @@ class R2IndexReconciliationTests(TransactionTestCase):
             self.assertEqual(state["staging"], reservation)
             self.assertEqual(kwargs["Key"], key)
             result = put_object(**kwargs)
-            if len(self.bucket.put_keys) == 1:
+            if len(self.bucket.put_keys) == len(earlier_keys) + 1:
                 raise OSError("Synthetic response lost after writing the object")
             return result
 
@@ -640,14 +927,15 @@ class R2IndexReconciliationTests(TransactionTestCase):
             self.evidence(case, "synthetic-arrived-later", 1)
             self.deliver(index)
 
-        self.assertEqual(self.bucket.put_keys, [key, key])
-        self.assertEqual(index.r2_sync["staged"], 1)
+        self.assertEqual(self.bucket.put_keys, [*earlier_keys, key, key])
+        self.assertEqual(index.r2_sync["staged"], 17)
         self.assertNotIn("staging", index.r2_sync)
         self.deliver_until(index, lambda: index.status == "ready")
         self.assertTrue(
             self.receipts(index).filter(pk=item.pk, status="completed").exists()
         )
-        self.assertEqual(self.receipts(index).filter(status="completed").count(), 2)
+        self.assertEqual(self.receipts(index).filter(status="completed").count(), 18)
+        self.assertEqual(len(self.provider.jobs[index.instance]), 1)
 
     def test_full_recheck_waits_for_the_existing_staged_batch(self):
         case, index = self.case_index("Synthetic pending recheck")

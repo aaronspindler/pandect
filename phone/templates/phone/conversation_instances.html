@@ -2,7 +2,7 @@
 {% if page_obj.object_list %}
 <section aria-labelledby="instances-heading" id="instances-reader" data-conversation-scroll data-scroll-label="sessions" data-conversation-revision="{{ conversation_revision }}">
   <div class="section-header conversation-section-header">
-    <div><h2 id="instances-heading">Sessions &amp; summaries</h2><p class="muted">{{ page_obj.paginator.count }} saved session{{ page_obj.paginator.count|pluralize }}</p></div>
+    <div><h2 id="instances-heading">Sessions &amp; summaries</h2><p class="muted">{{ page_obj.paginator.count }} saved session{{ page_obj.paginator.count|pluralize }} · Inferred boundaries. Show messages to check each grouping.</p></div>
     {% if can_edit %}<div class="actions">
       <a class="button button-secondary" href="{% url 'phone:group_conversation' case.pk first_person.pk second_person.pk %}{% if list_page > 1 %}?list_page={{ list_page }}{% endif %}">Group this conversation</a>
       <a class="button button-secondary" href="{% url 'phone:instance_summaries' case.pk first_person.pk second_person.pk %}{% querystring instance_query tab=None page=page_obj.number %}">Summarize missing sessions</a>

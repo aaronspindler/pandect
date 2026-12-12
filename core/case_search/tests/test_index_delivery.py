@@ -2,6 +2,7 @@ import json
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from tempfile import TemporaryDirectory
 from threading import Barrier, Event, Lock, get_ident
 from unittest.mock import call, patch
 from urllib.parse import parse_qs, urlsplit
@@ -9,6 +10,7 @@ from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
+from django.core.files.base import ContentFile
 from django.db import connections, transaction
 from django.test import TransactionTestCase
 from django.utils import timezone
@@ -30,6 +32,7 @@ from core.models import (
     HostedSearchSource,
 )
 from core.task_delivery import TaskDelivery, TaskStatus
+from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence
 from geo.tests.testing import LOCAL_GEOCODER
 from geo.trip_jobs import prepare_addresses, process_trips
@@ -138,6 +141,81 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.index.refresh_from_db()
         self.index.status, self.index.phase = "ready", len(material.surfaces())
         self.index.save(update_fields=["status", "phase"])
+
+    def indexed_document(self):
+        self.enterContext(
+            self.settings(MEDIA_ROOT=self.enterContext(TemporaryDirectory()))
+        )
+        doc = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic dispatch",
+            file=ContentFile(b"Original dispatch", name="dispatch.txt"),
+        )
+        receipt = self.complete_passage(doc.pk)
+        HostedSearchSource.objects.filter(pk=receipt.source_id).update(
+            dirty=True, offset=0
+        )
+        return doc, receipt
+
+    @patch.object(cloudflare, "request")
+    def test_storage_outage_keeps_receipt_pending_until_recovery(self, request):
+        doc, receipt = self.indexed_document()
+        with patch.object(doc.file.storage, "exists", side_effect=OSError):
+            self.deliver()
+        self.assertEqual(self.index.error_code, "search_storage_unavailable")
+        self.assertEqual((self.index.status, self.index.failures), ("queued", 1))
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, "completed")
+        self.assertTrue(receipt.source.dirty)
+        self.deliver()
+        self.deliver()
+        receipt.refresh_from_db()
+        self.assertEqual(receipt.status, "completed")
+        self.assertFalse(receipt.source.dirty)
+        self.assertEqual((self.index.status, self.index.error_code), ("ready", ""))
+        request.assert_not_called()
+
+    @patch.object(cloudflare, "request")
+    def test_local_storage_negative_probe_requires_confirmed_absence(self, request):
+        doc, receipt = self.indexed_document()
+        with patch.object(doc.file.storage, "exists", return_value=False):
+            with patch.object(doc.file.storage, "size", side_effect=PermissionError):
+                self.deliver()
+            self.assertEqual(self.index.error_code, "search_storage_unavailable")
+            receipt.refresh_from_db()
+            self.assertTrue(receipt.source.dirty)
+            self.assertEqual(receipt.status, "completed")
+            # The original is present when stat succeeds, even for a negative probe.
+            self.deliver()
+        receipt.refresh_from_db()
+        self.assertFalse(receipt.source.dirty)
+        self.assertEqual(receipt.status, "completed")
+        request.assert_not_called()
+
+    @patch.object(cloudflare, "request")
+    def test_storage_retries_are_bounded_but_confirmed_absence_retires_receipt(
+        self, request
+    ):
+        doc, receipt = self.indexed_document()
+        with patch.object(doc.file.storage, "exists", side_effect=OSError):
+            for _ in range(len(lifecycle.RETRY_DELAYS) + 1):
+                self.deliver()
+            with self.assertRaisesMessage(
+                cloudflare.HostedSearchError, "search_storage_unavailable"
+            ):
+                material.current_upload(self.case, receipt)
+        self.assertEqual(self.index.status, "failed")
+        self.assertEqual(self.index.error_code, "search_storage_unavailable")
+        receipt.refresh_from_db()
+        self.assertTrue(receipt.source.dirty)
+        self.assertEqual(receipt.status, "completed")
+        doc.file.storage.delete(doc.file.name)
+        lifecycle.prepare_window(self.case, receipt.source)
+        receipt.refresh_from_db()
+        self.assertFalse(receipt.source.dirty)
+        self.assertEqual(receipt.status, "delete")
+        request.assert_not_called()
 
     @staticmethod
     def inventory_row(upload):

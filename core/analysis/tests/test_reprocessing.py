@@ -20,6 +20,7 @@ from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
+from core.task_delivery import TaskDelivery, TaskStatus, execute_delivery
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from text.models import TextEvidence
@@ -88,6 +89,30 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(batch.status, "complete", batch.error_code)
                 return
         self.fail("Reprocessing did not finish preparing its bounded groups")
+
+    def test_worker_loss_rolls_back_claim_and_continuation_together(self):
+        self.text()
+        batch, _ = self.start()
+        deliveries = TaskDelivery.objects.filter(
+            task_path="core.analysis.tasks.prepare_case_analysis",
+            args_kwargs__args=[str(batch.pk)],
+        )
+        delivery = deliveries.get()
+
+        with (
+            patch("core.analysis.reprocessing.prepare_reprocessing", return_value=True),
+            patch.object(type(batch), "save", side_effect=SystemExit),
+            self.assertRaises(SystemExit),
+        ):
+            execute_delivery(delivery.pk)
+        self.assertEqual(deliveries.get().status, TaskStatus.READY)
+        with patch(
+            "core.analysis.reprocessing.prepare_reprocessing", return_value=True
+        ):
+            self.assertTrue(execute_delivery(delivery.pk))
+            self.assertFalse(execute_delivery(delivery.pk))
+        self.assertEqual(deliveries.filter(status=TaskStatus.READY).count(), 1)
+        self.assertEqual(deliveries.filter(status=TaskStatus.SUCCESSFUL).count(), 1)
 
     def test_disabled_case_includes_only_deterministic_methods(self):
         self.case.external_ai_enabled = False

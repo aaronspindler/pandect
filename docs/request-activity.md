@@ -18,6 +18,11 @@ The account UUID continues to work after a rename or account deletion.
 Account searches include activity across signed-in sessions. History is
 installation-wide, including searches and uploads from every case.
 
+Check capture warnings above the results before interpreting gaps. Open a
+request from a filtered list and use the return control to restore the
+filters and page. These controls submit the search criteria by POST to keep
+them out of the address bar. Deletion is separate from browsing.
+
 Open a request for its timestamp, method, endpoint and query, named route when
 resolved, protocol, incoming header pairs, authentication state and account UUID
 when known, peer and client IP, IP source, browser and device signals, elapsed

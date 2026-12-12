@@ -127,6 +127,27 @@ class TransferGraphTests(TestCase):
             body="Original observation with an exact chat citation.",
         )
 
+    def test_same_owner_reexports_keep_historical_authors_distinct(self):
+        TextEvidence.objects.filter(pk=self.text.pk).update(uploaded_by=self.owner)
+        current = self.case
+        graph, _ = capture(current)
+        source = graph["records"]["cases.case"][0]["owner_id"]
+        owners = {source}
+        for _ in range(2):
+            current.delete()
+            with transaction.atomic():
+                current = insert(graph, self.owner, "Restored case", {})
+            graph, _ = capture(current)
+            owner = graph["records"]["cases.case"][0]["owner_id"]
+            self.assertNotIn(owner, owners)
+            owners.add(owner)
+            self.assertEqual({actor["key"] for actor in graph["actors"]}, owners)
+            self.assertEqual(
+                graph["records"]["text.textevidence"][0]["uploaded_by_id"], source
+            )
+            repeated, _ = capture(current)
+            self.assertEqual(repeated["actors"], graph["actors"])
+
     def test_roundtrip_preserves_note_author_and_saved_citation(self):
         thread = EvidenceChat.objects.create(
             case=self.case, title="Question thread", created_by=self.owner

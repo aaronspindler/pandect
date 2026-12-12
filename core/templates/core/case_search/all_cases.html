@@ -4,6 +4,7 @@
 {% block title %}Search evidence across cases{% endblock %}
 {% block content %}
 <header class="page-header"><h1>Search evidence across cases</h1></header>
+<p class="muted">Cloudflare AI Search checks up to eight enabled cases per page and returns up to four ranked passages per case. Archived originals are excluded.</p>
 <form method="get" role="search" class="filter-bar"><div class="field"><label for="all-case-query">Search cases with external AI enabled</label><input id="all-case-query" type="search" name="q" maxlength="200" value="{{ query }}"></div><button class="button">Search</button></form>
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if query %}

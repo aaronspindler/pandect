@@ -21,7 +21,10 @@ The person page shows reported contact details, social accounts, and POIs first.
 **Delete person** opens a separate confirmation from the bottom of the page.
 
 Only owners can delete an individual person after named confirmation.
-Person locations and communication links block deletion even when archived.
+Check the listed social accounts, points of interest and Sherlock records.
+Changes to the person or those records require a fresh review.
+Person locations, communication links and writing attributions block deletion
+even when the original is archived.
 The deletion page links to blocking evidence and lists Sherlock scan history
 that would be removed, including site results, review decisions, and citations.
 Cited originals remain in the case. Whole-case deletion removes both the
@@ -78,7 +81,8 @@ fresh review. Deleting the person or case removes its social accounts.
 #### Find accounts with Sherlock
 
 Open **Sherlock scans** under **Social accounts**. Owners and editors can pick
-a saved username or enter a new one, then choose **Run scan** when
+one saved username or enter a new one. Supply only one username for the scan.
+Choose **Run scan** when
 [external services](cases.md#external-ai-and-hosted-search) are available.
 Pandect sends that username to the supported public sites in Sherlock's
 bundled catalogue, including sites Sherlock marks as adult. The person's name,
@@ -135,7 +139,11 @@ Each record has one phone number, email, and freeform address. Phone formatting
 and extensions are preserved as entered. [Call history
 review](evidence.md#call-history-csv-import) compares phone numbers to suggest
 person choices.
-Names/contacts need not be unique within or across cases. Notes remain read-only;
+Names and contacts can repeat. Selectors distinguish matching names by
+contact details and use a short record reference for remaining ties. Compare
+that reference under **Record details** before linking evidence. When a
+person location needs the first person, adding one reopens the location
+form with that person selected. Notes remain read-only;
 timestamps/admin history are not versioned evidence or identity-assertion history.
 
 The [model](../people/models.py) owns fields/constraints. Trusted ORM callers must

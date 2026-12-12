@@ -999,6 +999,16 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             returned.context["conversation_list_url"], self.list_url() + "?page=2"
         )
+        match = self.client.get(
+            self.reader_url(), {"q": "Preserved", "match": 52, "list_page": 2}
+        )
+        row = match.context["page_obj"][-1]
+        source = self.client.get(row.evidence_url)
+        self.assertContains(source, "Back to conversation match")
+        resumed = self.client.get(source.context["citation_back_url"])
+        self.assertEqual(resumed.context["search_params"]["q"], "Preserved")
+        self.assertEqual(resumed.context["search_params"]["match"], 52)
+        self.assertEqual(resumed.context["selected_message"].pk, row.pk)
         focused_url = conversation_url(self.case, messages[-1], open_details=False)
         focused = self.client.get(focused_url)
         self.assertEqual(focused.context["page_obj"].number, 2)
@@ -1125,6 +1135,11 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         self.context(message, self.document(), raw_timestamp="2026-W02-1")
         self.login("viewer")
         with timezone.override("America/Toronto"):
+            listing = self.client.get(self.list_url())
+            self.assertContains(
+                listing, '<time datetime="2026-01-05">5 Jan 2026</time> · Date only'
+            )
+            self.assertNotContains(listing, "19:00:00")
             previous = self.client.get(self.reader_url(), {"day": "2026-01-04"})
             day = self.client.get(self.reader_url(), {"day": "2026-01-05"})
             panel = self.client.get(self.reader_url(), {"message": str(message.pk)})

@@ -27,8 +27,8 @@ The list runs from earliest to latest, with up to 12 trips per page. Each trip
 has a number and color shared by its list entry and map markers and lines.
 The map stays beside the scrolling list, or above it on phones when there is
 room. Changing the date, vehicle, page, or visible trips preserves pan and zoom.
-Use **Fit day** to bring the currently displayed trips into view. **Only this
-trip** isolates overlapping routes. **Show all trips** restores the page’s
+Use **Fit selected trips** to bring the currently displayed trips into view. **Only this
+trip** isolates overlapping routes. **Show trips on this page** restores the page’s
 mapped trips. **Show day** reloads the current selection if case records change.
 
 Lines connect observations in order. Missing positions and flagged estimates
@@ -45,7 +45,8 @@ The dated list and its source links also work without JavaScript.
 example Gym). Enter WGS84 latitude/longitude, optionally address/source citation.
 Saved notes remain readable. **Add POI here** prefills a clicked/tapped position
 before person/label selection. The form works by keyboard, without JavaScript
-or tiles; cases without people offer **Add person** first.
+or tiles. In a case without people, **Add person and return** keeps the
+selected coordinates and preselects the newly added person.
 
 POIs are editable investigator assertions, separate from evidence/contact
 addresses. Labels verify no residence, employment, ownership, or presence. POIs
@@ -54,7 +55,8 @@ analysis. They introduce no external service/inference route.
 
 Diamond markers **P1**, **P2**, etc. match **Points of interest**. Popups show
 label/person and link to details; identical positions share a marker listing all
-POIs. **Show on map** offers keyboard selection. Polar positions beyond display
+POIs. **Show on map** focuses the popup. Escape returns to the control that
+opened it. Observation markers use the same keyboard interaction. Polar positions beyond display
 limits remain in the list without coordinate changes.
 
 **Search POIs** uses [hosted search](cloudflare-search.md) for POI fields such
@@ -71,9 +73,11 @@ person context.
 
 Owners/editors add/edit/delete; viewers inspect. Requests check current access
 and restrict person selection server-side. Stale edits preserve drafts for review.
-Deletion needs named confirmation and POST. Person/case deletion also removes
-POIs; retained evidence still protects person deletion. POIs record creator and
-creation/update times without versioned history, and have no admin editor.
+Deletion needs named confirmation and POST. If the POI changes after you open
+the form, review the current person and coordinates and confirm again.
+Deleting the linked person or case also removes the POI. Retained evidence
+still protects person deletion. POIs record the creator and creation and
+update times without versioned history. There is no admin editor.
 
 ## Processed vehicle trips
 
@@ -119,9 +123,8 @@ Lines connect reported positions or usable address estimates in time order.
 An isolated reported position or estimate has its own marker with source links.
 Flagged address pins are visible and leave breaks in the line, as do missing
 positions. The initial map extent fits the selected trip if it has drawable
-positions. **Fit trip** returns to that extent and **Show all** includes POIs on
-the current page. Arrows follow
-observation order. Color and line pattern show the speed reported at the next
+positions. **Fit trip** returns to that extent and **Fit trip and places on this page** includes POIs on
+the current page. Arrows follow observation order. Color and line pattern show the speed reported at the next
 observation. The key distinguishes under 30, 30 to under 60, 60 km/h or more, and
 unavailable speed. The bands represent point-in-time readings. Speed between
 observations remains unknown. **Trip observations** displays seconds in
@@ -204,8 +207,9 @@ plot with one approximate local distance scale.
 The locally served [Leaflet build](../geo/static/geo/vendor/leaflet/README.md)
 renders maps. Opening Trips or an observation map uses the configured tile
 provider when [external services](cases.md#external-ai-and-hosted-search) are
-available. The provider receives the browser IP, site origin, and viewed tile
-areas. Marker details and evidence render within Pandect. Tile images use
+available. The map names the configured tile host, which receives the
+browser IP, site origin and viewed tile areas. In area comparisons, opening
+the optional picker starts these requests. Marker details and evidence render within Pandect. Tile images use
 origin-only referrers and follow the provider's cache headers.
 
 Pandect checks current case access, the external-services switch, and the

@@ -16,6 +16,18 @@ IMAGE_METADATA_WARNING = (
 )
 
 
+def display_metadata(values):
+    """Older parsers used DateTime when DateTimeOriginal was absent."""
+    if "Modification time raw" in values or "Capture time raw" not in values:
+        return values
+    return {
+        key.replace("Capture ", "Legacy EXIF ", 1)
+        if key.startswith("Capture ")
+        else key: value
+        for key, value in values.items()
+    }
+
+
 def image_metadata(sources, parameters):
     items, warnings = [], []
     supported = partial = 0
@@ -46,6 +58,10 @@ def image_metadata(sources, parameters):
             "Capture time raw": parsed.get("capture_time_raw") or "Not supplied",
             "Capture offset raw": parsed.get("capture_offset_raw") or "Not supplied",
             "Capture time candidate": parsed.get("capture_time_candidate") or "Unknown",
+            "Modification time raw": parsed.get("modification_time_raw")
+            or "Not supplied",
+            "Modification offset raw": parsed.get("modification_offset_raw")
+            or "Not supplied",
             "GPS candidate": parsed.get("gps_candidate") or "Unknown",
         }
         image_count = parsed.get("image_count", 1)

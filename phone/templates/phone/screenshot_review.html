@@ -4,7 +4,9 @@
 {% block extra_head %}<link rel="stylesheet" href="{% static 'phone/screenshot-import.css' %}">{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{% if selected or overlap %}{{ review_url }}{% else %}{% url 'core:analysis:processing' case.pk %}{% endif %}">{% if selected or overlap %}Back to screenshot review{% else %}Back to Processing{% endif %}</a>
+  {% if selected or overlap %}<a class="back-link" href="{{ review_url }}">Back to screenshot review</a>
+  {% elif back_url %}<a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
+  {% else %}<a class="back-link" href="{% url 'core:analysis:processing' case.pk %}">Back to Processing</a>{% endif %}
   {% if pending %}{% include 'ui/components/live_updates.html' %}{% endif %}
   {% partialdef live inline %}
   <div id="screenshot-import-review" data-live-region data-live-poll="{% if pending %}true{% else %}false{% endif %}"{% if not pending %} data-live-outcome="{% if review %}Message review ready{% else %}Screenshot preparation stopped{% endif %}"{% endif %}>

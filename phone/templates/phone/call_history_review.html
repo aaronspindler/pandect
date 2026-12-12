@@ -1,4 +1,5 @@
 {% extends "ui/base.html" %}
+{% load evidence_processing %}
 {% load tz %}
 {% block title %}Call history import · {{ case.name }}{% endblock %}
 {% block content %}
@@ -6,7 +7,8 @@
 {% partialdef live inline %}
 {% get_current_timezone as display_timezone %}
 <div class="page-content" id="call-history-import" data-live-region data-live-poll="{% if processing %}true{% else %}false{% endif %}"{% if completed %} data-live-outcome="Call history import complete"{% elif review_ready %} data-live-outcome="Call history review ready"{% elif failed %} data-live-outcome="Call history import needs attention"{% endif %}>
-  <a class="back-link" href="{% url 'core:evidence:list' case_id=case.pk %}">Back to evidence</a>
+  {% if back_url %}<a class="back-link" href="{{ back_url }}">{{ back_label }}</a>
+  {% else %}<a class="back-link" href="{% url 'core:evidence:list' case_id=case.pk %}">Back to evidence</a>{% endif %}
   <header class="page-header"><div>
     <h1>{% if completed %}Call history imported{% elif review_ready %}Review call history{% else %}Call history import{% endif %}</h1>
     <p>{{ batch.source_label }} · Export timezone {{ batch.timezone }}</p>
@@ -52,7 +54,7 @@
       <p role="status">{{ counts.published }} published · {{ counts.skipped }} skipped · {{ counts.held }} held for review</p>
       <p><a class="button button-primary" href="{% url 'core:evidence:list' case_id=case.pk %}">Open Evidence</a></p>
     {% else %}
-      <p>{{ counts.ready }} ready for review · {{ counts.overlaps }} possible overlap{{ counts.overlaps|pluralize }} · {{ counts.held }} held for review</p>
+      <p>{{ counts.total }} source row{{ counts.total|pluralize }} · {{ counts.ready }} ready for review ({{ counts.overlaps }} possible overlap{{ counts.overlaps|pluralize }}) · {{ counts.held }} held for review</p>
       {% if not can_edit %}<p class="role-note">An owner or editor can choose matches and publish calls.</p>{% endif %}
       {% if not counts.ready %}<p class="notice">No calls are ready to publish. Check the held rows and the source CSV.</p>{% endif %}
     {% endif %}
@@ -73,7 +75,7 @@
       {% endif %}
       {% if view == "people" %}
         {% if form %}
-          <p>Review the suggested phone matches and save your choices before moving to another page. Each choice applies to rows with the same reported identifier. Use Source rows for individual exceptions.</p>
+          <p>Save person matches before changing pages. Each choice applies to every row with that identifier. Use Source rows for exceptions.{% if counts.overlaps %} Then review possible overlaps before publishing.{% endif %}</p>
           {% include 'ui/components/form_field.html' with field=form.source_person only %}
         {% endif %}
         {% if automatic_groups %}
@@ -131,6 +133,10 @@
         {% empty %}<p>No rows in this view.</p>{% endfor %}
       {% endif %}
       {% if form %}
+        {% if can_publish %}
+          <p>Publishing includes {{ counts.ready }} eligible row{{ counts.ready|pluralize }} across all pages, subject to your overlap choices. Held rows stay in review.</p>
+          {% processing_notice case 'phone-call' 'facetime' %}
+        {% endif %}
         {% if form.visible_fields or can_publish %}
           <div class="actions">
             {% if form.visible_fields %}<button class="button button-secondary" type="submit" name="action" value="save">Save choices</button>{% endif %}

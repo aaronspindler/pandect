@@ -86,7 +86,7 @@ window.addEventListener("load", () => {
       zIndexOffset: 100,
       icon: L.divIcon({ className: "case-map-marker case-map-poi", html: icon, iconSize: [44, 44], iconAnchor: [22, 22] }),
     }).addTo(map).bindPopup(content, popupOptions());
-    marker.getElement().setAttribute("aria-label", label);
+    window.PandectMapPopup(marker, label);
     for (const point of group) markers.set(String(point.number), marker);
   }
   for (const button of document.querySelectorAll("[data-map-show]")) {
@@ -95,9 +95,9 @@ window.addEventListener("load", () => {
     button.addEventListener("click", () => {
       if (!marker) return;
       map.setView(marker.getLatLng(), 16, { animate: false });
-      marker.openPopup();
       canvas.scrollIntoView({ block: "center" });
-      canvas.focus({ preventScroll: true });
+      button.focus({preventScroll: true});
+      marker.closePopup().openPopup();
     });
   }
   if (section.dataset.tileUrl) {
@@ -224,25 +224,7 @@ window.addEventListener("load", () => {
       zIndexOffset: priority,
       icon: L.divIcon({ className: `case-map-marker ${className}`, html: icon, iconSize: [44, 44], iconAnchor: [22, 22] }),
     }).addTo(tripMarkers).bindPopup(content, popupOptions());
-    const trigger = marker.getElement();
-    trigger.setAttribute("aria-label", label);
-    trigger.setAttribute("aria-expanded", "false");
-    marker.on("popupopen", ({popup}) => {
-      trigger.setAttribute("aria-expanded", "true");
-      const panel = popup.getElement();
-      if (document.activeElement === trigger) {
-        const target = content.querySelector("a[href]") || panel.querySelector(".leaflet-popup-close-button");
-        target?.focus({preventScroll: true});
-      }
-      panel.onkeydown = event => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        event.preventDefault();
-        marker.closePopup();
-        trigger.focus({preventScroll: true});
-      };
-    });
-    marker.on("popupclose", () => trigger.setAttribute("aria-expanded", "false"));
+    window.PandectMapPopup(marker, label);
     return marker;
   };
   const updateMarkers = (next, sameRevision = false) => {

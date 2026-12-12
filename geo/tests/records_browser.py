@@ -23,6 +23,72 @@ from vehicle.models import Vehicle
 
 
 class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
+    def test_filtering_a_long_roster_keeps_the_chosen_person(self):
+        Person.objects.bulk_create(
+            Person(case=self.case, first_name=f"Contact {number}")
+            for number in range(25)
+        )
+        chosen = Person.objects.create(case=self.case, first_name="Avery")
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(
+                    self.url("core:evidence:create", case_id=self.case.pk)
+                    + "?kind=person-location"
+                )
+                person = page.get_by_label("Person", exact=True)
+                search = page.get_by_label("Filter choices for Person", exact=True)
+                search.fill("avery")
+                expect(person.locator("option")).to_have_count(2)
+                expect(person).to_have_value("")
+                search.press("Enter")
+                expect(person).to_be_focused()
+                person.select_option(str(chosen.pk))
+                expect(search).to_have_value("")
+                expect(person.locator("option")).to_have_count(27)
+                search.fill("missing")
+                expect(person).to_have_value(str(chosen.pk))
+                expect(
+                    page.get_by_text("0 matches. Your selection is unchanged.")
+                ).to_be_visible()
+                self.assertEqual(
+                    person.evaluate(
+                        "field => new FormData(field.form).get(field.name)"
+                    ),
+                    str(chosen.pk),
+                )
+                page.set_viewport_size({"width": 320, "height": 844})
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+
+    def test_area_picker_updates_ordinary_form_fields(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(
+                    self.url("core:analysis:create", case_id=self.case.pk)
+                    + "?operation=proximity"
+                )
+                picker = page.locator("#area-picker")
+                picker.locator("summary").press("Enter")
+                expect(
+                    page.locator("[data-area-map].leaflet-container")
+                ).to_be_visible()
+                centre = page.get_by_role("button", name="Use map centre")
+                centre.press("Enter")
+                expect(page.locator("#id_reference_latitude")).not_to_have_value("")
+                expect(page.locator("#id_reference_longitude")).not_to_have_value("")
+                page.get_by_label("Map action").select_option("vertex")
+                centre.press("Enter")
+                expect(page.locator("#id_polygon")).not_to_have_value("")
+                page.get_by_role("button", name="Remove last point").press("Enter")
+                expect(page.locator("#id_polygon")).to_have_value("")
+                page.set_viewport_size({"width": 320, "height": 800})
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+
     def test_location_forms_explain_missing_case_records(self):
         other = Case.objects.create(owner=self.owner, name="Separate synthetic case")
         Person.objects.create(case=other, first_name="Foreign person")
@@ -50,9 +116,10 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                             self.url("core:evidence:create", case_id=self.case.pk)
                             + f"?kind={kind}"
                         )
+                        expect(page.get_by_label(field, exact=True)).to_have_count(0)
                         expect(
-                            page.get_by_label(field, exact=True).locator("option")
-                        ).to_have_count(1)
+                            page.get_by_role("button", name="Save location")
+                        ).to_have_count(0)
                         self.capture(page, engine, f"missing-{kind}")
                         expect(page.get_by_text(message, exact=False)).to_be_visible()
                         link = page.get_by_role("link", name=action, exact=True)
@@ -64,8 +131,12 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                                 if kind == "person-location"
                                 else "vehicle:create",
                                 args=[self.case.pk],
+                                query={"kind": kind, "add_for": kind},
                             ),
                         )
+                        link.click()
+                        page.get_by_role("link", name="Cancel", exact=True).click()
+                        expect(page.get_by_text(message, exact=False)).to_be_visible()
 
     def test_vehicle_workflow_responsive_keyboard_and_read_only_access(self):
         for engine in self.engines:

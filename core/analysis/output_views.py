@@ -77,9 +77,7 @@ def audio(request, case_id, run_id, source_id):
     )
     if not file or (source.kind != "audio" and source.attachment is None):
         raise Http404("Recording not found.")
-    return playback_response(
-        request, source.item, kind=source.kind, attachment=source.attachment
-    )
+    return playback_response(request, source.item, attachment=source.attachment)
 
 
 @product_login_required

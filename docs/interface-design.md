@@ -6,9 +6,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
 ## Navigation and screens
 
 - Cases open to **Case Tools**. The labeled rail links directly to **Case Tools**,
-  **Evidence**, and **Processing**. Wide screens also link to Findings, Evidence
-  chat, Important items, Conversations, Trips, Images, Chronology, People, and Vehicles.
-  On narrow screens the rail becomes top navigation. The same tools are
+  **Evidence**, and **Processing**. Wide screens group shortcuts under
+  **Explore**, **Investigate**, and **Records**. Narrow screens use a
+  compact top navigation with text labels. The same tools are
   available in the case directory. Keep direct links to Findings, Conversations,
   Trips, and Images on Case Tools. Its latest records sit alongside the directory
   at desktop widths, with section jumps at every width.
@@ -26,7 +26,7 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   widths. Ctrl/Cmd+K focuses it. Queries of two or more characters offer up to
   six quick matches with feedback while they load or when they are unavailable.
   Arrow keys and Enter select a result, and Escape closes suggestions.
-  **Search all results** submits the typed query. **Filter
+  **Search all results** submits the typed query with the current filters. **Filter
   passages** narrows the ranked results by record type or date. See
   [Cloudflare search](cloudflare-search.md) for index coverage and availability.
 - Evidence, Images, Findings, People, Vehicles, and POIs use hosted search
@@ -51,8 +51,8 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   people and vehicle forms, and new Important notes use dialogs with full-page
   fallbacks. Keep imports, approvals, and deletion on dedicated pages.
 - Use short, local copy for the next action, current status, and limits that
-  affect the records on screen. Keep general search bounds and methodology in
-  the owning guides. Put transfer scope and irreversible consequences beside
+  affect the records on screen. Show ranking limits and exclusions where
+  they affect the results. Put transfer scope and irreversible consequences beside
   the decision.
 
 Chronology shows newer days above older ones. Keep date and clock controls
@@ -73,10 +73,11 @@ text. Let titles and larger text expand rows.
 
 ## Cases and investigative records
 
-Creation asks for a name. **Case settings** leads with **Conversation reporting**
-and shows its timezone and automatic daily analysis controls on the page.
-**Case details** provides a separate form for the name. Section links jump to
-those settings and to **Case access**, **AI processing**, and **Case data**.
+Creation asks for a name and explains whether configured external services
+can run. **Case settings** leads with **Case details** and **Case access**.
+Section links also reach **External services**, **Conversation reporting**,
+**Models by task** and **Case data**. Keep advanced model choices collapsed
+until requested and reveal the affected controls when validation fails.
 Keep the current external services state, destination, and transfer scope
 visible. **Models by task** shows the resolved defaults and supported
 effort choices. Stack model fields at narrow widths and present indexing
@@ -85,15 +86,20 @@ Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
 
 People and Vehicles use whole-row links. Their forms pair short fields when
 space permits and give long fields and the linked error summary full width.
+Long single-choice lists in standard fields have a local filter. Typing keeps
+the current choice, even when it falls outside the matches. Enter moves focus
+to the list. Choosing a record restores all choices. Without JavaScript the
+native list remains available.
 Keep **Delete person** and **Delete vehicle** below **Record details** for owners.
 Vehicle headers place **Add a location** and **Import vehicle locations** beside
 **Edit vehicle**. See [People](people.md) and [Vehicles](vehicles.md).
 
 ## Evidence browsing and reading
 
-- Counts above the Evidence filters cover every type in the selected state
+- Expand the Evidence total to see counts for every type in the selected state
   (Active, Archived or All), including zero counts. Search, type, person,
-  checksum and page do not change that scope.
+  checksum and page do not change that scope. **Search evidence content**
+  explains ranked coverage and offers a way back to structured browsing.
 - Wide collections show **Evidence**, **Type**, **Details**, and **Date and
   time** columns. In a split or narrow pane, stack details below the title.
   Show explicit person roles, archive labels and matched passages when
@@ -111,7 +117,8 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   Give it a named keyboard focus stop for long content. For active evidence,
   owners and editors can **Edit details**, **Analyze evidence**, and **Mark
   important**. Analyze evidence links directly to identifier and date extraction
-  for eligible originals. **All analysis methods** opens the compatible
+  for eligible originals and to **Attribute writing** for text and documents.
+  **All analysis methods** opens the compatible
   catalogue. **More** holds secondary actions, including archive or restore.
 - Keep canonical readers and source downloads usable without JavaScript.
   Preview failure leaves metadata and download recovery available. See
@@ -125,9 +132,9 @@ retention and deletion](evidence.md#permanent-deletion).
 
 ## Conversation reading
 
-Owners and editors have **Add text message**, **Import message CSV**, and
-**Import message HTML** in the
-Conversations header. Show a wrapping sender and time line above each
+Owners and editors have **Add text message** and an **Import messages**
+menu in the Conversations header. The menu offers CSV, HTML, Instagram and
+screenshots. Show a wrapping sender and time line above each
 selectable message preview. Preserve whitespace and link longer messages to
 their full originals. Use the display timezone for date separators and retain
 the reported calendar date when an original supplies a date alone.
@@ -168,15 +175,19 @@ continue to the match controls below the message. See
 
 Place mixed-file upload beside manual entry and imports on wide screens.
 On narrow screens, stack the sections with **Upload files**, **Add a record**
-and **Import CSV** jump links. In single-record forms, lead with original
+and **Import records** jump links. Open the corresponding section when
+following a jump link. Without JavaScript, keep both record sections open.
+In single-record forms, lead with original
 fields and put **Change type** below the save row. Single-file Document is
 the upload fallback.
 
 Show configured limits. Pickers and drop append to the queue without replacing
 pending edits. Each row shows filename, title, type, source overrides and state.
 Open optional source details after validation errors. Shared details apply to
-pending entries until overridden, including with a blank value. **Use shared
-details** resets an override.
+pending entries until overridden, including with a blank value. **Reset to shared
+details** resets all four overrides for one file. Show running totals and
+let users isolate failed files. Open saved records in a new tab to preserve
+the queue.
 
 | State | Behavior |
 | --- | --- |
@@ -228,13 +239,17 @@ Keep **Latest records** and **Explore evidence** together. Use a reading order
 that starts with the latest records on a phone and section links that jump
 directly to the tools. Give each tool a short description. Below the tools, keep **Case
 records** and **Reports** as compact link groups. Owners and editors have
-**Add evidence** and direct method setup links.
+**Add evidence**, links to waiting reviews and failed checks when applicable,
+and a filterable **All analysis methods** catalogue. Under **Analyze evidence**,
+group direct setup links by question in native disclosures.
 **Latest records** interleaves up to three active originals and three saved
 findings, newest first, with type and localized time.
 
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
-example fills the draft. **Send** submits it. Show case sharing and the approved
+example fills the draft. **Review scope** offers all eligible records or only
+messages for a wider review. A clarification can prefill the draft and scope.
+**Send** submits it. Show case sharing and the configured
 processing destination beside the composer. Viewers open saved chats from the
 same entry point.
 
@@ -258,16 +273,15 @@ items](cases.md#important-items).
 
 ### Processing and refresh
 
-**Browse findings**, **Choose analysis**, and **Reprocess evidence** are direct
+**Browse findings**, **Analyze evidence**, and **Run checks again** are direct
 header actions, with setup and reprocessing limited to owners and editors.
-Four equal-width links immediately below the header show case-wide **Pending**,
-**Processing**, **Completed**, and **Failed** totals and jump to full-width
-sections. Pending puts import reviews and unresolved trip address checks before
-queued work. A trip address check links back to its observation and shows why an
+Five links immediately below the header show case-wide **Needs review**,
+**Waiting**, **Processing**, **Finished**, and **Failed** totals and jump to
+full-width sections. Keep investigator decisions separate from queued work. A trip address check links back to its observation and shows why an
 estimate is flagged or missing. **Mark reviewed** acknowledges an exception and
 leaves the map state visible. Processing shows
-running stages and available progress. Completed links to recent results and
-completed work history. Failed leads to current failures, available recovery,
+running stages and available progress. Finished links to recent results and
+completed work history, including partial and unsupported checks. Failed leads to current failures, available recovery,
 and retained failed attempts. **View search indexing progress** retains focus
 and disclosure state when its stage and counts update.
 
@@ -276,8 +290,8 @@ conversation reports, and saved analysis counts. Individual checks have
 evidence-type and status filters, with finished checks selected by default.
 Completed and failed history scopes cover the corresponding checks, preparation,
 imports, trips, and daily reports. Batch and check links preserve applicable
-history filters. **Checks queued**
-describes completed preparation. See [worker
+history filters. **Recently prepared work** lists batches that finished
+preparing their checks. **Checks queued** describes completed preparation. See [worker
 progress](background-tasks.md#investigator-progress-and-completed-imports).
 
 Update progress and the case badge in place while the tab is visible. Fall back
@@ -301,7 +315,9 @@ contents, and offers **All cases**.
 Method setup carries the selected original and Evidence return context through
 source selection, validation, cancellation and Processing. Analysis source
 search, paging and removal update the picker without replacing task fields or
-open options. When a draft edit interrupts picker navigation, announce the
+open options. Keep sample assignments and grouping choices beside their sources.
+Identify unavailable selections without disclosing their content and require
+removal before starting. When a draft edit interrupts picker navigation, announce the
 interruption and leave the picker controls available to retry. Focus the error
 summary if a report filter is invalid. Keep required evidence and questions
 visible and put tuning under **Options**. Explain unavailable sources beside
@@ -345,7 +361,8 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
   conversation and case highlight views. Show the hidden count and
   **Show all findings**. Preserve the reveal setting and direct finding URLs.
 - Reports show totals, scope and warnings before records. Section links jump to totals, participant pairs and records when present. Filters update
-  results in place and preserve the selection in the URL. Disclose methods under
+  results in place and preserve the selection in the URL. Direct original links
+  from findings and reports return to the same row, filters and page. Disclose methods under
   **About this report**. Totals cover the full filtered scope. Paginate grouped
   and long structured lists independently and keep complete downloads available.
 

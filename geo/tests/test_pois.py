@@ -59,6 +59,10 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
             **changes,
         }
 
+    def delete_data(self, url):
+        form = self.client.get(url).context["form"]
+        return {"revision": form["revision"].value(), "confirm": "on"}
+
     def test_owner_and_editor_add_each_kind_with_attribution_and_private_details(self):
         for user in (self.owner, self.editor):
             self.client.force_login(user)
@@ -131,6 +135,24 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
         self.assertContains(
             self.client.get(self.poi_url("create", case=empty)), "Add a person first"
         )
+
+        new_person = reverse(
+            "people:create",
+            args=[empty.pk],
+            query={
+                "add_for": "poi",
+                "latitude": "42.1",
+                "longitude": "-81.4",
+                "from_map": "1",
+            },
+        )
+        saved = self.client.post(new_person, {"first_name": "New person"})
+        resumed = self.client.get(saved.url)
+        self.assertEqual(
+            resumed.context["form"]["person"].value(), empty.people.get().pk
+        )
+        self.assertEqual(resumed.context["form"]["latitude"].value(), "42.1")
+        self.assertEqual(resumed.context["form"]["longitude"].value(), "-81.4")
 
     def test_all_roles_read_map_person_and_detail_but_viewer_cannot_mutate(self):
         for user in (self.owner, self.editor, self.viewer):
@@ -264,7 +286,7 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
             status_code=400,
         )
         self.assertRedirects(
-            self.client.post(delete_url, {"confirm": "on"}),
+            self.client.post(delete_url, self.delete_data(delete_url)),
             back,
             fetch_redirect_response=False,
         )
@@ -316,7 +338,7 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
             "geo:poi_delete", args=(self.case.pk, self.poi.pk), query=origin
         )
         self.assertRedirects(
-            self.client.post(delete_url, {"confirm": "on"}),
+            self.client.post(delete_url, self.delete_data(delete_url)),
             back,
             fetch_redirect_response=False,
         )
@@ -438,6 +460,32 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
             404,
         )
 
+    def test_reassigned_poi_requires_fresh_delete_confirmation(self):
+        self.client.force_login(self.editor)
+        url = self.poi_url("delete")
+        reviewed = self.delete_data(url)
+        owner = Client()
+        owner.force_login(self.owner)
+        person = Person.objects.create(case=self.case, first_name="New association")
+        changed = owner.post(
+            self.poi_url("edit"),
+            self.data(
+                person=person.pk, revision=PointOfInterestForm.revision_for(self.poi)
+            ),
+        )
+        self.assertEqual(changed.status_code, 302)
+
+        stale = self.client.post(url, reviewed)
+        self.assertContains(stale, "New association", status_code=409)
+        self.assertContains(stale, "43.640000, -79.380000", status_code=409)
+        self.assertContains(stale, "confirm deletion again", status_code=409)
+        self.assertFalse(stale.context["form"]["confirm"].value())
+        self.poi.refresh_from_db()
+        self.assertEqual(self.poi.person, person)
+        reviewed["revision"] = stale.context["form"]["revision"].value()
+        self.assertEqual(self.client.post(url, reviewed).status_code, 302)
+        self.assertFalse(PointOfInterest.objects.filter(pk=self.poi.pk).exists())
+
     def test_editor_deletes_only_after_confirmation_and_stale_edit_cannot_recreate(
         self,
     ):
@@ -445,11 +493,15 @@ class PersonPointOfInterestTests(MapCaseFixtures, TestCase):
         data = self.data(revision=PointOfInterestForm.revision_for(self.poi))
         edit_url = self.poi_url("edit")
         self.assertContains(self.client.get(self.poi_url("delete")), "Delete Home")
-        self.assertEqual(self.client.post(self.poi_url("delete")).status_code, 400)
+        url = self.poi_url("delete")
+        for payload in (
+            {"confirm": "on"},
+            {"confirm": "on", "revision": data["revision"]},
+            {"revision": self.delete_data(url)["revision"]},
+        ):
+            self.assertEqual(self.client.post(url, payload).status_code, 400)
         self.assertTrue(PointOfInterest.objects.filter(pk=self.poi.pk).exists())
-        self.assertEqual(
-            self.client.post(self.poi_url("delete"), {"confirm": "on"}).status_code, 302
-        )
+        self.assertEqual(self.client.post(url, self.delete_data(url)).status_code, 302)
         self.assertEqual(self.client.post(edit_url, data).status_code, 404)
         self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
         self.location.refresh_from_db()

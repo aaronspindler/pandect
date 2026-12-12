@@ -58,12 +58,12 @@ def _metrics(results):
     )
 
 
-def _material(case, result, *, start=0, size=corpus.MAX_WINDOW):
+def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
     run = result.run
     # This method operates on original direct messages only. Other snapshot
     # types would need their own source/coverage contract.
     if result.input_count > INLINE_MEMBERS:
-        member_keys = timing_members(case, result)
+        member_keys = timing_members(case, result, through=through)
         if not member_keys:
             return None
         participants = "See the full selection in Processing."
@@ -76,7 +76,9 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW):
             for s in run.inputs
         ):
             return None
-        sources = corpus.result_sources(case, run, include_archived=False)
+        sources = corpus.result_sources(
+            case, run, include_archived=False, through=through
+        )
         if not sources:
             return None
         people = {
@@ -184,7 +186,9 @@ def timing_materials(case, *, through, sources=None, after=None):
         )
     candidates = _metrics(matches).order_by("-run__created_at", "-run_id")[:MAX_REPORTS]
     return [
-        material for candidate in candidates if (material := _material(case, candidate))
+        material
+        for candidate in candidates
+        if (material := _material(case, candidate, through=through))
     ]
 
 
@@ -195,5 +199,7 @@ def read_timing_material(case, result_id, start, size, *, through=None):
         results = results.filter(created_at__lte=through)
     result = _metrics(results).first()
     return (
-        _material(case, result, start=start, size=size) if result is not None else None
+        _material(case, result, start=start, size=size, through=through)
+        if result is not None
+        else None
     )

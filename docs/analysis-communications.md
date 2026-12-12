@@ -42,7 +42,9 @@ Metadata-only calls provide no speech.
 
 The shared cited model requests send the text, ID and type of each input, with a speaker
 attribution label. Message inputs also include reported sender and recipient
-UUIDs and the recorded event time when present. Pandect resolves display names
+UUIDs and the recorded event time when present. An imported date without a
+time is sent separately as a calendar date. Claim comparisons preserve that
+precision in saved results. Explicit midnight remains a time. Pandect resolves display names
 locally. Automatic requests can include bounded relevant case history as
 described under [message import analysis](#message-csv-imports).
 
@@ -91,7 +93,7 @@ same active focus and preserves the failed attempt.
 
 ## Compare a claim
 
-Open **Case Tools → Analysis methods → Compare a claim**.
+Open **Case Tools → Analyze evidence → Compare a claim**.
 Choose the message or call transcript with the statement and one to five other
 active text sources. Comparison evidence can include retained text, messages,
 supplied call transcripts, or exact versions of saved text extractions and
@@ -115,8 +117,10 @@ results. Processing provides retry and download controls.
 
 ## Pairwise authorship comparison
 
-In **Case Tools → Analysis methods → Compare two writing samples**, assign
-original texts or messages to two separate samples. The saved report gives
+In **Case Tools → Analyze evidence → Compare two writing samples**, assign
+original texts or messages to two separate samples. Choose **First writing
+sample**, **Second writing sample** or **Leave out** beside each source. These
+choices follow you through source pages and searches. The saved report gives
 both directions of predictive compression, character and linguistic measures,
 and highlighted examples of similar and different usage. Inspect each document
 pair, its vocabulary coverage and the effect of omitting a copy-linked group. See the
@@ -343,7 +347,12 @@ style comparison. Use **Attribute writing** to assign the writer of a
 passage in a letter, note, email, or other retained written source. Assign
 different spans when a source contains more than one writer. Author
 assignments preserve the source and exact passage bounds and distinguish
-recorded attribution from confirmed authorship. A mixed or ambiguous source
+recorded attribution from confirmed authorship. Choose **Selected passage**
+and copy the exact words, or explicitly choose **Entire source**. Use **Change
+attribution** on the existing span to replace the writer or confirmation.
+Confirm authorship again if you verified the replacement.
+If another investigator changed it, review the latest attribution first.
+**Back to writing sources** keeps the document, search and page. A mixed or ambiguous source
 needs an attribution decision before its affected words can enter a profile.
 
 The search excludes both sides of each identified disputed conversation, the
@@ -512,13 +521,16 @@ summary coverage for the visible sessions together, including reports saved
 against earlier revisions with the same ordered originals.
 
 **Read inferred message sessions**, **Inspect message timing** and **Summarize
-message sessions** accept direct text messages.
+message sessions** accept direct text messages. Include each message with
+inferred grouping, start a session there, or explicitly continue the previous
+session. **Leave out** excludes the message from the analysis.
 Select exact call transcripts/transcriptions under **Inspect keywords and topics**
 or **Suggest claims and commitments**; cross-channel comparison also accepts calls.
 
 `sessions` orders reported times, breaking ties by message/source IDs. Untimed
 messages, including imports that supply only a calendar date, form unresolved
-singletons and never bridge exchanges. If a run was still queued under an earlier
+singletons and never bridge exchanges. Session time ranges exclude date-only
+messages and include explicit midnight. If a run was still queued under an earlier
 method version, start it again to use the updated clock rules. Source-native
 participant context stays scoped to its export; otherwise same-case reported
 pairs define streams without verifying identity. Forms default to 60-minute gaps,
@@ -578,11 +590,18 @@ CSV profiles below. See [Message HTML imports](#message-html-imports) for
 iMessage HTML and [Instagram message imports](#instagram-message-imports) for
 Instagram JSON exports.
 
-Choose **Import message CSV** from Conversations, Add evidence, or a retained
-document's **More** menu. **Cancel** returns to that entry point, including the
-current Conversations list page or Add evidence selection and filters. Upload or
-select an active CSV and confirm its export timezone. To continue with a CSV
-archived during review, restore it first. You can also select a new CSV.
+Choose **Import message CSV** from **Conversations → Import messages**,
+Add evidence, or a retained document's **More** menu. **Cancel** on the
+upload form returns to that entry point. The review and results keep the
+Conversations list page or the Add evidence selection and filters.
+
+Upload or select one active CSV and confirm its export timezone. The retained
+CSV and HTML pickers show the original filename, source when supplied, date
+added and a short record ID to distinguish similar titles. Type a city to
+narrow the timezone suggestions. Before publishing, compare the sample
+timestamps with their display times and offsets. Dates alone have no converted
+time. To continue with a CSV archived during review, restore it first. You
+can also select a new CSV.
 **Limit by date** accepts either or both boundaries, inclusive of the complete
 day in the export timezone. Leave both blank to review all dates. Pandect
 detects the format from the exact headers in any order.
@@ -707,7 +726,8 @@ worker stopped before using recovery. See
 
 ## Message HTML imports
 
-Choose **Import message HTML** in Conversations or Add evidence. Select up to
+Choose **Import message HTML** in **Conversations → Import messages** or
+Add evidence. Keep the export’s attachments folder intact for review. Select up to
 64 conversation HTML files from the same export, confirm the export timezone,
 and optionally limit the review by date. The importer recognizes the iMessage
 conversation structure with sent/received message containers and timestamp links.
@@ -725,7 +745,9 @@ Unreferenced files stay on your device. Shared-link artwork is never fetched.
 If a transfer stops, retry the folder to continue with files still needed. A
 single conversation also offers individual file pickers that work without
 JavaScript. Open each conversation's review to confirm its participants and
-publish its messages and supplied attachments.
+publish its messages and supplied attachments. From an individual review,
+**Back to HTML conversations** reopens the batch. The batch keeps your return
+to Conversations or Add evidence.
 
 Unpublished files stay private to their review and expire 24 hours after it
 starts. To supply files later, prepare another review from the retained HTML.
@@ -744,7 +766,7 @@ attachment can be a message's entire content. Missing attachments appear in the
 import report, including filenames when recorded. Messages containing only missing
 attachments have no transcript entry. Messages with a caption or another available
 attachment retain that content. See [Original previews](original-previews.md) for
-preview and playback limits.
+supported preview and playback formats.
 
 An HTML export and an iMazing CSV can link to one active direct message in
 either import order. The native ID must be unique in each source. UUID casing
@@ -761,9 +783,9 @@ The two-second allowance applies only across HTML and iMazing CSV.
 
 ## Instagram message imports
 
-Owners and editors can choose **Import Instagram messages** in Conversations
-or Add evidence. Choose the extracted export or one conversation folder, then
-choose the conversations to review. Keep the original folder structure. Pandect
+Owners and editors can choose **Import Instagram messages** in **Conversations
+→ Import messages** or Add evidence. Choose the extracted export or one
+conversation folder, then choose the conversations to review. Keep the original folder structure. Pandect
 recognizes numbered `message_N.json` pages with Instagram thread metadata and
 uploads only selected pages and their referenced photos and videos. Without
 JavaScript, choose **Review files individually**, stage the numbered pages of one
@@ -777,8 +799,10 @@ An unresolved message remains in the JSON source. A message with available media
 can be published without text. Missing timestamps remain unknown.
 
 JSON and media stay in private staging until you confirm. The review and its
-completion result belong to the case and the account that started it. Retry an
-interrupted upload within the same review. Canceling an unconfirmed review or
+completion result belong to the case and the account that started it.
+Return to **Import Instagram messages → Your open reviews** to see the files
+staged and expiry time for each draft. Resume an interrupted upload in that
+review or choose **Cancel review** and confirm. Canceling an unconfirmed review or
 letting it expire after 24 hours clears the staged files. Start a fresh review
 and upload the files again. On installations with [Request activity](request-activity.md)
 enabled, request body copies follow that feature’s own retention policy.
@@ -788,7 +812,13 @@ with up to 50,000 messages and 25,000 attachment references. Each attachment can
 be up to 1 GiB. Staging allows up to 16 GiB per review, subject to shared
 capacity and [retained evidence limits](evidence.md#creating-and-editing-records).
 
-After confirmation, open the imported thread under **Conversations → Instagram**.
+After confirmation, the review updates when publication finishes or fails.
+New photos queue the same [checks as image uploads](analysis.md#retained-processing).
+New messages trigger automatic message lead scans and daily reports when the
+case has those services enabled and configured. Reused photos keep their
+existing checks.
+
+Open the imported thread under **Conversations → Instagram**.
 Each thread has its own entry. **JSON source** opens the exact original object
 with its JSON pointer and page checksum. The full original JSON download keeps
 the text as exported, including encoding errors repaired for transcript display.
@@ -829,8 +859,9 @@ The review highlights those regions and accepts additional visible message regio
 from the full image. Layouts where Pandect
 cannot find reliable regions use a metadata-free preview and model-suggested
 highlights. Follow progress or retry failed preparation in **Processing**.
-Open **Pending → Needs review** to return to extracted candidates that still need
-review.
+Use the back link to return to Add evidence or Conversations with your
+original selection. Open **Processing → Needs review** to resume unfinished
+reviews.
 
 Screenshot extraction defaults to GPT-6 Luna. The case owner can choose a
 different vision model under **Settings → Models by task**.
@@ -871,9 +902,12 @@ messages, then review the other times.
 A time suggestion fills the review field only when it agrees with the complete
 date and clock in an unambiguous visible label.
 When the sources give no sent time, enter an **Estimated date** or **Estimated
-date and time**. A date alone stays a calendar day. Approve the ready messages
-together and return to this review to resolve held candidates. The participants
-and image order are fixed after the first approval. Retrying the same approval
+date and time**. A date alone stays a calendar day. Reviewing a candidate
+keeps your status filter and page. If the decision moves the candidate outside
+that view, the return notice links back to it. **Review all ready messages**
+shows the selection before approval. Approval includes ready messages across
+all pages and filters. Return to this review to resolve held candidates.
+The participants and image order are fixed after the first approval. Retrying the same approval
 reuses its saved messages. A preparation retry can supply a fresh reading of an
 image that has no published messages. Once any message from an image is saved,
 that image’s saved and held rows stay in their original review, including when

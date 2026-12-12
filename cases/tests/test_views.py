@@ -872,7 +872,10 @@ class CaseInterfaceTests(TestCase):
         response = self.client.post(self.url("case_delete"), {})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(Case.objects.filter(pk=self.case.pk).exists())
-        response = self.client.post(self.url("case_delete"), {"confirm": "on"})
+        response = self.client.post(
+            self.url("case_delete"),
+            {"confirm": "on", "revision": response.context["revision"]},
+        )
         self.assertRedirects(response, reverse("cases:case_list"))
         self.assertFalse(Case.objects.filter(pk=self.case.pk).exists())
         self.assertTrue(get_user_model().objects.filter(pk=self.owner.pk).exists())

@@ -5,6 +5,8 @@ import sys
 from email import policy
 from email.parser import BytesParser
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 from urllib.parse import urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -21,6 +23,48 @@ from image.models import ImageEvidence
 
 
 class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
+    def test_storage_rejection_allows_retry_and_removal(self):
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine) as (_, page),
+            ):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(self.url("core:evidence:create", case_id=self.case.pk))
+                expect(page.locator("[data-intake-method]:not([open])")).to_have_count(
+                    2
+                )
+                page.get_by_role("link", name="Import records", exact=True).click()
+                expect(
+                    page.get_by_role("link", name="Import message CSV")
+                ).to_be_visible()
+                expect(page.locator("[data-intake-method][open]")).to_have_count(1)
+                picker = page.locator("#id_file")
+                picker.set_input_files(
+                    {
+                        "name": "capacity.txt",
+                        "mimeType": "text/plain",
+                        "buffer": b"synthetic",
+                    }
+                )
+                entry = page.locator(".upload-entry")
+                with patch(
+                    "core.evidence.capacity.disk_usage",
+                    return_value=SimpleNamespace(free=0),
+                ):
+                    page.get_by_role("button", name="Upload file", exact=True).click()
+                    expect(entry).to_have_attribute("data-state", "failed")
+                expect(entry.locator(".upload-status")).to_contain_text(
+                    "insufficient space"
+                )
+                expect(picker).to_be_enabled()
+                expect(
+                    entry.get_by_role("button", name="Retry this file")
+                ).to_be_enabled()
+                entry.get_by_role("button", name="Remove from queue").click()
+                expect(entry).to_have_count(0)
+
     def test_file_upload_and_recovery_without_javascript(self):
         record = self.make_text_record()
         for engine in self.engines:
@@ -446,7 +490,7 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 intake_url = self.url("core:evidence:create", case_id=self.case.pk)
                 intake_path = urlsplit(intake_url).path
                 expect(add_evidence).to_have_attribute("href", intake_path)
-                query = page.get_by_role("searchbox", name="Filter evidence")
+                query = page.get_by_role("searchbox", name="Search evidence content")
                 query.fill("Interview")
                 expect(add_evidence).to_have_attribute(
                     "href", f"{intake_path}?q=Interview"
@@ -508,7 +552,7 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 third = entries.nth(2)
                 third.get_by_text("Source details", exact=True).click()
                 third.get_by_label("Source", exact=True).fill("Temporary override")
-                third.get_by_role("button", name="Use shared details").click()
+                third.get_by_role("button", name="Reset to shared details").click()
                 shared.get_by_label("Source", exact=True).fill("Reviewed batch source")
                 expect(first.get_by_label("Source", exact=True)).to_have_value(
                     "Individual witness"
@@ -606,6 +650,16 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 page.get_by_role("button", name="Upload files", exact=True).click()
                 expect(second).to_have_attribute("data-state", "failed")
                 expect(third).to_have_attribute("data-state", "added")
+                expect(page.locator("[data-upload-status]")).to_contain_text("1 failed")
+                expect(
+                    first.get_by_role("link", name="View evidence")
+                ).to_have_attribute("target", "_blank")
+                page.get_by_role("button", name="Show failed files").click()
+                expect(first).to_be_hidden()
+                expect(second).to_be_visible()
+                expect(third).to_be_hidden()
+                page.get_by_role("button", name="Show all files").click()
+                expect(first).to_be_visible()
                 self.capture(page, engine, "bulk-source-validation")
                 expect(second.get_by_label("Source URL", exact=True)).to_be_visible()
                 expect(second.locator(".upload-status")).to_contain_text("Source URL:")

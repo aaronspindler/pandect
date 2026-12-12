@@ -1,6 +1,7 @@
 """Search saved method outcomes and measurements, including zero-finding results."""
 
 from heapq import nsmallest
+from itertools import batched
 
 from django.core.exceptions import ValidationError
 from django.db.models import F, Q
@@ -11,7 +12,7 @@ from django.urls import reverse
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import OPERATIONS
 from core.analysis.published import successful_results
-from core.analysis.source_resolution import resolve_active_inputs
+from core.evidence.queries import active_at_cutoff, scoped_evidence
 from text.analysis.attributed_sources import verify_saved_membership, writing_scope
 
 from . import corpus
@@ -78,7 +79,9 @@ def overlapping_results(results, case, locators):
     return results.filter(match)
 
 
-def read_analysis_material(case, result_id, start, size, *, through=None):
+def read_analysis_material(
+    case, result_id, start, size, *, through=None, strict_storage=False
+):
     results = eligible_results(case).filter(pk=result_id)
     if through:
         results = results.filter(created_at__lte=through)
@@ -104,6 +107,15 @@ def read_analysis_material(case, result_id, start, size, *, through=None):
         inputs = run.inputs
         try:
             verify_saved_membership(case, scope, inputs, result.pk)
+            if through:
+                # The 64 dependency links below are only a citation sample.
+                messages = active_at_cutoff(
+                    scoped_evidence(case, "text-message"), "text-message", through
+                )
+                for page in batched(inputs, 500, strict=False):
+                    keys = [source["evidence_id"] for source in page]
+                    if messages.filter(pk__in=keys).count() != len(page):
+                        return None
             members = nsmallest(
                 64, ((source["kind"], source["evidence_id"]) for source in inputs)
             )
@@ -111,20 +123,14 @@ def read_analysis_material(case, result_id, start, size, *, through=None):
             return None
         selected_count = len(inputs)
     else:
-        if run.operation in {"style_profiles", "style_change"}:
-            try:
-                sources = resolve_active_inputs(run, case)
-            except (
-                AnalysisError,
-                Http404,
-                ValidationError,
-                TypeError,
-                KeyError,
-                ValueError,
-            ):
-                return None
-        else:
-            sources = corpus.result_sources(case, run, include_archived=False)
+        sources = corpus.result_sources(
+            case,
+            run,
+            include_archived=False,
+            through=through,
+            strict_storage=strict_storage,
+            with_content=run.operation in {"style_profiles", "style_change"},
+        )
         members = sorted({(source.kind, str(source.item.pk)) for source in sources})[
             :64
         ]

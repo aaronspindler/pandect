@@ -103,6 +103,7 @@ class ComposeSmokeCommandTests(TestCase):
             "ANTHROPIC_API_KEY": "synthetic-anthropic-key",
             "PANDECT_FUTURE_SETTING": "synthetic-inherited-value",
             "COMPOSE_FILE": "synthetic-inherited-compose",
+            "COMPOSE_DISABLE_ENV_FILE": "1",
             "COMPOSE_PROJECT_NAME": "synthetic-inherited-project",
             **overrides,
         }

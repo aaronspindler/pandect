@@ -15,6 +15,8 @@ from cases.models import Case, CaseMembership
 from core.analysis import chat_usage
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import configured_external_executions
+from core.analysis.tests.test_gateway import error, response
+from core.analysis.tests.test_openai_gateway import AUTO_OPENAI, openai_reply
 from core.analysis.tests.testing import approve_case_execution
 from core.case_search import hosted, lifecycle
 from core.case_search.tests.fixtures import indexed
@@ -30,7 +32,13 @@ from core.evidence_chat import (
     services,
 )
 from core.evidence_chat.usage import interaction_usage
-from core.models import AnalysisRun, ChatTurn, HostedSearchIndex, HostedSearchItem
+from core.models import (
+    AnalysisRun,
+    ChatTurn,
+    GatewayRequest,
+    HostedSearchIndex,
+    HostedSearchItem,
+)
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
@@ -113,6 +121,103 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         row = interaction_usage(turn)[0]
         self.assertEqual((row["estimated_usd"], row["reported"]), ("0.000280", 110))
         self.assertEqual((row["unpriced"], row["requests"]), (1, 2))
+
+    def model_turn(self):
+        turn = self.ask()
+        with patch.object(hosted, "search", return_value=[]):
+            self.assertEqual(self.call(turn, "start").status_code, 200)
+        return self.claim(turn)
+
+    @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
+    def test_failed_model_attempts_keep_unknown_usage_and_report_provider_error(self):
+        for status, reason in ((429, "rate_limit"), (503, "provider_failure")):
+            with (
+                self.subTest(status=status),
+                patch("core.analysis.gateway.build_opener") as opener,
+                patch("core.analysis.gateway.time.sleep"),
+            ):
+                turn = self.model_turn()
+                send = opener.return_value.open
+                send.side_effect = [error(status), error(status)]
+                result = self.call(turn, "model", instructions="Review the evidence.")
+                self.assertEqual(result.status_code, 409)
+                turn.refresh_from_db()
+                self.assertEqual(
+                    (turn.status, turn.error_code), ("failed", "gateway_" + reason)
+                )
+                self.assertEqual(send.call_count, 2)
+                for call in send.call_args_list:
+                    self.assertEqual(
+                        json.loads(call.args[0].data)["max_output_tokens"], 4096
+                    )
+                self.assertEqual(
+                    [row["output_limit"] for row in turn.model_usage], [4096, 4096]
+                )
+                self.assertFalse(
+                    any("output_tokens" in row for row in turn.model_usage)
+                )
+                self.assertEqual(
+                    GatewayRequest.objects.filter(
+                        chat_turn=turn, status=reason
+                    ).count(),
+                    2,
+                )
+
+    @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
+    def test_slow_model_retry_uses_only_remaining_callback_time(self):
+        turn = self.model_turn()
+        decision = self.decision("answer", clarification="Which record?")
+        with (
+            patch.object(hosted_agent, "monotonic", return_value=0),
+            patch("core.analysis.gateway.time") as clock,
+            patch("core.analysis.gateway.build_opener") as opener,
+        ):
+            clock.monotonic.return_value = 0
+            clock.sleep.side_effect = lambda seconds: setattr(
+                clock.monotonic, "return_value", clock.monotonic.return_value + seconds
+            )
+            timeouts = []
+
+            def send(request, *, timeout):
+                timeouts.append(timeout)
+                self.assertEqual(
+                    request.get_header("Cf-aig-request-timeout"), str(timeout * 1000)
+                )
+                if len(timeouts) == 1:
+                    clock.monotonic.return_value = 100
+                    raise error(503)
+                clock.monotonic.return_value = 149
+                return response(openai_reply(decision))
+
+            opener.return_value.open.side_effect = send
+            reply = self.call(turn, "model", instructions="Check material leads.")
+        self.assertEqual(reply.status_code, 200)
+        self.assertEqual(reply.json(), decision)
+        self.assertEqual(timeouts, [150, 49])
+        turn.refresh_from_db()
+        self.assertEqual(turn.model_usage[1]["output_tokens"], 8)
+
+    @override_settings(PANDECT_AI_GATEWAY=AUTO_OPENAI)
+    def test_expiring_callback_skips_retry_without_reserving_a_second_request(self):
+        turn = self.model_turn()
+        with (
+            patch.object(hosted_agent, "monotonic", return_value=0),
+            patch("core.analysis.gateway.time") as clock,
+            patch("core.analysis.gateway.build_opener") as opener,
+        ):
+            clock.monotonic.return_value = 0
+
+            def send(request, *, timeout):
+                clock.monotonic.return_value = timeout - 1
+                raise error(429)
+
+            opener.return_value.open.side_effect = send
+            result = self.call(turn, "model", instructions="Check material leads.")
+        self.assertEqual(result.status_code, 409)
+        turn.refresh_from_db()
+        self.assertEqual(turn.error_code, "gateway_rate_limit")
+        self.assertEqual(len(turn.model_usage), 1)
+        clock.sleep.assert_not_called()
 
     def claim(self, turn):
         turn.refresh_from_db()
@@ -335,7 +440,7 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(
                     (turn.status, turn.mode), ("complete", "clarification")
                 )
-                self.assertIn("Full review:", turn.answer["clarification"])
+                self.assertIn("Choose a review scope", turn.answer["clarification"])
                 self.assertNotIn("explicit_population_review", turn.plan)
                 self.assertEqual(
                     list(turn.sources.values_list("key", flat=True)), [source["key"]]
@@ -366,23 +471,58 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(turn.sources.exists())
         self.assertFalse(turn.model_usage)
 
-    def test_invalid_full_review_filters_do_not_widen_scope(self):
+    def test_invalid_filters_stop_before_history_search_or_inference(self):
         self.record("A retained dispatch note.")
+        history = self.enterContext(patch.object(investigation, "reply_context"))
+        search = self.enterContext(patch.object(hosted, "search"))
+        model = self.enterContext(patch.object(ai, "infer"))
         for scope, expected in (
             ("type:documents", "Which record type"),
+            ("(type:documents)", "Which record type"),
             ("on:2026-11-31", "Which calendar date"),
             ("from:2026-1-01", "Which calendar date"),
+            ("type:document type:text", "Which record type"),
+            ("on:2026-11-20 from:2026-11-01", "Which start date"),
         ):
-            with self.subTest(scope=scope):
-                turn = self.ask(f"Full review: Summarize notes {scope}.")
-                self.assertEqual(self.call(turn, "start").status_code, 200)
-                turn.refresh_from_db()
-                self.assertEqual(
-                    (turn.status, turn.mode), ("complete", "clarification")
-                )
-                self.assertIn(expected, turn.answer["clarification"])
-                self.assertFalse(turn.sources.exists())
-                self.assertFalse(turn.model_usage)
+            for prefix in ("Full review: ", ""):
+                with self.subTest(scope=scope, prefix=prefix):
+                    turn = self.ask(f"{prefix}Summarize notes {scope}.")
+                    self.assertEqual(self.call(turn, "start").status_code, 200)
+                    turn.refresh_from_db()
+                    self.assertEqual(
+                        (turn.status, turn.mode), ("complete", "clarification")
+                    )
+                    self.assertIn(expected, turn.answer["clarification"])
+                    self.assertFalse(turn.sources.exists())
+                    self.assertFalse(turn.model_usage)
+        history.assert_not_called()
+        search.assert_not_called()
+        model.assert_not_called()
+
+    def test_quoted_scope_tokens_do_not_block_ordinary_search(self):
+        turn = self.ask('Find "type:documents on:2026-11-31" (type:text)')
+        with patch.object(hosted, "search", return_value=[]) as search:
+            self.assertEqual(self.call(turn, "start").status_code, 200)
+        self.assertEqual(search.call_args.kwargs["filters"], {"record_type": "text"})
+
+    def test_filter_adjacent_to_review_prefix(self):
+        from core.evidence_chat.search_scope import search_filters
+
+        self.assertEqual(
+            search_filters("Full review:type:document Find receipts", "UTC"),
+            {"record_type": "document"},
+        )
+
+    def test_legacy_ordinary_turn_with_invalid_filter_cannot_resume(self):
+        turn = self.ask("Which arrangements are mentioned? type:documents")
+        turn.plan.update(stage="decide", history_digest="old")
+        turn.save(update_fields=["plan"])
+        with (
+            patch.object(checkpoints, "reply_context") as history,
+            self.assertRaisesMessage(AnalysisError, "chat_review_scope_retired"),
+        ):
+            checkpoints.authorize_turn(turn)
+        history.assert_not_called()
 
     def test_unconfirmed_saved_review_cannot_resume_or_reserve_budget(self):
         from core.evidence_chat.search_scope import FULL_REVIEW_VERSION
@@ -620,6 +760,20 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(turn.plan["matched_records"], 1)
         self.assertEqual(turn.gaps, 1)
         self.assertIn("no known time", turn.sources.get(evidence_id=calendar.pk).gap)
+
+    def test_delayed_count_excludes_a_message_when_its_export_was_restored_late(self):
+        exact, calendar = self.retained_message_clocks()
+        export = calendar.communication_context.source_document
+        export.is_archived = True
+        export.archive_changed_by = self.users["owner"]
+        export.archive_changed_at = timezone.now()
+        export.save()
+        turn = self.ask("How many messages are there?")
+        export.is_archived = False
+        export.archive_changed_at = timezone.now()
+        export.save()
+        self.assertEqual(self.call(turn, "start").status_code, 200)
+        self.assertEqual(turn.sources.get().evidence_id, exact.pk)
 
     def test_undated_message_count_cites_the_source_date_without_a_time(self):
         exact, calendar = self.retained_message_clocks()

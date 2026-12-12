@@ -30,7 +30,7 @@ from .transfer import (
     _authorize,
     _verified,
     check_transfer_target,
-    reserve_large_transfer,
+    reserve_transfer_space,
     upload_limit,
 )
 from .transfer_archive import (
@@ -186,6 +186,8 @@ def _export(job):
         )
 
     clear_workspace(job.pk)
+    # The package limit may have increased since the attempt was queued.
+    reserve_transfer_space(job)
     target = workspace(job.pk, job.generation) / "encrypted"
     try:
         manifest, files = _capture_export(job)
@@ -200,7 +202,7 @@ def _export(job):
             raise
         target.unlink(missing_ok=True)
         metadata_limit = _large_metadata_limit()
-        reserve_large_transfer(job, metadata_limit)
+        reserve_transfer_space(job, metadata_limit)
         with _large_records(target.parent, metadata_limit) as records:
             manifest, files = _capture_export(job, records)
             with write_new(target) as output:
@@ -219,12 +221,20 @@ def _export(job):
         current = _current(job, lock=True)
         _authorize_job(current)
         current.bytes = size
+        current.reservation = size
         current.manifest = _summary(manifest)
         current.digest = digest
         current.package_sha256 = package_sha256
         current.status = Status.READY
         current.save(
-            update_fields=("bytes", "manifest", "digest", "package_sha256", "status")
+            update_fields=(
+                "bytes",
+                "reservation",
+                "manifest",
+                "digest",
+                "package_sha256",
+                "status",
+            )
         )
         _log_outcome(current.pk, Status.READY)
 
@@ -250,7 +260,7 @@ def _verify_import(job):
             source.seek(0)
             if large:
                 metadata_limit = _large_metadata_limit()
-                reserve_large_transfer(job, metadata_limit)
+                reserve_transfer_space(job, metadata_limit)
                 records = stack.enter_context(_large_records(target, metadata_limit))
                 with write_new(target / "manifest") as output:
                     stage_large_manifest(source, output, upload_limit())
@@ -390,7 +400,7 @@ def _publish(job):
         source.seek(0)
         if large:
             metadata_limit = _large_metadata_limit()
-            reserve_large_transfer(job, metadata_limit)
+            reserve_transfer_space(job, metadata_limit)
             records = stack.enter_context(_large_records(verified, metadata_limit))
             manifest, _digest = read_large_manifest(
                 source, records, metadata_limit, expected_digest=job.digest

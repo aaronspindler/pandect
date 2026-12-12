@@ -1,5 +1,5 @@
 {% extends 'ui/base.html' %}
-{% load static %}
+{% load static ui_timezones evidence_processing %}
 {% block title %}Import message {{ source_label }} · {{ case.name }}{% endblock %}
 {% block extra_head %}{% if source_label == 'HTML' %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endif %}{% endblock %}
 {% block content %}
@@ -10,26 +10,32 @@
   <form method="post" enctype="multipart/form-data" class="form-layout" data-unsaved-form{% if html_batch_limit %} data-html-batch-limit="{{ html_batch_limit }}"{% endif %}>
     {% csrf_token %}{{ form.submission_id }}
     {% include 'ui/components/form_errors.html' with form=form %}
-    {% if form.document.value %}
-      {% include 'ui/components/form_field.html' with field=form.document only %}
-    {% else %}
-      {% include 'ui/components/form_field.html' with field=form.file only %}
-    {% endif %}
-    {% if html_batch_limit %}<p class="help-text" data-html-batch-help hidden>Select up to {{ html_batch_limit }} HTML files from the same export. Multiple files use their filenames as titles. You can supply their shared attachments folder after preparation.</p>{% endif %}
+    <fieldset class="form-layout">
+      <legend>Where is the message export?{% if form.has_retained_documents %} Choose one source.{% endif %}</legend>
+      {% if form.document.value %}
+        {% include 'ui/components/form_field.html' with field=form.document required_group=True only %}
+        <details class="disclosure"{% if form.file.errors or form.files.file %} open{% endif %}>
+          <summary>Upload a new {{ source_label }} instead</summary>
+          <p class="help-text">Clear the retained {{ source_label }} above before selecting a new file.</p>
+          {% include 'ui/components/form_field.html' with field=form.file required_group=True only %}
+        </details>
+      {% else %}
+        {% include 'ui/components/form_field.html' with field=form.file required_group=True only %}
+        {% if form.has_retained_documents %}
+          <details class="disclosure"{% if form.document.errors %} open{% endif %}>
+            <summary>Choose a retained {{ source_label }} instead</summary>
+            {% include 'ui/components/form_field.html' with field=form.document required_group=True only %}
+          </details>
+        {% endif %}
+      {% endif %}
+      {% if html_batch_limit %}
+        <p class="help-text">Keep the exported attachments folder and its paths intact. Supply referenced files during review, before importing messages.</p>
+        <p class="help-text" data-html-batch-help hidden>Select up to {{ html_batch_limit }} HTML files from the same export. Multiple files use their filenames as titles.</p>
+      {% endif %}
+    </fieldset>
     {% include 'ui/components/form_field.html' with field=form.timezone only %}
+    {% timezone_options %}
     {% include 'ui/components/form_field.html' with field=form.confirm_timezone only %}
-    {% if form.document.value %}
-      <details class="disclosure"{% if form.file.errors or form.files.file %} open{% endif %}>
-        <summary>Upload a new {{ source_label }} instead</summary>
-        <p class="help-text">Clear the retained {{ source_label }} above before selecting a new file.</p>
-        {% include 'ui/components/form_field.html' with field=form.file only %}
-      </details>
-    {% elif form.has_retained_documents %}
-      <details class="disclosure">
-        <summary>Choose a retained {{ source_label }} instead</summary>
-        {% include 'ui/components/form_field.html' with field=form.document only %}
-      </details>
-    {% endif %}
     <details class="disclosure"{% if form.start_date.value or form.end_date.value or form.start_date.errors or form.end_date.errors %} open{% endif %}>
       <summary>Limit by date</summary>
       <div class="form-layout">
@@ -40,6 +46,7 @@
     </details>
     <details class="disclosure"{% if form.title.value or form.source.value or form.title.errors or form.source.errors %} open{% endif %}><summary>Source details for a new {{ source_label }}</summary><div class="form-layout">{% include 'ui/components/form_field.html' with field=form.title only %}{% include 'ui/components/form_field.html' with field=form.source only %}</div></details>
     <p class="muted">Preparation saves the original {{ source_label }} to Evidence.{% if form.errors and not form.document.value %} Select the file again to retry.{% endif %}</p>
+    {% processing_notice case 'document' %}
     {% if html_batch_limit %}
       <p role="status" data-html-batch-feedback hidden></p>
       <ul class="import-results" data-html-batch-errors hidden></ul>

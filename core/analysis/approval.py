@@ -61,3 +61,24 @@ def scope_description(scope):
             else scope["retention"]
         ),
     }
+
+
+def transfer_details(executions):
+    """Group equivalent routes without exposing settings or access credentials."""
+    materials = {
+        "text": "Selected text, relevant excerpts and source references",
+        "vision": "Prepared images, crops or scanned document pages",
+        "transcription": "Audio from selected recordings",
+        "geocode": TRANSFER_CONTENT["geocode"],
+        "map_context": TRANSFER_CONTENT["map_context"],
+    }
+    details = {}
+    for execution in executions:
+        if execution and execution.get("location") != "local":
+            destination = execution_destination(execution)
+            material = materials[execution["purpose"]]
+            details[destination, material] = {
+                "destination": destination,
+                "material": material,
+            }
+    return list(details.values())

@@ -54,6 +54,7 @@
 <details class="disclosure">
 <summary>Record details</summary>
 {% partialdef history inline %}<div class="disclosure-body" id="record-history" data-record-part>
+<p>Record reference · {{ person.pk|stringformat:"s"|slice:":8" }}</p>
 {% if person.notes %}<h2>Saved notes</h2><div class="prose">{{ person.notes|linebreaks }}</div>{% endif %}
 {% if person.first_name or person.last_name %}<dl class="metadata-grid">
 {% if person.first_name %}<div><dt>First name</dt><dd>{{ person.first_name }}</dd></div>{% endif %}

@@ -19,6 +19,7 @@ from .cloudflare import HostedSearchError
 from .receipt_keys import RECEIPT_FILENAME
 
 BATCH_LIMIT = 1_000
+WRITE_WORKERS = 16
 
 
 def configured_source(account):
@@ -70,6 +71,7 @@ def _s3(account, access_key, secret_key):
         aws_secret_access_key=secret_key,
         config=Config(
             signature_version="s3v4",
+            max_pool_connections=WRITE_WORKERS,
             s3={"addressing_style": "path"},
             connect_timeout=5,
             read_timeout=15,
@@ -160,7 +162,7 @@ def put(index, file, *, usage_callback=None):
     filename, content, metadata = file
     object_key = key(index, filename)
     body = content.encode("utf-8")
-    status = "complete"
+    status = None
     sent = len(body)
     try:
         _call(
@@ -172,23 +174,21 @@ def put(index, file, *, usage_callback=None):
             CacheControl="private, no-store",
             Metadata={name: str(value) for name, value in metadata.items()},
         )
+        status = "complete"
     except HostedSearchError as error:
         status = error.code
         if status in ("search_configuration", "search_disabled"):
             sent = 0
         raise
     finally:
-        register = usage_callback or transaction.on_commit
-        register(
-            partial(
-                cloudflare.record_usage,
-                index.case_key,
-                "search_index",
-                status,
-                sent,
-                0,
-            )
-        )
+        if status is not None:
+            usage = ("search_index", status, sent, 0)
+            if usage_callback is None:
+                transaction.on_commit(
+                    partial(cloudflare.record_usage, index.case_key, *usage)
+                )
+            else:
+                usage_callback(usage)
 
 
 def delete(index, filenames):

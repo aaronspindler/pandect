@@ -134,6 +134,7 @@ def _read_review_spans(turn, pending, filters, *, literal=False):
             include_archived=turn.include_archived,
             review=True,
             literal=literal,
+            through=turn.started_at,
         )
         windows = []
         if piece is None:
@@ -394,7 +395,12 @@ def verify_batch(turn):
     page = list(candidates[:STRUCTURED_BATCH])
     for source in page:
         valid = corpus.read_window(
-            case, source.locator, 0, 1, include_archived=turn.include_archived
+            case,
+            source.locator,
+            0,
+            1,
+            include_archived=turn.include_archived,
+            through=turn.started_at,
         )
         if valid is None and source.status != "gap":
             raise AnalysisError("source_changed")

@@ -10,6 +10,13 @@
 {% block content %}
 {% timezone "UTC" %}
 <div class="request-history">
+  {% if return_search %}
+    <form method="post" action="{% url 'request_activity' %}#request-results-heading">
+      {% csrf_token %}
+      {% for field in return_search %}{% if field.value %}<input type="hidden" name="{{ field.name }}" value="{{ field.value }}">{% endif %}{% endfor %}
+      <button type="submit">Back to filtered requests</button>
+    </form>
+  {% endif %}
   {% if store_unavailable %}
     <p class="errornote" role="alert">The request record or its private storage is temporarily unavailable.</p>
   {% elif confirm_delete %}
@@ -71,7 +78,7 @@
     {% else %}
       <p>This record predates detailed request capture.</p>
     {% endif %}
-    <p><a class="deletelink" href="{% url 'request_activity_delete' record.event_id %}">Delete request</a></p>
+    <p class="request-delete"><a class="deletelink" href="{% url 'request_activity_delete' record.event_id %}">Delete request</a></p>
   {% endif %}
 </div>
 {% endtimezone %}

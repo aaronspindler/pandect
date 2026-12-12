@@ -8,6 +8,7 @@ from django.db import transaction
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils.text import slugify
 from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
@@ -19,6 +20,7 @@ from core.analysis.presentation import (
     prioritize_measurements,
 )
 from core.analysis.reports import REPORT_NAMES, report
+from core.evidence.citation_navigation import citation_link
 from core.evidence_chat.search_budget import timed_query
 from core.usage_budget import reserve
 from geo.analysis import presentation as geo_presentation
@@ -153,6 +155,14 @@ def current_report(request, case_id, name):
             ]
     else:
         tables = []
+    for table in tables:
+        for item in table["items"]:
+            item["anchor"] = f"report-record-{slugify(item['url'])}"
+            origin = f"{request.get_full_path()}#{item['anchor']}"
+            for source in (item, *item.get("related", ())):
+                source["url"] = citation_link(
+                    source["url"], origin, case.pk, "Back to report"
+                )
     response = render(
         request,
         "core/analysis/report.html",

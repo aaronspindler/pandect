@@ -2,6 +2,7 @@
 
 import hashlib
 from collections import Counter
+from itertools import batched
 from pathlib import PurePosixPath
 from tempfile import TemporaryFile
 from uuid import UUID, uuid4, uuid5
@@ -15,7 +16,9 @@ from django.utils import timezone
 
 from cases.models import Case
 from cases.permissions import get_case_for_verified_user
+from core.analysis.bulk import start_case_analysis
 from core.analysis.errors import AnalysisError
+from core.analysis.reprocessing import analysis_scope
 from core.case_search.indexing import add_sources
 from core.evidence.capacity import check_media_capacity
 from core.storage import case_storage_key, open_private_file, verify_file_contents
@@ -60,7 +63,7 @@ def _locked_review(case_id, review_id):
     )
 
 
-@task(log_target=("InstagramReview", "review_id"))
+@task(atomic_dispatch=True, log_target=("InstagramReview", "review_id"))
 def expire_review(case_id, review_id):
     with transaction.atomic():
         if not Case.objects.select_for_update().filter(pk=case_id).exists():
@@ -270,6 +273,30 @@ def _attachment_issues(row, supplied):
             yield f"{attachment.pointer}: missing {attachment.path}"
 
 
+def _queue_publication_checks(review, messages, image_ids):
+    if messages:
+        from phone.daily_tasks import wake_case_daily_analysis
+        from phone.message_lead_jobs import wake_message_lead_scan
+
+        wake_case_daily_analysis(review.case_id)
+        earliest = min(messages, key=lambda message: (message.created_at, message.pk))
+        wake_message_lead_scan(review.case_id, added_message=earliest.pk)
+    if image_ids:
+        # Freeze the same routes as an individual upload. Preparation pages
+        # through these exact new photos, excluding reused attachment paths.
+        scope = {"type": "added", "kinds": ["image"]} | analysis_scope(
+            review.case, ["image"]
+        )
+        for index, group in enumerate(batched(image_ids, 500, strict=False)):
+            start_case_analysis(
+                review.requested_by,
+                review.case_id,
+                submission_id=uuid5(review.pk, f"instagram-images:{index}"),
+                automatic=True,
+                scope=scope | {"image_ids": list(group)},
+            )
+
+
 def _publish_rows(
     review, sources, pages, files, snapshot, contexts, observed, material
 ):
@@ -352,7 +379,7 @@ def _publish_rows(
                 labels.add(recipient)
 
     people = _resolve_people(review, labels)
-    messages, new_contexts, occurrences = [], [], []
+    messages, new_contexts, occurrences, image_ids = [], [], [], []
     reused = 0
     for page, source, row, context, recipient, attachments, group_source in ready:
         if context is None:
@@ -375,6 +402,8 @@ def _publish_rows(
             staged = files.get(attachment.path)
             if record is None:
                 record = material[attachment.path] = _retain_file(review, staged)
+                if attachment.kind == "image":
+                    image_ids.append(str(record.pk))
                 add_sources(
                     review.case_id,
                     "image" if attachment.kind == "image" else "document",
@@ -402,6 +431,7 @@ def _publish_rows(
     CommunicationContext.objects.bulk_create(new_contexts, batch_size=500)
     MessageImageAttachment.objects.bulk_create(occurrences, batch_size=500)
     add_sources(review.case_id, "message", [message.pk for message in messages])
+    _queue_publication_checks(review, messages, image_ids)
     return {
         "published": len(messages),
         "reused": reused,

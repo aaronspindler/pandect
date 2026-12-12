@@ -208,10 +208,16 @@ def request_activity(request):
 def request_detail(request, event_id, action="detail"):
     if not can_view_request_activity(request.user):
         raise PermissionDenied
-    methods = ("GET", "HEAD", "POST") if action == "delete" else ("GET", "HEAD")
+    methods = (
+        ("GET", "HEAD", "POST") if action in {"detail", "delete"} else ("GET", "HEAD")
+    )
     if request.method not in methods:
         return HttpResponseNotAllowed(methods)
     context = {**admin.site.each_context(request), "title": "Request details"}
+    if action == "detail" and request.method == "POST":
+        search = RequestSearchForm(request.POST)
+        if search.is_valid():
+            context["return_search"] = search
     try:
         with Reader() as reader:
             record = reader.get(event_id)

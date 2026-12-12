@@ -10,16 +10,25 @@ from django.utils.crypto import salted_hmac
 from accounts.models import HistoricalActor
 
 
-def export_actor(user, case):
+def export_actor(user, case, *, reserved_keys=()):
     if user.is_historical_actor:
         history = getattr(user, "historical_attribution", None)
         if history is None or history.case_id != case.pk:
             raise ValueError("An imported author belongs to another case.")
         return {"key": str(history.source_key), "label": history.label}
-    key = salted_hmac(
-        "pandect.case_transfer.actor", f"{case.pk}:{user.pk}", algorithm="sha256"
-    ).digest()[:16]
-    return {"key": str(UUID(bytes=key, version=4)), "label": user.get_username()}
+    # A restore to the same installation can retain a prior export key for
+    # this account. Keep that inert author separate from current activity.
+    identity = f"{case.pk}:{user.pk}"
+    for attempt in range(len(reserved_keys) + 1):
+        key = salted_hmac(
+            "pandect.case_transfer.actor",
+            f"{identity}:{attempt}" if attempt else identity,
+            algorithm="sha256",
+        ).digest()[:16]
+        source_key = str(UUID(bytes=key, version=4))
+        if source_key not in reserved_keys:
+            return {"key": source_key, "label": user.get_username()}
+    raise ValueError("Cannot assign a distinct author key.")
 
 
 def actor_records(actors):

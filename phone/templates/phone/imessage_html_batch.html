@@ -4,7 +4,7 @@
 {% block extra_head %}<script data-workspace-document src="{% static 'phone/imessage_review.js' %}" defer></script>{% endblock %}
 {% block content %}
 <div class="page-content">
-  <a class="back-link" href="{{ back_url }}">Back to Add evidence</a>
+  <a class="back-link" href="{{ back_url }}">{{ back_label|default:"Back to Add evidence" }}</a>
   <header class="page-header">
     <div><h1>Review HTML conversations</h1><p>Supply the shared attachments, then confirm the participants in each conversation.</p></div>
   </header>

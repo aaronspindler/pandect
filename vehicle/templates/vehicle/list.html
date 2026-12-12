@@ -6,12 +6,13 @@
 <div class="detail-layout">
 <div class="page-header">
   <div><h1>Vehicles</h1></div>
-  {% if can_edit %}<div class="actions"><a data-quick-form data-saved-link="Open vehicle" data-collection-context class="button button-primary" href="{% url 'vehicle:create' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Add vehicle</a><a class="record-link" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}">Import vehicle locations</a></div>{% endif %}
+  {% if can_edit %}<div class="actions"><a data-quick-form data-saved-link="Open vehicle" data-collection-context class="button button-primary" href="{% url 'vehicle:create' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Add vehicle</a><a class="record-link" data-collection-context="return_vehicles" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?from=vehicles{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">Import vehicle locations</a></div>{% endif %}
 </div>
 {% url 'vehicle:list' case_id=case.pk as clear_url %}
-{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='vehicles-search' label='Search vehicles' placeholder='Make, model, year, plate, VIN, or color' clear_url=clear_url only %}
+{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='vehicles-search' label='Search vehicles' placeholder='Make, model, year, plate, VIN, or color' clear_url=clear_url search_permitted=search_permitted only %}
 {% partialdef collection inline %}
 <div data-collection-kind="vehicles" data-collection-count="{{ page_obj.paginator.count }}"{% if not page_obj.object_list and not query and not search_notice %} data-collection-empty{% endif %}>
+{% if query and not search_notice %}<p class="muted">Matches are drawn from up to 50 ranked passages.</p>{% endif %}
 {% if search_notice %}
   {% include "ui/components/search_notice.html" %}
 {% elif page_obj.object_list %}

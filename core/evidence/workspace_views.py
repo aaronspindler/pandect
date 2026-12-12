@@ -7,7 +7,6 @@ from django.views.decorators.http import (
 )
 from django.views.decorators.vary import vary_on_headers
 
-from audio.navigation import audio_reader_params
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError
@@ -15,7 +14,7 @@ from core.analysis.findings import evidence_findings_context
 from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.collection import collection_context
 from core.evidence.form_registry import TYPE_FIELDS
-from core.evidence.navigation import list_params, query_suffix
+from core.evidence.navigation import list_params, query_suffix, reader_location
 from core.evidence.queries import evidence_counts_by_type, get_evidence
 from core.evidence.responses import (
     file_download,
@@ -86,6 +85,8 @@ def evidence_list(request, case_id):
         "archived": "Archived evidence by type",
         "all": "All evidence by type",
     }[state]
+    context["record_total"] = sum(counts.values())
+    context["type_total"] = sum(bool(count) for count in counts.values())
     context["evidence_summary"] = [
         {
             "label": label,
@@ -189,58 +190,39 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         if kind == "text-message":
             from phone.presentation import message_evidence_label
 
-            context["display_title"] = message_evidence_label(
-                item.body,
-                item.sender,
-                item.occurred_at,
-                voice_note=is_voice_note,
-            )
+            context["display_title"] = message_evidence_label(case, item)
         return render_record(request, "core/evidence/workspace.html", context)
-    if images_workspace:
+    if kind == "image" and not context.get("marked_message_preview"):
         context["image_metadata"] = image_metadata_panel(item)
-    reader_params = list_params(request)
-    for key in (
-        "findings_page",
-        "results_page",
-        "thread_page",
-        "reply_page",
-        "conversation_list_page",
-        "attachment_page",
-    ):
-        page = request.GET.get(key, "")
-        if len(page) <= 9 and page.isascii() and page.isdecimal():
-            reader_params[key] = page
-    passage = request.GET.get("passage", "")
-    if len(passage) <= 32 and kind in {"text", "text-message"} and passage:
-        reader_params["passage"] = passage
+    reader_params = reader_location(request, kind)
+    context["edit_suffix"] = "?" + reader_params.urlencode() if reader_params else ""
     reader_fragment = (
         "cited-passage" if "passage" in reader_params else "evidence-reader"
     )
-    if kind == "audio" or kind in CALL_KINDS:
-        audio_params = audio_reader_params(request.GET)
-        if kind == "audio":
-            audio_params.pop("audio_attachment", None)
-            reader_params.update(audio_params)
-        elif attachment_id := audio_params.get("audio_attachment"):
-            reader_params.update(audio_params)
+    if kind in CALL_KINDS:
+        if attachment_id := reader_params.get("audio_attachment"):
             reader_fragment = f"attachment-{attachment_id}"
         elif "attachment_page" in reader_params:
             reader_fragment = "call-content-heading"
+    if "document_page" in reader_params:
+        reader_fragment = "document-preview"
     if context["info_open"]:
         reader_params["info"] = "1"
     context.update(citation_navigation_context(request))
     source_url = context.get("citation_reader_url")
     if (
-        kind in CALL_KINDS
-        and reader_params.keys() & {"audio_attachment", "attachment_page"}
-    ) or (
-        kind == "audio"
-        and reader_params.keys() & {"audio_transcript", "audio_interval"}
+        reader_params.keys()
+        & {"document_page", "source_context", "source_page", "message_source_page"}
+        or (
+            kind in CALL_KINDS
+            and reader_params.keys() & {"audio_attachment", "attachment_page"}
+        )
+        or (
+            kind == "audio"
+            and reader_params.keys() & {"audio_transcript", "audio_interval"}
+        )
     ):
-        if source_url:
-            # Keep the link to the referring screen while returning to the
-            # attachment or page the investigator actually opened.
-            reader_params["source_return"] = request.GET["source_return"]
+        # Keep the referring screen but reopen the current page or attachment.
         source_url = None
     context.update(
         important_reader_context(

@@ -1,6 +1,7 @@
 from django import forms
 
 from core.evidence.forms import EvidenceForm
+from people.choices import set_record_choices
 
 
 class LocationEvidenceFormBase(EvidenceForm):
@@ -24,14 +25,11 @@ class LocationEvidenceFormBase(EvidenceForm):
             self.fields["observed_at"].widget = forms.DateTimeInput(
                 attrs={"type": "datetime-local"}, format="%Y-%m-%dT%H:%M"
             )
-            if "person" in self.fields:
-                self.fields["person"].queryset = self.fields["person"].queryset.filter(
-                    case_id=self.instance.case_id
-                )
-            if "vehicle" in self.fields:
-                self.fields["vehicle"].queryset = self.fields[
-                    "vehicle"
-                ].queryset.filter(case_id=self.instance.case_id)
+            for name in ("person", "vehicle"):
+                if field := self.fields.get(name):
+                    set_record_choices(
+                        field, field.queryset.filter(case_id=self.instance.case_id)
+                    )
 
 
 class LocationEvidenceForm(LocationEvidenceFormBase):

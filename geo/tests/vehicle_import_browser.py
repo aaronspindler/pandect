@@ -3,6 +3,7 @@
 import json
 import re
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
@@ -94,7 +95,7 @@ class VehicleImportBrowserTests(CaseBrowserTestCase):
                     )
                     page.evaluate("window.scrollTo(0, 0)")
                 page.set_viewport_size({"width": 1440, "height": 900})
-                import_id = page.url.rstrip("/").rsplit("/", 1)[-1]
+                import_id = urlsplit(page.url).path.rstrip("/").rsplit("/", 1)[-1]
 
                 def process_current_import(import_id=import_id):
                     batch = VehicleLocationImport.objects.get(pk=import_id)
@@ -322,6 +323,14 @@ class VehicleImportBrowserTests(CaseBrowserTestCase):
                     if keep:
                         choice.press("Space")
                         expect(choice).to_be_checked()
+                    page.get_by_role("button", name="Review possible duplicates").press(
+                        "Enter"
+                    )
+                    page.get_by_role("button", name="Inspect earlier row").press(
+                        "Enter"
+                    )
+                    expect(page.locator("#source-row-2")).to_be_in_viewport()
+                    self.assertEqual(choice.is_checked(), keep)
                     for width, height in (
                         (1440, 900),
                         (1440, 1024),

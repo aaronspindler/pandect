@@ -23,7 +23,7 @@
   {% if page.object_list %}
     <p>{{ page.paginator.count }} source{{ page.paginator.count|pluralize }}</p>
     <ul class="record-list" aria-label="Writing sources">
-      {% for item in page %}<li><a class="record-row" href="{% url 'people:written_attribution' case.pk kind item.pk %}">
+      {% for item in page %}<li id="source-{{ item.pk }}"><a class="record-row" href="{% url 'people:written_attribution' case.pk kind item.pk %}{% querystring kind=None change=None %}">
         <strong>{% if kind == 'passage' %}{{ item.source_title }} · Passage {{ item.item_index|add:1 }}{% else %}{{ item.title }}{% endif %}</strong><span>{{ item.preview }}</span>
       </a></li>{% endfor %}
     </ul>

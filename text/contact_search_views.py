@@ -21,6 +21,7 @@ from core.analysis.services import case_run
 from core.evidence.navigation import collection_return_params
 from core.evidence.queries import scoped_evidence
 from core.evidence.source_clocks import attach_message_dates
+from people.choices import set_record_choices
 from people.models import Person
 from phone.conversation_analysis import CONTEXT_PARAMETERS
 from text.analysis.attributed_sources import (
@@ -261,8 +262,11 @@ def contact_search(
         )
     form = ContactSearchForm(data, initial={"mode": "selected"} if selected else {})
     form.fields["message_count"].widget.attrs["max"] = min(count, MAX_WRITING_MESSAGES)
-    form.fields["rule_out"].queryset = roster.exclude(pk=contact.pk).only(
-        "pk", "first_name", "last_name", "phone_number", "email"
+    set_record_choices(
+        form.fields["rule_out"],
+        roster.exclude(pk=contact.pk).only(
+            "pk", "first_name", "last_name", "phone_number", "email"
+        ),
     )
     if not submitted:
         field = form.fields["rule_out"]

@@ -1,10 +1,17 @@
+{% load evidence_processing %}
 {% if review.rows %}
 <p role="status">{{ review.counts.ready }} ready · {{ review.counts.held }} to review · {{ review.counts.published }} saved · {{ review.counts.matched }} matched · {{ review.counts.excluded }} excluded</p>
 <form method="post" class="form-layout">
   {% csrf_token %}{{ forms.publish.revision }}
   {% for row in review.rows %}{% if row.state == "ready" %}<input type="hidden" name="approved" value="{{ row.approval }}">{% endif %}{% endfor %}
   {% include 'ui/components/form_errors.html' with form=forms.publish %}
-  {% if review.counts.ready %}<div class="actions"><button class="button button-primary" type="submit" name="action" value="publish">Approve {{ review.counts.ready }} ready message{{ review.counts.ready|pluralize }}</button></div>{% endif %}
+  {% if review.counts.ready %}
+  {% processing_notice case 'text-message' %}
+  <div class="actions">
+    <a class="record-link" href="{{ ready_url }}">Review all ready messages</a>
+    <button class="button button-primary" type="submit" name="action" value="publish">Approve {{ review.counts.ready }} ready message{{ review.counts.ready|pluralize }} across all pages and filters</button>
+  </div>
+  {% endif %}
 </form>
 {% endif %}
 <details class="disclosure"{% if not review.confirmed_order or forms.order.errors %} open{% endif %}>
@@ -54,15 +61,18 @@
   <nav class="actions" aria-label="Filter by review status">
     {% for link in status_links %}<a class="record-link" href="{{ link.url }}#screenshot-messages"{% if link.current %} aria-current="page"{% endif %}>{{ link.label }}</a>{% endfor %}
   </nav>
+  {% if outside_view %}
+  <p id="review-{{ outside_view.id }}" tabindex="-1" class="notice">This message is now outside the current view. <a href="{{ outside_view.review_url }}">Open message · {{ outside_view.state_label }}</a></p>
+  {% endif %}
   <ul class="source-list screenshot-review-list">
     {% for row in rows_page %}
-    <li>
+    <li id="review-{{ row.id }}" tabindex="-1">
       <a class="record-link" href="{{ row.review_url }}">{{ row.text|truncatechars:160|default:'Unreadable message' }}</a>
       <p class="muted">{{ row.image.title }} · Message {{ row.ordinal|add:"1" }} · {{ row.state_label }}</p>
       {% if row.state == "ready" and row.group_match %}<p>Matched to <a href="{% url 'core:evidence:detail' case.pk 'text-message' row.group_match.selected.pk %}">an existing message</a>.</p>{% endif %}
       {% if row.reasons %}<p>{{ row.reasons|join:" · " }}</p>{% endif %}
     </li>
-    {% empty %}<li>No messages in this status.</li>{% endfor %}
+    {% empty %}<li>No messages in this status. <a href="{{ status_links.0.url }}#screenshot-messages">Show all messages</a></li>{% endfor %}
   </ul>
   {% include 'ui/components/pagination.html' with page=rows_page label='Screenshot message pages' query=request.GET anchor='screenshot-messages' only %}
   {% else %}<p>No new messages are available in this review. See the screenshots and any earlier reviews above.</p>{% endif %}

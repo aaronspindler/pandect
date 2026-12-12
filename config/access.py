@@ -177,10 +177,13 @@ class ProductUploadAccessMiddleware(MiddlewareMixin):
             in {"application/x-www-form-urlencoded", "multipart/form-data"}
         )
         if case_upload or (private and "case_id" in view_kwargs):
+            review_deletion = match.view_name == "cases:case_delete"
             case = get_case(
                 request.user,
                 view_kwargs["case_id"],
                 edit=case_upload or large_text_form,
+                owner=review_deletion,
+                review_deletion=review_deletion,
             )
             if (
                 case_upload

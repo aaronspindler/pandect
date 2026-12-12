@@ -98,7 +98,8 @@ def reviewed_edges(case):
         case=case, result_id=OuterRef("result_id"), item_index=OuterRef("item_index")
     )
     return NarrativeRelationship.objects.filter(case=case, result__case=case).annotate(
-        decision=Subquery(latest.values("decision")[:1])
+        decision=Subquery(latest.values("decision")[:1]),
+        review_id=Subquery(latest.values("pk")[:1]),
     )
 
 

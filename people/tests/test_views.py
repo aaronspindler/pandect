@@ -310,11 +310,16 @@ class PersonInterfaceTests(TestCase):
         self.assertEqual(self.client.get(url).status_code, 403)
         self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 403)
         self.client.force_login(self.owner)
-        self.assertContains(self.client.get(url), "Delete Alex Example?")
+        review = self.client.get(url)
+        self.assertContains(review, "Delete Alex Example?")
         self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
         self.assertEqual(self.client.post(url).status_code, 400)
         self.assertTrue(Person.objects.filter(pk=self.person.pk).exists())
-        response = self.client.post(url, {"confirm": "on"})
+        self.assertEqual(self.client.post(url, {"confirm": "on"}).status_code, 400)
+        response = self.client.post(
+            url,
+            {"confirm": "on", "revision": review.context["form"]["revision"].value()},
+        )
         self.assertRedirects(response, self.url(), fetch_redirect_response=False)
         self.assertFalse(Person.objects.filter(pk=self.person.pk).exists())
         self.assertTrue(Person.objects.filter(pk=self.other_person.pk).exists())
@@ -389,7 +394,11 @@ class PersonInterfaceTests(TestCase):
         confirmation = self.client.get(self.url("delete", created) + query)
         self.assertContains(confirmation, self.url("detail", created) + html_query)
         response = self.client.post(
-            self.url("delete", created) + query, {"confirm": "on"}
+            self.url("delete", created) + query,
+            {
+                "confirm": "on",
+                "revision": confirmation.context["form"]["revision"].value(),
+            },
         )
         self.assertRedirects(
             response, self.url() + query, fetch_redirect_response=False

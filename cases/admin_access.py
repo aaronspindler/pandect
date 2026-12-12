@@ -13,6 +13,7 @@ from .deletion import (
     CaseDeletionTooLarge,
     cascade_conflicts,
     delete_case_record,
+    retained_import_blocker,
 )
 from .models import Case, CaseMembership
 from .permissions import accessible_cases, get_case
@@ -55,6 +56,8 @@ class CaseAdminCascadeMixin(AdminCascadeMixin):
         case_id = obj.pk if isinstance(obj, Case) else obj.case_id
         if request.method == "POST":
             get_case(request.user, case_id, owner=True, lock=True)
+        if blocker := retained_import_blocker(obj):
+            return [], {}, set(), [blocker]
         if isinstance(obj, Case):
             collector = BoundedNestedObjects(
                 using=router.db_for_write(type(obj)),

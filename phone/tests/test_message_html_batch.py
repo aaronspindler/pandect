@@ -115,6 +115,17 @@ class MessageHTMLBatchTests(EvidenceViewTestMixin, TestCase):
             first["batch_url"],
         )
 
+    def test_batch_and_individual_review_keep_the_conversations_origin(self):
+        self.upload_url += "?from=conversations&list_page=4"
+        first = self.queue(0, "first").json()
+        batch = self.client.get(first["batch_url"])
+        self.assertEqual(
+            batch.context["back_url"],
+            reverse("phone:conversation_list", args=[self.case.pk], query={"page": 4}),
+        )
+        review = self.client.get(batch.context["batch_reviews"][0]["review_url"])
+        self.assertEqual(review.context["html_batch_url"], first["batch_url"])
+
     def test_batch_token_and_manifests_recheck_case_access(self):
         result = self.queue(0, "first").json()
         process_run(AnalysisRun.objects.get().pk)

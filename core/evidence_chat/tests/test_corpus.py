@@ -1,7 +1,8 @@
 """Chat windows resolve current same-case versions and quote the exact material."""
 
+from types import SimpleNamespace
 from unittest.mock import patch
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from allauth.account.models import EmailAddress
 from django.db.models import Value
@@ -11,16 +12,93 @@ from django.utils import timezone
 
 from core.analysis.catalogue import project_result
 from core.analysis.source_selection import snapshot_sources
+from core.case_search import material
+from core.case_search.cloudflare import HostedSearchError
 from core.evidence_chat import corpus
 from core.evidence_chat.corpus import cite, discover, read_window
 from core.models import AnalysisResult, AnalysisRun, ExtractedPassage
 from core.tests.testing import EvidenceTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
-from phone.models import TextMessageEvidence
+from image.models import ImageEvidence
+from phone.models import (
+    CallEvidenceAttachment,
+    PhoneCallEvidence,
+    ScreenshotMessageContext,
+    ScreenshotMessageSource,
+    TextMessageEvidence,
+)
 
 
 class CorpusTests(EvidenceTestMixin, TestCase):
+    def test_review_uses_an_eligible_screenshot_and_checks_its_time_source(self):
+        clock = self.create_evidence()
+        message = self.create_evidence(TextMessageEvidence, occurred_at=timezone.now())
+        ScreenshotMessageContext.objects.create(
+            case=self.case,
+            message=message,
+            import_id=uuid4(),
+            position=0,
+            app="messenger",
+            method_version="1",
+            time_source_kind="text",
+            time_source_id=clock.pk,
+            time_source_sha256=clock.sha256,
+            time_set_by=self.owner,
+            time_set_at=timezone.now(),
+        )
+        first, second = (
+            self.create_evidence(ImageEvidence),
+            self.create_evidence(ImageEvidence),
+        )
+        for index, image in enumerate((first, second)):
+            ScreenshotMessageSource.objects.create(
+                case=self.case,
+                message=message,
+                image=image,
+                source_sha256=image.sha256,
+                position=index,
+                region=[0.125, 0.25, 0.625, 0.75],
+                side="right",
+            )
+        cutoff = timezone.now()
+        first.archive_changed_at = timezone.now()
+        first.archive_changed_by = self.owner
+        first.save()
+        (locator,) = discover(
+            self.case, False, through=cutoff, original_kinds=["text-message"]
+        )
+        self.assertIn(corpus.dependency("image", second.pk), locator["dependencies"])
+        self.assertNotIn(corpus.dependency("image", first.pk), locator["dependencies"])
+        clock.archive_changed_at = timezone.now()
+        clock.archive_changed_by = self.owner
+        clock.save()
+        self.assertIsNone(read_window(self.case, locator, through=cutoff))
+
+    def test_delayed_review_and_resume_check_restoration_of_call_parent(self):
+        call = self.create_evidence(PhoneCallEvidence)
+        CallEvidenceAttachment.objects.create(
+            case=self.case,
+            phone_call=call,
+            uploaded_by=self.editor,
+            transcript="Synthetic transcript",
+        )
+        cutoff = timezone.now()
+        frozen = list(discover(self.case, False, through=cutoff, review=True))
+        self.assertEqual({loc["surface"] for loc in frozen}, {"original", "attachment"})
+        for archived in (True, False):
+            call.is_archived = archived
+            call.archive_changed_at = timezone.now()
+            call.archive_changed_by = self.owner
+            call.save()
+        self.assertEqual(list(discover(self.case, False, through=cutoff)), [])
+        self.assertEqual(len(list(discover(self.case, True, through=cutoff))), 2)
+        for loc in frozen:
+            self.assertIsNone(read_window(self.case, loc, through=cutoff))
+            self.assertIsNotNone(
+                read_window(self.case, loc, through=call.archive_changed_at)
+            )
+
     def test_review_body_stamp_is_reused_only_in_the_same_evidence_revision(self):
         message = self.create_evidence(TextMessageEvidence, body="Mica left the port.")
         (locator,) = discover(self.case, False, review=True)
@@ -191,6 +269,19 @@ class CorpusTests(EvidenceTestMixin, TestCase):
         self.assertIn("no retained extraction", earlier[str(first.pk)]["gap"])
         self.assertNotIn(str(passage.pk), earlier)
 
+        cutoff = timezone.now()
+        second.is_archived = False
+        second.archive_changed_at = timezone.now()
+        second.save()
+        (active,) = discover(self.case, False, through=cutoff)
+        self.assertEqual(active["pk"], str(first.pk))
+        self.assertIn("no retained extraction", active["gap"])
+        locator = included[str(passage.pk)]
+        self.assertIsNone(read_window(self.case, locator, through=cutoff))
+        self.assertIsNotNone(
+            read_window(self.case, locator, through=cutoff, include_archived=True)
+        )
+
     def test_partial_page_and_finding_refs_require_intact_original(self):
         document = self.create_evidence(DocumentEvidence)
         inputs = snapshot_sources(self.case, [{"kind": "document", "id": document.pk}])
@@ -255,6 +346,17 @@ class CorpusTests(EvidenceTestMixin, TestCase):
         )
         self.assertIn("Derived finding", finding["label"])
         self.assertEqual(finding["record_key"], loc["record_key"])
+
+        with patch.object(document.file.storage, "exists", side_effect=OSError):
+            for locator in (loc, finding):
+                source = SimpleNamespace(
+                    surface=locator["surface"], kind="", source_key=locator["pk"]
+                )
+                with self.assertRaisesMessage(
+                    HostedSearchError, "search_storage_unavailable"
+                ):
+                    material.read(self.case, source)
+                self.assertIsNone(read_window(self.case, locator))
 
         document.file.storage.delete(document.file.name)
         self.assertIsNone(read_window(self.case, loc))

@@ -4,6 +4,7 @@ import json
 
 from core.analysis.errors import error_message
 from core.models import AnalysisResult, AnalysisRun
+from image.analysis.metadata import display_metadata
 from image.parsers import PREVIEW_MAX_SIDE
 
 
@@ -120,9 +121,17 @@ def image_metadata_panel(item):
     )
     width = summary.get("Decoded width")
     height = summary.get("Decoded height")
+    summary = display_metadata(summary)
     capture_time = summary.get("Capture time candidate")
     capture_raw = summary.get("Capture time raw")
     capture_offset = summary.get("Capture offset raw")
+    for label, key in (
+        ("Legacy EXIF time raw", "legacy_time"),
+        ("Modification time raw", "modified_raw"),
+        ("Modification offset raw", "modified_offset"),
+    ):
+        if summary.get(label) and summary[label] != "Not supplied":
+            panel[key] = summary[label]
     gps = summary.get("GPS candidate")
     panel.update(
         {

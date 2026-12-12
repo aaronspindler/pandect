@@ -143,6 +143,10 @@ def create(request, case_id, kind=None, evidence_id=None):
         if request.method == "GET" or not operations:
             return render(request, "core/analysis/create.html", chooser_context)
         operation = next(iter(operations))
+    if operation == "proximity":
+        from geo.map_tiles import map_tile_context
+
+        chooser_context.update(map_tile_context(request, case))
     if operation == "journey_claims":
         from geo.journey_claim_views import create as create_comparison
 
@@ -174,6 +178,30 @@ def create(request, case_id, kind=None, evidence_id=None):
     )
     posted = request.POST.copy() if request.method == "POST" else None
     browse = request.POST.get("browse_sources") if posted is not None else None
+    # A source has one assignment. Translate each row back into the existing
+    # source and group fields so full-page and partial requests validate alike.
+    if operation in {"style_change", "pair_authorship"}:
+        assignments = {
+            "group_a": "First writing sample",
+            "group_b": "Second writing sample",
+        }
+    elif operation in {"sessions", "session_summaries", "comm_patterns"}:
+        assignments = {
+            "auto": "Use inferred grouping",
+            "break_before": "Start a session here",
+            "join_before": "Continue the previous session",
+        }
+    else:
+        assignments = {}
+    if assignments and posted is not None:
+        for name, assignment in request.POST.items():
+            if name.startswith("assign:") and (
+                assignment in assignments or assignment == "unassigned"
+            ):
+                token = name.removeprefix("assign:")
+                posted.appendlist("sources", token)
+                if assignment not in {"auto", "unassigned"}:
+                    posted.appendlist(assignment, token)
     if posted is not None and request.POST.get("remove_source"):
         posted.setlist(
             "sources",
@@ -221,17 +249,11 @@ def create(request, case_id, kind=None, evidence_id=None):
     try:
         form = analysis_form(posted, **form_options)
     except Http404:
-        if operation != "claim_comparison" or not sources_cursor:
+        if not sources_cursor:
             raise
         form_options.update(sources_page=1, sources_cursor="", sources_reverse=False)
         form = analysis_form(posted, **form_options)
         reset_source_page = True
-    if operation == "claim_comparison" and browse == "review":
-        choices = dict(form.fields["sources"].choices)
-        if any(value not in choices for value in posted.getlist("sources")):
-            messages.info(
-                request, "Unavailable sources were cleared from the selection."
-            )
     form.fields["operation"].choices = [
         (key, spec.label) for key, spec in operations.items()
     ]
@@ -303,6 +325,22 @@ def create(request, case_id, kind=None, evidence_id=None):
     )
     if reset_source_page and not source_update:
         messages.info(request, "The source list changed. Showing the first page.")
+    assignments_by_source = {
+        token: key
+        for key in assignments
+        if key in form.fields
+        for token in form[key].value() or ()
+    }
+    source_options = []
+    current_sources = dict(form.source_page)
+    for choice in form["sources"]:
+        token = str(choice.data["value"])
+        if assignments or token in current_sources:
+            if choice.data["selected"]:
+                choice.data["assignment"] = assignments_by_source.get(token, "auto")
+            source_options.append(
+                (choice, token.count(":") == 1, form.readiness.get(token))
+            )
     return render(
         request,
         "core/analysis/create.html#source_update"
@@ -323,22 +361,19 @@ def create(request, case_id, kind=None, evidence_id=None):
             "has_compatible_source": any(
                 not readiness["blocking"] for readiness in form.readiness.values()
             ),
-            "has_blocked_selection": form.is_bound
+            "assignment_options": assignments.items(),
+            "assignment_fields": [
+                form[key] for key in assignments if key in form.fields
+            ],
+            "has_blocked_selection": bool(form.unavailable_sources)
+            or form.is_bound
             and any(
                 form.readiness.get(value, {}).get("blocking")
                 for value in (form["sources"].value() or ())
             ),
             "search_notice": form.search_notice,
             "source_page_reset": reset_source_page and source_update,
-            "source_options": [
-                (
-                    choice,
-                    str(choice.data["value"]).count(":") == 1,
-                    form.readiness.get(str(choice.data["value"])),
-                )
-                for choice in form["sources"]
-                if str(choice.data["value"]) in dict(form.source_page)
-            ],
+            "source_options": source_options,
             "operation": operation,
             "operation_label": OPERATIONS[operation].label,
             "input_guidance": INPUT_GUIDANCE.get(operation, ""),

@@ -88,6 +88,10 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
             {"source": self.ref(second)},
         )
         selection = self.selection(response)
+        picker = self.client.get(response.url)
+        review = self.client.get(picker.context["review_url"])
+        self.assertEqual(review.context["picker_url"], response.url)
+        self.assertContains(review, str(second.pk)[:8])
         data = {
             "action": "preview",
             "selection": selection,
@@ -186,3 +190,50 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
             case=self.case, user=self.users["editor"]
         ).delete()
         self.assertEqual(self.client.post(url, download).status_code, 404)
+
+    def test_missing_first_source_keeps_other_exhibits_and_requires_a_new_preview(self):
+        removed, kept = self.text(), self.text()
+        self.login("editor")
+        selection = self.prepare(removed, kept)
+        data = {
+            "selection": selection,
+            "title": "Review copy",
+            **self.exhibit(1, excerpt="Removed material"),
+            **self.exhibit(2, excerpt="Retained draft"),
+        }
+        url = self.url("packet_review")
+        preview = self.client.post(url, data | {"action": "preview"})
+        self.client.post(self.url("archive", removed))
+        response = self.client.post(
+            url, data | {"action": "download", "review": preview.context["review"]}
+        )
+        self.assertContains(response, "Removed 1 unavailable source", status_code=409)
+        self.assertContains(response, "Retained draft", status_code=409)
+        self.assertNotContains(response, "Removed material", status_code=409)
+        self.assertFalse(response.has_header("Content-Disposition"))
+        self.assertIsNone(response.context.get("preview"))
+        form, source = response.context["forms_with_sources"][0]
+        self.assertEqual(source["ref"], self.ref(kept))
+        self.assertEqual(form["excerpt"].html_name, "exhibit-1-excerpt")
+        self.assertEqual(form["excerpt"].value(), "Retained draft")
+        replacement = self.text()
+        picker = self.client.get(self.url("packet"), {"selection": selection})
+        self.assertNotIn(selection, picker.context["picker_url"])
+        self.assertContains(picker, f'action="{picker.context["picker_url"]}"', count=2)
+        added = self.client.post(
+            picker.context["picker_url"], {"source": self.ref(replacement)}, follow=True
+        )
+        self.assertEqual(
+            [item["ref"] for item in added.context["selected_sources"]],
+            [self.ref(kept), self.ref(replacement)],
+        )
+        updated = self.client.post(
+            url,
+            {
+                "selection": response.context["selection"],
+                "title": "Review copy",
+                "action": "preview",
+                **self.exhibit(1, excerpt="Retained draft"),
+            },
+        )
+        self.assertContains(updated, "Review evidence packet")

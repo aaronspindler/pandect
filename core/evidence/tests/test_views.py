@@ -21,6 +21,7 @@ from django.urls import reverse
 from cases.models import Case, CaseMembership
 from core.case_search.tests.fixtures import indexed
 from core.evidence.citation_navigation import citation_link
+from core.evidence.responses import DownloadBusy
 from core.evidence.types import FILE_KINDS, KIND_LABELS, KINDS, LOCATION_KINDS
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
@@ -37,6 +38,28 @@ from vehicle.models import Vehicle
 
 
 class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
+    def test_busy_download_offers_the_original_route_and_reader(self):
+        self.login("viewer")
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Private source",
+            file=ContentFile(b"synthetic", name="export.csv"),
+        )
+        url = self.url("download", document, "document")
+        with patch("core.evidence.responses.private_file", side_effect=DownloadBusy):
+            response = self.client.get(url)
+            self.assertContains(response, "Downloads are busy", status_code=429)
+            self.assertContains(response, f'href="{url}"', status_code=429)
+            self.assertContains(
+                response, self.url("detail", document, "document"), status_code=429
+            )
+            self.assertNotContains(response, "could not be saved", status_code=429)
+            self.assertEqual(response["Retry-After"], "60")
+            json = self.client.get(url, headers={"Accept": "application/json"})
+            self.assertEqual(json.status_code, 429)
+            self.assertEqual(json.json()["code"], "download_busy")
+
     def test_vehicle_location_preselection_uses_only_current_case_choices(self):
         foreign = Vehicle.objects.create(
             case=self.other_case, model="Private foreign vehicle"
@@ -442,18 +465,18 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
             query=intake_parameters,
             fragment="import-records-heading",
         )
-        for route, from_marker in (
-            ("geo:vehicle_import_upload", True),
-            ("phone:imessage_upload", False),
-            ("phone:screenshot_upload", False),
-            ("phone:call_history_upload", True),
+        for route in (
+            "geo:vehicle_import_upload",
+            "phone:imessage_upload",
+            "phone:imessage_html_upload",
+            "phone:screenshot_upload",
+            "phone:call_history_upload",
         ):
             with self.subTest(route=route):
                 upload = reverse(
                     route,
                     args=[self.case.pk],
-                    query=intake_parameters
-                    | ({"from": "intake"} if from_marker else {}),
+                    query=intake_parameters | {"from": "intake"},
                 )
                 self.assertContains(intake, f'href="{upload.replace("&", "&amp;")}"')
                 self.assertEqual(
@@ -750,6 +773,68 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                     response, self.url("detail", document, kind="document")
                 )
 
+    def test_document_page_survives_mark_notes_edit_and_citation(self):
+        self.login("owner")
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Document",
+            file=ContentFile(b"synthetic", name="document.pdf"),
+        )
+        detail = self.url("detail", document, kind="document")
+        origin = reverse("core:analysis:browse", args=[self.case.pk], query={"page": 2})
+        cited = citation_link(
+            detail + "?document_page=3", origin, self.case.pk, "Back to findings"
+        )
+        token = parse_qs(urlsplit(cited).query)["source_return"][0]
+        params = {"document_page": "8", "source_return": token, "type": "document"}
+        response = self.client.get(detail, params)
+        marked = self.client.post(
+            response.context["important_action_url"],
+            {
+                "action": "mark",
+                "reader_return": response.context["important_reader_return"],
+            },
+        )
+        self.assertEqual(urlsplit(marked.url).fragment, "document-preview")
+        self.assertEqual(parse_qs(urlsplit(marked.url).query)["document_page"], ["8"])
+        reader = self.client.get(marked.url)
+        self.assertEqual(reader.context["citation_back_url"], origin)
+        notes = self.client.get(reader.context["important_notes_url"])
+        self.assertURLEqual(notes.context["source_url"], marked.url)
+        self.assertContains(notes, "data-unsaved-form")
+        edit = self.client.get(
+            self.url("edit", document, kind="document") + reader.context["edit_suffix"]
+        )
+        self.assertIn("document_page=8", edit.context["cancel_url"])
+        self.assertNotIn("document_page", reader.context["list_url"])
+        self.assertNotIn(
+            "document_page",
+            self.client.get(detail, {"document_page": "101"}).context["edit_suffix"],
+        )
+
+    def test_archived_keyword_search_never_queries_active_index(self):
+        self.login("viewer")
+        with patch("core.evidence.collection.discover") as search:
+            response = self.client.get(
+                self.url("list"),
+                {"q": "archive", "state": "archived", "type": "document"},
+            )
+        search.assert_not_called()
+        self.assertContains(response, "Keyword search covers active evidence only")
+        self.assertContains(response, 'href="?state=archived&amp;type=document"')
+        self.assertNotContains(response, "No matching evidence")
+
+    @override_settings(PANDECT_AIRGAP=True)
+    def test_intake_distinguishes_local_checks_from_external_destinations(self):
+        self.login("editor")
+        for params in ({}, {"kind": "audio"}, {"kind": "text"}):
+            response = self.client.get(self.url("create"), params)
+            self.assertContains(response, "External services are off.")
+            self.assertNotContains(
+                response, "Eligible material may be sent for processing."
+            )
+
     def test_important_actions_restore_current_call_attachment_and_citation(self):
         call = PhoneCallEvidence.objects.create(
             case=self.case,
@@ -799,6 +884,14 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                 )
                 response = self.client.get(detail, params)
                 self.assertEqual(list(response.context["attachments"]), [last])
+                edit = self.client.get(
+                    self.url("edit", call, kind="phone-call")
+                    + response.context["edit_suffix"]
+                )
+                self.assertEqual(
+                    parse_qs(urlsplit(edit.context["cancel_url"]).query),
+                    {key: [value] for key, value in (params | {"info": "1"}).items()},
+                )
                 marked = self.client.post(
                     response.context["important_action_url"],
                     {
@@ -919,7 +1012,9 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
         item = self.text()
         original = (item.body, item.sha256)
         self.login("editor")
-        suffix = "?q=notes&type=text&state=all&page=2"
+        suffix = "?q=notes&type=text&state=all&page=2&passage=1-4"
+        reader = self.client.get(self.url("detail", item) + suffix)
+        self.assertEqual(reader.context["edit_suffix"], suffix)
         return_url = (
             self.url("detail", item) + suffix + "&info=1#evidence-details-heading"
         )

@@ -2,12 +2,14 @@
 {% block title %}Save recovery code · {{ case.name }}{% endblock %}
 {% block content %}
 <div class="page-content">
-  <header class="page-header"><div><h1>Save your recovery code</h1></div></header>
+  <header class="page-header"><div><p class="eyebrow">Step 2 of 3 · Export case</p><h1>Save your recovery code</h1></div></header>
   <p>Copy this code for the receiving installation and keep it separate from the package. If you lose it, prepare a new export.</p>
   <div class="field">
     <label for="case-transfer-recovery">Recovery code</label>
     <input id="case-transfer-recovery" type="text" readonly value="{{ recovery_code }}" autocomplete="off" spellcheck="false">
   </div>
+  <button class="button" type="button" data-copy-target="case-transfer-recovery" data-copy-success="Recovery code copied." data-copy-fallback="Select and copy the recovery code manually." hidden>Copy recovery code</button>
+  <p role="status" data-evidence-status></p>
   <p><a class="button button-primary" href="{{ status_url }}">Continue to export status</a></p>
 </div>
 {% endblock %}

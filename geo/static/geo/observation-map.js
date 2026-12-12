@@ -73,7 +73,7 @@
           iconAnchor: [22, 22],
         }),
       }).addTo(map).bindPopup(sources, {maxWidth: 260, maxHeight: 190});
-      marker.getElement().setAttribute("aria-label", name);
+      window.PandectMapPopup(marker, name);
     }
 
     if (section.dataset.tileUrl) {

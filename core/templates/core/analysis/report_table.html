@@ -3,7 +3,7 @@
   <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Source</th>{% for column in table.columns %}<th scope="col" role="columnheader">{{ column }}</th>{% endfor %}</tr></thead>
   <tbody role="rowgroup">
     {% for item in table.items %}
-    <tr role="row">
+    <tr id="{{ item.anchor }}" tabindex="-1" role="row">
       <th scope="row" role="rowheader"><a class="record-link" href="{{ item.url }}">{{ item.label }}</a>
         {% if item.text and not table.checksum %}<p>{{ item.text }}</p>{% endif %}
         {% if item.related or item.measurements %}

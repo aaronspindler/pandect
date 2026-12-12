@@ -2,10 +2,11 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
+from functools import partial
 from math import ceil
 from uuid import UUID, uuid4
 
-from django.db import transaction
+from django.db import InterfaceError, OperationalError, transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
@@ -15,13 +16,14 @@ from . import cloudflare, lifecycle, material, r2
 from .cloudflare import HostedSearchError
 from .receipt_keys import RECEIPT_FILENAME, is_signed_receipt
 
-WRITE_WORKERS = 8
+PUT_PAGE = 256
+PREPARE_PAGE = 64
+FIRST_SYNC_SIZE = 256
 SYNC_CHANGE_LIMIT = 16
 EXACT_CHECK_LIMIT = 8
 REPAIR_PAGE = 4
 REPAIR_DELAYS = (60, 180, 360)
 SYNC_POLL_SECONDS = 30
-SYNC_STAGING_WINDOW = timedelta(minutes=5)
 SYNC_JOB_TIMEOUT = timedelta(minutes=8)
 SYNC_JOB_MAX_AGE = timedelta(hours=1)
 SYNC_DEADLINE = timedelta(days=1)
@@ -39,9 +41,26 @@ def authorize_staging(index):
     lifecycle.active(index)
 
 
-def put_passage(index, file, record_usage):
-    lifecycle.active(index)
-    r2.put(index, file, usage_callback=record_usage)
+def put_passages(index, case, items):
+    # Each thread reuses its database connection, never its authorization.
+    uploaded, stale, errors, attempts = [], [], [], []
+    for item in items:
+        try:
+            file = material.current_upload(case, item)
+            if file is None:
+                stale.append(item)
+                continue
+            lifecycle.active(index)
+            r2.put(index, file, usage_callback=attempts.append)
+        except InterfaceError, OperationalError:
+            # Preserve earlier writes and retry unsent keys on a fresh connection.
+            errors.append(HostedSearchError("search_unavailable"))
+            break
+        except lifecycle.DELIVERY_ERRORS as error:
+            errors.append(error)
+        else:
+            uploaded.append(item.pk)
+    return uploaded, stale, errors, attempts
 
 
 def mark_stale(item):
@@ -52,34 +71,36 @@ def mark_stale(item):
 
 def stage_uploads(index, case, items):
     authorize_staging(index)
-    files = []
-    for item in items:
-        file = material.current_upload(case, item)
-        if file is None:
-            mark_stale(item)
-        else:
-            files.append((item, file))
-    errors = []
-    with ThreadPoolExecutor(max_workers=WRITE_WORKERS) as pool:
-        uploads = []
-        for item, file in files:
-            usage = []
-            future = pool.submit(
-                lifecycle.request_in_thread, put_passage, index, file, usage.append
+    pending = list(items)
+    if not pending:
+        return
+    workers = min(r2.WRITE_WORKERS, len(pending))
+    uploaded, errors, attempts = [], [], []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [
+            pool.submit(
+                lifecycle.request_in_thread,
+                put_passages,
+                index,
+                case,
+                pending[n::workers],
             )
-            uploads.append((item, future, usage))
-        for item, future, usage in uploads:
-            try:
-                future.result()
-            except lifecycle.DELIVERY_ERRORS as error:
-                errors.append(error)
-            else:
-                item.status = "poll"
-                item.attempt_started_at = timezone.now()
-                item.remote_id = ""
-                item.save(update_fields=["status", "attempt_started_at", "remote_id"])
-            for record in usage:
-                transaction.on_commit(record)
+            for n in range(workers)
+        ]
+        for future in futures:
+            written, stale, failed, usage = future.result()
+            uploaded.extend(written)
+            errors.extend(failed)
+            attempts.extend(usage)
+            for item in stale:
+                mark_stale(item)
+    items.filter(pk__in=uploaded).update(
+        status="poll", attempt_started_at=timezone.now(), remote_id=""
+    )
+    if attempts:
+        transaction.on_commit(
+            partial(cloudflare.record_usage_batch, index.case_key, attempts)
+        )
     lifecycle.raise_batch_error(errors)
 
 
@@ -89,6 +110,7 @@ def reserve_staging(index, operation, keys):
     state = index.r2_sync
     state.setdefault("staged_at", timezone.now().isoformat())
     state["staged"] = state.get("staged", 0) + len(keys)
+    state["removals"] = state.get("removals", False) or operation == "delete"
     state["staging"] = {"operation": operation, "keys": [str(key) for key in keys]}
 
 
@@ -135,8 +157,7 @@ def audit_source(index, items, checkpoint):
             raise HostedSearchError("search_inventory_unmanaged")
         obsolete.append(filename)
     if obsolete:
-        remaining = SYNC_CHANGE_LIMIT - index.r2_sync.get("staged", 0)
-        reserve_staging(index, "orphan", obsolete[:remaining])
+        reserve_staging(index, "orphan", obsolete[:SYNC_CHANGE_LIMIT])
         return
     checkpoint.r2_cursor = continuation or ""
     checkpoint.page = 1 if continuation else 2
@@ -166,14 +187,18 @@ def verify_receipt(case, item, filename, row, state):
         row.get("next_action") == "DELETE"
         or row.get("status") in ("queued", "running")
         or (
-            item.status in ("poll", "check")
+            item.status in ("poll", "check", "completed")
             and (error == SOURCE_RETRY_ERROR or error in ITEM_RETRY_ERRORS)
         )
         or (item.status == "delete" and item.r2_removed)
     ):
+        # A later inventory can retract a result published during the job.
+        if item.status in ("completed", "check"):
+            item.status = "poll"
+            item.save(update_fields=["status"])
         return False
     if (
-        item.status in ("poll", "check")
+        item.status not in ("delete", "queued", "recover")
         and row.get("status") == "completed"
         and not material.matches_passage(case, item, row)
     ):
@@ -230,14 +255,21 @@ def verify_small_delta(index, case, items, pending, state):
     return SYNC_POLL_SECONDS if waiting else None
 
 
-def verify_page(index, case, items, state):
-    if "scan_at" not in state:
-        state.update(scan_at=timezone.now().isoformat(), page=1)
-    scan_at = datetime.fromisoformat(state["scan_at"])
-    page = state["page"]
+def verify_page(index, case, items, state, *, running=False):
+    # While the job runs, pages can move. Publish only positive matches and
+    # use a separate cursor so these observations never prove absence.
+    if running:
+        page = state.get("progress_page", 1)
+    else:
+        if state.get("inventory_verified"):
+            return None
+        if "scan_at" not in state:
+            state.update(scan_at=timezone.now().isoformat(), page=1, throttled=0)
+        scan_at = datetime.fromisoformat(state["scan_at"])
+        page = state["page"]
     lifecycle.active(index)
     rows, total = cloudflare.inventory_page(index, page)
-    if state.setdefault("total", total) != total:
+    if not running and state.setdefault("total", total) != total:
         return wait_for_inventory(state)
 
     candidates = {}
@@ -254,7 +286,7 @@ def verify_page(index, case, items, state):
         cloudflare.item_path(remote_id)
         item_id = UUID(hex=match[1])
         if item_id in candidates:
-            return wait_for_inventory(state)
+            raise HostedSearchError("search_response_invalid")
         candidates[item_id] = (filename, match, row)
 
     local = items.select_related("source").in_bulk(candidates)
@@ -263,19 +295,37 @@ def verify_page(index, case, items, state):
         if item is None:
             if not is_signed_receipt(index, match):
                 raise HostedSearchError("search_inventory_unmanaged")
+            if running:
+                continue
             return wait_for_inventory(state)
         if filename != item.filename:
             raise HostedSearchError("search_inventory_unmanaged")
+        if running:
+            if item.status == "poll" and row.get("status") == "completed":
+                verify_receipt(case, item, filename, row, state)
+            continue
         if item.checked_at and item.checked_at >= scan_at:
             return wait_for_inventory(state)
         if not verify_receipt(case, item, filename, row, state):
-            return wait_for_inventory(state)
+            # Continue through the rest of the inventory before repairing.
+            # The unverified row won't count toward the stable scan below.
+            if item.status == "poll" and indexing_error(row) == SOURCE_RETRY_ERROR:
+                # Count this key once even if the next page shifts.
+                item.checked_at = timezone.now()
+                item.save(update_fields=["checked_at"])
+                state["throttled"] = state.get("throttled", 0) + 1
 
+    if running:
+        if page * cloudflare.INVENTORY_PAGE_SIZE < total:
+            state["progress_page"] = page + 1
+            return 0
+        state.pop("progress_page", None)
+        return SYNC_POLL_SECONDS
     if page * cloudflare.INVENTORY_PAGE_SIZE < total:
         state["page"] += 1
         return 0
 
-    seen = items.filter(checked_at__gte=scan_at)
+    seen = items.filter(checked_at__gte=scan_at).exclude(status="poll")
     if (
         seen.count() != total
         or seen.values("remote_id").distinct().count() != total
@@ -288,6 +338,8 @@ def verify_page(index, case, items, state):
     # A complete, unique, stable inventory proves absence in bulk. S3 already
     # acknowledged these exact keys. Keep the source so a restore can reprepare it.
     confirm_removed(items.filter(status="delete", r2_removed=True))
+    # A deferred pause must not invalidate a complete, multi-page scan.
+    state["inventory_verified"] = True
     return None
 
 
@@ -313,7 +365,14 @@ def repair_receipts(index, case, items, state, authorize):
     pending = items.filter(Q(status="poll") | Q(status="delete", r2_removed=True))
     if cursor := state.get("repair_cursor"):
         pending = pending.filter(pk__gt=cursor)
-    page = list(pending.select_related("source").order_by("pk")[: REPAIR_PAGE + 1])
+    # A whole page of Vectorize throttles can share a single rescan. Mixed
+    # failures still need every exact retry or deletion before that rescan.
+    throttled = state.pop("throttled", 0)
+    if throttled and not cursor and pending.count() == throttled:
+        state["resync_needed"] = True
+        page = []
+    else:
+        page = list(pending.select_related("source").order_by("pk")[: REPAIR_PAGE + 1])
     job_ended = datetime.fromisoformat(
         state.get("job_ended_at", state.get("job_at", state["started_at"]))
     )
@@ -370,7 +429,7 @@ def repair_receipts(index, case, items, state, authorize):
             state["resync_needed"] = True
         state["repair_cursor"] = str(item.pk)
     if len(page) > REPAIR_PAGE:
-        return SYNC_POLL_SECONDS
+        return 0
     state.pop("repair_cursor", None)
     resync = state.pop("resync_needed", False)
     submitted = state.pop("repair_submitted", False)
@@ -386,6 +445,7 @@ def repair_receipts(index, case, items, state, authorize):
             "job_ended_at",
             "job_seen_at",
             "job_scan_cursor",
+            "progress_page",
             "cancel_at",
             "cancel_attempt",
             "repair_at",
@@ -408,6 +468,10 @@ def sync_stalled(state, now, job_at, provider_seen):
         seen = provider_seen
         state["job_seen_at"] = seen.isoformat()
     progress = datetime.fromisoformat(state.get("last_progress", state["started_at"]))
+    if state.get("staged", 0) > SYNC_CHANGE_LIMIT:
+        # A full backfill can legitimately take hours. Require new verified
+        # receipts to extend its time budget, even with a healthy heartbeat.
+        job_at = max(job_at, progress)
     return (
         now - max(seen, progress) >= SYNC_JOB_TIMEOUT
         or now - job_at >= SYNC_JOB_MAX_AGE
@@ -468,7 +532,11 @@ def cancel_stalled_sync(index, case, items, state, authorize, now, provider_seen
 
 def confirm_sync(index, case, items, checkpoint):
     state = index.r2_sync
-    if timezone.now() - datetime.fromisoformat(state["started_at"]) > SYNC_DEADLINE:
+    bulk = state.get("staged", 0) > SYNC_CHANGE_LIMIT
+    since = (
+        state.get("last_progress", state["started_at"]) if bulk else state["started_at"]
+    )
+    if timezone.now() - datetime.fromisoformat(since) > SYNC_DEADLINE:
         raise HostedSearchError("search_inventory_changed")
 
     def authorize():
@@ -482,6 +550,11 @@ def confirm_sync(index, case, items, checkpoint):
         r2.verify_private(index)
         state["job"] = cloudflare.start_sync(index, state["batch"], authorize)
         state["job_at"] = timezone.now().isoformat()
+        if (
+            bulk
+            and ceil(items.count() / cloudflare.INVENTORY_PAGE_SIZE) <= state["staged"]
+        ):
+            state["bulk_scan"] = True
         state.pop("source_retry_at", None)
         return SYNC_POLL_SECONDS
     if "repair_at" not in state:
@@ -490,14 +563,20 @@ def confirm_sync(index, case, items, checkpoint):
         )
         now = timezone.now()
         if not ended:
-            cancel_stalled_sync(index, case, items, state, authorize, now, seen)
-            return SYNC_POLL_SECONDS
+            delay = SYNC_POLL_SECONDS
+            if state.get("bulk_scan"):
+                delay = verify_page(index, case, items, state, running=True)
+            cancel_stalled_sync(
+                index, case, items, state, authorize, timezone.now(), seen
+            )
+            return delay
+        state.pop("progress_page", None)
         state["job_ended_at"] = now.isoformat()
         state["repair_at"] = (now + timedelta(seconds=REPAIR_DELAYS[0])).isoformat()
     if state.get("repair_cursor"):
         return repair_receipts(index, case, items, state, authorize)
     checking_source = bool(checkpoint and checkpoint.page == 2)
-    if not checking_source and "scan_at" not in state:
+    if not checking_source and not state.get("bulk_scan") and "scan_at" not in state:
         staged = items.filter(Q(status="poll") | Q(status="delete", r2_removed=True))
         pending = list(
             staged.select_related("source").order_by(
@@ -551,15 +630,14 @@ def advance(index, case, *, refresh_page=None, checkpoint=None):
         apply_staging(index, case, items)
         return 0
     staged_at = state.get("staged_at")
-    remaining = SYNC_CHANGE_LIMIT - state.get("staged", 0)
+    staged = state.get("staged", 0)
+    # Old checkpoints didn't distinguish removals. Finish those promptly.
+    # A full recheck must first audit the whole prefix for signed orphans.
+    urgent = state.get("removals") and not (rechecking and checkpoint.page == 1)
     if staged_at and (
-        remaining <= 0
-        or "staged" not in state
+        "removals" not in state
         or (checkpoint is not None and checkpoint.page == 0)
-        or (
-            not rechecking
-            and now - datetime.fromisoformat(staged_at) >= SYNC_STAGING_WINDOW
-        )
+        or (urgent and staged >= SYNC_CHANGE_LIMIT)
     ):
         state.update(batch=uuid4().hex, started_at=now.isoformat())
         return 0
@@ -568,6 +646,9 @@ def advance(index, case, *, refresh_page=None, checkpoint=None):
         return 0
     if apply_refresh(index, case, refresh_page):
         return 0
+    # Keep privacy removals ahead of the upload backlog. A deletion can arrive
+    # after many pages have already been written to the source.
+    remaining = SYNC_CHANGE_LIMIT - staged if urgent else SYNC_CHANGE_LIMIT
     deletions = items.filter(status="delete", r2_removed=False)
     # Persist the fence before S3 can see the deletion. A restore after an
     # ambiguous response waits for cleanup and receives a fresh receipt key.
@@ -583,16 +664,33 @@ def advance(index, case, *, refresh_page=None, checkpoint=None):
         reserve_staging(index, "delete", removing)
         return 0
 
+    # Give a new index an early searchable sample. After that, the R2 write
+    # reservation bounds one delivery, not the number of objects per sync.
+    completed = items.filter(status="completed").order_by()
+    if (
+        not rechecking
+        and staged >= FIRST_SYNC_SIZE
+        and index.phase < len(material.surfaces())
+        and not completed[FIRST_SYNC_SIZE - 1 :].exists()
+    ):
+        state.update(batch=uuid4().hex, started_at=now.isoformat())
+        return 0
     ready = ("queued", "recover", "check") if rechecking else ("queued", "recover")
+    page_size = remaining if urgent else PUT_PAGE
     uploads = list(
         items.filter(status__in=ready)
         .order_by("pk")
-        .values_list("pk", flat=True)[:remaining]
+        .values_list("pk", flat=True)[:page_size]
     )
+    if len(uploads) < page_size and lifecycle.prepare_passages(
+        case, HostedSearchSource.objects.filter(index=index), limit=PREPARE_PAGE
+    ):
+        return 0
     if uploads:
         reserve_staging(index, "put", uploads)
         return 0
-    if lifecycle.prepare_passages(case, HostedSearchSource.objects.filter(index=index)):
+    if urgent:
+        state.update(batch=uuid4().hex, started_at=now.isoformat())
         return 0
     if index.phase < len(material.surfaces()):
         lifecycle.discover_sources(index, case)

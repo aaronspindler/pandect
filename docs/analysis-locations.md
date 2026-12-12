@@ -37,9 +37,16 @@ cited rows in Processing. Address transformations and coordinate coverage also
 stay with the saved run. Findings retain actual time and position flags and
 candidate matches between observations.
 
+For **Compare distance or geofence**, enter the centre and radius or supply
+boundary coordinates. **Choose an area on a map** previews the same fields.
+Click a point or pan with the arrow keys and choose **Use map centre**. Change
+the map action to add boundary points. A boundary takes precedence over a
+radius. The [map provider](maps.md#external-tiles-and-privacy) receives tile
+requests only when you open the picker and external services are available.
+
 ## Compare plans with locations
 
-Open **Case Tools → Analysis methods → Compare plans with locations**. Select
+Open **Case Tools → Analyze evidence → Compare plans with locations**. Select
 at least one quoted passage from a message, captured text, supplied transcript
 or exact retained extraction, OCR or transcription. A saved claim suggestion
 can supply the quote with its AI attribution. Select at least one observation,
@@ -48,16 +55,22 @@ The picker shows saved trip observation counts. If a saved trip, journey or
 visit would use all available source slots before adding the required statement,
 the picker links back to individual observations. This method runs locally.
 
-Select the exact occurrence, subject, place and any interpretable time with UTC
-offset. Cite the reference for a relative time. Use one interpretation for
-people or vehicles named together. Add separate interpretations for ambiguous
-subjects, places or times. The reported sender and recipient stay separate from
-the claim subjects.
+Select the exact occurrence, subject, place and any interpretable time. Supply
+its UTC offset or explicitly choose the displayed timezone for times lacking an
+offset. A repeated or missing local hour requires checking the source. Leave
+the time unresolved if the offset is uncertain. Cite the reference for a
+relative time. Use one interpretation for people or vehicles named together.
+Add separate interpretations for ambiguous subjects, places or times.
+The reported sender and recipient stay separate from the claim subjects.
 
 The result cites supporting and contrary samples for each subject and discloses
 gaps and unresolved readings. A conflicting sample can raise a discrepancy
 for a claimed instant. A matching record supports the comparison while leaving
 attendance, driver identity and continuity unresolved.
+
+**Edit interpretation** changes the reading of the same exact quotation and
+flags linked cancellations and corrections. Review the updated statements
+before queuing. To use different words, add a separate interpretation.
 
 **Restart source selection** restores available selections, searches and pages.
 **Cancel** and result return links reopen the starting record and filters while

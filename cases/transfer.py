@@ -8,7 +8,7 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied
 from django.db import connection, connections, transaction
-from django.db.models import Q, Sum
+from django.db.models import Case, Q, Sum, When
 from django.http import Http404
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
@@ -186,12 +186,16 @@ def export_preview(case):
     }
 
 
+def _standard_reservation(direction):
+    return upload_limit() * (
+        IMPORT_RESERVATION_FACTOR if direction == Direction.IMPORT else 2
+    )
+
+
 def _reserve(actor, direction, **fields):
     from .transfer_tasks import clean_case_transfer
 
-    reservation = upload_limit() * (
-        IMPORT_RESERVATION_FACTOR if direction == Direction.IMPORT else 2
-    )
+    reservation = _standard_reservation(direction)
     _transfer_budget(actor.pk, f"{direction}-attempt", 1, 8, 32)
     jobs = _lock_reservations()
     now = timezone.now()
@@ -234,13 +238,24 @@ def _lock_reservations():
 
 
 def _check_reservation(jobs, additional):
-    reserved = jobs.aggregate(total=Sum("reservation"))["total"] or 0
+    # Older ready exports still record their peak reservation. Only the
+    # encrypted package remains staged once an export is ready.
+    staged = Case(
+        When(direction=Direction.EXPORT, status=Status.READY, then="bytes"),
+        default="reservation",
+    )
+    reserved = jobs.aggregate(total=Sum(staged))["total"] or 0
     if reserved + additional > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
-        raise TransferError("busy")
+        raise TransferError("staging_limit")
 
 
 @transaction.atomic
-def reserve_large_transfer(job, metadata_limit):
+def reserve_transfer_space(job, metadata_limit=None):
+    reservation = _standard_reservation(job.direction)
+    if metadata_limit is not None:
+        reservation += metadata_limit + MAX_INDEX_BYTES
+    elif reservation <= job.reservation:
+        return
     jobs = _lock_reservations()
     current = (
         jobs.select_for_update()
@@ -249,10 +264,6 @@ def reserve_large_transfer(job, metadata_limit):
     )
     if current is None or current.expires_at <= timezone.now():
         raise TransferError("state")
-    reservation = upload_limit() * (
-        IMPORT_RESERVATION_FACTOR if job.direction == Direction.IMPORT else 2
-    )
-    reservation += metadata_limit + MAX_INDEX_BYTES
     if reservation > settings.PANDECT_CASE_TRANSFER_STORAGE_BYTES:
         raise TransferError("staging_limit")
     if reservation > current.reservation:

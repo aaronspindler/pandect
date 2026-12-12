@@ -1,3 +1,17 @@
 {% extends "ui/base.html" %}
-{% block title %}Original temporarily unavailable{% endblock %}
-{% block content %}<div class="page-content"><h1>Original temporarily unavailable</h1><p>The retained file could not be opened. Try again or contact the case owner.</p><a class="button button-primary" href="{% url 'core:evidence:download' case_id=case.pk kind=kind evidence_id=item.pk %}">Try download again</a><a class="button button-secondary" href="{% url 'core:evidence:detail' case_id=case.pk kind=kind evidence_id=item.pk %}">View evidence details</a></div>{% endblock %}
+{% block title %}{% if busy %}Downloads are busy{% else %}Original temporarily unavailable{% endif %}{% endblock %}
+{% block content %}
+<div class="page-content">
+  {% if busy %}
+    <h1>Downloads are busy</h1>
+    <p>Try downloading this original again in a minute. Your evidence is unchanged.</p>
+  {% else %}
+    <h1>Original temporarily unavailable</h1>
+    <p>The retained file could not be opened. Try again or contact the case owner.</p>
+  {% endif %}
+  <div class="actions">
+    <a class="button button-primary" href="{{ request.path }}">Try download again</a>
+    <a class="button button-secondary" href="{% url 'core:evidence:detail' case_id=case.pk kind=kind evidence_id=item.pk %}">View evidence details</a>
+  </div>
+</div>
+{% endblock %}

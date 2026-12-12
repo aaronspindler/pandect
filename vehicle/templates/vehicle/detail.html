@@ -5,7 +5,7 @@
 {% block content %}
 <div class="detail-layout">
 <p class="breadcrumb"><a href="{% url 'vehicle:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to vehicles</a></p>
-<div class="page-header"><div><p class="eyebrow">Vehicle</p>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ vehicle }}</h1>{% endpartialdef %}</div>{% if can_edit %}<div class="actions"><a data-quick-form class="button button-secondary" href="{% url 'vehicle:edit' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit vehicle</a><a class="button button-secondary" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?vehicle={{ vehicle.pk }}">Import vehicle locations</a><a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=vehicle-location&amp;vehicle={{ vehicle.pk }}">Add a location</a></div>{% endif %}</div>
+<div class="page-header"><div><p class="eyebrow">Vehicle</p>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ vehicle }}</h1>{% endpartialdef %}</div>{% if can_edit %}<div class="actions"><a data-quick-form class="button button-secondary" href="{% url 'vehicle:edit' case_id=case.pk vehicle_id=vehicle.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Edit vehicle</a><a class="button button-secondary" href="{% url 'geo:vehicle_import_upload' case_id=case.pk %}?vehicle={{ vehicle.pk }}{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">Import vehicle locations</a><a class="button button-primary" href="{% url 'core:evidence:create' case_id=case.pk %}?kind=vehicle-location&amp;vehicle={{ vehicle.pk }}">Add a location</a></div>{% endif %}</div>
 {% partialdef details inline %}<div id="record-details" data-record-part>
 {% if vehicle.color or vehicle.license_plate or vehicle.vin %}
 <section class="content-section" aria-labelledby="vehicle-heading"><h2 id="vehicle-heading">Reported vehicle details</h2>
@@ -25,7 +25,7 @@
     {% if latest_observation.address.strip %}{{ latest_observation.address|truncatechars:160 }}{% else %}{{ latest_observation.latitude }}, {{ latest_observation.longitude }}{% endif %}
   </a>
   {% elif locations %}<p class="muted">The recorded locations have no observation times.</p>
-  {% else %}<p class="muted">No locations have been recorded for this vehicle.</p>{% endif %}
+  {% else %}<p class="muted">No active locations for this vehicle.</p>{% endif %}
   {% if locations %}
   <details class="disclosure"{% if request.GET.locations_page %} open{% endif %}>
     <summary>Show observations · {{ locations.paginator.count }}</summary>
@@ -43,6 +43,16 @@
   </details>
   {% endif %}
 </section>
+{% if imports %}
+<details class="disclosure"{% if request.GET.imports_page %} open{% endif %}>
+  <summary id="vehicle-imports">Location imports · {{ imports.paginator.count }}</summary>
+  <ul class="record-list">{% for batch in imports %}<li class="record-row">
+    <a class="record-link" href="{% url 'geo:vehicle_import_review' case.pk batch.pk %}?vehicle={{ vehicle.pk }}{% if list_query %}&amp;return_vehicles={{ list_query|urlencode }}{% endif %}">{{ batch.document.original_filename }}</a>
+    <span>{{ batch.get_status_display }}{% if batch.document.is_archived %} · Archived{% endif %}</span>
+  </li>{% endfor %}</ul>
+  {% include 'ui/components/pagination.html' with page=imports parameter='imports_page' label='Location import pages' query=request.GET anchor='vehicle-imports' only %}
+</details>
+{% endif %}
 {% if trip_report.pending or trip_report.processing_pending or trip_report.needs_prepare %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef live inline %}
 <section id="vehicle-trips" data-live-region data-live-poll="{{ trip_report.processing_pending|yesno:'true,false' }}" class="content-section" aria-labelledby="trips-heading">
@@ -55,6 +65,7 @@
 <details class="disclosure">
 <summary>Record details</summary>
 {% partialdef history inline %}<div class="disclosure-body" id="record-history" data-record-part>
+<p>Record reference · {{ vehicle.pk|stringformat:"s"|slice:":8" }}</p>
 {% if vehicle.notes %}<h2>Saved notes</h2><div class="prose">{{ vehicle.notes|linebreaks }}</div>{% endif %}
 {% if vehicle.make or vehicle.model or vehicle.year %}<dl class="metadata-grid">
 {% if vehicle.make %}<div><dt>Make</dt><dd>{{ vehicle.make }}</dd></div>{% endif %}

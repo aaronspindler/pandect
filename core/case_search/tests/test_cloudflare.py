@@ -847,7 +847,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, '<input id="case-search-query"', status_code=400)
         self.assertContains(
             response,
-            'aria-invalid="true" aria-describedby="case-query-errors"',
+            'aria-describedby="case-search-scope case-query-errors"',
             status_code=400,
         )
         self.assertContains(response, 'id="case-query-errors"', status_code=400)

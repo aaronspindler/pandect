@@ -1,5 +1,6 @@
 """Redirect browser tile requests only while case external services are enabled."""
 
+from urllib.parse import urlsplit
 from uuid import uuid5
 
 from django.conf import settings
@@ -38,6 +39,7 @@ def map_tile_context(request, case):
         )
     return {
         "tile_url": url,
+        "tile_host": urlsplit(template).netloc if url else "",
         "tile_attribution": settings.PANDECT_MAP_TILE_ATTRIBUTION if url else "",
         "tile_settings_url": settings_url,
         "tile_status": status,

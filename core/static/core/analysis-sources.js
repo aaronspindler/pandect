@@ -59,7 +59,8 @@ window.PandectPage(signal => {
           }
           if (focus) document.getElementById(focus)?.focus({preventScroll: true});
           else if (focusPicker) {
-            document.getElementById(search ? "analysis-query" : "analysis-source-heading")?.focus();
+            const query = search && document.getElementById("analysis-query");
+            (query || document.getElementById("analysis-source-heading"))?.focus();
           }
           driver.textContent = fresh.querySelector("#analysis-source-guidance")?.textContent.trim() ||
             fresh.querySelector(".empty-state p")?.textContent.trim() || "Source choices updated.";

@@ -73,6 +73,8 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 page.get_by_role("navigation", name="Investigation").get_by_role(
                     "link", name="Evidence", exact=True
                 ).press("Enter")
+                breakdown = page.locator(".evidence-breakdown > summary")
+                breakdown.press("Enter")
                 overview = page.get_by_role("region", name="Active evidence by type")
                 expect(overview).to_be_visible()
                 expect(overview.locator("dt")).to_have_count(10)
@@ -81,11 +83,14 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 ).to_be_visible()
                 expect(page.locator(".evidence-row").first).to_be_in_viewport()
                 self.capture(page, engine, "evidence-counts-390x844")
-                query_field = page.get_by_role("searchbox", name="Filter evidence")
+                query_field = page.get_by_role(
+                    "searchbox", name="Search evidence content"
+                )
                 panel = overview.bounding_box()
                 self.assertLessEqual(
                     panel["y"] + panel["height"], query_field.bounding_box()["y"]
                 )
+                breakdown.press("Enter")
                 summary = page.locator(".evidence-filters > summary")
                 state = page.get_by_label("State", exact=True)
                 expect(state).to_be_hidden()
@@ -109,6 +114,7 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_label("Related person", exact=True)).to_be_visible()
                 expect(state).to_have_value("all")
                 page.get_by_role("button", name="Apply filters", exact=True).click()
+                breakdown.press("Enter")
                 expect(
                     page.get_by_role("region", name="All evidence by type")
                 ).to_be_visible()

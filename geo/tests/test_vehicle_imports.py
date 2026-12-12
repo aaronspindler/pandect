@@ -508,6 +508,83 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         self.run_job(batch)
         self.assertEqual(VehicleLocationEvidence.objects.count(), 2)
 
+    def test_duplicate_preview_preserves_mapping_with_no_publication(self):
+        original = self.new_batch()
+        self.complete(original)
+        row = parse_csv(csv_content(), "UTC")[0].raw
+        batch = self.new_batch(csv_content(row, row, row | {"Heading": "W"}))
+        url = self.review_url(batch) + "?rows=duplicates&page=1"
+        review = self.client.post(
+            url,
+            {
+                "action": "browse_rows",
+                "vehicle_0": str(self.vehicle.pk),
+                "confirm_duplicates": "on",
+                "confirm": "on",
+            },
+            follow=True,
+        )
+        self.assertEqual(len(review.context["rows"]), 2)
+        self.assertEqual(
+            review.context["form"]["vehicle_0"].value(), str(self.vehicle.pk)
+        )
+        self.assertTrue(review.context["form"]["confirm_duplicates"].value())
+        self.assertFalse(review.context["form"]["confirm"].value())
+        self.assertContains(review, "First appears in this CSV on row 2")
+        self.assertContains(
+            review, self.url("detail", original.observations.get(), "vehicle-location")
+        )
+        batch.refresh_from_db()
+        self.assertEqual(batch.status, "review")
+
+    def test_earlier_duplicate_link_counts_preview_rows_after_blank_lines(self):
+        row = parse_csv(csv_content(), "UTC")[0].raw
+        content = csv_content(*([row] * 51)).replace(b"\r\n", b"\r\n" * 51, 1)
+        batch = self.new_batch(content)
+        review = self.client.post(
+            self.review_url(batch) + "?source_row=52",
+            {"action": "browse_rows", "vehicle_0": str(self.vehicle.pk)},
+            follow=True,
+        )
+        self.assertEqual(review.context["rows"].number, 1)
+        self.assertEqual(review.context["rows"][0].number, 52)
+        self.assertContains(review, 'id="source-row-52"')
+        self.assertTrue(review.redirect_chain[0][0].endswith("#source-row-52"))
+
+    def test_add_evidence_filters_survive_upload_and_review_pagination(self):
+        self.login("editor")
+        filters = {"q": "van & trailer", "page": "3", "type": "vehicle-location"}
+        origin = {"from": "intake", **filters}
+        expected = reverse(
+            "core:evidence:create",
+            args=[self.case.pk],
+            query=filters,
+            fragment="import-records-heading",
+        )
+        retained = self.upload(query=origin)
+        review = self.client.get(retained.url + "&page=2&rows=duplicates")
+        self.assertEqual(review.context["back_url"], expected)
+        self.assertEqual(review.context["back_label"], "Back to Add evidence")
+        retry = self.client.get(review.context["upload_url"])
+        self.assertEqual(retry.context["back_url"], expected)
+
+    def test_vehicle_origin_survives_upload_and_review(self):
+        self.login("editor")
+        for origin, route, args in (
+            ({"from": "vehicles"}, "vehicle:list", (self.case.pk,)),
+            (
+                {"vehicle": self.vehicle.pk},
+                "vehicle:detail",
+                (self.case.pk, self.vehicle.pk),
+            ),
+        ):
+            retained = self.upload(query=origin | {"return_vehicles": "q=van&page=2"})
+            review = self.client.get(retained.url)
+            self.assertEqual(
+                review.context["back_url"],
+                reverse(route, args=args, query={"q": "van", "page": "2"}),
+            )
+
     def test_possible_duplicates_can_be_kept_within_and_between_exports(self):
         row = parse_csv(csv_content(), "UTC")[0].raw
         batch = self.new_batch(csv_content(row, row))
@@ -1258,7 +1335,7 @@ class VehicleImportTests(EvidenceViewTestMixin, TestCase):
         )
         blocked = self.client.get(delete_url)
         self.assertContains(blocked, self.url("detail", item, "vehicle-location"))
-        self.assertContains(blocked, "View all linked locations")
+        self.assertEqual(blocked.context["locations"].paginator.count, 1)
         self.assertNotContains(blocked, "Permanently delete vehicle")
         self.assertContains(
             self.client.post(delete_url, {"confirm": "on"}),

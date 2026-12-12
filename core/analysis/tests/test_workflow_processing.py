@@ -286,6 +286,31 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 self.assertNotContains(response, "Retry eligible failed checks")
                 self.assertContains(response, "1 matching check")
                 self.assertEqual(response.context["page_obj"].paginator.count, 1)
+                self.assertEqual(response.context["failed_count"], 0)
+                self.assertContains(response, "Browse failed attempts")
+
+    def test_selected_batches_name_the_method_and_saved_execution(self):
+        batch = CaseAnalysisBatch.objects.create(
+            case=self.case,
+            requested_by=self.case.owner,
+            scope={"type": "selected_analysis", "operation": "text_topics"},
+            status="complete",
+        )
+        source = self.document()
+        self.retained_run(
+            source, batch=batch, operation="text_topics", external_processing=True
+        )
+        self.login("viewer")
+        response = self.client.get(self.processing_url(), {"batch": batch.pk})
+        self.assertContains(
+            response, OPERATIONS["text_topics"].label + " · External checks"
+        )
+        self.retained_run(
+            source, batch=batch, operation="text_topics", external_processing=False
+        )
+        self.assertContains(
+            self.client.get(self.processing_url()), "Local and external checks"
+        )
 
     def retained_run(self, source, *, kind="document", **overrides):
         values = {
@@ -312,6 +337,23 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             document=document,
             timezone="America/Toronto",
             status=status,
+        )
+
+    def test_case_tools_links_current_decisions_for_editors_only(self):
+        tools = reverse("core:analysis:index", args=[self.case.pk])
+        self.vehicle_import(status="review")
+        self.retained_run(self.document(), status="failed")
+        self.login("editor")
+        response = self.client.get(tools)
+        self.assertContains(response, self.processing_url() + "#review-heading")
+        self.assertContains(
+            response, self.processing_url() + "#needs-attention-heading"
+        )
+        self.login("viewer")
+        response = self.client.get(tools)
+        self.assertNotContains(response, self.processing_url() + "#review-heading")
+        self.assertNotContains(
+            response, self.processing_url() + "#needs-attention-heading"
         )
 
     def test_history_filters_and_page_do_not_hide_current_work(self):
@@ -346,7 +388,13 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 item["label"]: item["count"]
                 for item in response.context["processing_summary"]
             },
-            {"Pending": 2, "Processing": 1, "Completed": 26, "Failed": 1},
+            {
+                "Needs review": 0,
+                "Waiting": 2,
+                "Processing": 1,
+                "Finished": 26,
+                "Failed": 1,
+            },
         )
         self.assertEqual(
             response.context["analysis_run_counts"],
@@ -376,7 +424,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertIn("private", response["Cache-Control"])
         self.assertIn("no-store", response["Cache-Control"])
         self.assertNotContains(response, "Run local checks")
-        self.assertNotContains(response, "Choose analysis")
+        self.assertNotContains(response, "Analyze evidence")
 
     def test_analysis_counts_include_saved_outcomes_across_methods_and_batches(self):
         document = self.document()
@@ -420,9 +468,10 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                         for item in response.context["processing_summary"]
                     },
                     {
-                        "Pending": 2,
+                        "Needs review": 0,
+                        "Waiting": 2,
                         "Processing": 1,
-                        "Completed": 11,
+                        "Finished": 11,
                         "Failed": 1,
                     },
                 )
@@ -473,7 +522,13 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                 item["label"]: item["count"]
                 for item in response.context["processing_summary"]
             },
-            {"Pending": 4, "Processing": 2, "Completed": 4, "Failed": 2},
+            {
+                "Needs review": 2,
+                "Waiting": 2,
+                "Processing": 2,
+                "Finished": 4,
+                "Failed": 1,
+            },
         )
 
     def test_processing_outcome_history_matches_the_state_across_work_types(self):
@@ -508,7 +563,14 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                     for state in response.context["processing_summary"]
                 }
                 self.assertEqual(
-                    totals, {"Pending": 2, "Processing": 1, "Completed": 2, "Failed": 2}
+                    totals,
+                    {
+                        "Needs review": 1,
+                        "Waiting": 1,
+                        "Processing": 1,
+                        "Finished": 2,
+                        "Failed": 2,
+                    },
                 )
                 self.assertNotContains(response, "Foreign CSV")
                 detail_url = reverse(
@@ -814,7 +876,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             ),
         )
         self.assertContains(response, 'id="import-history" open')
-        self.assertContains(response, "Reprocess evidence")
+        self.assertContains(response, "Run checks again")
 
     def test_processing_rechecks_access_and_rejects_foreign_batches_and_import_sources(
         self,
@@ -877,7 +939,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             (AnalysisRun.objects.count(), CaseAnalysisBatch.objects.count()), before
         )
-        self.assertContains(response, "Reprocess evidence")
+        self.assertContains(response, "Run checks again")
         fragment = self.client.get(self.processing_url(), HTTP_X_PANDECT_LIVE="1")
         for result in (response, fragment):
             self.assertContains(result, 'id="processing-analysis-runs"')
@@ -885,8 +947,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(result.context["analysis_run_total"], 0)
         self.login("editor")
         response = self.client.get(self.processing_url())
-        self.assertContains(response, "Reprocess evidence")
-        self.assertContains(response, "Choose analysis")
+        self.assertContains(response, "Run checks again")
+        self.assertContains(response, "Analyze evidence")
 
     def test_vehicle_imports_awaiting_action_do_not_count_as_active_work(self):
         ready = self.vehicle_import(status="review", title="Locations ready for review")
@@ -1078,7 +1140,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             state["label"]: state["count"]
             for state in overview.context["processing_summary"]
         }
-        self.assertEqual((totals["Pending"], totals["Completed"]), (26, 1))
+        self.assertEqual((totals["Needs review"], totals["Finished"]), (26, 1))
         pending = self.client.get(
             self.processing_url(), {"reviews": "messages", "page": 2}
         )

@@ -83,8 +83,12 @@ that page. A separate approved OCR run renders only scanned pages, recording the
 
 Image recognition prepares a JPEG up to 2,048 pixels on its longest side. Preparation strips EXIF/XMP and composites transparency on white. A check can read at most 16 images or scanned pages, and records omitted sources or pages as coverage gaps.
 
-EXIF/XMP are unverified claims. Times without offsets never acquire UTC; original
-and modified times stay separate. Invalid GPS remains raw without coordinates.
+EXIF/XMP are unverified claims. Only `DateTimeOriginal` with its own optional
+`OffsetTimeOriginal` supplies a capture candidate. `DateTime` describes
+modification. Times without offsets keep their unknown timezone. Older checks
+could combine these fields, so the reader labels those times **Legacy EXIF time**.
+Inspect the raw tags or run a new metadata check to distinguish them.
+Invalid GPS remains raw without coordinates.
 Metadata/geotags or agreement with supplied fields prove neither authenticity
 nor presence. Large/deep values show labelled prefixes/counts/omitted-depth markers;
 bounded views never replace original bytes.
@@ -108,12 +112,14 @@ because conversion can suppress a signal. Zero/near-full-scale observations
 diagnose no silence, editing, dropout, noise, speech or event. Reported call
 duration never substitutes for recording duration.
 
-The audio metadata check stores a versioned, bounded waveform and playback
-markers for the exact original recording. It measures decoded source channels
-before transcription preparation. A near-silent range requires at least two
-seconds with all channel peaks at or below eight signed 16-bit sample units
-(about −72 dBFS). Playback retains 0.2 seconds at each edge. Quiet ranges support
-optional playback skipping, and measured peaks can guide further listening.
+The audio metadata check and the recording reader's timeline preparation both
+store a versioned, bounded waveform and playback markers for the exact original
+recording. Timeline preparation measures the decoded source channels in blocks
+and publishes one timeline without individual one-second findings. A near-silent
+range requires at least two seconds with all channel peaks at or below eight
+signed 16-bit sample units (about −72 dBFS). Playback retains 0.2 seconds at each
+edge. Quiet ranges support optional playback skipping, and measured peaks can
+guide further listening.
 The recording reader keeps spoken suggestions tied to the exact saved
 transcript and offers each cited interval on the same original time scale.
 See [reviewing a recording](original-previews.md#review-a-recording).
@@ -152,15 +158,18 @@ timestamp as well as missed speech.
 
 ## Resource and privacy bounds
 
-Private-storage reads allow 16 MiB or the configured lower limit for other checks
-and up to 64 MiB for transcription. All reads verify size and file-byte SHA-256.
-Call audio uses its **audio-byte** checksum. Call-record and attachment-manifest
-hashes have different domains.
+Private-storage reads allow 16 MiB or the configured lower limit for standard
+checks and up to 64 MiB for transcription. Timeline preparation accepts seekable
+originals up to the retained-file limit. All reads verify size and file-byte
+SHA-256. Call audio uses its **audio-byte** checksum. Call-record and
+attachment-manifest hashes have different domains.
 
-Fresh isolated-mode Python parsers receive stdin bytes without case records,
-paths, Django settings or provider secrets. stderr is discarded; safe codes replace
-exceptions. Workers stop and reap parser process groups after 20
-seconds. CPU allows 15 seconds; core dumps are disabled and descriptors bounded.
+Fresh isolated-mode Python parsers receive stdin bytes or a read-only seekable
+original without case records, paths, Django settings or provider secrets.
+Stderr is discarded and safe codes replace exceptions. Workers stop and reap
+standard parser process groups after 20 seconds with a 15-second CPU limit.
+Timeline preparation can run for up to five minutes. Core dumps are disabled and
+descriptors are bounded.
 Output uses a private temporary file that closes on success or failure. Structured
 output is limited to 8 MiB. For transcription, the parser can also return up to
 86,400,000 bytes of validated PCM through that file, the amount needed for the
@@ -169,7 +178,7 @@ samples group RSS and terminates above 1 GiB, without a hard instantaneous ceili
 
 Format limits: 100 PDF pages, 4 MiB/decompressed stream, 16 MiB accumulated streams,
 2 MiB derived text, 50 million image pixels, 256 KiB image metadata and 30 minutes
-of decoded audio for metadata and preview. Decompression warnings fail closed.
+of decoded audio for metadata. Decompression warnings fail closed.
 Unsupported encodings, encrypted PDFs, malformed or truncated files and limits
 produce visible outcomes or recoverable failures. Original files remain intact
 and results record incomplete coverage.

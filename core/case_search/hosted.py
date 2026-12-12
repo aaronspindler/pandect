@@ -21,6 +21,9 @@ NOTICES = {
     "search_configuration": "Cloudflare AI Search needs an operator configuration.",
     "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
     "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
+    "search_storage_unavailable": (
+        "Search coverage is incomplete. Check access to original files and retry."
+    ),
     "search_rate_limit": "Cloudflare AI Search is busy. Try again shortly.",
     "search_view_budget": "Search has reached its request limit. Try again shortly.",
     "search_refresh_timeout": "Search refresh took too long. Review Processing.",

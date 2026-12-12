@@ -5,6 +5,8 @@ from uuid import UUID, uuid4
 from django import forms
 from django.contrib import messages
 from django.core.paginator import Paginator
+from django.db.models import Count, OuterRef, Q, Subquery
+from django.db.models.fields.json import KT
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -16,10 +18,11 @@ from django.views.decorators.http import (
     require_safe,
 )
 
+from cases.external import external_services_allowed
 from cases.permissions import case_context, get_case
 from config.access import product_login_required, wants_json
 from core.evidence.navigation import import_intake_url, intake_params
-from core.task_delivery import TaskStatus
+from people.choices import record_labels
 from people.models import Person
 from phone.conversations import conversation_list_page
 from phone.instagram_imports import (
@@ -31,11 +34,12 @@ from phone.instagram_imports import (
     create_review,
     get_review,
     publication_can_retry,
+    publication_interrupted,
     retry_review,
     review_snapshot,
     stage_upload,
 )
-from phone.instagram_models import InstagramThread
+from phone.instagram_models import InstagramReview, InstagramStagedFile, InstagramThread
 from ui.live import render_live
 
 CREATE_PERSON = "create"
@@ -154,6 +158,40 @@ def instagram_start(request, case_id):
         error = next(iter(form.errors.values()))[0]
         return JsonResponse({"error": error}, status=400)
     back_url, back_label = _back(request, case.pk, thread)
+    # A draft may hold thousands of attachments. Retrieve counts and a title
+    # without loading staged manifests or opening any private files.
+    pages = InstagramStagedFile.objects.filter(
+        review_id=OuterRef("pk"),
+        case=case,
+        uploaded_by=request.user,
+        ready=True,
+        kind=InstagramStagedFile.Kind.SOURCE,
+    ).order_by("path")
+    drafts = (
+        InstagramReview.objects.filter(
+            case=case,
+            requested_by=request.user,
+            state=InstagramReview.State.DRAFT,
+            expires_at__gt=timezone.now(),
+        )
+        .filter(Q(thread__isnull=True) | Q(thread__case=case))
+        .annotate(
+            source_title=Subquery(pages.values(title=KT("details__title"))[:1]),
+            staged=Count(
+                "files",
+                filter=Q(
+                    files__case=case, files__uploaded_by=request.user, files__ready=True
+                ),
+            ),
+        )
+        .only("created_at", "expires_at", "thread__title")
+        .select_related("thread")
+        .order_by("-created_at", "pk")
+    )
+    if thread:
+        drafts = drafts.filter(thread=thread)
+    for draft in drafts:
+        draft.review_url = _url(request, "instagram_review", case.pk, draft.pk)
     return render(
         request,
         "phone/instagram_start.html",
@@ -162,6 +200,7 @@ def instagram_start(request, case_id):
             "nav_section": "evidence",
             "form": form,
             "thread": thread,
+            "drafts": drafts,
             "back_url": back_url,
             "back_label": back_label,
         },
@@ -177,11 +216,7 @@ def _review(request, case_id, review_id):
 def _state(review):
     if review.state == "draft" and review.expires_at <= timezone.now():
         return "expired"
-    if review.state == "queued" and (
-        publication_can_retry(review)
-        or review.delivery_id is None
-        or review.delivery.status == TaskStatus.FAILED
-    ):
+    if review.state == "queued" and publication_interrupted(review):
         return "failed"
     return review.state
 
@@ -189,7 +224,7 @@ def _state(review):
 def _participant_forms(review, snapshot, *, data=None):
     people = Person.objects.filter(case=review.case)
     choices = [("", "Leave unresolved"), (CREATE_PERSON, "Create a person")]
-    choices.extend((str(person.pk), str(person)) for person in people)
+    choices.extend(record_labels(people).items())
     selected = snapshot.get("people", {})
     return {
         name: InstagramParticipantForm(
@@ -212,6 +247,7 @@ def _render_review(request, review, *, snapshot=None, participants=None, error=N
     if state == "draft" and participants is None:
         participants = _participant_forms(review, snapshot)
     attachments = snapshot.get("attachments", [])
+    can_retry = publication_can_retry(review)
     target = review.thread if review.retained_sources else None
     back_url, back_label = _back(request, review.case_id, target)
     context = (
@@ -230,7 +266,9 @@ def _render_review(request, review, *, snapshot=None, participants=None, error=N
             ),
             "missing_count": sum(not item["received"] for item in attachments),
             "error": error,
-            "can_retry": publication_can_retry(review),
+            "can_retry": can_retry,
+            "show_external_notice": external_services_allowed(review.case)
+            and (state == "draft" or can_retry),
             "source_limit": SOURCE_LIMIT,
             "media_limit": MEDIA_LIMIT,
             "start_url": _url(

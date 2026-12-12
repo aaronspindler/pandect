@@ -12,6 +12,29 @@ from text.models import TextEvidence
 class EvidencePacketBrowserTests(BrowserTestCase):
     artifact_subdirectory = "evidence-packet"
 
+    def test_editor_warns_before_discarding_disclosure_text(self):
+        self.owner = self.make_user("packet-editor")
+        case = Case.objects.create(owner=self.owner, name="Private packet case")
+        TextEvidence.objects.create(
+            case=case, uploaded_by=self.owner, title="Interview", body="Synthetic text."
+        )
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page, self.owner)
+                page.goto(self.url("core:evidence:packet", case_id=case.pk))
+                page.get_by_role("checkbox", name="Interview · Text").check()
+                page.get_by_role("button", name="Add selected sources").click()
+                page.get_by_role("link", name="Prepare exhibits").click()
+                field = page.get_by_label("Text to disclose")
+                field.fill("Reviewed excerpt")
+                self.assertFalse(
+                    page.evaluate(
+                        "window.dispatchEvent(new Event('beforeunload', "
+                        "{cancelable:true}))"
+                    )
+                )
+                expect(field).to_have_value("Reviewed excerpt")
+
     def test_review_and_download_with_keyboard(self):
         self.owner = self.make_user("packet-owner")
         case = Case.objects.create(owner=self.owner, name="Private packet case")
