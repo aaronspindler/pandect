@@ -13,7 +13,7 @@ from django.urls import reverse
 from playwright.sync_api import expect
 
 from cases.models import Case, CaseMembership
-from config.tests.browser_base import BrowserTestCase, DrainableBrowserLiveServerThread
+from config.tests.browser_base import BrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.catalogue import project_result
 from core.analysis.operations import OPERATIONS
@@ -41,11 +41,6 @@ from vehicle.models import Vehicle
 
 class InvestigationWorkflowBrowserTests(BrowserTestCase):
     artifact_subdirectory = "investigation-workflows"
-    server_thread_class = DrainableBrowserLiveServerThread
-
-    def _fixture_teardown(self):
-        with self.server_thread.httpd.drained_connections():
-            super()._fixture_teardown()
 
     def setUp(self):
         super().setUp()
