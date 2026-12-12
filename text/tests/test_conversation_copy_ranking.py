@@ -39,7 +39,7 @@ class ConversationCopyRankingTests(SimpleTestCase):
             pasted_text=paste,
         )
         with patch(
-            "text.analysis.full_writing_score._originals",
+            "text.analysis.full_writing_score.reopen_writing_sources",
             lambda case, rows: ((row, bodies[row["id"]]) for row in rows),
         ):
             return score_full_writing(None, scope, inputs, lambda value: None)[

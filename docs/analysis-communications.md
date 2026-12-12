@@ -361,6 +361,10 @@ needs an attribution decision before its affected words can enter a profile.
 
 The search excludes both sides of each identified disputed conversation, the
 disputed written source, quotations, forwarded wording, and matching copies.
+When studying a group, a reference from another group must have a distinct
+thread ID. A disputed group without a thread ID rules out all group references.
+Saved reports and downloads recheck that file originals remain available even
+when Pandect can reuse an earlier check of the writing inventory.
 Image-only messages and screenshot transcriptions provide no original
 message writing. A readable, attributed written passage can have its own
 retained source. Owners and editors can rule people out for an individual
@@ -764,7 +768,8 @@ up to 100 MiB and each attachment up to 1 GiB. A review can stage up to 16 GiB,
 subject to shared staging space and the case's
 [retained evidence limits](evidence.md#creating-and-editing-records).
 If several reviews reference the same file, each review stages its own copy.
-The staging limits count all of those copies.
+HTML attachments and Instagram uploads share the same account, case and
+installation staging limits. Each copy counts toward those limits.
 
 Open the conversation to see its linked attachments. Photos and stickers are
 image evidence, audio is audio evidence, and video is available as a downloadable
@@ -797,7 +802,9 @@ when folder names are similar. Keep the original folder structure. Pandect
 recognizes numbered `message_N.json` pages with Instagram thread metadata and
 uploads only selected pages and their referenced photos and videos. Without
 JavaScript, choose **Review files individually**, stage the numbered pages of one
-conversation, and supply each attachment using its displayed path.
+conversation, and supply each attachment using its displayed path. Pandect
+checks that each selected file has the exact filename shown in the path.
+Check the folder yourself when several files share a name.
 
 Check the message count and missing attachments at the top of the review.
 Associate reported names with people in the case. The review identifies
@@ -826,8 +833,10 @@ capacity and [retained evidence limits](evidence.md#creating-and-editing-records
 After confirmation, the review updates when publication finishes or fails.
 The worker verifies and copies files privately before taking the case lock
 for final publication. It rechecks edit access, the current delivery, original
-sources and confirmed choices in that transaction. Only the committed import
-appears in Evidence. Unused copies are cleared on completion or expiry.
+sources and confirmed choices in that transaction. It checks retained capacity
+for the new originals together. Multiple occurrences of one attachment path
+use one retained copy. Only the committed import appears in Evidence.
+Unused copies are cleared on completion or expiry.
 New photos queue the same [checks as image uploads](analysis.md#retained-processing).
 New messages trigger automatic message lead scans and daily reports when the
 case has those services enabled and configured. Reused photos keep their

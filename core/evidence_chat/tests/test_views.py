@@ -51,6 +51,22 @@ class ChatViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.post(self.index, self.form_data).status_code, 302)
         return ChatTurn.objects.get(submission_id=self.form_data["submission_id"])
 
+    def test_interrupted_legacy_literal_review_explains_why_to_ask_again(self):
+        self.form_data["question"] = 'Find all records that mention "Sam".'
+        turn = self._ask()
+        ChatTurn.objects.filter(pk=turn.pk).update(
+            status="failed",
+            mode="full",
+            error_code="chat_agent_unavailable",
+            plan=turn.plan | {"review_version": 3, "literal": "Sam"},
+        )
+        reply = self.client.get(
+            reverse("core:chat:reply", args=[self.case.pk, turn.chat_id, turn.pk])
+        )
+        self.assertContains(reply, "This review used earlier literal matching rules.")
+        self.assertContains(reply, "Ask again")
+        self.assertNotContains(reply, "Retry question")
+
     def test_failed_question_retry_and_ask_again_follow_current_chat(self):
         self.form_data["review"] = "text-message"
         turn = self._ask()

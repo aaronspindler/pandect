@@ -172,11 +172,22 @@ def retry_turn(actor, case_id, chat_id, turn_id, *, expected_route=None):
     if turn.status != "failed":
         return turn
     validate_retry(case, turn, _route(case, expected_route, turn=turn), lock=True)
+    if (manifest := turn.plan.get("manifest")) and manifest.get(
+        "versions"
+    ) != checkpoints.evidence_versions(case, lock=True):
+        # Discard the provisional inventory in bounded deliveries. Selection
+        # will then resume from the original cutoff with the same filters.
+        turn.plan["manifest"] = {
+            "record_type": manifest["record_type"],
+            "restart": True,
+        }
     turn.status = "queued"
     turn.delivery_token = uuid4()
     turn.error_code = ""
     turn.completed_at = None
-    turn.save(update_fields=["status", "delivery_token", "error_code", "completed_at"])
+    turn.save(
+        update_fields=["status", "delivery_token", "error_code", "completed_at", "plan"]
+    )
     checkpoints.enqueue_turn(turn)
     return turn
 

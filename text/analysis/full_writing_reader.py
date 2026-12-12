@@ -4,9 +4,8 @@ from django.core.paginator import Paginator
 
 from core.models import AnalysisRun
 from people.models import Person
-from text.analysis.attributed_sources import source_batches
+from text.analysis.attributed_sources import reopen_writing_sources, source_batches
 from text.analysis.authorship_features import METHODS
-from text.analysis.full_writing_score import _originals
 from text.analysis.full_writing_search import SCOPE_VERSION
 
 WRITERS_PER_PAGE = 25
@@ -122,7 +121,7 @@ def full_writing_report(case, run, scope, report, query):
         }
         for source, (row, body) in zip(
             sample_originals,
-            _originals(case, sample_page.object_list, saved=True),
+            reopen_writing_sources(case, sample_page.object_list, saved=True),
             strict=True,
         )
     ]

@@ -22,6 +22,7 @@ from text.analysis.contact_search import (
     start_contact_search,
 )
 from text.analysis.contact_search_score import score_contact_search
+from text.analysis.full_writing_search import start_full_writing_search
 from text.tests.test_writing_match import message
 
 
@@ -359,6 +360,20 @@ class ContactSelectionTests(EvidenceViewTestMixin, TestCase):
                 )
                 self.assertCountEqual(
                     [row["evidence_id"] for row in snapshots[1:]],
+                    [str(m.pk) for m in expected],
+                )
+                run, _ = start_full_writing_search(
+                    self.users["owner"],
+                    self.case.pk,
+                    contact_id=self.person.pk,
+                    message_ids=[studied.pk],
+                )
+                self.assertCountEqual(
+                    [
+                        row["evidence_id"]
+                        for row in run.inputs
+                        if row["writing_role"] == "reference"
+                    ],
                     [str(m.pk) for m in expected],
                 )
                 result = analyze_contact_search(self.case, scope, snapshots)[

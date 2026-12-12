@@ -6,8 +6,11 @@ from core.analysis.errors import AnalysisError
 from core.analysis.source_selection import selection_uuid
 from core.analysis.sources import output
 from core.models import AnalysisResult, AnalysisRun
-from text.analysis.attributed_sources import source_batches, verify_saved_membership
-from text.analysis.full_writing_score import _originals
+from text.analysis.attributed_sources import (
+    reopen_writing_sources,
+    source_batches,
+    verify_saved_membership,
+)
 from text.analysis.full_writing_search import OPERATION, verify_full_membership
 from text.analysis.pair_comparison import compare_documents
 from text.analysis.pair_linguistics import prepare_document
@@ -165,7 +168,7 @@ def analyze_ranked_pair(case, scope, inputs, progress):
         left.append(prepare_document("paste", scope["pasted_text"]))
     progress(10)
     scored_rows = (row for row in inputs if row["writing_role"] != "origin")
-    for row, body in _originals(case, scored_rows):
+    for row, body in reopen_writing_sources(case, scored_rows):
         side = left if row["writing_role"] == "sample" else right
         side.append(prepare_document(row["id"], body))
     progress(35)

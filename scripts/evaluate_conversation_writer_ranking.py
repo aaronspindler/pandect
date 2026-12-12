@@ -129,7 +129,7 @@ def _searches(phase, rows, source_groups, requests, seed, *, two_contexts=False)
                         # Keep this substitution confined to the scorer call, even
                         # when a caller stops consuming the generator early.
                         with patch.object(
-                            full_writing_score, "_originals", read_originals
+                            full_writing_score, "reopen_writing_sources", read_originals
                         ):
                             report = full_writing_score.score_full_writing(
                                 None, scope, inputs, lambda _: None
