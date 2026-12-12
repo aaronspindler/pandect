@@ -48,12 +48,20 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
         payload = {
             "operation": "style_change",
             "submission_id": uuid4(),
+            "sample_topic": "Unfinished analysis",
             f"assign:{selected}": "unassigned",
             f"assign:{first}": "group_a",
             f"assign:{second}": "group_b",
         }
         browsed = self.client.post(chooser, payload | {"browse_sources": "clear"})
         self.assertContains(browsed, "Choose a writing sample")
+        draft = browsed.context["form"]
+        self.assertFalse(draft.is_bound)
+        self.assertFalse(draft.errors)
+        self.assertEqual(draft["sample_topic"].value(), payload["sample_topic"])
+        self.assertEqual(draft["submission_id"].value(), str(payload["submission_id"]))
+        self.assertEqual(draft["group_a"].value(), [first])
+        self.assertEqual(draft["group_b"].value(), [second])
         self.assertContains(
             self.client.post(chooser, payload), "Assign every selected source"
         )
