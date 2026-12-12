@@ -67,7 +67,10 @@
   background: var(--surface);
 }
 
-.processing-activity ~ .processing-panel { margin-top: 1rem; }
+.processing-page > .processing-panel:has(> .processing-empty):not(:has(:target, :focus-within)),
+.processing-panel-empty:not(:has(:target, :focus-within)) { display: none; }
+.processing-activity:not(:has(.processing-panel:not(.processing-panel-empty), :target, :focus-within)) { display: none; }
+.processing-activity, .processing-page > .processing-panel { margin-top: 1rem; }
 .processing-panel h2 {
   margin: 0 -1rem;
   padding: .75rem 1rem;

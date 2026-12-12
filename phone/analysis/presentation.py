@@ -1,5 +1,6 @@
 """Source-linked communications and import results."""
 
+from decimal import Decimal
 from itertools import groupby
 from math import isfinite
 
@@ -217,7 +218,39 @@ def present(operation, items, formatter):
     ]
 
 
+def _duration(seconds):
+    if seconds == "Unknown":
+        return seconds
+    minutes, remainder = divmod(Decimal(str(seconds)), 60)
+    hours, minutes = divmod(minutes, 60)
+    parts = []
+    if hours:
+        parts.append(f"{hours} hr")
+    if minutes:
+        parts.append(f"{minutes} min")
+    if remainder or not parts:
+        parts.append(f"{remainder.normalize():f} sec")
+    return " ".join(parts)
+
+
 def report_table(data):
+    # Keep raw seconds in About this report and each record's details.
+    for index, row in enumerate(data["primary_measurements"]):
+        label = row["label"]
+        if label.startswith("Reported duration "):
+            data["measurements"].append(row)
+            data["primary_measurements"][index] = {
+                "label": label.replace("seconds, ", ""),
+                "text": _duration(data["metrics"][label]),
+            }
+    for item in data["items"]:
+        item["measurements"].append(
+            {
+                "label": "Reported duration",
+                "text": _duration(item["values"]["Reported duration (seconds)"]),
+            }
+        )
+
     items = sorted(
         data["items"], key=lambda item: item["values"]["Recorded call time (UTC)"]
     )
@@ -229,7 +262,7 @@ def report_table(data):
                 (
                     ("Recorded event", ("Recorded call time (UTC)",)),
                     ("Participants", ("Participant pair",)),
-                    ("Duration", ("Reported duration (seconds)",)),
+                    ("Duration", ("Reported duration",)),
                 ),
             ),
         }

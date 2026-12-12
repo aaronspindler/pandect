@@ -520,6 +520,8 @@ def catalogue_page(
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
     results = discover(case, actor, filters.get("q"), kind="finding")
+    if results.notice:
+        filters = {key: value for key, value in filters.items() if key != "q"}
     filters["finding_ids"] = results.findings
     case_wide = (
         person is None

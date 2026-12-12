@@ -42,7 +42,7 @@
     <ul class="record-list">
       {% for row in results %}
       {% with candidate=row.candidate %}
-      <li class="record-row sherlock-profile" id="profile-{{ candidate.pk }}">
+      <li class="record-row sherlock-profile" id="profile-{{ candidate.pk }}" tabindex="-1">
         <div class="sherlock-profile-details">
           <div class="actions sherlock-profile-title">
             <strong>{{ candidate.site }} · {{ candidate.username }}</strong>

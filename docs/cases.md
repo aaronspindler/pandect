@@ -7,7 +7,8 @@ collaboration, invitations, and settings.
 
 With a verified account, choose **All cases → Create case** and enter a name.
 You become the owner. Opening, creating or joining a case leads to **Case Tools**,
-with links to case workspaces, reports and **Latest records**. The case list
+with links to pending reviews, failed work, **Review top findings**,
+case workspaces, reports and **Latest records**. The case list
 shows your role and any saved description alongside each name. **Cancel** on
 **Create case** returns to the filtered list you came from. Owners and
 editors can **Add evidence** and set up methods directly. Owners can open
@@ -64,7 +65,8 @@ archived records, source links, and investigation history. Imported historical
 authors keep their displayed attribution. The verified importer owns the new
 case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
-provider approvals, and unfinished work stay with the source installation.
+provider approvals, unfinished work and worker progress timestamps stay
+with the source installation.
 For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
@@ -222,7 +224,7 @@ role. Mail failure keeps an actionable pending invitation. Check SMTP before
 resending.
 Sent invitations show that acceptance is still outstanding. Delivery failures
 and expired links remain visible. Accepted and revoked records appear under
-**Invitation history**. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
+**Invitation history**, 25 per page. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
 Unavailable invitations explain the needed recovery. Email-management and account-
 switching actions appear for an invited-email mismatch. Signing in with another
 account resumes the invitation. For expired or revoked links, ask the case owner

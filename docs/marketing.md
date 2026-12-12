@@ -1,9 +1,9 @@
 # Public marketing pages
 
 Django serves the public pages to guests and signed-in visitors. The header
-links to **Features**, **Examples**, **Trust**, and either **Sign in** or **Open
+links to **Features**, **Examples**, **Your first case**, and either **Sign in** or **Open
 workspace**. The footer links to the task-based example library, both
-practical guides, Trust, Roadmap, the self-hosting page, and the open-source
+practical guides, Data and access, Roadmap, the self-hosting page, and the open-source
 repository. Public examples use fictional records and reviewed product images.
 
 | Route | Purpose |

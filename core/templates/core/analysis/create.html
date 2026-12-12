@@ -41,7 +41,8 @@
 </section>
 {% endfor %}
 </nav>
-{% if not operation_groups %}<p>No methods are available for this evidence. <a href="{% url 'core:analysis:create' case.pk %}">All analysis methods</a>.</p>{% endif %}
+{% include 'core/analysis/unavailable_methods.html' %}
+{% if not operation_groups and not unavailable_groups %}<p>No methods are available for this evidence. <a href="{% url 'core:analysis:create' case.pk %}">All analysis methods</a>.</p>{% endif %}
 {% else %}
 <form method="post" action="{% querystring %}" id="analysis-selection" class="analysis-form" novalidate data-unsaved-form>
   {% csrf_token %}{{ form.operation }}{{ form.submission_id }}
@@ -99,7 +100,7 @@
     {% endif %}
     {% if source_options %}
       <p class="help-text" id="analysis-source-guidance">
-        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if query %} in ranked results for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.
+        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if search_notice %} without keyword filtering{% elif query %} in ranked results for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.
       </p>
       {% for source,is_original,readiness in source_options %}
       <div class="analysis-source-option">

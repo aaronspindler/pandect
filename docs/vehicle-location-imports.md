@@ -190,11 +190,13 @@ duplicate choice after a confirmation reports a conflict with the saved choices.
 Submitting an earlier preparation or retry form after completion confirms the
 completed import.
 
-Keep the worker running; stopped workers leave jobs queued safely. Sanitized
-failures allow three attempts per phase. Fix the cause before retrying; malformed
-rows need a new CSV. Recover running jobs only after confirming the original
-worker stopped; elapsed time is insufficient. Use matching web and worker
-revisions when [upgrading](operations.md#upgrades-and-hosted-deployment).
+Each phase allows three attempts. Malformed rows need a new CSV. If progress
+stops, open **Check interrupted processing** on the import. Pandect checks the
+current attempt and retries only if it has lost its claim. An interrupted last
+attempt closes as failed. Older attempts may need
+[operator review](background-tasks.md#interrupted-imports-and-trips).
+Use matching web and worker revisions when
+[upgrading](operations.md#upgrades-and-hosted-deployment).
 
 Publication queues applicable checks and refreshes [Trips](maps.md) for
 newly retained observations. Trip preparation can queue configured

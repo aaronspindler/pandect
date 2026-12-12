@@ -34,6 +34,13 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                     )
                 )
                 expect(field).to_have_value("Reviewed excerpt")
+                page.get_by_role("button", name="Change sources").click()
+                page.get_by_role("checkbox", name="Important originals only").check()
+                page.get_by_role("button", name="Apply filters").click()
+                page.get_by_role("button", name="Clear filters").click()
+                page.get_by_role("button", name="Return to exhibits").click()
+                expect(field).to_have_value("Reviewed excerpt")
+                expect(page.get_by_text("This field is required.")).to_have_count(0)
 
     def test_review_and_download_with_keyboard(self):
         self.owner = self.make_user("packet-owner")

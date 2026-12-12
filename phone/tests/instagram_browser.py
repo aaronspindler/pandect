@@ -168,10 +168,12 @@ class InstagramImportBrowserTests(BrowserTestCase):
                 # The deferred intake script reveals the picker as it binds change.
                 expect(export_folder).to_be_visible()
                 export_folder.set_input_files(str(root))
-                page.get_by_label(str(CHATS / "chosen"), exact=True).check()
+                page.get_by_label("chosen", exact=True).check()
+                page.get_by_text("Full path for chosen", exact=True).click()
                 expect(
-                    page.get_by_label(str(CHATS / "other"), exact=True)
-                ).not_to_be_checked()
+                    page.get_by_text(str(CHATS / "chosen"), exact=True)
+                ).to_be_visible()
+                expect(page.get_by_label("other", exact=True)).not_to_be_checked()
                 self._check_reflow(page, engine, "folder-selection")
                 page.on("request", capture_source)
                 page.route(MEDIA_UPLOAD, _interrupted_media_handler(posted_media))

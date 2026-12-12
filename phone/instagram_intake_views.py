@@ -5,8 +5,7 @@ from uuid import UUID, uuid4
 from django import forms
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Count, OuterRef, Q, Subquery
-from django.db.models.fields.json import KT
+from django.db.models import Count, Q
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -33,13 +32,14 @@ from phone.instagram_imports import (
     confirm_review,
     create_review,
     get_review,
+    investigator_reviews,
     publication_can_retry,
     publication_interrupted,
     retry_review,
     review_snapshot,
     stage_upload,
 )
-from phone.instagram_models import InstagramReview, InstagramStagedFile, InstagramThread
+from phone.instagram_models import InstagramReview, InstagramThread
 from ui.live import render_live
 
 CREATE_PERSON = "create"
@@ -158,38 +158,21 @@ def instagram_start(request, case_id):
         error = next(iter(form.errors.values()))[0]
         return JsonResponse({"error": error}, status=400)
     back_url, back_label = _back(request, case.pk, thread)
-    # A draft may hold thousands of attachments. Retrieve counts and a title
-    # without loading staged manifests or opening any private files.
-    pages = InstagramStagedFile.objects.filter(
-        review_id=OuterRef("pk"),
-        case=case,
-        uploaded_by=request.user,
-        ready=True,
-        kind=InstagramStagedFile.Kind.SOURCE,
-    ).order_by("path")
-    drafts = (
-        InstagramReview.objects.filter(
-            case=case,
-            requested_by=request.user,
-            state=InstagramReview.State.DRAFT,
-            expires_at__gt=timezone.now(),
-        )
-        .filter(Q(thread__isnull=True) | Q(thread__case=case))
-        .annotate(
-            source_title=Subquery(pages.values(title=KT("details__title"))[:1]),
-            staged=Count(
-                "files",
-                filter=Q(
-                    files__case=case, files__uploaded_by=request.user, files__ready=True
-                ),
+    reviews = investigator_reviews(case, request.user)
+    if thread:
+        reviews = reviews.filter(thread=thread)
+    completed = Paginator(
+        reviews.filter(state=InstagramReview.State.COMPLETE), 5
+    ).get_page(request.GET.get("completed"))
+    active = reviews.exclude(state=InstagramReview.State.COMPLETE).annotate(
+        staged=Count(
+            "files",
+            filter=Q(
+                files__case=case, files__uploaded_by=request.user, files__ready=True
             ),
         )
-        .only("created_at", "expires_at", "thread__title")
-        .select_related("thread")
-        .order_by("-created_at", "pk")
     )
-    if thread:
-        drafts = drafts.filter(thread=thread)
+    drafts = Paginator(active, 25).get_page(request.GET.get("reviews"))
     for draft in drafts:
         draft.review_url = _url(request, "instagram_review", case.pk, draft.pk)
     return render(
@@ -201,6 +184,7 @@ def instagram_start(request, case_id):
             "form": form,
             "thread": thread,
             "drafts": drafts,
+            "completed": completed,
             "back_url": back_url,
             "back_label": back_label,
         },

@@ -280,7 +280,9 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         context["vehicle_import"] = VehicleLocationImport.objects.filter(
             case=case, document=item
         ).first()
-        context["call_history_csv"] = item.original_filename.lower().endswith(".csv")
+        filename = item.original_filename.lower()
+        context["call_history_csv"] = filename.endswith(".csv")
+        context["message_html"] = filename.endswith((".html", ".htm"))
         if context["call_history_csv"]:
             context["call_history_import"] = (
                 CallHistoryImport.objects.filter(

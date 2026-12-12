@@ -38,6 +38,31 @@ from vehicle.models import Vehicle
 
 
 class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
+    def test_document_reader_suggests_only_matching_message_imports(self):
+        self.login("owner")
+        for filename, expected in (
+            ("messages.CSV", "CSV"),
+            ("export.htm", "HTML"),
+            ("report.pdf", ""),
+            ("movie.mp4", ""),
+        ):
+            with self.subTest(filename=filename):
+                document = DocumentEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.case.owner,
+                    title=filename,
+                    file=ContentFile(b"synthetic", name=filename),
+                )
+                response = self.client.get(self.url("detail", document, "document"))
+                self.assertContains(response, "<summary>Other imports</summary>")
+                before, after = response.content.decode().split(
+                    "<summary>Other imports</summary>"
+                )
+                for extension in ("CSV", "HTML"):
+                    label = f"Import message {extension}"
+                    self.assertEqual(label in before, expected == extension)
+                    self.assertEqual(label in after, expected != extension)
+
     def test_busy_download_offers_the_original_route_and_reader(self):
         self.login("viewer")
         document = DocumentEvidence.objects.create(
@@ -1309,7 +1334,10 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
                     },
                     headers={"X-Pandect-Live": "collection"},
                 )
-                self.assertEqual(response.context["rows"], [])
+                self.assertEqual(
+                    [row["id"] for row in response.context["rows"]],
+                    [message.pk] if message_count else [],
+                )
                 self.assertEqual(response["X-Pandect-Live"], "collection")
                 self.assertContains(response, heading)
                 self.assertEqual(

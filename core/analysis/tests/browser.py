@@ -178,7 +178,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 first_choice.check()
                 value = first_choice.get_attribute("value")
                 page.evaluate(
-                    "document.querySelector('#case-search').dataset.testMarker = 'kept'"
+                    "document.querySelector('html').dataset.testMarker = 'kept'"
                 )
                 next_button = page.get_by_role("button", name="Next sources")
                 expect(next_button).to_be_visible()
@@ -232,7 +232,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     "Page 2"
                 )
                 expect(status).to_be_empty()
-                expect(page.locator("#case-search")).to_have_attribute(
+                expect(page.locator("html")).to_have_attribute(
                     "data-test-marker", "kept"
                 )
                 expect(page.locator("#analysis-source-heading")).to_be_focused()
@@ -300,14 +300,14 @@ class AnalysisBrowserTests(BrowserTestCase):
                 page.locator("#report-filters").press("Enter")
                 page.locator('input[name="start"]').fill("2070-01-01T00:00")
                 page.evaluate(
-                    "document.querySelector('#case-search').dataset.testMarker = 'kept'"
+                    "document.querySelector('html').dataset.testMarker = 'kept'"
                 )
                 page.get_by_role("button", name="Update report").press("Enter")
                 expect(page).to_have_url(re.compile(r"[?&]start=2070-01-01T00"))
                 expect(
                     page.get_by_role("heading", name="No records in this selection")
                 ).to_be_visible()
-                expect(page.locator("#case-search")).to_have_attribute(
+                expect(page.locator("html")).to_have_attribute(
                     "data-test-marker", "kept"
                 )
                 page.locator("#report-filters").press("Enter")
@@ -316,7 +316,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Update report").press("Enter")
                 errors = page.locator("[data-error-summary]")
                 expect(errors).to_be_focused()
-                expect(page.locator("#case-search")).to_have_attribute(
+                expect(page.locator("html")).to_have_attribute(
                     "data-test-marker", "kept"
                 )
                 errors.get_by_role("link", name=re.compile("end must follow")).press(
@@ -325,7 +325,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(end).to_be_focused()
                 page.get_by_role("link", name="Reset selection").press("Enter")
                 expect(page).to_have_url(url)
-                expect(page.locator("#case-search")).to_have_attribute(
+                expect(page.locator("html")).to_have_attribute(
                     "data-test-marker", "kept"
                 )
                 page.locator("#report-filters").press("Enter")
@@ -737,6 +737,10 @@ class AnalysisBrowserTests(BrowserTestCase):
                             exact=True,
                         )
                     ).to_be_visible()
+                    if label == "Summarize message sessions":
+                        page.locator("details.disclosure > summary").filter(
+                            has_text="Unavailable methods"
+                        ).first.press("Enter")
                     link = page.get_by_role("link", name=label, exact=True)
                     link.focus()
                     expect(link).to_be_focused()
@@ -919,6 +923,14 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(
                     page.get_by_role("button", name="Run local checks", exact=True)
                 ).to_have_count(0)
+                expect(
+                    page.get_by_role("link", name="Review top findings")
+                ).to_have_attribute(
+                    "href",
+                    reverse("core:analysis:browse", args=[self.case.pk])
+                    + "?sort=value",
+                )
+                page.set_viewport_size({"width": 1024, "height": 900})
                 directory = page.get_by_role("navigation", name="Explore case")
                 explore = directory.get_by_role("region", name="Explore evidence")
                 records = page.get_by_role("region", name="Case records")
@@ -956,8 +968,8 @@ class AnalysisBrowserTests(BrowserTestCase):
                     page.get_by_role("link", name="Browse findings", exact=True)
                 ).to_be_visible()
                 history = page.locator("#processing-history")
-                expect(history).not_to_have_attribute("open", "")
-                history.locator(":scope > summary").press("Enter")
+                expect(history).to_have_count(0)
+                page.get_by_role("link", name="History", exact=True).press("Enter")
                 history_filters = history.get_by_role(
                     "form", name="Filter processing history"
                 )
@@ -1017,7 +1029,15 @@ class AnalysisBrowserTests(BrowserTestCase):
                 ):
                     page.set_viewport_size({"width": width, "height": height})
                     self._assert_reflow(page)
-                    primary = explore.bounding_box()
+                    if width >= 1280:
+                        expect(directory).to_be_hidden()
+                        shortcuts = page.get_by_role(
+                            "navigation", name="Case destinations"
+                        )
+                        expect(shortcuts.get_by_role("link")).to_have_count(9)
+                        primary = latest.bounding_box()
+                    else:
+                        primary = explore.bounding_box()
                     self.assertIsNotNone(primary)
                     for supporting in (records, reports):
                         bounds = supporting.bounding_box()
@@ -2143,7 +2163,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                 expect(pairs).to_contain_text(str(person))
                 expect(pairs).not_to_contain_text(str(person.pk))
                 expect(
-                    page.get_by_text("Reported duration (seconds)", exact=True).first
+                    page.get_by_text("Reported duration", exact=True).first
                 ).to_be_visible()
                 participant = page.get_by_label("Participant", exact=True)
                 expect(participant).to_be_hidden()

@@ -61,13 +61,6 @@ def status(request, case_id):
                 )
             )
             | Exists(case_imports(case).filter(status__in=ACTIVE_IMPORTS))
-            | Exists(
-                InstagramReview.objects.filter(
-                    ~interrupted_publications(),
-                    case=case,
-                    state=InstagramReview.State.QUEUED,
-                )
-            )
             | Exists(case_call_imports(case).filter(status__in=ACTIVE_CALL_IMPORTS))
             | Exists(case_trip_generations(case).filter(ACTIVE_TRIPS))
             | Exists(
@@ -78,6 +71,15 @@ def status(request, case_id):
                 )
             )
         )
+        if role in ("owner", "editor"):
+            pending |= Exists(
+                InstagramReview.objects.filter(
+                    ~interrupted_publications(),
+                    case=case,
+                    requested_by=request.user,
+                    state=InstagramReview.State.QUEUED,
+                )
+            )
         if daily_enabled(case):
             pending |= Exists(
                 case_daily_reports(case).filter(

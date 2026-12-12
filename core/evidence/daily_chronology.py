@@ -231,8 +231,14 @@ def daily_chronology(request, case):
     for row in rows:
         row["label"] = ROW_LABELS[row["kind"]]
         row.setdefault("start_at", row["at"])
+    recorded = {"start": day.isoformat(), "end": day.isoformat()}
+    if show_utc:
+        recorded["clock"] = "utc"
     context.update(
         day=day,
+        recorded_url=reverse(
+            "core:evidence:chronology", args=(case.pk,), query=recorded
+        ),
         rows=rows,
         previous_day=_adjacent_populated_day(case, day, form.start),
         next_day=_adjacent_populated_day(case, day, form.end, forward=True),

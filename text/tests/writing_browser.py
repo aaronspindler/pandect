@@ -199,7 +199,9 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 page.get_by_label("People to leave out").select_option(
                     str(ruled_out.pk)
                 )
-                page.get_by_role("button", name="Search case writers").press("Enter")
+                page.get_by_role(
+                    "button", name="Find similar writers and save report"
+                ).press("Enter")
                 run_id = queued_run_id(page)
                 self.db(process_run, run_id)
                 page.get_by_role("link", name="Refresh status", exact=True).press(
@@ -404,7 +406,9 @@ class PersonWritingBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 page.get_by_label("Paste writing").fill(sample)
                 self.check_layout(page, engine, "case-wide-writing-paste")
-                page.get_by_role("button", name="Search case writers").press("Enter")
+                page.get_by_role(
+                    "button", name="Find similar writers and save report"
+                ).press("Enter")
                 run = queued_run_id(page)
                 self.db(process_run, run)
                 self.assertEqual(
@@ -658,7 +662,7 @@ class PersonWritingBrowserTests(BrowserTestCase):
             ):
                 self.sign_in(page)
                 page.goto(url)
-                page.get_by_role("link", name="Compare a writing sample").press("Enter")
+                page.get_by_role("link", name="Quick comparison").press("Enter")
                 subset = page.get_by_text("Choose specific senders", exact=True)
                 subset.press("Enter")
                 page.get_by_label("People to compare").select_option(

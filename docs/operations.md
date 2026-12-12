@@ -317,6 +317,11 @@ qualify restoration from the matching backup in a separate environment.
 For rollback to a worker that predates case approval, cancel queued external
 work or disable outbound analysis before starting that worker.
 
+Before applying `geo.0015_attempt_progress` and `phone.0033_attempt_progress`,
+drain older workers. Connect replacement workers directly to PostgreSQL or
+use session pooling. See [interrupted imports and trips](background-tasks.md#interrupted-imports-and-trips)
+for the connection requirement and recovery of older running attempts.
+
 Use the [Celery queue cutover](#celery-queue-cutover) when upgrading a release
 that uses the PostgreSQL task queue. For a release that already uses Celery with
 a separate publisher, follow [direct dispatch cutover](#switch-to-direct-task-dispatch).

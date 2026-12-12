@@ -29,8 +29,8 @@ class CaseSearchBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 evidence = page.get_by_role("link", name="Browse case evidence")
                 expect(evidence).to_be_visible()
-                page.get_by_text("Filter passages").click()
-                expect(page.get_by_label("Record type")).to_be_visible()
+                expect(page.locator("#case-search-query")).to_have_count(0)
+                expect(page.get_by_text("Filter passages")).to_have_count(0)
                 page.set_viewport_size({"width": 320, "height": 844})
                 self.assertLessEqual(
                     page.evaluate("document.documentElement.scrollWidth"), 321

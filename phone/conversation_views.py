@@ -47,7 +47,6 @@ from phone.daily_conversations import daily_messages, daily_overview
 from phone.daily_tasks import retry_daily_analysis
 from phone.forms import ConversationDayForm, ConversationSearchForm
 from phone.grouped_transcript import GroupedTranscript, transcript_revision
-from phone.instagram_navigation import instagram_contexts
 from phone.instance_views import conversation_instances
 from phone.message_csv import imported_message_time
 from phone.message_groups import remove_message_group_match
@@ -149,8 +148,6 @@ def conversation_list(request, case_id):
     )
     instagram_page = Paginator(threads, 25).get_page(request.GET.get("instagram_page"))
     direct = active_pair_messages(case)
-    if instagram_page.paginator.count:
-        direct = direct.exclude(pk__in=instagram_contexts(case).values("message_id"))
     pairs = (
         direct.order_by()
         .annotate(first_id=F("first_person"), second_id=F("second_person"))
@@ -660,6 +657,9 @@ def conversation_detail(request, case_id, first_person_id, second_person_id):
         "first_person": first,
         "second_person": second,
         "page_obj": page,
+        "active_message_count": messages.count()
+        if rows and not adjacent_page
+        else None,
         "selected_message": selected,
         "focused_group": target_value if group_id and not selected_value else None,
         "focused_group_id": group_id,

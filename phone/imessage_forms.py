@@ -1,10 +1,12 @@
 """Explicit source time and participant choices for one message conversation."""
 
 import re
-from uuid import uuid4, uuid5
+from uuid import UUID, uuid4, uuid5
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
+from django.core.paginator import Paginator
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.formats import date_format
 from django.utils.text import Truncator
@@ -70,7 +72,7 @@ class IMessageUploadForm(forms.Form):
         widget=forms.DateInput(format="%Y-%m-%d", attrs={"type": "date"}),
     )
 
-    def __init__(self, *args, case, source_format="csv", **kwargs):
+    def __init__(self, *args, case, source_format="csv", filters=None, **kwargs):
         super().__init__(*args, **kwargs)
         self.source_label = source_format.upper()
         if source_format == "html":
@@ -88,9 +90,39 @@ class IMessageUploadForm(forms.Form):
             self.fields["title"].label = "New HTML title"
             self.fields["source"].label = "New HTML source name or citation"
         documents = DocumentEvidence.objects.filter(case=case, is_archived=False)
-        self.fields["document"].queryset = documents
         self.has_retained_documents = documents.exists()
         self.fields["file"].required = not self.has_retained_documents
+        filters = filters or {}
+        self.document_query = filters.get("document_query", "")[:200].strip()
+        self.other_files = filters.get("other_files") == "1"
+        candidates = documents
+        if not self.other_files:
+            if source_format == "html":
+                candidates = candidates.filter(
+                    Q(original_filename__iendswith=".html")
+                    | Q(original_filename__iendswith=".htm")
+                )
+            else:
+                candidates = candidates.filter(original_filename__iendswith=".csv")
+        if self.document_query:
+            candidates = candidates.filter(
+                Q(title__icontains=self.document_query)
+                | Q(original_filename__icontains=self.document_query)
+                | Q(source__icontains=self.document_query)
+            )
+        self.document_page = Paginator(
+            candidates.order_by("-created_at", "pk"), 25
+        ).get_page(filters.get("document_page"))
+        choices = Q(pk__in=self.document_page.object_list.values("pk"))
+        # A selected export can have an unusual name or move to a later page.
+        if selected := self["document"].value():
+            try:
+                choices |= Q(pk=UUID(str(selected)))
+            except ValueError:
+                pass
+        self.fields["document"].queryset = documents.filter(choices).order_by(
+            "-created_at", "pk"
+        )
 
     def clean_file(self):
         original = validate_file(self.cleaned_data.get("file"))

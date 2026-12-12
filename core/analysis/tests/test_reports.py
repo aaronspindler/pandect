@@ -44,6 +44,35 @@ class ExistingFieldReportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(limited["Retry-After"], "60")
         computation.assert_not_called()
 
+    def test_call_report_formats_durations_and_preserves_raw_seconds(self):
+        self.call(duration=timedelta(seconds=435))
+        self.call(duration=timedelta(seconds=3600.25))
+        self.call(duration=timedelta())
+        self.call()
+        self.login("viewer")
+        response = self.client.get(
+            reverse("core:analysis:report", args=[self.case.pk, "calls"])
+        )
+        self.assertContains(response, "1 hr 7 min 15.25 sec")
+        self.assertContains(response, "7 min 15 sec", count=2)
+        self.assertContains(response, "1 hr 0.25 sec")
+        self.assertContains(response, "0 sec")
+        self.assertContains(response, "Reported duration (seconds)")
+        self.assertContains(response, "3600.25")
+        self.assertEqual(response.context["data"]["metrics"]["Unknown duration"], 1)
+
+    def test_call_report_preserves_fractional_totals_and_half_microsecond_medians(self):
+        self.call(duration=timedelta(microseconds=100_000))
+        self.call(duration=timedelta(microseconds=200_000))
+        self.login("viewer")
+        url = reverse("core:analysis:report", args=[self.case.pk, "calls"])
+        report = self.client.get(url)
+        self.assertContains(report, "0.3 sec")
+        self.assertContains(report, "0.15 sec")
+        self.call(duration=timedelta(microseconds=150_000))
+        self.call(duration=timedelta(microseconds=150_001))
+        self.assertContains(self.client.get(url), "0.1500005 sec")
+
     def test_call_report_displays_names_for_filters_and_pair_counts(self):
         recipient = Person.objects.create(case=self.case, first_name="Recipient")
         self.call(recipient=recipient)

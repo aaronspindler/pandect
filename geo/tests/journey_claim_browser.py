@@ -104,6 +104,10 @@ class JourneyClaimBrowserTests(BrowserTestCase):
                     checkbox = page.get_by_role("checkbox", name=title, exact=False)
                     checkbox.focus()
                     expect(checkbox).to_be_focused()
+                    if title == self.claim.title:
+                        expect(checkbox).to_be_checked()
+                        checkbox.press("Space")
+                        expect(checkbox).not_to_be_checked()
                     checkbox.press("Space")
                     expect(checkbox).to_be_checked()
                 page.get_by_role("button", name="Choose passages").press("Enter")

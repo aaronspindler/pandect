@@ -1,26 +1,32 @@
 """Serve validated original recording bytes to authorized readers."""
 
+import os
 import re
 from contextlib import ExitStack
 
 from django.http import FileResponse, HttpResponse
 
-from audio.previews import inspect_recording, playback_message
+from audio.previews import file_version, inspect_recording, playback_message
 from core.analysis.errors import AnalysisError
 
 
 class RecordingRange:
     """Give FileResponse exactly the requested bytes from the verified file."""
 
-    def __init__(self, original, length, cleanup):
+    def __init__(self, original, version, start, length, cleanup):
         self.original = original
+        self.offset = start
+        self.version = version
         self.remaining = length
         self.cleanup = cleanup
 
     def read(self, size):
         if not self.remaining:
             return b""
-        chunk = self.original.read(min(size, self.remaining))
+        chunk = os.pread(self.original.fileno(), min(size, self.remaining), self.offset)
+        if self.version != file_version(self.original):
+            raise OSError("The retained recording changed during playback.")
+        self.offset += len(chunk)
         if not chunk:
             raise OSError("The retained recording ended during playback.")
         self.remaining -= len(chunk)
@@ -40,7 +46,7 @@ def playback_response(request, item, *, attachment=None):
 
 def _playback(request, item, attachment, cleanup):
     try:
-        original, checksum, parsed = cleanup.enter_context(
+        original, checksum, parsed, version = cleanup.enter_context(
             inspect_recording(item, actor_id=request.user.pk, attachment=attachment)
         )
     except AnalysisError as error:
@@ -80,9 +86,8 @@ def _playback(request, item, attachment, cleanup):
         headers["Content-Range"] = f"bytes */{total}"
     if not length or request.method == "HEAD":
         return HttpResponse(status=status, content_type=content_type, headers=headers)
-    original.seek(start)
     response = FileResponse(
-        RecordingRange(original, length, cleanup.pop_all()),
+        RecordingRange(original, version, start, length, cleanup.pop_all()),
         status=status,
         content_type=content_type,
         headers=headers,

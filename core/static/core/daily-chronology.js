@@ -8,6 +8,7 @@ window.PandectPage((signal) => {
   const picker = document.querySelector(".day-picker");
   const date = picker.elements.namedItem("day");
   const clock = document.querySelector("[data-timeline-clock]");
+  const recorded = document.querySelector("[data-recorded-link]");
   const status = document.querySelector("[data-timeline-status]");
   let activeDay = timeline.querySelector("[data-timeline-day]");
   const firstEntry = history.state?.workspaceIndex;
@@ -36,6 +37,7 @@ window.PandectPage((signal) => {
         lastEntry = history.state.workspaceIndex;
       } else window.PandectWorkspace.replaceLocal(url);
     }
+    if (recorded) recorded.href = day.querySelector("[data-day-records]").href;
     if (clock) {
       if (url.searchParams.get("clock") === "utc") url.searchParams.delete("clock");
       else url.searchParams.set("clock", "utc");

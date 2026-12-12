@@ -569,6 +569,38 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
                 else:
                     self.assertContains(home, self.url("create"))
 
+    def test_offline_home_prioritizes_local_methods_and_value_ranking(self):
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        self.login("owner")
+        source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="First observation",
+            body="Synthetic",
+        )
+        home = self.client.get(self.index_url())
+        self.assertContains(
+            home, reverse("core:analysis:browse", args=[self.case.pk]) + "?sort=value"
+        )
+        self.assertContains(home, source.title)
+        chooser = self.client.get(reverse("core:analysis:create", args=[self.case.pk]))
+        for response in (home, chooser):
+            available = {
+                method["label"]
+                for _, group in response.context["operation_groups"]
+                for method in group
+            }
+            blocked = {
+                method["label"]
+                for _, group in response.context["unavailable_groups"]
+                for method in group
+            }
+            self.assertIn("Extract document text", available)
+            self.assertTrue(blocked)
+            self.assertFalse(available & blocked)
+            self.assertContains(response, "Unavailable methods")
+
     def test_homepage_method_links_match_chooser_and_open_without_starting_work(self):
         self.login("editor")
         chooser_url = reverse("core:analysis:create", args=[self.case.pk])

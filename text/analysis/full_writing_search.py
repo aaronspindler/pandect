@@ -9,7 +9,6 @@ from django.core.exceptions import ValidationError
 from django.db.models import F
 from django.db.models.functions import Trim
 
-from cases.models import CaseActivity
 from core.analysis.errors import AnalysisError
 from people.models import Person
 from text.analysis.attributed_sources import (
@@ -149,8 +148,6 @@ def _manifest(case, request, ids):
         iter_written_reference_snapshots,
     )
 
-    activity = CaseActivity.objects.filter(case=case).values_list("evidence", "people")
-    revision = activity.get()
     people = list(
         Person.objects.filter(case=case).values_list("pk", "first_name", "last_name")
     )
@@ -244,8 +241,6 @@ def _manifest(case, request, ids):
             counts[row["writer"]] += 1
             keep(row, "reference")
 
-    if activity.get() != revision:
-        raise ValidationError("The case changed while selecting writing. Try again.")
     scope = request | {
         "version": SCOPE_VERSION,
         "sample_count": len(sample),

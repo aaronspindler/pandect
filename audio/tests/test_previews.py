@@ -1,5 +1,6 @@
 """Original recording access, format validation, and byte-range seeking."""
 
+from pathlib import Path
 from struct import pack
 from unittest.mock import patch
 
@@ -9,7 +10,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from audio.models import AudioEvidence
-from audio.previews import inspect_recording
+from audio.previews import inspect_recording, run_parser, verify_open_file_contents
 from audio.tests.testing import m4a_bytes
 from cases.models import CaseMembership
 from core.analysis.readiness import source_readiness
@@ -18,6 +19,8 @@ from core.analysis.tests.testing import wav_bytes
 from core.analysis.worker import process_run
 from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisRun
+from core.r2_storage import PrivateR2Storage
+from core.tests.test_r2_storage import ObjectResponse
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 
@@ -55,6 +58,91 @@ class RecordingPreviewTests(EvidenceViewTestMixin, TestCase):
         )
         download = self.client.get(self.url("download", item, kind="audio"))
         self.assertEqual(b"".join(download.streaming_content), original)
+
+    def test_reader_and_seeks_reuse_one_verified_version_until_changed_or_revoked(self):
+        data = wav_bytes(seconds=600)
+        item = self.recording(data)
+        self.login("viewer")
+        url = self.play_url(item)
+        with (
+            patch("audio.previews.run_parser", wraps=run_parser) as parser,
+            patch(
+                "audio.previews.verify_open_file_contents",
+                wraps=verify_open_file_contents,
+            ) as verify,
+        ):
+            self.assertContains(
+                self.client.get(self.url("detail", item, kind="audio")), url
+            )
+            for start in (0, 50000, 9500000):
+                response = self.client.get(
+                    url, HTTP_RANGE=f"bytes={start}-{start + 99}"
+                )
+                self.assertEqual(response.getvalue(), data[start : start + 100])
+            self.assertEqual((parser.call_count, verify.call_count), (1, 1))
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["viewer"]
+            ).delete()
+            self.assertEqual(self.client.get(url).status_code, 404)
+            self.login("owner")
+            ongoing = self.client.get(url, HTTP_RANGE="bytes=0-99")
+            Path(item.file.path).write_bytes(b"X" + data[1:])
+            with self.assertRaisesMessage(OSError, "changed during playback"):
+                ongoing.getvalue()
+            self.assertEqual(self.client.get(url).status_code, 422)
+            self.assertEqual((parser.call_count, verify.call_count), (1, 2))
+
+    def test_remote_seeks_share_verified_spool_with_independent_offsets(self):
+        data = wav_bytes()
+        item = self.recording(data)
+        self.login("viewer")
+        storage = PrivateR2Storage(
+            account_id="a" * 32,
+            bucket_name="synthetic",
+            access_key="test",
+            secret_key="test",
+        )
+        metadata = {
+            "ETag": '"first"',
+            "ContentLength": len(data),
+            "LastModified": "one",
+        }
+        with (
+            patch.object(item._meta.get_field("file"), "storage", storage),
+            patch.object(
+                storage.connection.meta.client, "head_object", return_value=metadata
+            ) as head,
+            patch(
+                "core.r2_storage._read_opener.open",
+                side_effect=[
+                    ObjectResponse(data, len(data)),
+                    ObjectResponse(b"X" + data[1:], len(data)),
+                ],
+            ) as fetch,
+            patch("audio.previews.run_parser", wraps=run_parser) as parser,
+            patch(
+                "audio.previews.verify_open_file_contents",
+                wraps=verify_open_file_contents,
+            ) as verify,
+        ):
+            url = self.play_url(item)
+            self.assertContains(
+                self.client.get(self.url("detail", item, kind="audio")), url
+            )
+            first = self.client.get(url, HTTP_RANGE="bytes=0-99")
+            second = self.client.get(url, HTTP_RANGE="bytes=100-199")
+            self.assertEqual(second.getvalue(), data[100:200])
+            self.assertEqual(first.getvalue(), data[:100])
+            self.assertEqual(
+                (parser.call_count, verify.call_count, fetch.call_count), (1, 1, 1)
+            )
+            metadata["ETag"] = '"changed"'
+            self.assertEqual(self.client.get(url).status_code, 422)
+            self.assertEqual(
+                (parser.call_count, verify.call_count, fetch.call_count), (1, 2, 2)
+            )
+            head.side_effect = OSError()
+            self.assertEqual(self.client.get(url).status_code, 422)
 
     def test_byte_ranges_head_suffix_invalid_and_if_range(self):
         item = self.recording()

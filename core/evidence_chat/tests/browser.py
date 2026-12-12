@@ -99,9 +99,9 @@ class ChatBrowserTests(BrowserTestCase):
                 ):
                     self.sign_in(page)
                     page.goto(tools_url)
-                    page.get_by_role("main").get_by_role(
-                        "link", name="Evidence chat", exact=True
-                    ).press("Enter")
+                    page.get_by_role("link", name="Evidence chat", exact=True).press(
+                        "Enter"
+                    )
                     expect(
                         page.get_by_role("heading", name="Evidence chat", exact=True)
                     ).to_be_visible()

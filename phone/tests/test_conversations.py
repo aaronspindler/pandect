@@ -838,6 +838,11 @@ class ConversationViewTests(EvidenceViewTestMixin, TestCase):
         reader = self.reader_url()
         page = self.client.get(reader, {"page": 2})
         self.assertEqual(page.context["page_obj"].paginator.count, 51)
+        listing = self.client.get(self.list_url())
+        self.assertEqual(listing.context["page_obj"][0]["message_count"], 52)
+        self.assertContains(
+            page, "52 active message records grouped into 51 timeline rows"
+        )
         self.assertEqual([row.pk for row in page.context["page_obj"]], [first.pk])
         self.assertContains(page, "Show 2 retained copies")
         self.assertNotContains(page, "Second export · Row 7")

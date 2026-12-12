@@ -5,7 +5,7 @@ from django.urls import reverse
 
 from cases.models import CaseMembership
 from core.case_search.hosted import NOTICES, HostedSearchError
-from core.case_search.tests.fixtures import indexed
+from core.case_search.tests.fixtures import CONFIG, indexed
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import TextMessageEvidence
 
@@ -58,14 +58,69 @@ class CollectionFragmentTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(routes[0][0], HTTP_X_PANDECT_LIVE="collection")
         self.assertNotContains(response, self.case.name)
 
+    def test_people_and_vehicles_fall_back_to_case_fields_without_hiding_rows(self):
+        from vehicle.models import Vehicle
+
+        self.person.first_name = "Local"
+        self.person.last_name = "Example"
+        self.person.phone_number = "555-0198"
+        self.person.save()
+        self.person.social_accounts.create(platform="Synthetic", username="harbour")
+        vehicle = Vehicle.objects.create(
+            case=self.case,
+            make="Demo",
+            model="Hatch",
+            year=2025,
+            license_plate="ABC-123",
+        )
+        Vehicle.objects.create(case=self.other_case, license_plate="ABC-123")
+        self.login("viewer")
+        for code in (
+            "search_disabled",
+            "search_configuration",
+            "search_preparing",
+            "search_unavailable",
+        ):
+            self.case.external_ai_enabled = code != "search_disabled"
+            self.case.save(update_fields=["external_ai_enabled"])
+            configured = code in {"search_preparing", "search_unavailable"}
+            with (
+                self.settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG if configured else {}),
+                patch(
+                    "core.case_search.hosted.hits", side_effect=HostedSearchError(code)
+                ) as hits,
+            ):
+                for route, queries, expected in (
+                    (
+                        "people:list",
+                        ("Local Example", "555-0198", "harbour"),
+                        self.person,
+                    ),
+                    ("vehicle:list", ("Demo Hatch", "2025", "abc-123"), vehicle),
+                ):
+                    for query in queries:
+                        with self.subTest(route=route, code=code, query=query):
+                            response = self.client.get(
+                                reverse(route, args=[self.case.pk]), {"q": query}
+                            )
+                            self.assertEqual(
+                                list(response.context["page_obj"]), [expected]
+                            )
+                            if configured:
+                                self.assertContains(
+                                    response, "Showing local field matches."
+                                )
+                            else:
+                                self.assertNotContains(response, "ranked passages")
+                if code == "search_disabled":
+                    hits.assert_not_called()
+
     def test_unavailable_search_is_explained_in_each_replaceable_collection(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         source = self.text()
         self.login("viewer")
         targets = [
-            (reverse("people:list", args=[self.case.pk]), {}),
-            (reverse("vehicle:list", args=[self.case.pk]), {}),
             (reverse("core:analysis:browse", args=[self.case.pk]), {}),
             (self.url("list"), {"type": "image", "view": "gallery"}),
             (self.url("list"), {}),

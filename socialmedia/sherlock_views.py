@@ -226,6 +226,28 @@ def _candidate(person, scan, candidate_id):
     ).candidate
 
 
+def _next_profile(request, person, scan, candidate):
+    params = scan_params(request, review_filters=True)
+    hits = scan.site_results.filter(status="found", candidate__person=person)
+    pending = hits.filter(candidate__status="pending").order_by("site", "pk")
+    following = pending.filter(site__gt=candidate.site).first() or pending.first()
+    if following is None:
+        return redirect(
+            scan_url(request, person, scan, review_filters=True) + "#profiles"
+        )
+    visible = hits if params.get("results") == "all" else pending
+    page = visible.filter(site__lt=following.site).count() // RESULTS_PER_PAGE + 1
+    params["result_page"] = page
+    return redirect(
+        reverse(
+            "socialmedia:sherlock_scan",
+            args=[person.case_id, person.pk, scan.pk],
+            query=params,
+            fragment=f"profile-{following.candidate_id}",
+        )
+    )
+
+
 @product_login_required
 @require_POST
 def candidate_decide(request, case_id, person_id, scan_id, candidate_id):
@@ -240,7 +262,7 @@ def candidate_decide(request, case_id, person_id, scan_id, candidate_id):
         messages.error(request, "Choose a review action.")
     else:
         try:
-            review_candidate(
+            candidate = review_candidate(
                 request.user,
                 scan,
                 candidate_id,
@@ -252,6 +274,7 @@ def candidate_decide(request, case_id, person_id, scan_id, candidate_id):
             messages.error(request, error.messages[0])
         else:
             messages.success(request, confirmation[decision])
+            return _next_profile(request, person, scan, candidate)
     return redirect(scan_url(request, person, scan, review_filters=True) + "#profiles")
 
 
@@ -339,7 +362,7 @@ def candidate_attach(request, case_id, person_id, scan_id, candidate_id):
             _add_errors(form, error)
         else:
             messages.success(request, "Social account attached.")
-            return redirect(return_url)
+            return _next_profile(request, person, scan, candidate)
     return render(
         request,
         "socialmedia/sherlock_attach.html",

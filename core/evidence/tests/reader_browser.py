@@ -83,9 +83,7 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 ).to_be_visible()
                 expect(page.locator(".evidence-row").first).to_be_in_viewport()
                 self.capture(page, engine, "evidence-counts-390x844")
-                query_field = page.get_by_role(
-                    "searchbox", name="Search evidence content"
-                )
+                query_field = page.locator(".evidence-filters > summary")
                 panel = overview.bounding_box()
                 self.assertLessEqual(
                     panel["y"] + panel["height"], query_field.bounding_box()["y"]

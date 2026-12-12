@@ -41,6 +41,7 @@ class ProcessingPage(StrEnum):
     RUNNING_TRIPS = "running_trips_page"
     QUEUED_SCANS = "queued_sherlock_page"
     RUNNING_SCANS = "running_sherlock_page"
+    CHAT_FAILURES = "chat_failures_page"
     SCANS = "sherlock_page"
     ADDRESS_REVIEWS = "address_reviews_page"
     ADDRESS_FAILURES = "address_failures_page"

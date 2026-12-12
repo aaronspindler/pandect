@@ -1,14 +1,14 @@
 {% extends 'core/analysis/base.html' %}
 {% load static %}
-{% block title %}Compare a writing sample · {{ case.name }}{% endblock %}
+{% block title %}Quick comparison · {{ case.name }}{% endblock %}
 {% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'text/writing-profile.css' %}">{% endblock %}
 {% block content %}
 <div class="writing-match">
   {% if focus_person %}<a class="back-link" href="{% url 'people:writing_style' case.pk focus_person.pk %}">Back to {{ focus_person }}’s writing style</a>
   {% else %}<a class="back-link" href="{% url 'people:list' case.pk %}">Back to people</a>{% endif %}
   <header class="page-header">
-    <div><h1>Compare a writing sample</h1>
-      <p>See whose attributed messages most closely resemble a passage you supply.{% if focus_person %} Review where {{ focus_person }} falls among the senders you compare.{% endif %}</p>
+    <div><h1>Quick comparison</h1>
+      <p>Compare a passage with attributed messages. This comparison saves no report or sample to the case.{% if focus_person %} Review where {{ focus_person }} falls among the senders you compare.{% endif %}</p>
     </div>
     <a class="button button-secondary" href="{% url 'people:writer_sequence' case.pk %}{% if focus_person %}?person={{ focus_person.pk }}{% endif %}">Compare two writers</a>
   </header>

@@ -483,7 +483,6 @@ def prepare_trips(request, case_id):
             case_id,
             vehicle_ids=[vehicle_id] if vehicle_id else None,
             retry=request.POST.get("retry") == "1",
-            worker_stopped=request.POST.get("worker_stopped") == "1",
             expected_recovery=recovery,
             recheck_generation=recheck_generation,
         )
@@ -492,14 +491,21 @@ def prepare_trips(request, case_id):
             return JsonResponse({"message": " ".join(error.messages)}, status=400)
         messages.error(request, " ".join(error.messages))
     else:
-        if wants_json(request):
-            return JsonResponse({"queued": bool(generations)})
-        messages.success(
-            request,
-            "Trip address checks requested. Refresh to see progress."
-            if recheck_generation
-            else "Trip preparation requested. Refresh to see progress.",
+        queued = any(
+            item.status == "queued" or item.geocode_status == "queued"
+            for item in generations
         )
+        if wants_json(request):
+            return JsonResponse({"queued": queued})
+        if recovery and not queued:
+            messages.warning(request, "No work was queued. Review the current status.")
+        else:
+            messages.success(
+                request,
+                "Trip address checks requested. Refresh to see progress."
+                if recheck_generation
+                else "Trip preparation requested. Refresh to see progress.",
+            )
     if recovery is not None:
         return redirect(
             reverse("core:analysis:processing", args=(case_id,), query=request.GET)

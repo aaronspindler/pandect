@@ -49,11 +49,14 @@
       <p role="status">{{ batch.get_status_display }}{% if batch.processed_rows %} · {{ batch.processed_rows }} rows processed{% endif %}</p>
       <progress class="work-progress"{% if progress != None %} value="{{ progress }}"{% endif %} max="100" aria-label="Vehicle location import progress">{% if progress != None %}{{ progress }}%{% else %}Processing{% endif %}</progress>
       <p>You can return from the source CSV while processing continues.</p>
-      {% if batch.status == 'running' and can_retry %}<details><summary>Recover interrupted processing</summary><p>If progress has stopped, ask the operator to stop the worker before retrying. Earlier observations will not be added twice.</p><form method="post" class="form-layout">{% csrf_token %}<input type="hidden" name="action" value="retry"><div class="field"><label for="worker-stopped"><input id="worker-stopped" type="checkbox" name="worker_stopped" required> The operator has stopped the worker for this interrupted attempt</label></div><button class="button button-secondary" type="submit">Retry interrupted import</button></form></details>{% endif %}
+      {% if batch.progress_at %}<p>Last progress <time datetime="{{ batch.progress_at|date:'c' }}">{{ batch.progress_at|date:'j M Y, H:i T' }}</time></p>{% endif %}
+      {% if can_edit and not batch.document.is_archived and batch.status == 'running' %}
+        {% include 'ui/components/import_recovery.html' with progress_at=batch.progress_at attempt=batch.job_token can_retry=can_retry csrf_token=csrf_token only %}
+      {% endif %}
     </section>
   {% elif batch.status == 'failed' %}
     <p class="notice" role="alert">{{ processing_error }} The original CSV remains retained. No partial import is published.</p>
-    {% if can_retry %}<form method="post">{% csrf_token %}<input type="hidden" name="action" value="retry"><button class="button button-primary" type="submit">Retry import</button></form>{% elif can_edit and not batch.document.is_archived %}<p>This import has reached its retry limit. Review the source and upload a corrected CSV, or ask the operator for help.</p>{% endif %}
+    {% if can_retry %}<form method="post">{% csrf_token %}<input type="hidden" name="expected_attempt" value="{{ batch.job_token }}"><input type="hidden" name="action" value="retry"><button class="button button-primary" type="submit">Retry import</button></form>{% elif can_edit and not batch.document.is_archived %}<p>This import has reached its retry limit. Review the source and upload a corrected CSV, or ask the operator for help.</p>{% endif %}
   {% endif %}
   {% if batch.completed_at %}
     {% import_checks 'vehicle' batch.pk %}

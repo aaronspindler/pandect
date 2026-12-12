@@ -73,7 +73,7 @@ def _check_limits(
             raise EvidenceCapacityError(message)
 
 
-def _check_media_disk_capacity(record):
+def check_media_disk_capacity(record):
     storage = record.file.storage
     if isinstance(storage, FileSystemStorage):
         location = Path(storage.location)
@@ -87,8 +87,13 @@ def _check_media_disk_capacity(record):
 
 
 def check_media_capacity(record, using):
+    check_media_disk_capacity(record)
+    check_retained_media_capacity(record, using)
+
+
+def check_retained_media_capacity(record, using):
+    """Enforce retained quotas, including files already copied into private storage."""
     _lock_capacity(using, CapacityLock.MEDIA_STORAGE)
-    _check_media_disk_capacity(record)
     sources = (
         (
             apps.get_model(*identity)._base_manager.filter(byte_size__isnull=False),
@@ -101,7 +106,7 @@ def check_media_capacity(record, using):
 
 def check_message_attachment_capacity(record, using):
     _lock_capacity(using, CapacityLock.MESSAGE_ATTACHMENT_STORAGE)
-    _check_media_disk_capacity(record)
+    check_media_disk_capacity(record)
     _check_limits(
         record,
         using,

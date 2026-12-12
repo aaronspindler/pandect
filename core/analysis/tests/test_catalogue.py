@@ -53,6 +53,20 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         self.note = self.text()
         self.url = reverse("core:analysis:browse", kwargs={"case_id": self.case.pk})
 
+    def test_offline_deep_link_keeps_method_scope_and_does_not_rank(self):
+        self.publish()
+        self.login("viewer")
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        response = self.client.get(
+            self.url, {"method": "entities", "q": "previous query"}
+        )
+        self.assertTrue(response.context["rows"])
+        self.assertNotContains(response, 'name="q"')
+        self.assertContains(response, "Showing findings without keyword filtering.")
+        self.assertContains(response, "Clear search")
+        self.assertContains(response, "?method=entities")
+
     def test_direct_original_restores_the_filtered_finding_row(self):
         self.publish()
         self.login("viewer")
