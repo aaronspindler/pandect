@@ -5,7 +5,8 @@ application, including anonymous requests, static files, errors and event
 streams. Capture saves the request to PostgreSQL at arrival and adds the outcome
 when the response ends or the connection is interrupted. **Completion unrecorded**
 means the request is still running or its worker stopped before saving the
-outcome. Requests served entirely by an upstream cache or rejected before ASGI
+outcome. On graceful shutdown the writer closes admission and drains accepted
+completions before retiring the producer. Requests served entirely by an upstream cache or rejected before ASGI
 are outside its coverage. Collection is off by default.
 
 ## Review requests

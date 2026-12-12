@@ -4,7 +4,7 @@ import logging
 import os
 from datetime import UTC, datetime, timedelta
 from ipaddress import ip_network
-from threading import Event
+from threading import Condition, Event
 from unittest.mock import AsyncMock, Mock, patch
 
 from django.test import SimpleTestCase, TransactionTestCase, override_settings
@@ -497,6 +497,30 @@ class RequestCaptureTests(SimpleTestCase):
         self.store.write.assert_called_once()
         self.assertTrue(self.capture.monitor_unavailable)
         self.assertEqual(self.capture.dropped, 0)
+
+    def test_shutdown_drains_completion_accepted_just_after_empty_snapshot(self):
+        capture = self.capture
+        event = {"details": {"outcome": "complete"}}
+
+        class FinishAfterSnapshot(Condition):
+            exits = 0
+
+            def __exit__(self, *args):
+                super().__exit__(*args)
+                self.exits += 1
+                # The writer releases the condition after taking a batch and
+                # again after reading the queue size for its heartbeat.
+                if self.exits == 2:
+                    capture.enqueue(event)
+                    capture.stop_requested.set()
+
+        capture.queue_changed = FinishAfterSnapshot()
+        self.store.retire.side_effect = lambda producer: (
+            self.store.write.assert_called_once_with([event])
+        )
+        capture._write()
+        self.store.retire.assert_called_once()
+        self.assertFalse(capture.queue)
 
     def test_shutdown_flushes_gaps_observed_while_an_earlier_write_retries(self):
         later = NOW + timedelta(seconds=5)

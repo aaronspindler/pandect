@@ -261,37 +261,55 @@ def request(
                     (monotonic() - started) * 1000,
                 )
             if track:
-                register_usage = usage_callback or transaction.on_commit
-                register_usage(
-                    partial(
-                        record_usage,
-                        index.case_key,
-                        operation,
-                        outcome,
-                        len(body or b""),
-                        response_bytes,
-                    )
-                )
+                usage = (operation, outcome, len(body or b""), response_bytes)
+                if usage_callback is None:
+                    defer_usage(index.case_key, [usage])
+                else:
+                    usage_callback(usage)
 
 
-def record_usage(case_id, operation, status, sent, received):
-    record_usage_batch(case_id, [(operation, status, sent, received)])
+def defer_usage(case_id, attempts):
+    """Release the index lock before taking the case lock for accounting."""
+    if not attempts:
+        return
+    receipts = [(str(uuid4()), *attempt) for attempt in attempts]
+
+    def save_usage():
+        from .lifecycle import retry_usage
+
+        try:
+            record_usage_batch(case_id, receipts)
+        except Exception:
+            # The write may have committed before the connection failed.
+            # Always reuse its UUIDs, and never log provider or database text.
+            logger.warning(
+                "event=search_accounting_deferred case_id=%s count=%d",
+                case_id,
+                len(receipts),
+            )
+            retry_usage.enqueue(str(case_id), receipts)
+
+    transaction.on_commit(save_usage, robust=True)
 
 
 @transaction.atomic
-def record_usage_batch(case_id, attempts):
+def record_usage_batch(case_id, receipts):
     case = Case.objects.select_for_update(no_key=True).filter(pk=case_id).first()
     if case:
         GatewayRequest.objects.bulk_create(
-            GatewayRequest(
-                case=case,
-                operation=operation,
-                model="cloudflare-ai-search",
-                status=status,
-                request_bytes=sent,
-                response_bytes=received,
-            )
-            for operation, status, sent, received in attempts
+            [
+                GatewayRequest(
+                    id=key,
+                    case=case,
+                    operation=operation,
+                    model="cloudflare-ai-search",
+                    status=status,
+                    request_bytes=sent,
+                    response_bytes=received,
+                )
+                for key, operation, status, sent, received in receipts
+            ],
+            ignore_conflicts=True,
         )
 
 

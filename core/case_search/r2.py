@@ -1,7 +1,7 @@
 """Private, case-scoped storage of derived search passages in Cloudflare R2."""
 
 import re
-from functools import lru_cache, partial
+from functools import lru_cache
 from itertools import islice
 from urllib.request import Request
 
@@ -9,7 +9,6 @@ from boto3.session import Session
 from botocore.config import Config
 from botocore.exceptions import BotoCoreError, ClientError
 from django.conf import settings
-from django.db import transaction
 from django.views.decorators.debug import sensitive_variables
 
 from config.r2 import valid_storage_options
@@ -184,9 +183,7 @@ def put(index, file, *, usage_callback=None):
         if status is not None:
             usage = ("search_index", status, sent, 0)
             if usage_callback is None:
-                transaction.on_commit(
-                    partial(cloudflare.record_usage, index.case_key, *usage)
-                )
+                cloudflare.defer_usage(index.case_key, [usage])
             else:
                 usage_callback(usage)
 

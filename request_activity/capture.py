@@ -131,8 +131,8 @@ class RequestCapture:
             raise
 
     def stop(self):
-        self.stop_requested.set()
         with self.queue_changed:
+            self.stop_requested.set()
             self.queue_changed.notify()
         self.writer.join(timeout=3)
         self.health_changed.set()
@@ -252,7 +252,8 @@ class RequestCapture:
                 with self.queue_changed:
                     count = len(self.queue)
                     oldest = self.queue[0].queued_at if count else None
-                stopping = self.stop_requested.is_set() and not count
+                    # Check both conditions before another completion can enter.
+                    stopping = self.stop_requested.is_set() and not count
                 if stopping or monotonic() >= next_heartbeat:
                     next_heartbeat = monotonic() + HEARTBEAT_SECONDS
                     was_unavailable = self.monitor_unavailable
