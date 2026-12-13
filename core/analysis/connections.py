@@ -14,7 +14,14 @@ from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.analysis.catalogue import FindingScopeForm, finding_queryset, finding_rows
+from core.analysis.catalogue import (
+    FindingScopeForm,
+    finding_queryset,
+    finding_rows,
+    marked_finding,
+    raw_finding_item,
+)
+from core.analysis.navigation import add_finding_returns
 from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource
@@ -39,15 +46,22 @@ class IdentifierForm(FindingScopeForm):
     field_order = ("q", "identifier_type", "kind", "person", "history", "evidence")
 
 
-def _page_rows(case, queryset, number):
+def _page_rows(case, queryset, request):
     page = Paginator(
         queryset.annotate(
             run_id=F("result__run_id"),
             excerpt=F("preview"),
+            important=marked_finding(case),
+            raw_item=raw_finding_item(),
         ).only("id", "case_id", "result_id", "item_index", "label", "weak", "preview"),
         25,
-    ).get_page(number)
-    page.object_list = finding_rows(case, page.object_list)
+    ).get_page(request.GET.get("page"))
+    page.object_list = finding_rows(
+        case, page.object_list, navigation={}, comparison=True
+    )
+    add_finding_returns(
+        page.object_list, request.get_full_path(), case.pk, comparison=True
+    )
     return page
 
 
@@ -135,9 +149,7 @@ def connections(request, case_id):
             .distinct("kind", "evidence_id", "attachment_id")
             .values("finding_id")
         )
-        page = _page_rows(
-            case, matching.filter(pk__in=Subquery(originals)), request.GET.get("page")
-        )
+        page = _page_rows(case, matching.filter(pk__in=Subquery(originals)), request)
         list_page = request.GET.get("list_page", "")
         if re.fullmatch(r"[1-9][0-9]{0,8}", list_page):
             query["page"] = list_page

@@ -55,6 +55,7 @@ from core.analysis.transcription_compare_views import (
     add_word_playback,
     comparison_result_context,
 )
+from core.evidence.citation_navigation import citation_navigation_context
 from core.important.navigation import return_params
 from core.models import AnalysisResult, AnalysisRun
 from geo.analysis import presentation as geo_presentation
@@ -524,6 +525,8 @@ def detail(request, case_id, run_id):
     _add_source_details(request, context)
     if inputs.result is not None:
         _add_result(request, context, inputs, writing, history, finding_history)
+    else:
+        context.update(citation_navigation_context(request))
     _add_run_actions(request, context)
     return render_live(request, "core/analysis/detail.html", context)
 

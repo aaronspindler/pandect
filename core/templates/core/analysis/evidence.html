@@ -30,6 +30,7 @@
         <div>
           <strong>{{ item.summary_text|default:item.label }}</strong>
           {% if item.unavailable %}<small>A retained source is unavailable or has changed.</small>{% else %}
+          {% if item.important %}<span class="badge">Important</span>{% endif %}
           {% if item.summary_text %}<small>{{ item.label }}</small>{% endif %}
           {% if item.ai_suggestion %}<small>AI suggestion</small>{% endif %}
           {% if item.review_reason %}<small>{{ item.review_reason }}</small>{% endif %}

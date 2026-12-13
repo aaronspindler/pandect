@@ -1,6 +1,9 @@
 """Read the case evidence collection, originals, and their saved findings."""
 
+from urllib.parse import urlencode
+
 from django.http import Http404, HttpResponse
+from django.shortcuts import redirect
 from django.urls import reverse
 from django.views.decorators.http import (
     require_safe,
@@ -9,10 +12,11 @@ from django.views.decorators.vary import vary_on_headers
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.catalogue import cited_original_range
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import evidence_findings_context
 from core.evidence.citation_navigation import citation_navigation_context
-from core.evidence.collection import collection_context
+from core.evidence.collection import collection_context, original_page
 from core.evidence.form_registry import TYPE_FIELDS
 from core.evidence.navigation import list_params, query_suffix, reader_location
 from core.evidence.queries import evidence_counts_by_type, get_evidence
@@ -27,6 +31,7 @@ from core.evidence.types import (
     LOCATION_KINDS,
     READER_TEMPLATES,
 )
+from core.important.navigation import return_params
 from core.important.reader import reader_context as important_reader_context
 from core.parsers import PREVIEW_BUSY_MESSAGE
 from geo.models import VehicleLocationImport
@@ -54,6 +59,9 @@ def _list_context(request, case, *, workspace_rows=True):
         case, request.GET, actor=request.user, workspace_rows=workspace_rows
     )
     context["intake_query"] = list_params(request)
+    context["filter_url"] = context["clear_filters_url"] = reverse(
+        "core:evidence:list", args=[case.pk]
+    )
     if workspace_rows:
         for row in context["rows"]:
             row["icon"] = EVIDENCE_SUMMARY_ICONS.get(row["kind"], "file-text")
@@ -111,6 +119,27 @@ def detail(request, case_id, kind, evidence_id):
         evidence_id,
         identity_only=request.headers.get("X-Pandect-Live") in {"1", "collection"},
     )
+    locate = request.GET.get("locate")
+    if locate in {"1", "list"}:
+        route, args = "core:evidence:list", [case.pk]
+        params = {}
+        if locate == "1":
+            route, args = "core:evidence:detail", [case.pk, kind, item.pk]
+            params = reader_location(request, kind)
+            for key in list_params(request):
+                del params[key]
+            params.update(return_params(request.GET))
+        if item.is_archived:
+            params["state"] = "archived"
+        params["page"] = original_page(case, kind, item)
+        return redirect(
+            reverse(
+                route,
+                args=args,
+                query=params,
+                fragment=f"workspace-row-{item.pk}",
+            )
+        )
     return render_detail(request, case, kind, item)
 
 
@@ -130,6 +159,42 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
     record_only = wants_record(request) and mode is None
     if mode != "1" and not record_only:
         context.update(_list_context(request, case))
+        reader_params = reader_location(request, kind)
+        # Filtering and paging change the adjacent list, never the open original.
+        # Keep these coordinates off links to other originals.
+        coordinates = {
+            key: value
+            for key, value in reader_params.items()
+            if key not in context["intake_query"]
+        } | return_params(request.GET)
+        context["filter_query"] = coordinates
+        fragment = (
+            "cited-passage"
+            if {"passage", "cited_finding"} & coordinates.keys()
+            else None
+        )
+        context["filter_url"] = reverse(
+            "core:evidence:detail",
+            args=[case.pk, kind, item.pk],
+            fragment=fragment,
+        )
+        context["clear_filters_url"] = reverse(
+            "core:evidence:detail",
+            args=[case.pk, kind, item.pk],
+            query=coordinates,
+            fragment=fragment,
+        )
+        if not any(
+            row["kind"] == kind and row["id"] == item.pk for row in context["rows"]
+        ):
+            context["locate_url"] = reverse(
+                "core:evidence:detail",
+                args=[case.pk, kind, item.pk],
+                query=coordinates | {"locate": "1"},
+            )
+        if coordinates:
+            for name in context["pagination"]:
+                context["pagination"][name] += "&" + urlencode(coordinates)
     if mode == "collection":
         return render_live(
             request, "core/evidence/workspace.html", context, collection=True
@@ -194,12 +259,11 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
         return render_record(request, "core/evidence/workspace.html", context)
     if kind == "image" and not context.get("marked_message_preview"):
         context["image_metadata"] = image_metadata_panel(item)
-    reader_params = reader_location(request, kind)
     context["edit_suffix"] = "?" + reader_params.urlencode() if reader_params else ""
-    reader_fragment = (
-        "cited-passage" if "passage" in reader_params else "evidence-reader"
-    )
-    if kind in CALL_KINDS:
+    reader_fragment = "evidence-reader"
+    if "passage" in reader_params or "cited_finding" in reader_params:
+        reader_fragment = "cited-passage"
+    elif kind in CALL_KINDS:
         if attachment_id := reader_params.get("audio_attachment"):
             reader_fragment = f"attachment-{attachment_id}"
         elif "attachment_page" in reader_params:
@@ -274,6 +338,24 @@ def render_detail(request, case, kind, item, *, analysis_form=None, status=200):
                 citation_url=context.get("citation_reader_url"),
             )
         )
+    context["passage"] = reader_params.get("passage")
+    if finding_id := reader_params.get("cited_finding"):
+        attachments = (
+            context.get("attachments")
+            if context.get("selected_call_attachment")
+            else None
+        )
+        offsets = cited_original_range(
+            case,
+            kind,
+            item,
+            finding_id,
+            attachment=attachments[0] if attachments else None,
+        )
+        if offsets:
+            context["passage"] = f"{offsets[0]}-{offsets[1]}"
+        else:
+            context["passage_unavailable"] = True
     if kind == "document":
         from phone.models import CallHistoryImport
 

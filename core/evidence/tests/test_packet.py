@@ -3,8 +3,10 @@ from urllib.parse import parse_qs, urlsplit
 from django.test import TestCase
 
 from cases.models import CaseMembership
+from core.analysis.services import start_run
+from core.analysis.worker import process_run
 from core.evidence.packet import MAX_EXHIBITS
-from core.important.services import set_evidence_mark
+from core.important.services import set_evidence_mark, set_finding_mark
 from core.tests.testing import EvidenceViewTestMixin
 from text.models import TextEvidence
 
@@ -55,6 +57,139 @@ class EvidencePacketTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(added.context["important_only"])
         self.assertIn("important=1", added.context["review_url"])
+
+    def test_zero_marked_originals_and_mixed_marks_explain_packet_eligibility(self):
+        self.login("editor")
+        actor = self.users["editor"]
+        source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=actor,
+            title="Dispatch",
+            body="Send to a@example.test or b@example.test.",
+        )
+        run, _ = start_run(
+            actor, self.case.pk, "entities", [{"kind": "text", "id": source.pk}]
+        )
+        process_run(run.pk)
+        for index in range(2):
+            set_finding_mark(actor, self.case.pk, run.pk, index, action="mark")
+        url = self.url("packet") + "?important=1"
+        picker = self.client.get(url)
+        self.assertContains(picker, "2 marked findings · 0 marked originals")
+        self.assertContains(picker, "Review cited originals")
+        self.assertContains(picker, "No active originals are marked Important.")
+        self.assertNotContains(picker, self.ref(source))
+        marked = self.text()
+        set_evidence_mark(actor, self.case.pk, "text", marked.pk, action="mark")
+        picker = self.client.get(url)
+        self.assertContains(picker, "2 marked findings · 1 marked original")
+        self.assertEqual(
+            [row["ref"] for row in picker.context["rows"]], [self.ref(marked)]
+        )
+        self.assertFalse(picker.context["selected_sources"])
+        narrowed = self.client.get(url + "&type=image")
+        self.assertNotContains(narrowed, "No active originals are marked Important.")
+        self.assertContains(narrowed, "No active evidence matches your filters.")
+
+    def test_pending_checks_are_bound_to_actor_case_and_source_version(self):
+        self.login("owner")
+        original, other = self.text(), self.text()
+        packet = self.url("packet")
+        refs = [self.ref(original), self.ref(other)]
+        filtered = self.client.post(
+            packet, {"source": refs, "action": "filter", "type": "image"}
+        )
+        self.assertEqual(filtered.context["selected_sources"], [])
+        self.assertEqual(len(filtered.context["checked_elsewhere"]), 2)
+        token = filtered.context["checked_token"]
+        self.assertNotIn(token, filtered.context["picker_url"])
+        values = {"source": refs, "checked": token, "action": "add"}
+        self.login("editor")
+        self.assertEqual(self.client.post(packet, values).status_code, 404)
+        self.login("owner")
+        CaseMembership.objects.create(
+            user=self.users["owner"], case=self.other_case, role="editor"
+        )
+        other_packet = self.url("packet", case=self.other_case)
+        self.assertEqual(self.client.post(other_packet, values).status_code, 404)
+        self.assertNotContains(
+            self.client.get(packet, {"selection": token}), "Already in packet"
+        )
+        self.assertContains(
+            self.client.post(packet, values | {"checked": token + "x"}),
+            "Choose active evidence",
+        )
+        self.client.post(self.url("archive", original), {"confirm": "on"})
+        self.client.post(self.url("restore", original))
+        changed = self.client.post(packet, values)
+        self.assertContains(changed, "A checked source changed or became unavailable.")
+        self.assertFalse(changed.context["selected_sources"])
+        self.assertEqual(
+            [row["ref"] for row in changed.context["rows"] if row["checked"]],
+            [self.ref(other)],
+        )
+        cleared = self.client.post(packet, values | {"action": "discard"}, follow=True)
+        self.assertFalse(cleared.context["selected_sources"])
+        self.assertFalse(any(row["checked"] for row in cleared.context["rows"]))
+
+    def test_changed_selection_does_not_clear_or_add_pending_originals(self):
+        self.login("owner")
+        selected, pending = self.text(), self.text()
+        picker = self.url("packet")
+        values = {
+            "selection": self.prepare(selected),
+            "source": self.ref(pending),
+            "action": "filter",
+        }
+        checked = self.client.post(picker, values).context["checked_token"]
+        self.client.post(self.url("archive", selected), {"confirm": "on"})
+        response = self.client.post(
+            picker, values | {"checked": checked, "action": "add"}
+        )
+        self.assertContains(response, "Selected evidence changed or became unavailable")
+        self.assertFalse(response.context["selected_sources"])
+        self.assertContains(
+            response, f'name="source" value="{self.ref(pending)}" checked'
+        )
+
+    def test_oversized_post_cannot_restore_a_stale_check(self):
+        self.login("owner")
+        original = self.text()
+        picker = self.url("packet")
+        filtered = self.client.post(
+            picker, {"source": self.ref(original), "action": "filter"}
+        )
+        self.client.post(self.url("archive", original), {"confirm": "on"})
+        self.client.post(self.url("restore", original))
+        new = [self.ref(self.text()) for _ in range(MAX_EXHIBITS)]
+        response = self.client.post(
+            picker,
+            {
+                "checked": filtered.context["checked_token"],
+                "source": [self.ref(original), *new],
+            },
+        )
+        self.assertContains(response, "A checked source changed or became unavailable.")
+        self.assertFalse(response.context["selected_sources"])
+        self.assertCountEqual(
+            [row["ref"] for row in response.context["rows"] if row["checked"]], new
+        )
+
+    def test_review_does_not_silently_add_or_drop_pending_checks_or_draft(self):
+        self.login("owner")
+        first, other = self.text(), self.text()
+        selection = self.prepare(first)
+        data = {"selection": selection, "source": self.ref(other), "action": "prepare"}
+        blocked = self.client.post(self.url("packet"), data)
+        self.assertContains(blocked, "Add the checked sources or clear the checks")
+        self.assertEqual(len(blocked.context["selected_sources"]), 1)
+        data.update(title="Private draft", action="resume", **self.exhibit(1))
+        blocked = self.client.post(self.url("packet_review"), data)
+        self.assertContains(blocked, "Add the checked sources or clear the checks")
+        self.assertEqual(len(blocked.context["selected_sources"]), 1)
+        self.assertEqual(blocked.context["draft"]["title"], "Private draft")
+        self.assertNotIn("Private", blocked.context["picker_url"])
+        self.assertContains(blocked, f'name="source" value="{self.ref(other)}" checked')
 
     def test_source_changes_keep_only_the_corresponding_exhibit_drafts(self):
         self.login("editor")

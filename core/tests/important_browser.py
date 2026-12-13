@@ -126,6 +126,80 @@ class ImportantBrowserTests(BrowserTestCase):
                 parse_qs(urlsplit(page.url).query, keep_blank_values=True), filters
             )
 
+    def test_matching_marks_keep_source_labels_through_a_quick_note_and_packet_handoff(
+        self,
+    ):
+        for engine in self.engines:
+            case, source, run = self._make_case(f"Source labels {engine}")
+            second = TextEvidence.objects.create(
+                case=case,
+                uploaded_by=self.owner,
+                title="Gate log",
+                body="Check with first@example.test before collection.",
+            )
+            other, _ = start_run(
+                self.owner, case.pk, "entities", [{"kind": "text", "id": second.pk}]
+            )
+            process_run(other.pk)
+            for check in (run, other):
+                ImportantItem.objects.create(
+                    case=case,
+                    finding_result=check.result,
+                    item_index=0,
+                    marked_by=self.owner,
+                    marked_at=timezone.now(),
+                )
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(self.url("core:important:list", case_id=case.pk))
+                count = page.get_by_text("2 marked findings · 0 marked originals")
+                expect(count).to_be_visible()
+                expect(
+                    page.get_by_role(
+                        "link", name="Notes for first@example.test · From Gate log"
+                    )
+                ).to_be_visible()
+                trigger = page.get_by_role(
+                    "link",
+                    name=f"Add note for first@example.test · From {source.title}",
+                )
+                self.capture(page, engine, "important-source-labels")
+                page.set_viewport_size({"width": 390, "height": 844})
+                trigger.press("Enter")
+                dialog = page.get_by_role("dialog", name="Add note")
+                expect(dialog).to_contain_text(f"From {source.title}")
+                expect(dialog).not_to_contain_text("Gate log")
+                field = dialog.get_by_role("textbox", name="Note")
+                expect(field).to_be_focused()
+                self.capture(page, engine, "important-source-dialog")
+                field.fill("Confirm the proposed time with the sender.")
+                dialog.get_by_role("button", name="Add note").press("Enter")
+                expect(trigger).to_be_focused()
+                expect(
+                    page.get_by_role(
+                        "link",
+                        name=re.compile(
+                            r"^Notes for first@example\.test · From "
+                            r"Harbour correspondence.*\(1\)$"
+                        ),
+                    )
+                ).to_be_visible()
+                page.get_by_role(
+                    "link", name="Prepare packet from important evidence"
+                ).press("Enter")
+                expect(count).to_be_visible()
+                expect(
+                    page.get_by_text(
+                        "No active originals are marked Important.", exact=False
+                    )
+                ).to_be_visible()
+                expect(
+                    page.get_by_role("link", name="Review cited originals")
+                ).to_be_visible()
+                expect(page.locator("input[name=source]")).to_have_count(0)
+                self._assert_reflow(page)
+                self.capture(page, engine, "packet-no-marked-originals")
+
     def test_mark_note_reopen_and_return_without_javascript(self):
         for engine in self.engines:
             with self.subTest(engine=engine):

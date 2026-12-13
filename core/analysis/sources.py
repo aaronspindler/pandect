@@ -56,6 +56,18 @@ class Source:
         return getattr(self.item, "body", "")
 
     @property
+    def has_original_text(self):
+        """Text that can be read directly, without a derived extraction."""
+        return not self.derived_result_id and (
+            self.kind == "text"
+            or (self.kind == "text-message" and not self.item.voice_note_id)
+            or (
+                self.attachment is not None
+                and getattr(self.attachment, "has_transcript", True)
+            )
+        )
+
+    @property
     def coordinates(self):
         if getattr(self.item, "latitude", None) is not None:
             return float(self.item.latitude), float(self.item.longitude)
@@ -103,6 +115,37 @@ class Source:
                     and segment["end"] > position["start"]
                 ]
         return anchor
+
+
+def original_text_range(source, finding, operation):
+    """Only one unambiguous, reproducible range can focus an original."""
+    if (
+        not source.has_original_text
+        or not isinstance(finding, dict)
+        or finding.get("source_ids") != [source.id]
+    ):
+        return None
+    anchors = finding.get("anchors")
+    if (
+        not isinstance(anchors, list)
+        or len(anchors) != 1
+        or not isinstance(anchors[0], dict)
+    ):
+        return None
+    anchor = anchors[0]
+    start, end = anchor.get("start"), anchor.get("end")
+    if (
+        type(start) is not int
+        or type(end) is not int
+        or not 0 <= start < end <= len(source.text)
+        or anchor != source.anchor(start=start, end=end)
+        or (
+            operation in {"entities", "message_leads", "claim_comparison"}
+            and source.text[start:end] != finding.get("text")
+        )
+    ):
+        return None
+    return start, end
 
 
 def output(summary, *, items=None, metrics=None, warnings=None, outcome="complete"):

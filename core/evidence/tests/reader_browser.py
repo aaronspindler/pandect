@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
@@ -20,6 +21,7 @@ from config.tests.browser_artifacts import capture_png
 from config.tests.browser_base import CaseBrowserTestCase
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.tests.testing import wav_bytes
+from core.case_search.tests.fixtures import indexed
 from document.models import DocumentEvidence
 from geo.models import (
     LocationEvidence,
@@ -31,6 +33,104 @@ from text.models import TextEvidence
 
 
 class EvidenceReaderBrowserTests(CaseBrowserTestCase):
+    def assert_filter_focus(self, field):
+        expect(field).to_be_focused()
+        expect(field).to_be_in_viewport(ratio=1)
+        # Leave room for the 3px focus ring and its 2px offset, including
+        # when the menu scrolls independently at enlarged text sizes.
+        edges = field.evaluate("""field => {
+            const panel = field.closest(".evidence-filter-panel")
+                .getBoundingClientRect();
+            const box = field.getBoundingClientRect();
+            return [box.left - Math.max(0, panel.left),
+                    Math.min(innerWidth, panel.right) - box.right,
+                    box.top - Math.max(0, panel.top),
+                    Math.min(innerHeight, panel.bottom) - box.bottom];
+        }""")
+        self.assertGreaterEqual(min(edges), 5, edges)
+
+    def test_filters_stay_inside_the_collection_with_and_without_search(self):
+        record = self.make_text_record()
+        for engine in self.engines:
+            for search in (False, True):
+                with (
+                    self.subTest(engine=engine, search=search),
+                    indexed(self.case, []) if search else nullcontext(),
+                    self.browser_page(engine) as (_, page),
+                ):
+                    self.authenticate(page)
+                    page.set_viewport_size({"width": 1212, "height": 799})
+                    url = self.evidence_url(record) + "?passage=0-9#cited-passage"
+                    page.goto(url)
+                    toolbar = page.locator(".evidence-list-toolbar")
+                    expect(toolbar.get_by_role("searchbox")).to_have_count(int(search))
+                    toggle = toolbar.locator(".evidence-filters > summary")
+                    toggle.press("Enter")
+                    panel = toolbar.locator(".evidence-filter-panel")
+                    expect(panel).to_be_visible()
+                    for width, height in ((1440, 900), (1440, 1024), (1212, 799)):
+                        page.set_viewport_size({"width": width, "height": height})
+                        box = toolbar.bounding_box()
+                        menu = panel.bounding_box()
+                        self.assertGreaterEqual(menu["x"], box["x"])
+                        self.assertLessEqual(
+                            menu["x"] + menu["width"], box["x"] + box["width"]
+                        )
+                    for label in ("Evidence type", "Related person", "State"):
+                        page.keyboard.press("Tab")
+                        self.assert_filter_focus(
+                            toolbar.get_by_label(label, exact=True)
+                        )
+                    page.keyboard.press("Tab")
+                    apply = toolbar.get_by_role("button", name="Apply filters")
+                    self.assert_filter_focus(apply)
+                    self.capture(page, engine, f"reader-filters-search-{search}")
+                    toolbar.get_by_label("Evidence type", exact=True).select_option(
+                        "text"
+                    )
+                    apply.click()
+                    expect(page).to_have_url(re.compile(r"[?&]type=text(&|$)"))
+                    expect(page.locator("#evidence-reader h1")).to_have_text(
+                        record.title
+                    )
+                    mark = page.locator("mark#cited-passage")
+                    expect(mark).to_have_text("Synthetic")
+                    clear = toolbar.get_by_role("link", name="Clear filters")
+                    clear.focus()
+                    self.assert_filter_focus(clear)
+                    clear.press("Enter")
+                    expect(page).to_have_url(url)
+                    expect(mark).to_have_text("Synthetic")
+                    page.goto(self.url("core:evidence:list", case_id=self.case.pk))
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    toggle.click()
+                    expect(panel).to_be_visible()
+                    for width in (390, 320):
+                        page.set_viewport_size({"width": width, "height": 844})
+                        menu = panel.bounding_box()
+                        self.assertGreaterEqual(menu["x"], 0)
+                        self.assertLessEqual(menu["x"] + menu["width"], width)
+                        expect(apply).to_be_in_viewport(ratio=1)
+                    page.evaluate("document.documentElement.style.fontSize = '200%'")
+                    if search:
+                        label = toolbar.locator(
+                            'label[for="evidence-query"]'
+                        ).bounding_box()
+                        box = toolbar.get_by_role("searchbox").bounding_box()
+                        self.assertLessEqual(label["y"] + label["height"], box["y"])
+                    toggle.focus()
+                    for label in ("Evidence type", "Related person", "State"):
+                        page.keyboard.press("Tab")
+                        self.assert_filter_focus(
+                            toolbar.get_by_label(label, exact=True)
+                        )
+                    page.keyboard.press("Tab")
+                    self.assert_filter_focus(apply)
+                    self.assertLessEqual(
+                        panel.evaluate("el => el.scrollWidth - el.clientWidth"), 1
+                    )
+                    self.capture(page, engine, f"reader-filters-large-text-{search}")
+
     def test_evidence_disclosures_preserve_keyboard_and_error_recovery(self):
         self.make_text_record()
         self.case.description += " Historical case context." * 8

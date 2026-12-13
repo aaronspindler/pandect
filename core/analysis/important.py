@@ -16,6 +16,7 @@ from core.analysis.sightings import (
 )
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 from core.evidence.time_claims import unavailable_time_claim
+from core.evidence.types import KIND_LABELS
 from text.analysis.attributed_sources import (
     result_batches,
     verify_saved_membership,
@@ -87,7 +88,7 @@ def finding_target(case, result, item_index, *, finding=None, cache=None):
         raise Http404("Finding unavailable.")
     row = finding_row(finding, item_index, case, run, sources=sources)
     title = row["short_value"] or row["label"]
-    label = row["label"] if row["short_value"] else "Finding"
+    label = f"{row['label']} finding" if row["short_value"] else "Finding"
     qualifiers = []
     if row["ai_suggestion"]:
         qualifiers.append("AI suggestion")
@@ -115,9 +116,24 @@ def finding_target(case, result, item_index, *, finding=None, cache=None):
             if error.code != "geocode_review_required":
                 raise Http404("Finding unavailable.") from None
             qualifiers.append("Address estimate no longer selected")
+    cited = list(dict.fromkeys(finding["source_ids"]))
+    source = source_map[cited[0]]
+    # The same value and even the same title can occur on distinct originals.
+    locator = f"{KIND_LABELS[source.kind]} {str(source.item.pk)[:8]}"
+    if source.attachment:
+        locator += f" · Attachment {str(source.attachment.pk)[:8]}"
+    if len(cited) > 1:
+        locator += f" · {len(cited) - 1} more source{'s' if len(cited) > 2 else ''}"
+    source_label = (
+        f"From {source.item.title} · {locator}"
+        f" · Result {str(result.pk)[:8]}, item {item_index + 1}"
+    )
     return {
         "title": title,
         "label": label,
-        "qualifiers": qualifiers,
+        "source_label": source_label,
+        "link_label": f"{title} · {source_label}",
+        "original_url": source.original_url,
+        "qualifiers": [*qualifiers, source_label],
         "url": retained_finding_url(case.pk, run, item_index),
     }

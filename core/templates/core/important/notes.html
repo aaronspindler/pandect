@@ -14,7 +14,7 @@
 {% if can_edit and item.marked_at %}
   <form method="post" class="content-section" id="write-note" data-unsaved-form aria-label="Add a note">
     {% csrf_token %}
-    {% if quick_dialog %}<p>{{ target.title }}</p>{% endif %}
+    {% if quick_dialog %}<p><strong>{{ target.title }}</strong></p>{% if target.source_label %}<p>{{ target.label }}{% for qualifier in target.qualifiers %} · {{ qualifier }}{% endfor %}</p>{% endif %}{% endif %}
     {% include 'ui/components/form_errors.html' %}
     {% include 'ui/components/form_field.html' with field=form.body %}
     <div class="actions"><button class="button button-primary" type="submit">Add note</button>{% if not quick_dialog %}<a class="button button-secondary" href="{{ back_url|default:source_url }}">Cancel</a>{% endif %}</div>

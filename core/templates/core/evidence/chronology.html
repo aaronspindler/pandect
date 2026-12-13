@@ -7,7 +7,7 @@
     <div><h1>Chronology</h1><p class="help-text">Times shown in {{ display_timezone }}</p></div>
   </div>
   {% include 'core/evidence/_chronology_views.html' with active='recorded' %}
-  <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if filters_applied and not form.errors %} · {{ form.summary|join:" · " }}{% endif %}</summary><div class="disclosure-body">
+  <details class="disclosure"{% if form.errors %} open{% endif %}><summary>Filter chronology{% if not form.errors %} · {{ form.summary|join:" · " }}{% endif %}</summary><div class="disclosure-body">
     <form method="get" class="filter-form" aria-label="Filter chronology">
       <p class="help-text">Date ranges apply to recorded timestamps in {{ account_timezone }}.</p>
       {% if show_utc %}<input type="hidden" name="clock" value="utc">{% endif %}
@@ -27,10 +27,24 @@
     </div>
     {% if not form.errors %}<ol class="record-list">
       {% for row in rows %}<li class="record-row"><div>
-        <a class="record-link" href="{{ row.url }}">{{ row.title }}</a>
+        <a id="{{ row.anchor }}" data-workspace-anchor-focus class="record-link" href="{{ row.url }}">{{ row.title }}</a>
         {% include 'core/evidence/_recorded_clock.html' %}
         {% include 'geo/_chronology_journeys.html' %}
-      </div></li>{% empty %}<li class="empty-state">No retained timestamps match these filters.</li>{% endfor %}
+      </div></li>
+      {% empty %}
+      <li class="empty-state compact-empty">
+        {% if form.cleaned_data.category == 'observed' %}
+          <p>{% if single_day %}No reported events for this day{% if form.cleaned_data.type or form.cleaned_data.person or form.cleaned_data.vehicle %} with these filters{% endif %}.{% else %}No reported events match these filters.{% endif %}</p>
+          <a class="record-link" href="{% querystring category='acquired' page=None %}">Show acquisition times</a>
+        {% elif form.cleaned_data.category == 'acquired' %}
+          <p>{% if single_day %}No acquisition times for this day{% if form.cleaned_data.type or form.cleaned_data.person or form.cleaned_data.vehicle %} with these filters{% endif %}.{% else %}No acquisition times match these filters.{% endif %}</p>
+          <a class="record-link" href="{% querystring category='observed' page=None %}">Show reported events</a>
+        {% else %}
+          <p>No reported events or acquisition times match these filters.</p>
+          <a class="record-link" href="{% url 'core:evidence:chronology' case.pk %}{% if show_utc %}?clock=utc{% endif %}">Clear filters</a>
+        {% endif %}
+      </li>
+      {% endfor %}
     </ol>{% endif %}
     {% include 'ui/components/pagination.html' with page=page_obj label='Chronology pages' query=request.GET anchor='chronology-events' item_label='events' only %}
   </section>

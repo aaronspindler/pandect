@@ -20,6 +20,7 @@ from core.evidence.collection import collection_context
 from core.evidence.packet_output import PacketExhibit, packet_context, packet_response
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
+from core.important.queries import packet_mark_counts
 
 MAX_EXHIBITS = 12
 EXHIBIT_LIMIT_MESSAGE = (
@@ -27,6 +28,7 @@ EXHIBIT_LIMIT_MESSAGE = (
     "Choose fewer new sources or remove a selected source."
 )
 SELECTION_SALT = "pandect.evidence-packet.selection.v2"
+CHECKED_SALT = "pandect.evidence-packet.checked.v1"
 REVIEW_SALT = "pandect.evidence-packet.review.v1"
 ROLES = (
     ("source", "Source excerpt"),
@@ -122,19 +124,17 @@ def _sources(case, refs):
     return sources
 
 
-def _signed_refs(case, actor, sources):
+def _signed_refs(case, actor, sources, *, salt=SELECTION_SALT):
     refs = {source["ref"]: source["version"] for source in sources}
-    return signing.dumps(
-        [str(case.pk), str(actor.pk), refs], salt=SELECTION_SALT, compress=True
-    )
+    return signing.dumps([str(case.pk), str(actor.pk), refs], salt=salt, compress=True)
 
 
-def _refs(token, case, actor):
+def _refs(token, case, actor, *, salt=SELECTION_SALT):
     if not token:
         return {}
     if len(token) > 3000:
         raise signing.BadSignature
-    case_id, actor_id, refs = signing.loads(token, salt=SELECTION_SALT)
+    case_id, actor_id, refs = signing.loads(token, salt=salt)
     if (case_id, actor_id) != (str(case.pk), str(actor.pk)):
         raise Http404("Packet not found.")
     return refs
@@ -151,6 +151,36 @@ def _picker_url(case, token, params=None, *, review=False):
     return reverse(route, args=[case.pk], query=query)
 
 
+def _checked_sources(case, actor, data, selected):
+    """Reopen pending originals independently of the signed packet selection."""
+    try:
+        carried = _refs(data.get("checked"), case, actor, salt=CHECKED_SALT)
+        pending = {
+            f"{kind}:{pk}": carried.get(f"{kind}:{pk}")
+            for kind, pk in map(_source_ref, data.getlist("source"))
+            if f"{kind}:{pk}" not in selected
+        }
+    except ValueError, signing.BadSignature:
+        return [], set(), "Choose active evidence from this case."
+    overflow = set()
+    if len(pending) > MAX_EXHIBITS:
+        # Stay on this page. Only newly checked, visible boxes can be restored
+        # without rechecking a carried version. Bound lookups to the packet limit.
+        overflow = pending.keys() - carried.keys()
+        pending = {key: carried[key] for key in carried if key in pending}
+    checked = _sources(case, pending)
+    if len(checked) != len(pending):
+        return (
+            checked,
+            overflow,
+            (
+                "Choose active evidence from this case. "
+                "A checked source changed or became unavailable."
+            ),
+        )
+    return checked, overflow, EXHIBIT_LIMIT_MESSAGE if overflow else ""
+
+
 @product_login_required
 @require_http_methods(["GET", "POST"])
 @never_cache
@@ -158,10 +188,11 @@ def packet_picker(request, case_id):
     case = get_case(request.user, case_id, edit=True)
     data = request.POST
     token = data.get("selection", request.GET.get("selection", ""))
-    action = data.get("action", "add")
+    action = data.get("action", "page" if "page" in data else "add")
     editing = "title" in data
     error = ""
-    pending = set()
+    checked = []
+    overflow = set()
     try:
         refs = _refs(token, case, request.user)
     except signing.BadSignature:
@@ -170,62 +201,60 @@ def packet_picker(request, case_id):
     sources = _sources(case, refs)
     if len(sources) != len(refs):
         error = "Selected evidence changed or became unavailable. Review your sources."
-        token = ""
     filters = request.GET.copy()
-    if action == "filter":
-        filters = data.copy()
-        filters.pop("page", None)
-    for key in set(filters) - {"q", "type", "page", "important"}:
-        del filters[key]
+    if request.method == "POST" and action != "discard":
+        checked, overflow, checked_error = _checked_sources(
+            case, request.user, data, refs
+        )
+        error = f"{error} {checked_error}".strip()
     if request.method == "POST" and not error:
         remove = data.get("remove")
         if remove in refs:
             sources = [source for source in sources if source["ref"] != remove]
+        elif len(sources) + len(checked) > MAX_EXHIBITS:
+            error = EXHIBIT_LIMIT_MESSAGE
         elif action == "add":
-            pending = set(data.getlist("source"))
-            if len(pending) > MAX_EXHIBITS:
-                error = EXHIBIT_LIMIT_MESSAGE
+            sources.extend(checked)
+            checked = []
+        elif action == "filter":
+            filters = data.copy()
+            filters.pop("page", None)
+        elif action == "clear":
+            filters.clear()
+        elif action == "page":
+            filters["page"] = data.get("page", "1")
+        elif action in {"prepare", "resume"}:
+            if checked:
+                error = (
+                    "Add the checked sources or clear the checks "
+                    "before preparing exhibits."
+                )
             else:
-                try:
-                    incoming = {
-                        f"{kind}:{pk}": None
-                        for kind, pk in map(_source_ref, data.getlist("source"))
-                        if f"{kind}:{pk}" not in refs
-                    }
-                    new_sources = _sources(case, incoming)
-                    if len(new_sources) != len(incoming):
-                        raise ValueError
-                except ValueError:
-                    error = "Choose active evidence from this case."
-                else:
-                    if len(sources) + len(new_sources) > MAX_EXHIBITS:
-                        error = EXHIBIT_LIMIT_MESSAGE
-                    else:
-                        sources.extend(new_sources)
-        if not error:
-            token = _signed_refs(case, request.user, sources) if sources else ""
-            if not editing:
-                return redirect(_picker_url(case, token, filters))
-    if not token or not sources:
-        token = _signed_refs(case, request.user, sources) if sources else ""
-    # Draft text travels only in POST bodies. Remap slots after every source change.
+                return redirect(_picker_url(case, token, filters, review=True))
+    for key in set(filters) - {"q", "type", "page", "important"}:
+        del filters[key]
+    if not sources:
+        token = ""
+    elif [source["ref"] for source in sources] != list(refs):
+        token = _signed_refs(case, request.user, sources)
+    if request.method == "POST" and not error and not editing and not checked:
+        return redirect(_picker_url(case, token, filters))
+    # Draft text and pending choices travel only in POST bodies.
     draft = _remaining_draft(data, refs, sources) if editing else None
     important_only = filters.get("important") == "1"
     context = collection_context(
         case, filters, actor=request.user, important_only=important_only
     )
     selected = {source["ref"] for source in sources}
+    pending = {source["ref"] for source in checked} | overflow
+    visible = set()
     for row in context["rows"]:
         row["ref"] = f"{row['kind']}:{row['id']}"
+        visible.add(row["ref"])
         row["selected"] = row["ref"] in selected
         row["checked"] = row["ref"] in pending
+    elsewhere = [source for source in checked if source["ref"] not in visible]
     can_add_sources = len(sources) < MAX_EXHIBITS
-    for direction, href in context["pagination"].items():
-        context["pagination"][direction] = _picker_url(
-            case,
-            token,
-            {**filters.dict(), "page": QueryDict(href.removeprefix("?"))["page"]},
-        )
     return render(
         request,
         "core/evidence/packet_picker.html",
@@ -235,15 +264,23 @@ def packet_picker(request, case_id):
             "nav_section": "evidence",
             "selection": token,
             "important_only": important_only,
+            "mark_counts": packet_mark_counts(case) if important_only else None,
             "draft": draft,
             "selected_sources": sources,
-            "clear_filters_url": _picker_url(case, token),
+            "checked_token": _signed_refs(
+                case, request.user, checked, salt=CHECKED_SALT
+            )
+            if checked
+            else "",
+            "checked_elsewhere": elsewhere,
             "picker_url": _picker_url(case, token, filters),
             "review_url": _picker_url(case, token, filters, review=True),
             "limit": MAX_EXHIBITS,
             "can_add_sources": can_add_sources,
             "can_add_from_page": can_add_sources
-            and any(not row["selected"] for row in context["rows"]),
+            and (
+                bool(elsewhere) or any(not row["selected"] for row in context["rows"])
+            ),
             "error": error,
         },
     )
@@ -313,6 +350,8 @@ def packet_review(request, case_id):
     data = request.POST if request.method == "POST" else None
     token = (request.POST if data is not None else request.GET).get("selection", "")
     action = data.get("action") if data is not None else None
+    if action == "resume" and data.getlist("source"):
+        return packet_picker(request, case_id)
     # Serialize the final access and source check with case changes and revocation.
     with transaction.atomic():
         case = get_case(request.user, case_id, edit=True, lock=action == "download")

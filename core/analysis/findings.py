@@ -18,6 +18,7 @@ from core.analysis.catalogue import (
     finding_queryset,
     is_result_detail,
     is_run_detail,
+    marked_finding,
     raw_finding_item,
     resolved_findings,
 )
@@ -73,7 +74,11 @@ def evidence_findings_context(case, kind, item, params, *, form=None):
     candidates = finding_queryset(case, scope | {"weak": "1"})
     ranked = (
         rank_findings(candidates, case)
-        .annotate(raw_item=raw_finding_item(), run_id=F("result__run_id"))
+        .annotate(
+            raw_item=raw_finding_item(),
+            run_id=F("result__run_id"),
+            important=marked_finding(case),
+        )
         .only("id", "result_id", "item_index", "weak", "label")
     )
     findings = Paginator(ranked, PER_PAGE).get_page(params.get("findings_page"))
@@ -215,6 +220,7 @@ def evidence_finding_rows(case, evidence, findings, selection):
             id=finding.pk,
             result_id=finding.result_id,
             item_index=finding.item_index,
+            important=finding.important,
             operation=run.operation,
             raw_item=raw,
             unavailable=False,

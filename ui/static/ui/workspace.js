@@ -147,7 +147,7 @@
     const anchor = url.hash && !restore && !preserve ? document.getElementById(url.hash.slice(1)) : null;
     const focus = restore?.focus && document.getElementById(restore.focus);
     if (focus) focus.focus({preventScroll: true});
-    else if (anchor && anchor.hasAttribute("data-workspace-anchor-focus")) anchor.focus({preventScroll: true});
+    else if (anchor && anchor.matches('[data-workspace-anchor-focus], mark[tabindex="-1"]')) anchor.focus({preventScroll: true});
     else if (!preserve) headingFocus(main);
     if (anchor) anchor.scrollIntoView();
     else window.scrollTo(0, point.scroll || 0);

@@ -1,4 +1,4 @@
-"""Complete an evidence packet in the browser without JavaScript."""
+"""Choose, review and download an evidence packet with and without JavaScript."""
 
 from pathlib import Path
 
@@ -12,6 +12,81 @@ from text.models import TextEvidence
 class EvidencePacketBrowserTests(BrowserTestCase):
     artifact_subdirectory = "evidence-packet"
 
+    def test_check_across_filters_and_pages_then_add_explicitly(self):
+        self.owner = self.make_user("packet-selector")
+        case = Case.objects.create(owner=self.owner, name="Packet selection")
+        for number in range(26):
+            TextEvidence.objects.create(
+                case=case,
+                uploaded_by=self.owner,
+                title=f"Report {number:02}",
+                body=f"Synthetic report {number}.",
+            )
+        for engine in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=javascript),
+                    self.browser_page(engine, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(self.url("core:evidence:packet", case_id=case.pk))
+                    first = page.get_by_role("checkbox", name="Report 25")
+                    last = page.get_by_role("checkbox", name="Report 00")
+                    apply = page.get_by_role("button", name="Apply filters")
+                    add = page.get_by_role("button", name="Add selected sources")
+                    expect(add).to_have_count(2)
+                    expect(add.first).to_be_in_viewport()
+                    first.check()
+                    apply.press("Enter")
+                    expect(first).to_be_checked()
+                    page.get_by_role("button", name="Next page").press("Enter")
+                    expect(first).to_be_checked()
+                    expect(
+                        page.get_by_role("group", name="Checked outside these results")
+                    ).to_contain_text("Report 25")
+                    last.check()
+                    if javascript:
+                        expect(page.locator(".packet-add")).to_contain_text(
+                            "2 checked · 0 in packet"
+                        )
+                        self.capture(page, engine, "pending-second-page")
+                    page.get_by_label("Evidence type").select_option("image")
+                    apply.press("Enter")
+                    expect(first).to_be_checked()
+                    expect(last).to_be_checked()
+                    expect(
+                        page.get_by_role("heading", name="Selected sources (0 of 12)")
+                    ).to_be_visible()
+                    page.get_by_role("button", name="Clear filters").press("Enter")
+                    expect(first).to_be_checked()
+                    expect(last).to_be_checked()
+                    page.set_viewport_size({"width": 320, "height": 844})
+                    self.assertLessEqual(
+                        page.evaluate(
+                            "document.documentElement.scrollWidth - innerWidth"
+                        ),
+                        1,
+                    )
+                    if javascript:
+                        self.capture(page, engine, "pending-mobile")
+                    add.first.press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Selected sources (2 of 12)")
+                    ).to_be_visible()
+                    expect(page.locator(".packet-selected-list")).to_contain_text(
+                        "Report 25"
+                    )
+                    expect(page.locator(".packet-selected-list")).to_contain_text(
+                        "Report 00"
+                    )
+                    if javascript:
+                        expect(page.locator(".packet-add")).to_contain_text(
+                            "0 checked · 2 in packet"
+                        )
+
     def test_editor_warns_before_discarding_disclosure_text(self):
         self.owner = self.make_user("packet-editor")
         case = Case.objects.create(owner=self.owner, name="Private packet case")
@@ -24,7 +99,7 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 page.goto(self.url("core:evidence:packet", case_id=case.pk))
                 page.get_by_role("checkbox", name="Interview · Text").check()
                 page.get_by_role("button", name="Add selected sources").click()
-                page.get_by_role("link", name="Prepare exhibits").click()
+                page.get_by_role("button", name="Prepare exhibits").click()
                 field = page.get_by_label("Text to disclose")
                 field.fill("Reviewed excerpt")
                 self.assertFalse(
@@ -41,6 +116,13 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 page.get_by_role("button", name="Return to exhibits").click()
                 expect(field).to_have_value("Reviewed excerpt")
                 expect(page.get_by_text("This field is required.")).to_have_count(0)
+                page.get_by_label("Packet title", exact=True).fill("Packet after edits")
+                page.get_by_label("Exhibit title", exact=True).fill("Interview")
+                page.get_by_label("Source citation", exact=True).fill(
+                    "Interview, line 1"
+                )
+                page.get_by_role("button", name="Preview packet").press("Enter")
+                expect(page.get_by_text("Reviewed excerpt", exact=True)).to_be_visible()
 
     def test_review_and_download_with_keyboard(self):
         self.owner = self.make_user("packet-owner")
@@ -81,7 +163,7 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                 page.get_by_label("Evidence type").select_option("image")
                 page.get_by_role("button", name="Apply filters").press("Enter")
                 expect(selected).to_be_visible()
-                page.get_by_role("link", name="Clear filters").press("Enter")
+                page.get_by_role("button", name="Clear filters").press("Enter")
                 expect(page.get_by_label("Evidence type")).to_have_value("")
                 expect(selected).to_be_visible()
                 self.capture(page, engine, "packet-selection-desktop")
@@ -98,7 +180,7 @@ class EvidencePacketBrowserTests(BrowserTestCase):
                     1,
                 )
                 self.capture(page, engine, "packet-selection-mobile")
-                page.get_by_role("link", name="Prepare exhibits").click()
+                page.get_by_role("button", name="Prepare exhibits").click()
                 page.get_by_label("Packet title").fill("Review copy")
                 page.get_by_label("Exhibit title").fill("Interview excerpt")
                 page.get_by_label("Role in the packet").select_option("contrary")

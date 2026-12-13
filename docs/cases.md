@@ -93,9 +93,15 @@ download remain usable until you dispose of them.
 
 Owners and editors can **Mark important** beside Findings on active evidence,
 on a finding, or on a whole Evidence chat reply. **Case Tools → Important items**
-lists the marks, newest first. Open the exact source or **Notes**, then use
-**Back to Important items** to return to its page. Sighting proposals retain their
-label and show their current review outcome.
+lists the marks, newest first. For a finding, **From** names the first
+verified cited source and shows its type, short record ID, attachment ID when
+present, and the number of additional sources. The short result ID and item
+number distinguish repeated matches in one original and in later runs.
+Recent marks, Notes and the note dialog use that same source label.
+Choose **Open original** for the first
+cited original or the finding title for all its citations. From a source or
+**Notes**, use **Back to Important items** to return to its page. Sighting
+proposals retain their label and show their current review outcome.
 
 Every case member can read dated notes and see their authors. Owners and editors
 can add entries while the item is marked. **Remove from Important** (under
@@ -107,8 +113,11 @@ Important notes from retrieval and model prompts.
 
 Archiving retains marks and notes for restoration, while Important hides the
 archived evidence and saved findings or replies with unavailable sources.
-Superseding a finding keeps its mark on the saved version. Permanent evidence
-deletion removes affected marks and notes in the reviewed inventory. Whole-case
+Superseding a finding keeps its mark on the saved version. Marking a finding
+leaves its original unmarked. Owners and editors can see separate counts of
+marked findings and active originals before [preparing a packet](evidence.md#evidence-packets).
+Permanent evidence deletion removes affected marks and notes in the reviewed
+inventory. Whole-case
 deletion removes all case marks and notes.
 
 ## Case settings

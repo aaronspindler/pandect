@@ -501,6 +501,12 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
             index.delete()
 
     def test_hidden_tabs_failures_manual_retry_and_revocation(self):
+        def unavailable(route):
+            # Chromium can abort an empty mock before response.finished() fires.
+            route.fulfill(
+                status=503, body="Service unavailable", content_type="text/plain"
+            )
+
         activity_url = self.url("cases:activity", case_id=self.case.pk)
         for engine in self.engines:
             run_id = self.queue()
@@ -534,7 +540,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 page.route(
                     "**/analysis/*/",
                     lambda route: (
-                        route.fulfill(status=503)
+                        unavailable(route)
                         if route.request.headers.get("x-pandect-live")
                         else route.continue_()
                     ),
@@ -585,9 +591,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(retry).to_be_hidden()
                 # Even when the status endpoint itself failed, returning to this
                 # tab must discover revocation without waiting for a manual retry.
-                page.route(
-                    activity_url, lambda route: route.fulfill(status=503), times=3
-                )
+                page.route(activity_url, unavailable, times=3)
                 for _ in range(3):
                     with page.expect_response(activity_url) as failure:
                         page.evaluate(

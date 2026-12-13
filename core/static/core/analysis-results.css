@@ -165,6 +165,38 @@
   font-size: .875rem;
 }
 
+.analysis-occurrence-body > .actions {
+  row-gap: 0;
+}
+
+@media (min-width: 48rem) {
+  .analysis-occurrence-body {
+    flex: 1 1 30rem;
+    min-width: 0;
+  }
+
+  .analysis-occurrence-body + .actions {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
+
+.analysis-occurrence {
+  margin: .5rem 0;
+  padding-inline-start: .75rem;
+  border-inline-start: .1875rem solid var(--divider);
+  max-width: 65ch;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.analysis-occurrence mark {
+  color:var(--text);
+  background:var(--selected);
+  text-decoration:underline 2px var(--accent);
+  text-underline-offset:.12em;
+}
+
 .analysis-finding-link small > .record-link { margin-block: .375rem; }
 
 .analysis-highlights .analysis-finding-link > small {
