@@ -4,6 +4,7 @@ from audio.analysis import presentation as audio
 from core.analysis.operations import TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import prioritize_measurements
 from core.analysis.review_signals import REVIEW_SIGNALS
+from document.analysis import comparison as pdf_comparison
 from document.analysis import presentation as document
 from geo.analysis import presentation as geo
 from image.analysis import presentation as image
@@ -32,6 +33,7 @@ RESULT_VIEWS = {
         (image.present, "image/analysis/results.html"),
     ),
     "native_text": (document.present, GROUPED_RESULTS),
+    "document_comparison": (pdf_comparison.present, GROUPED_RESULTS),
     **dict.fromkeys(
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),

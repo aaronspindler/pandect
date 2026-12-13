@@ -19,7 +19,7 @@ from core.analysis.navigation import (
     query_suffix,
     retained_finding_url,
 )
-from core.analysis.passages import original_passage_url
+from core.analysis.passages import original_passage_url, unavailable_passage
 from core.analysis.presentation import measurement_formatter
 from core.analysis.projection import is_timing_only
 from core.analysis.ranking import rank_findings, review_context
@@ -29,9 +29,8 @@ from core.analysis.result_views import (
     result_view,
 )
 from core.analysis.sources import original_text_range
-from core.evidence.citation_navigation import citation_navigation_context
+from core.evidence.citation_navigation import citation_link, citation_navigation_context
 from core.evidence.source_clocks import message_event_time, reported_message_day
-from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
@@ -213,7 +212,7 @@ class ResultReader:
             (
                 index,
                 {"label": "Source unavailable"}
-                if unavailable_time_claim(self.run.operation, finding, self.source_map)
+                if unavailable_passage(self.run.operation, finding, self.source_map)
                 else finding,
             )
             for index, finding in self.selection.entries
@@ -428,6 +427,13 @@ class ResultReader:
             if source_id in self.source_map
         ]
         item["sources"] = links
+        if self.run.operation == "document_comparison" and not self.selection.focused:
+            origin = f"{self.request.get_full_path()}#finding-link-{item['number']}"
+            for link in links:
+                for key in ("url", "original_url"):
+                    link[key] = citation_link(
+                        link[key], origin, self.case.pk, "Back to comparison"
+                    )
         if self.selection.focused:
             context_links = citation_context_links(
                 self.case, [self.source_map[link["id"]] for link in links]

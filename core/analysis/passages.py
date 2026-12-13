@@ -7,6 +7,16 @@ from core.analysis.errors import AnalysisError
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
 from core.analysis.sources import original_text_range
 from core.evidence.source_clocks import message_event_time, reported_message_day
+from document.analysis.comparison import matching_passages
+
+
+def unavailable_passage(operation, item, source_map):
+    """Check exact quotations before displaying or downloading a saved finding."""
+    from core.evidence.time_claims import unavailable_time_claim
+
+    if operation == "document_comparison":
+        return not matching_passages(item, source_map)
+    return unavailable_time_claim(operation, item, source_map)
 
 
 def with_cited_original_text(case, resolved):

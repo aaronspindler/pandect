@@ -196,6 +196,15 @@ def resolve_inputs(
         require_current_review=require_current_review,
         cache=cache,
     )
+    if run.operation == "document_comparison" and cache.with_content:
+        from document.analysis.comparison import validate_selection
+
+        try:
+            validate_selection(sources, cache.prior_results)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
         source.kind == "text-message" and source.item.recipient_id is None
         for source in sources

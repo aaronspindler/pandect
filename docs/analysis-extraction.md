@@ -64,6 +64,48 @@ The isolated parser bounds originals to 16 MiB, top-level headers to 64 KiB,
 MIME structure to 128 parts and 12 levels, and decoded text to 2 MiB. The usual
 case settings govern any later AI analysis of the retained text.
 
+## Compare PDF text
+
+From **Case Tools → Analyze evidence → Compare PDF text**, choose one saved
+**Extract document text** result for each of two unencrypted PDFs. Each needs
+some native text. Run extraction again if an older result includes OCR. The
+comparison runs locally on those versions and keeps both originals unchanged.
+
+Open a document title to inspect its saved extraction, or **Open original**
+to see the [cited PDF page](original-previews.md#documents). A and B identify
+the two selections. Neither the labels nor file dates establish revision
+order or authorship. Check the highlighted span from the first differing
+character through the last, including any unchanged words between them.
+Pandect rechecks each quoted passage and page against the selected extraction.
+If a citation no longer matches, it hides that finding and blocks the download.
+
+- **Reordered passage** means that two individually matched passages appear
+  in opposite relative order. A shifted page number alone does not count.
+  Repeated wording can come from a template. Repeated occurrences pair in
+  reading order and cannot establish reordering.
+- **Unmatched wording** may reflect an addition, removal, line break or
+  extraction difference. The other link opens a nearby match for context.
+  If no passages pair, the comparison draws no conclusions about changes.
+- **Page without native text** links to an extraction gap and its original.
+  The result shows partial coverage. Native text can omit images or differ
+  from visual reading order. The comparison does not assess layout.
+
+The check splits each page at line breaks and likely sentence endings. It
+uses the [repeated wording rules](analysis-communications.md#supported-text-operations)
+to match word and number sequences, retaining case and punctuation in the
+quotations. For remaining passages of 5–1,000 tokens, at least 85% ordered
+alignment can suggest a change when each side has just one candidate.
+Competing candidates stay unmatched. The limits are 100,000 characters in
+total and 250 passages and 5,000 tokens per PDF. Exceeding a limit stops
+the comparison without publishing a partial list of matches.
+
+The [generated comparison fixture](../document/tests/test_comparison.py)
+checks two statements with a repeated form. **Find repeated wording** returns
+one shared form passage. **Compare PDF text** also locates the changed time,
+two reordered passages, one unmatched passage in each document and a missing
+text layer. These checks cover the fixture only. They do not estimate
+accuracy on case material.
+
 ## Source anchors and interpretation
 
 ### Visible structure in images
