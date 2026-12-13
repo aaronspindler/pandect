@@ -3,22 +3,29 @@
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
+from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.retries import (
     RETRIES_PER_STEP,
     latest_failed_retry,
+    retry_confirmation,
+    retry_scope,
     start_failed_retries,
 )
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs, revoke_case_execution
+from core.analysis.worker import process_run
+from core.case_search.tests.fixtures import CONFIG as SEARCH
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
+from document.models import DocumentEvidence
 from text.models import TextEvidence
 
 
@@ -46,10 +53,118 @@ class FailedRetryTests(EvidenceViewTestMixin, TestCase):
                 {
                     "submission_id": uuid4(),
                     "after_batch_id": latest.pk if latest else None,
+                    "route_token": retry_confirmation(
+                        self.case,
+                        self.users["editor"],
+                        retry_scope(self.case)
+                        or {"executions": {}, "search_revision": ""},
+                    ),
                 }
                 | kwargs
             ),
         )
+
+    def failed_extraction(self):
+        owner = self.users["owner"]
+        item = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=owner,
+            title="Interview",
+            file=ContentFile(
+                b"Interview about the reported harbour arrival", name="note.txt"
+            ),
+        )
+        batch, _ = start_added_evidence_analysis(
+            owner, self.case.pk, "document", item.pk
+        )
+        self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+        extract = batch.runs.get(operation="native_text")
+        self.assertFalse(extract.external_processing)
+        AnalysisRun.objects.filter(pk=extract.pk).update(
+            status="failed", finished_at=timezone.now()
+        )
+        self.login("editor")
+        return extract
+
+    def retry_extraction(self, extract, *, bulk, models, search):
+        args = [self.case.pk] if bulk else [self.case.pk, extract.pk]
+        view, action = ("processing", "retry_failed") if bulk else ("detail", "retry")
+        page = self.client.get(reverse(f"core:analysis:{view}", args=args))
+        self.assertEqual(page.status_code, 200)
+        self.assertEqual(bool(page.context["retry_transfers"]), models)
+        if models:
+            self.assertContains(page, "synthetic-investigation")
+        self.assertEqual(b"up to eight words" in page.content, search)
+        data = {
+            "submission_id": page.context[
+                "retry_submission" if bulk else "retry_submission_id"
+            ]
+        }
+        url = reverse(f"core:analysis:{action}", args=args)
+        if models or search:
+            self.assertContains(page, 'name="route_token"')
+            rejected = self.client.post(url, data, follow=True)
+            self.assertContains(rejected, "Review the destinations")
+            self.assertFalse(AnalysisRun.objects.filter(previous_run=extract).exists())
+            self.assertFalse(
+                CaseAnalysisBatch.objects.filter(scope__type="failed_retries").exists()
+            )
+            data["route_token"] = page.context["retry_route_token"]
+        else:
+            self.assertNotContains(page, 'name="route_token"')
+        self.assertEqual(self.client.post(url, data).status_code, 302)
+        if bulk:
+            batch = CaseAnalysisBatch.objects.get(scope__type="failed_retries")
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+        return AnalysisRun.objects.get(
+            previous_run=extract, requested_by=self.users["editor"]
+        )
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG, PANDECT_CLOUDFLARE_SEARCH=SEARCH)
+    def test_local_extraction_retry_reviews_retained_text_and_search_transfers(self):
+        extract = self.failed_extraction()
+        retry = self.retry_extraction(extract, bulk=False, models=True, search=True)
+        with patch("core.case_search.hosted.search", return_value=[]) as lookup:
+            process_run(retry.pk)
+        lookup.assert_called_once()
+        self.assertTrue(
+            AnalysisRun.objects.filter(
+                previous_run=retry, external_processing=True
+            ).exists()
+        )
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG, PANDECT_CLOUDFLARE_SEARCH=SEARCH)
+    def test_batch_retry_cannot_gain_followups_when_services_return(self):
+        extract = self.failed_extraction()
+        with self.settings(PANDECT_AI_GATEWAY={}, PANDECT_CLOUDFLARE_SEARCH={}):
+            retry = self.retry_extraction(
+                extract, bulk=True, models=False, search=False
+            )
+        with patch("core.case_search.hosted.search", return_value=[]) as lookup:
+            process_run(retry.pk)
+        lookup.assert_not_called()
+        following = AnalysisRun.objects.filter(previous_run=retry)
+        self.assertTrue(following.filter(operation="entities").exists())
+        self.assertFalse(following.filter(external_processing=True).exists())
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_batch_retry_reviews_only_original_extraction_destinations(self):
+        extract = self.failed_extraction()
+        with self.settings(PANDECT_CLOUDFLARE_SEARCH=SEARCH):
+            retry = self.retry_extraction(extract, bulk=True, models=True, search=False)
+            with patch("core.case_search.hosted.search", return_value=[]) as lookup:
+                process_run(retry.pk)
+        lookup.assert_not_called()
+        self.assertTrue(
+            AnalysisRun.objects.filter(
+                previous_run=retry, external_processing=True
+            ).exists()
+        )
+
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=SEARCH)
+    def test_search_only_extraction_retry_requires_review(self):
+        extract = self.failed_extraction()
+        self.retry_extraction(extract, bulk=False, models=False, search=True)
 
     def test_acknowledgment_preserves_failure_and_requires_current_editor_access(self):
         failed = self.run_for(self.text())
@@ -173,6 +288,41 @@ class FailedRetryTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             AnalysisRun.objects.get(status="queued").previous_run, eligible
         )
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_failed_retry_review_covers_only_eligible_external_destinations(self):
+        note = self.text()
+        self.run_for(note)
+        self.login("editor")
+        processing = reverse("core:analysis:processing", args=[self.case.pk])
+        url = reverse("core:analysis:retry_failed", args=[self.case.pk])
+        page = self.client.get(processing)
+        self.assertNotContains(page, 'name="route_token"')
+        submission = {"submission_id": page.context["retry_submission"]}
+        original = self.run_for(
+            note,
+            "content_events",
+            parameters={"backend": "gateway"},
+            **external_grant_kwargs(self.case, "content_events"),
+        )
+        stale = self.client.post(url, submission, follow=True)
+        self.assertContains(stale, "Review the destinations")
+        self.assertContains(stale, 'name="route_token"')
+        self.assertEqual(len(stale.context["retry_transfers"]), 1)
+        self.assertFalse(CaseAnalysisBatch.objects.exists())
+        submission["route_token"] = stale.context["retry_route_token"]
+        with self.settings(PANDECT_AI_GATEWAY=CONFIG | {"gateway": "new-gateway"}):
+            changed = self.client.post(url, submission, follow=True)
+            self.assertContains(changed, "Review the destinations")
+            self.assertContains(changed, "new-gateway")
+            self.assertFalse(CaseAnalysisBatch.objects.exists())
+            submission["route_token"] = changed.context["retry_route_token"]
+            response = self.client.post(url, submission)
+            batch = CaseAnalysisBatch.objects.get()
+            self.assertEqual(list(batch.scope["executions"]), [original.operation])
+            self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+        self.assertEqual(self.client.post(url, submission).url, response.url)
+        self.assertEqual(AnalysisRun.objects.filter(previous_run=original).count(), 1)
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
     def test_external_retry_respects_the_case_generation_at_preparation(self):

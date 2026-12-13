@@ -652,6 +652,7 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(page, 'name="external_processing"')
         return {
             "submission_id": page.context["form"]["submission_id"].value(),
+            "route_token": page.context["form"].route_token,
             "operation": "content_events",
             "sources": [f"text:{self.note.pk}"],
         }
@@ -670,6 +671,10 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(TaskDelivery.objects.exists())
 
         external_grant_kwargs(self.case, "content_events")
+        review = self.client.post(self.analysis_url, payload)
+        self.assertContains(review, "Review the destinations")
+        self.assertFalse(TaskDelivery.objects.exists())
+        payload["route_token"] = review.context["form"].route_token
         saved = self.client.post(self.analysis_url, payload)
         self.assertEqual(saved.status_code, 302)
         run = AnalysisRun.objects.get()
@@ -677,7 +682,7 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(run.external_processing)
         self.assertEqual(run.parameters["_execution"]["model"], "gpt-6.2-sol")
 
-    def test_new_analysis_uses_updated_configuration_directly(self):
+    def test_source_browsing_refreshes_review_for_updated_configuration(self):
         external_grant_kwargs(self.case, "content_events")
         payload = self.payload()
         with self.settings(PANDECT_AI_GATEWAY=OPENAI | {"openai_key_alias": "changed"}):
@@ -688,6 +693,10 @@ class OpenAIApprovalTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(
                 browsed.context["form"]["sources"].value(), payload["sources"]
             )
+            stale = self.client.post(self.analysis_url, payload)
+            self.assertContains(stale, "Review the destinations")
+            self.assertFalse(AnalysisRun.objects.exists())
+            payload["route_token"] = browsed.context["form"].route_token
             result = self.client.post(self.analysis_url, payload)
         self.assertEqual(result.status_code, 302)
         run = AnalysisRun.objects.get()

@@ -167,6 +167,7 @@
   {% partialdef source_submit inline %}
   <div class="form-layout" id="analysis-source-submit">
     {% if form.transfers %}
+    <input type="hidden" name="route_token" value="{{ form.route_token }}">
     <p>{% if form.includes_local %}This runs local checks and sends{% else %}This sends{% endif %} the following material for analysis.</p>
     {% include 'core/analysis/transfers.html' with transfers=form.transfers only %}
     {% endif %}

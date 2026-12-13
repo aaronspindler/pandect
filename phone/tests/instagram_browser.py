@@ -195,6 +195,38 @@ class InstagramImportBrowserTests(BrowserTestCase):
                 expect(export_folder).to_be_enabled()
                 expect(prepare).to_be_enabled()
                 self.assertFalse(posted_source)
+                # A transport that still returns a response on cancellation
+                # must not advance from the manifest to the source uploads.
+                page.evaluate(
+                    """() => {
+                        const send = window.fetch;
+                        window.fetch = async (url, options) => {
+                            if (!String(url).includes("/manifest/")) {
+                                return send(url, options);
+                            }
+                            window.fetch = send;
+                            const response = await send(url, {
+                                ...options, signal: undefined
+                            });
+                            document.body.dataset.manifestPending = "1";
+                            return new Promise(resolve => {
+                                options.signal.addEventListener(
+                                    "abort", () => resolve(response)
+                                );
+                            });
+                        };
+                    }"""
+                )
+                prepare.click()
+                expect(page.locator("body")).to_have_attribute(
+                    "data-manifest-pending", "1"
+                )
+                page.clock.fast_forward(11000)
+                expect(prepare).to_be_enabled()
+                expect(page.locator("[data-instagram-errors]")).to_contain_text(
+                    "timed out"
+                )
+                self.assertFalse(posted_source)
                 prepare.click()
                 expect(
                     page.get_by_text(

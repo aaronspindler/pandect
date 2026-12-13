@@ -5,7 +5,12 @@ activity. Scroll down for older dates or up for newer dates, skipping empty days
 **Go to date** opens the exact date, even if empty. **Older dates** and
 **Newer dates** also work without scroll loading.
 
-Days follow the account or browser timezone and its daylight-saving transitions.
+Daily timeline and Recorded chronology use the same calendar dates in the
+account or browser timezone. Date filters follow that timezone’s clock changes,
+including summer time for a name such as `CET`.
+If a historical clock change crosses midnight twice, each entry appears on
+its displayed local date, even when that date has two separate time intervals.
+A conversation or trip spanning both intervals appears once on that date.
 **Show UTC times** changes the clock while keeping the selected local day.
 
 Use the Chronology views links to switch between the daily timeline, recorded

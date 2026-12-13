@@ -2,10 +2,12 @@
 
 import re
 from datetime import UTC, date, datetime, time, timedelta
+from itertools import pairwise
 
 from django.core.exceptions import ValidationError
 from django.db.models import CharField, Count, F, Func, Q, Value
 from django.http import Http404
+from django.utils import timezone
 
 from core.evidence.types import CALL_KINDS, FILE_KINDS, KINDS
 from geo.models import PersonLocationEvidence, VehicleLocationEvidence
@@ -118,21 +120,69 @@ def text_sha256(field):
     )
 
 
-def local_date_range(field, *, start=None, end=None):
-    """Add indexable bounds around an exact local-calendar-date filter."""
-    bounds = {}
-    # A UTC offset is shorter than a day. Broad bounds keep the local date
-    # exact even where a timezone transition changes or repeats midnight.
-    day = timedelta(days=1)
-    if start:
-        bounds[f"{field}__date__gte"] = start
-        if start > date.min:
-            bounds[f"{field}__gte"] = datetime.combine(start - day, time.min, UTC)
-    if end:
-        bounds[f"{field}__date__lte"] = end
-        if end < date.max - day:
-            bounds[f"{field}__lt"] = datetime.combine(end + 2 * day, time.min, UTC)
+def _date_intervals(start, stop, zone):
+    """UTC intervals for local dates in [start, stop), with optional open ends."""
+    cuts = set()
+    for boundary in (start, stop):
+        if boundary is None:
+            continue
+        midnight = datetime.combine(boundary, time.min, zone)
+        early, late = sorted(
+            midnight.replace(fold=fold).astimezone(UTC) for fold in (0, 1)
+        )
+        cuts.update((early, late))
+        if early != late:
+            # A clock change skipped or repeated midnight. The date can also
+            # change at the transition itself, between the two UTC candidates.
+            before = early.astimezone(zone).utcoffset()
+            while (seconds := (late - early) // timedelta(seconds=1)) > 1:
+                middle = early + timedelta(seconds=seconds // 2)
+                if middle.astimezone(zone).utcoffset() == before:
+                    early = middle
+                else:
+                    late = middle
+            cuts.add(late)
+    if start is None:
+        yield None, min(cuts)
+    for left, right in pairwise(sorted(cuts)):
+        day = left.astimezone(zone).date()
+        if (start is None or start <= day) and (stop is None or day < stop):
+            yield left, right
+    if stop is None:
+        yield max(cuts), None
+
+
+def local_day_intervals(day, zone):
+    """Return the UTC intervals whose local date is day, including split days."""
+    return list(_date_intervals(day, day + timedelta(days=1), zone))
+
+
+def in_intervals(field, intervals):
+    """Match timestamps in any half-open interval. A skipped date has none."""
+    bounds = Q(pk__in=[])
+    for start, end in intervals:
+        if start is None:
+            bounds |= Q(**{field + "__lt": end})
+        elif end is None:
+            bounds |= Q(**{field + "__gte": start})
+        else:
+            bounds |= Q(**{field + "__gte": start, field + "__lt": end})
     return bounds
+
+
+def local_date_range(field, *, start=None, end=None, zone=None):
+    """Use the displayed timezone rules and indexable UTC timestamp bounds."""
+    if start is None and end is None:
+        return Q()
+    # Midnight at the calendar limits can overflow during conversion to UTC.
+    if start == date.min:
+        start = None
+    stop = end + timedelta(days=1) if end and end < date.max else None
+    if start is None and stop is None:
+        return Q(**{field + "__isnull": False})
+    return in_intervals(
+        field, _date_intervals(start, stop, zone or timezone.get_current_timezone())
+    )
 
 
 def evidence_counts_by_type(case, *, archived):

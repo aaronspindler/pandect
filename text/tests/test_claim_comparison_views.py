@@ -13,7 +13,11 @@ from core.analysis.errors import AnalysisError, error_message
 from core.analysis.form_base import SOURCE_PAGE_SIZE
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import external_grant_kwargs, preview_image_bytes
+from core.analysis.tests.testing import (
+    external_grant_kwargs,
+    preview_image_bytes,
+    reviewed_retry,
+)
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
@@ -467,7 +471,12 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(hasattr(original, "result"))
 
         retry_url = reverse("core:analysis:retry", args=[self.case.pk, original.pk])
-        self.assertEqual(self.client.post(retry_url).status_code, 302)
+        self.assertEqual(
+            self.client.post(
+                retry_url, reviewed_retry(self.client, original)
+            ).status_code,
+            302,
+        )
         retry = AnalysisRun.objects.get(previous_run=original)
         self.assertEqual(retry.inputs, original.inputs)
         self.assertEqual(retry.parameters, original.parameters)

@@ -1,3 +1,5 @@
+.processing-page { container: processing-area / inline-size; }
+
 .processing-header,
 .processing-toolbar {
   display: flex;
@@ -181,25 +183,25 @@
 .processing-history .analysis-history-filters { margin-block: .75rem; }
 .processing-history .analysis-history-filters .field { flex-basis: 11rem; }
 
-@media (min-width: 40rem) {
+@container processing-area (min-width: 40rem) {
   .processing-summary { grid-template-columns: repeat(5, minmax(0, 1fr)); }
   .processing-summary-link:first-child { border-end-start-radius: .6875rem; }
   .processing-summary-link:last-child { border-start-end-radius: .6875rem; }
 }
 
-@media (width < 40rem) {
+@container processing-area (width < 40rem) {
   .processing-summary-link:first-child { grid-column: 1 / -1; border-start-end-radius: .6875rem; }
   .processing-summary-link:nth-child(4) { border-end-start-radius: .6875rem; }
 }
 
-@media (width < 55rem) {
+@container processing-area (width < 55rem) {
   .processing-page .analysis-history-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 40%);
   }
   .processing-row-aside { display: flex; flex-wrap: wrap; justify-content: flex-end; }
 }
 
-@media (width < 40rem) {
+@container processing-area (width < 40rem) {
   .processing-page .analysis-history-row { grid-template-columns: minmax(0, 1fr); }
   .processing-row-aside { justify-content: flex-start; align-items: baseline; text-align: start; }
 }

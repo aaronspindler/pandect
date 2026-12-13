@@ -723,6 +723,87 @@ class AnalysisBrowserTests(BrowserTestCase):
         self._complete(run.pk)
         return run.pk
 
+    def test_identifier_list_position_and_standalone_source_targets(self):
+        body = "\n".join(f"contact{n}@example.test" for n in range(26))
+        notes = [
+            TextEvidence.objects.create(
+                case=self.case, uploaded_by=self.owner, title=chr(65 + n), body=body
+            )
+            for n in range(26)
+        ]
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(note.pk)} for note in notes],
+        )
+        self._complete(run.pk)
+        url = self.url("core:analysis:connections", case_id=self.case.pk)
+        for engine in self.engines:
+            for scripts in (False, True):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(
+                        engine, java_script_enabled=scripts, has_touch=True
+                    ) as (_, page),
+                ):
+                    self.authenticate(page, self.viewer)
+                    filters = "identifier_type=email&" if scripts else ""
+                    listing = f"{url}?{filters}page=2"
+                    page.goto(listing)
+                    group = page.locator("a.analysis-finding-link")
+                    target = group.get_attribute("id")
+                    group.press("Enter")
+                    expect(page.get_by_text("Page 1 of 2")).to_be_visible()
+                    first = page.locator(".analysis-finding-rows li").first
+                    source = first.locator("small a")
+                    finding = first.locator("a").first
+                    for width, size in (
+                        (1440, "100%"),
+                        (390, "100%"),
+                        (320, "100%"),
+                        (320, "200%"),
+                    ):
+                        page.set_viewport_size({"width": width, "height": 850})
+                        page.evaluate(
+                            "size => document.documentElement.style.fontSize = size",
+                            size,
+                        )
+                        self._assert_reflow(page)
+                        source.focus()
+                        expect(source).to_be_focused()
+                        box = source.bounding_box()
+                        self.assertGreaterEqual(box["height"], 44)
+                        self.assertGreaterEqual(box["width"], 44)
+                        above = finding.bounding_box()
+                        self.assertLessEqual(above["y"] + above["height"], box["y"])
+                        below = (
+                            page.locator(".analysis-finding-rows li")
+                            .nth(1)
+                            .bounding_box()
+                        )
+                        self.assertLessEqual(box["y"] + box["height"], below["y"])
+                    if scripts:
+                        source.evaluate(
+                            "link => link.scrollIntoView({block: 'center'})"
+                        )
+                        expect(source).to_be_in_viewport()
+                        self.capture(page, engine, "identifier-sources-large-text")
+                    source_url = urljoin(page.url, source.get_attribute("href"))
+                    source.tap()
+                    expect(page).to_have_url(source_url)
+                    page.go_back()
+                    page.get_by_role("navigation", name="Connection pages").get_by_text(
+                        "Next"
+                    ).click()
+                    expect(page.get_by_text("Page 2 of 2")).to_be_visible()
+                    page.get_by_role("link", name="Back to repeated identifiers").press(
+                        "Enter"
+                    )
+                    expect(page).to_have_url(f"{listing}#{target}")
+                    expect(group).to_be_in_viewport()
+                    expect(group).to_be_focused()
+
     def test_message_analysis_sources_and_keyboard_flow_without_javascript(self):
         person = Person.objects.get(case=self.case)
         message = TextMessageEvidence.objects.create(
@@ -926,6 +1007,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 latest = page.get_by_role("region", name="Latest records")
                 expect(latest.locator("time")).to_have_count(3)
                 expect(latest.get_by_text("Finding", exact=True)).to_have_count(0)
+                expect(
+                    page.get_by_role("link", name="Review top findings")
+                ).to_have_count(0)
                 self.capture(page, engine, "case-tools-evidence-only")
                 self.db(self._many_findings)
                 page.goto(index_url)

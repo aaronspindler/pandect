@@ -278,6 +278,7 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
                 "operation": "text_topics",
                 "submission_id": str(uuid4()),
                 "sources": [f"text:{note.pk}"],
+                "route_token": self.client.get(picker).context["form"].route_token,
                 "include_summary": "on",
             },
             follow=True,

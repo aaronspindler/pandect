@@ -67,9 +67,7 @@ class PersonWritingForm(forms.Form):
 def _periods(case, attributed, data, periods):
     for period in periods:
         start, end = data.get(f"{period}_start"), data.get(f"{period}_end")
-        rows = attributed.filter(
-            **local_date_range("occurred_at", start=start, end=end)
-        )
+        rows = attributed.filter(local_date_range("occurred_at", start=start, end=end))
         if start or end:
             rows = rows.filter(~is_date_only_message(case))
         yield rows

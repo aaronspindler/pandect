@@ -20,7 +20,11 @@ from core.analysis.execution import (
 )
 from core.analysis.retries import failed_checks, retry_analysis
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import revoke_case_execution
+from core.analysis.tests.testing import (
+    retry_token,
+    reviewed_retry,
+    revoke_case_execution,
+)
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisRun, CaseAnalysisBatch
@@ -395,7 +399,7 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         self.login("editor")
         response = self.client.post(
             reverse("core:analysis:retry", args=[self.case.pk, prior.pk]),
-            {"submission_id": uuid4()},
+            reviewed_retry(self.client, prior),
         )
         self.assertEqual(response.status_code, 302)
         rerun = self.runs.get(previous_run=prior)
@@ -422,7 +426,10 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(detail, "Start another run with active messages")
         response = self.client.post(
             reverse("core:analysis:retry", args=[self.case.pk, prior.pk]),
-            {"submission_id": uuid4()},
+            {
+                "submission_id": uuid4(),
+                "route_token": detail.context["retry_route_token"],
+            },
         )
         self.assertEqual(response.status_code, 302)
         retry = self.runs.get(previous_run=prior)
@@ -581,7 +588,10 @@ class MessageLeadScanTests(EvidenceViewTestMixin, TestCase):
         revoke_case_execution(self.case)
         self.enable_automation(publish=False)
         retry, created, error = retry_analysis(
-            self.users["editor"], self.case.pk, first.pk
+            self.users["editor"],
+            self.case.pk,
+            first.pk,
+            route_token=retry_token(self.case, self.users["editor"], first),
         )
         self.assertEqual((created, error, retry.batch_id), (True, "", batch.pk))
         # The watchdog monitors this attempt under its current grant even though

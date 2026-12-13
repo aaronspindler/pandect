@@ -2,7 +2,7 @@
 
 from datetime import UTC, date, datetime, time, timedelta
 from heapq import merge
-from itertools import islice
+from itertools import islice, pairwise
 from operator import itemgetter
 from sys import maxsize
 
@@ -14,7 +14,12 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import case_context
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import (
+    in_intervals,
+    local_date_range,
+    local_day_intervals,
+    scoped_evidence,
+)
 from core.evidence.source_clocks import (
     attach_daily_message_clocks,
     set_call_interval,
@@ -51,18 +56,13 @@ ROW_LABELS = KIND_LABELS | {
 }
 
 
-def _local_midnight(day):
-    return timezone.make_aware(datetime.combine(day, time.min))
-
-
 class DayForm(forms.Form):
     day = forms.DateField(label="Date", widget=forms.DateInput(attrs={"type": "date"}))
 
     def clean_day(self):
         day = self.cleaned_data["day"]
         try:
-            self.start = _local_midnight(day).astimezone(UTC)
-            self.end = _local_midnight(day + DAY).astimezone(UTC)
+            self.intervals = local_day_intervals(day, timezone.get_current_timezone())
         except OverflowError as error:
             raise forms.ValidationError(
                 "Choose a date with a valid start and end in this timezone."
@@ -70,57 +70,81 @@ class DayForm(forms.Form):
         return day
 
 
-def _timeline_day(stamp):
-    day = timezone.localdate(stamp)
-    # A change near midnight can make the wall date disagree with the
-    # half-open interval used to load a timeline section.
-    if day < date.max and stamp >= _local_midnight(day + DAY):
-        return day + DAY
-    if day > date.min and stamp < _local_midnight(day):
-        return day - DAY
-    return day
-
-
-def _nearest_recorded_day(case, *, boundary=None, forward=False):
+def _nearest_stamp(case, *, start=None, end=None, forward=False):
     # Each source contributes at most one timestamp, including on large imports.
     order = "stamp" if forward else "-stamp"
-    lookup = "__gte" if forward else "__lt"
     branches = []
     for kind in KINDS:
         for field, _ in timestamp_fields(kind, "all"):
             records = scoped_evidence(case, kind).filter(is_archived=False)
             query = timestamp_records(records, case, kind, field)
-            if boundary is not None:
-                query = query.filter(**{field + lookup: boundary})
+            query = query.filter(local_date_range(field, start=start, end=end))
             branches.append(
                 query.annotate(stamp=F(field))
                 .values_list("stamp", flat=True)
                 .order_by(order)[:1]
             )
-    stamp = branches[0].union(*branches[1:], all=True).order_by(order).first()
-    return _timeline_day(stamp) if stamp else None
+    return branches[0].union(*branches[1:], all=True).order_by(order).first()
 
 
-def _adjacent_populated_day(case, day, boundary, *, forward=False):
-    recorded = _nearest_recorded_day(case, boundary=boundary, forward=forward)
-    if recorded is None:
+def _nearest_recorded_day(case, *, day=None, forward=False):
+    if day == (date.max if forward else date.min):
         return None
-    # A day between the boundary and the nearest original can have entries
-    # only if a validated trip spans the boundary into that day.
-    instant = boundary if forward else boundary - timedelta.resolution
-    adjacent = _timeline_day(instant)
-    trip_day_is_closer = (
-        day < adjacent < recorded if forward else recorded < adjacent < day
-    )
-    if trip_day_is_closer and daily_trip_covers(case, instant):
-        return adjacent
+    start = day + DAY if day and forward else None
+    end = day - DAY if day and not forward else None
+    stamp = _nearest_stamp(case, start=start, end=end, forward=forward)
+    if stamp is None:
+        return None
+    candidate = timezone.localdate(stamp)
+    # A later instant can belong to an earlier date in a rollback across
+    # midnight. Check the intervening date only for split days, keeping the
+    # normal seek ordered on indexed timestamps.
+    if date.min < candidate < date.max:
+        intervals = local_day_intervals(candidate, timezone.get_current_timezone())
+        for (_, before), (after, _) in pairwise(intervals):
+            if before == after:
+                continue
+            other = timezone.localdate(before)
+            if (start and other < start) or (end and other > end):
+                continue
+            if (other < candidate) == forward and (
+                _nearest_stamp(case, start=other, end=other)
+                or daily_trip_covers(case, before)
+            ):
+                return other
+    return candidate
+
+
+def _adjacent_populated_day(case, day, intervals, *, forward=False):
+    recorded = _nearest_recorded_day(case, day=day, forward=forward)
+    if recorded is None and len(intervals) < 2:
+        return None
+    # A trip can continue into a date with no originals. A split day has
+    # multiple boundaries, even when both trip endpoints fall on this day.
+    if not intervals:
+        # A skipped date has no duration. Seek either side of the jump.
+        jump = timezone.make_aware(datetime.combine(day + DAY, time.min)).astimezone(
+            UTC
+        )
+        intervals = [(jump, jump)]
+    for start, end in intervals:
+        instant = end if forward else start - timedelta.resolution
+        adjacent = timezone.localdate(instant)
+        if adjacent == day or (adjacent > day) != forward:
+            continue
+        if recorded is not None and (
+            adjacent >= recorded if forward else adjacent <= recorded
+        ):
+            continue
+        if daily_trip_covers(case, instant):
+            return adjacent
     return recorded
 
 
-def _collected(case, start, end):
+def _collected(case, intervals):
     queries = [
         scoped_evidence(case, kind)
-        .filter(is_archived=False, collected_at__gte=start, collected_at__lt=end)
+        .filter(in_intervals("collected_at", intervals), is_archived=False)
         .annotate(source_kind=Value(kind))
         .order_by()
         .values("id", "collected_at", "source_kind", "title")
@@ -143,10 +167,10 @@ def _collected(case, start, end):
         }
 
 
-def _calls(case, kind, start, end):
+def _calls(case, kind, intervals):
     calls = (
         scoped_evidence(case, kind)
-        .filter(is_archived=False, occurred_at__gte=start, occurred_at__lt=end)
+        .filter(in_intervals("occurred_at", intervals), is_archived=False)
         .select_related("sender", "recipient", "import_row__batch")
         .defer("import_row__batch__selection", "import_row__overlap_candidates")
         .order_by("occurred_at", "pk")
@@ -160,12 +184,12 @@ def _calls(case, kind, start, end):
         }
 
 
-def _day_page(case, start, end, number):
+def _day_page(case, intervals, number):
     entries = merge(
-        daily_message_rows(case, start, end),
-        daily_location_rows(case, start, end),
-        *(_calls(case, kind, start, end) for kind in CALL_KINDS),
-        _collected(case, start, end),
+        daily_message_rows(case, intervals),
+        daily_location_rows(case, intervals),
+        *(_calls(case, kind, intervals) for kind in CALL_KINDS),
+        _collected(case, intervals),
         key=itemgetter("at"),
     )
     offset = (number - 1) * PAGE_SIZE
@@ -227,7 +251,7 @@ def daily_chronology(request, case):
         raise Http404("Timeline page unavailable.") from None
     if not 1 <= page < maxsize // PAGE_SIZE:
         raise Http404("Timeline page unavailable.")
-    rows, more = _day_page(case, form.start, form.end, page)
+    rows, more = _day_page(case, form.intervals, page)
     for row in rows:
         row["label"] = ROW_LABELS[row["kind"]]
         row.setdefault("start_at", row["at"])
@@ -240,8 +264,8 @@ def daily_chronology(request, case):
             "core:evidence:chronology", args=(case.pk,), query=recorded
         ),
         rows=rows,
-        previous_day=_adjacent_populated_day(case, day, form.start),
-        next_day=_adjacent_populated_day(case, day, form.end, forward=True),
+        previous_day=_adjacent_populated_day(case, day, form.intervals),
+        next_day=_adjacent_populated_day(case, day, form.intervals, forward=True),
         page_number=page,
         previous_page=page - 1 if page > 1 else None,
         next_page=page + 1 if more else None,

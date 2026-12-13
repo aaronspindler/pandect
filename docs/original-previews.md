@@ -91,7 +91,8 @@ and external services are enabled. Saved suggestions stay readable with services
 **Audio markers** shows local signal measurements, including near-silent ranges
 and changes in peak level. With **Skip quiet sections** enabled, the player steps
 over sustained near-silence on the original time scale. The control starts off.
-Use **Play skipped section** to hear the interval. Explicit seeks and citations
+Use **Play skipped section** to hear the interval again. The player allows
+one millisecond of seek rounding at the start of a replay. Explicit seeks and citations
 take priority over automatic skipping. A faint sound may fall below the
 measurement threshold, so leave skipping off when listening for low-level detail.
 

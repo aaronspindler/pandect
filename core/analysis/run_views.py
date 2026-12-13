@@ -21,6 +21,7 @@ from core.analysis.address_estimates import (
     require_current_geocode_reviews,
     set_address_estimate,
 )
+from core.analysis.approval import REVIEW_TRANSFERS
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
     execution_destination,
@@ -39,8 +40,15 @@ from core.analysis.navigation import (
 )
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import measurement_formatter
+from core.analysis.published import earlier_identifier_rules
 from core.analysis.result_reader import retained_result_context
-from core.analysis.retries import acknowledge_failure, retry_analysis, retry_route
+from core.analysis.retries import (
+    acknowledge_failure,
+    retry_analysis,
+    retry_notice,
+    retry_route,
+    retry_scope,
+)
 from core.analysis.services import cancel_run, case_run
 from core.analysis.source_resolution import resolve_active_inputs
 from core.analysis.transcription_compare_views import (
@@ -434,6 +442,7 @@ def _add_run_actions(request, context):
         and run.operation != TRANSCRIPTION_COMPARISON
         and finished
     )
+    context["older_identifier_rules"] = earlier_identifier_rules(run)
     if (
         run.operation == TRANSCRIPTION_COMPARISON
         and run.previous_run_id
@@ -459,10 +468,13 @@ def _add_run_actions(request, context):
         context["can_retry"] = False
     elif context["can_edit"] and context["can_retry"]:
         try:
-            retry_route(case, run)
+            _, route = retry_route(case, run)
         except AnalysisError:
             context["can_retry"] = False
             context["retry_blocked"] = "The service for this run is unavailable."
+        else:
+            scope = retry_scope(case, run=run, route=route)
+            context.update(retry_notice(case, request.user, scope, run_id=run.pk))
 
 
 @product_login_required
@@ -549,14 +561,20 @@ def acknowledge(request, case_id, run_id):
 @require_POST
 def retry(request, case_id, run_id):
     run, created, issue = retry_analysis(
-        request.user, case_id, run_id, submission_id=request.POST.get("submission_id")
+        request.user,
+        case_id,
+        run_id,
+        submission_id=request.POST.get("submission_id"),
+        route_token=request.POST.get("route_token", ""),
     )
     if issue:
         reason = (
             "The inputs changed or are no longer available. Start a new analysis "
             "and review its source selection."
         )
-        if issue == "prior_run_active":
+        if issue == "review_transfers":
+            reason = REVIEW_TRANSFERS
+        elif issue == "prior_run_active":
             reason = (
                 "Cancel the earlier run before starting another attempt. Confirm a "
                 "stopped worker before recovering abandoned work."

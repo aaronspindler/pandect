@@ -11,8 +11,8 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.http import Http404
 
-from cases.external import external_services_allowed
 from cases.permissions import get_case, require_verified_email
+from core.analysis.approval import require_transfer_review, transfer_confirmation
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
     GEOGRAPHIC,
@@ -27,6 +27,7 @@ from core.analysis.history import (
     communication_selection,
     comparison_parameters,
     location_selection,
+    wording_search_revision,
     wording_selection,
 )
 from core.analysis.operations import OPERATIONS
@@ -40,6 +41,7 @@ from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, KINDS, LOCATION
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.storage import private_file
 from phone.models import CallEvidenceAttachment
+from text.analysis import passages
 
 MODEL_PARAMETERS = {
     "transcription": {},
@@ -76,7 +78,7 @@ def reprocessing_executions():
 
 
 def analysis_scope(case, kinds):
-    """Freeze the case's selected AI routes and eligible geographic services."""
+    """Freeze the case's model routes, geographic services and search destination."""
     kinds = set(kinds)
     audio_routes = (
         selected_ai_executions(case, "transcription", {})
@@ -110,9 +112,7 @@ def analysis_scope(case, kinds):
                 executions[f"{operation}:{backend}"] = route
     return {
         "analysis_version": ANALYSIS_VERSION,
-        "search_revision": str(case.external_ai_revision)
-        if external_services_allowed(case)
-        else "",
+        "search_revision": wording_search_revision(case),
         "executions": executions,
         "external_grants": {
             key.partition(":")[0]: case_grant_revision(
@@ -124,6 +124,17 @@ def analysis_scope(case, kinds):
     }
 
 
+def reprocessing_confirmation(case, actor, kinds, scope, *, evidence_id=None):
+    routes = scope["executions"]
+    return transfer_confirmation(
+        case,
+        actor,
+        ["reprocess", sorted(kinds), str(evidence_id), list(routes)],
+        routes.values(),
+        indexing=scope["search_revision"],
+    )
+
+
 def validate_reprocessing_executions(batch):
     current = reprocessing_executions()
     if any(
@@ -133,7 +144,9 @@ def validate_reprocessing_executions(batch):
 
 
 @transaction.atomic
-def start_reprocessing(actor, case_id, *, submission_id, kinds):
+def start_reprocessing(
+    actor, case_id, *, submission_id, kinds, reviewed_kinds=(), route_token=""
+):
     case = get_case(actor, case_id, edit=True, lock=True)
     if not isinstance(kinds, (list, tuple)) or not kinds or set(kinds) - KINDS.keys():
         raise ValidationError("Choose at least one supported evidence type.")
@@ -151,6 +164,12 @@ def start_reprocessing(actor, case_id, *, submission_id, kinds):
             )
         return existing, False
     scope = {"type": "reprocess", "kinds": kinds} | analysis_scope(case, kinds)
+    # One notice covers every checkbox, including those the investigator cleared.
+    shown = sorted(set(reviewed_kinds).union(kinds))
+    review_scope = scope if shown == kinds else analysis_scope(case, shown)
+    require_transfer_review(
+        route_token, reprocessing_confirmation(case, actor, shown, review_scope)
+    )
     if (
         CaseAnalysisBatch.objects.filter(
             case=case,
@@ -293,6 +312,14 @@ def _preparation_error_code(error):
     return "source_unavailable"
 
 
+def _followup_allowed(batch, previous_run, operation):
+    # A separate request reusing the extraction has its own reviewed scope.
+    if not previous_run or previous_run.batch_id != batch.pk:
+        return True
+    reviewed = previous_run.parameters.get("_retry_followups")
+    return reviewed is None or operation in reviewed
+
+
 def _queue(
     batch,
     operation,
@@ -314,6 +341,15 @@ def _queue(
     )
     route = batch.scope["executions"].get(key)
     if (purpose or operation in GEOGRAPHIC) and not route:
+        return
+    if purpose and not _followup_allowed(batch, previous_run, operation):
+        _error(
+            batch,
+            choices[0]["kind"],
+            choices[0]["id"],
+            "retry_approval_required",
+            operation=operation,
+        )
         return
     versioned = batch.scope.get("analysis_version") == ANALYSIS_VERSION
     parameters = parameters | {
@@ -450,9 +486,13 @@ def _text_checks(
                     queue("sessions", group, parameters)
                 queue("comm_patterns", group, parameters)
     if local_checks:
-        for choices in _groups(entries, count=min(50, limit), characters=100_000):
+        for choices in _groups(
+            entries,
+            count=min(passages.MAX_SOURCES, limit),
+            characters=passages.MAX_CHARACTERS,
+        ):
             selection, parameters = choices, {}
-            if history:
+            if history and _followup_allowed(batch, previous_run, "wording_search"):
                 case, rows = history
                 selection = wording_selection(
                     case,

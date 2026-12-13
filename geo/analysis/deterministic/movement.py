@@ -647,12 +647,15 @@ def travel_discrepancies(sources, parameters):
     gap = number(parameters, "gap_minutes") * 60
     radius = number(parameters, "distance_m")
     items = _gap_findings(sources, parameters)
+    transitions = 0
+    gaps = len(items)
     for track in _tracks(sources).values():
         for first, second in pairwise(track):
+            transitions += 1
             seconds = (observed_time(second) - observed_time(first)).total_seconds()
-            distance = distance_m(observation_point(first), observation_point(second))
             if seconds > gap:
                 continue
+            distance = distance_m(observation_point(first), observation_point(second))
             if seconds == 0 and distance > radius:
                 items.append(
                     location_item(
@@ -690,10 +693,16 @@ def travel_discrepancies(sources, parameters):
                         )
                     )
     return output(
-        "Review apparently incompatible transitions and sampling gaps.",
+        "Review apparently incompatible transitions and sampling gaps."
+        if transitions
+        else "Choose at least two timed positions for the same person or vehicle.",
         items=items,
         metrics=observation_metrics(sources)
-        | {"Reported discrepancies or gaps": len(items)},
+        | {
+            "Transitions compared": transitions,
+            "Transitions within gap limit": transitions - gaps,
+            "Reported discrepancies or gaps": len(items),
+        },
         warnings=observation_warnings(sources, movement=True),
-        outcome="complete" if _tracks(sources) else "insufficient",
+        outcome="complete" if transitions else "insufficient",
     )

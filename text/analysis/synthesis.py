@@ -8,6 +8,7 @@ from core.analysis.dependencies import validate_references as validate_reference
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.models import AnalysisResult
+from text.analysis.ai import quotation_start
 
 MAX_CHARACTERS = 64_000
 
@@ -230,7 +231,7 @@ def synthesize(sources, parameters, *, infer=None):
         or not isinstance(response.get("unknowns"), list)
         or len(response["unknowns"]) > 20
         or any(
-            not isinstance(value, str) or not 1 <= len(value) <= 2000
+            not isinstance(value, str) or len(value) > 2000 or not value.strip()
             for value in response["unknowns"]
         )
     ):
@@ -242,9 +243,10 @@ def synthesize(sources, parameters, *, infer=None):
     for candidate in response["items"]:
         if (
             not isinstance(candidate, dict)
-            or candidate.get("section") not in {"supported", "contrary"}
+            or candidate.get("section") not in ("supported", "contrary")
             or not isinstance(candidate.get("text"), str)
-            or not 1 <= len(candidate["text"]) <= 4000
+            or len(candidate["text"]) > 4000
+            or not candidate["text"].strip()
             or not isinstance(candidate.get("citations"), list)
             or not 1 <= len(candidate["citations"]) <= 10
         ):
@@ -255,25 +257,12 @@ def synthesize(sources, parameters, *, infer=None):
         for citation in candidate["citations"]:
             if not isinstance(citation, dict):
                 raise ValidationError("A synthesis citation is invalid.")
-            record = by_id.get(citation.get("record_id"))
+            record_id = citation.get("record_id")
+            record = by_id.get(record_id) if isinstance(record_id, str) else None
             quote = citation.get("quote")
-            if (
-                record is None
-                or not isinstance(quote, str)
-                or not 1 <= len(quote) <= 4000
-            ):
+            if record is None:
                 raise ValidationError("A synthesis quotation is unavailable.")
-            start = citation.get("start")
-            if start is None and record["text"].count(quote) == 1:
-                start = record["text"].find(quote)
-            if (
-                type(start) is not int
-                or start < 0
-                or record["text"][start : start + len(quote)] != quote
-            ):
-                raise ValidationError(
-                    "A synthesis quotation does not match its exact record."
-                )
+            start = quotation_start(record["text"], quote, citation.get("start"))
             source_ids.extend(record["source_ids"])
             if record["type"] == "prior_finding":
                 finding_citations.append(

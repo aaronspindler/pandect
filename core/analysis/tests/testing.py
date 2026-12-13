@@ -7,6 +7,7 @@ import wave
 from types import SimpleNamespace
 from uuid import uuid4
 
+from django.urls import reverse
 from PIL import Image, ImageDraw, PngImagePlugin
 
 from core.analysis.sources import Source
@@ -33,6 +34,31 @@ def approve_case_execution(case, owner, executions):
         "executions": executions,
     }
     case.save(update_fields=("external_ai_enabled", "external_analysis_approval"))
+
+
+def reprocessing_token(case, actor, kinds, *, evidence_id=None):
+    from core.analysis.reprocessing import analysis_scope, reprocessing_confirmation
+
+    return reprocessing_confirmation(
+        case, actor, kinds, analysis_scope(case, kinds), evidence_id=evidence_id
+    )
+
+
+def reviewed_retry(client, run):
+    page = client.get(reverse("core:analysis:detail", args=[run.case_id, run.pk]))
+    return {
+        "submission_id": page.context["retry_submission_id"],
+        "route_token": page.context["retry_route_token"],
+    }
+
+
+def retry_token(case, actor, run):
+    from core.analysis.retries import retry_confirmation, retry_route, retry_scope
+
+    _, route = retry_route(case, run)
+    return retry_confirmation(
+        case, actor, retry_scope(case, run=run, route=route), run_id=run.pk
+    )
 
 
 def external_grant_kwargs(case, operation):

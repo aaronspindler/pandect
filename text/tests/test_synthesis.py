@@ -204,6 +204,38 @@ class SynthesisTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(result["outcome"], "empty")
         self.assertEqual(result["items"], [])
 
+    def test_overlapping_or_blank_quotes_cannot_supply_an_implicit_anchor(self):
+        note = self.make_text(body="yes yes yes")
+        choice = {"kind": "text", "id": str(note.pk)}
+        run = self.start(
+            self.parameters | {"text_source_ids": [source_id(choice)]}, [choice]
+        )
+        sources = resolve_inputs(run, self.case)
+        record_id = "source:" + source_id(choice)
+        for quote, offsets, code in (
+            (" ", {"start": 3}, "model_citation_source"),
+            ("yes yes", {}, "model_quote_offset_required"),
+            ("yes yes", {"start": 1}, "model_quote_mismatch"),
+        ):
+            with (
+                self.subTest(quote=quote, offsets=offsets),
+                self.assertRaises(ValidationError) as error,
+            ):
+                synthesize(
+                    sources,
+                    run.parameters,
+                    infer=Mock(return_value=self.response(record_id, quote, **offsets)),
+                )
+            self.assertEqual(error.exception.code, code)
+        result = synthesize(
+            sources,
+            run.parameters,
+            infer=Mock(return_value=self.response(record_id, "yes yes", start=4)),
+        )
+        self.assertEqual(
+            result["items"][0]["anchors"], [sources[0].anchor(start=4, end=11)]
+        )
+
     def test_raw_structured_input_and_overlong_question_are_rejected(self):
         location = LocationEvidence.objects.create(
             case=self.case,

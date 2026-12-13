@@ -29,6 +29,7 @@
 
   {% if not active_count %}<p class="notice" role="status">No active evidence is available. <a href="{% url 'core:evidence:create' case.pk %}">Add evidence</a> to start processing.</p>{% endif %}
   {% if active_count %}
+    {% if route_token %}<input type="hidden" name="route_token" value="{{ route_token }}">{% endif %}
     <p>Reprocessing covers every active record of the checked types. Earlier results stay in history.</p>
     {% if search_permitted %}<p>Cloudflare AI Search may index eligible passages and source details.</p>{% endif %}
     {% if transfers %}<p>Depending on the checked types, applicable checks may send the following material.</p>

@@ -60,6 +60,9 @@
 .source-list { list-style: none; padding: 0; margin: 0 0 1rem; }
 .source-list li { padding-block: .5rem; overflow-wrap: anywhere; border-bottom: 1px solid var(--divider); }
 .source-list a { display: inline-flex; align-items: center; min-height: 44px; }
+.source-list a,
+.analysis-finding-rows .record-link,
+.analysis-group-heading .record-link { min-width: 44px; }
 .analysis-reference + .analysis-reference { border-top: 1px solid var(--divider); padding-top: 1.5rem; margin-top: 1.5rem; }
 .analysis-finding figure { margin-inline: 0; }
 .analysis-finding figcaption { color: var(--secondary); font-size: .875rem; margin-top: .5rem; max-width: 70ch; }
@@ -161,6 +164,8 @@
   color: var(--secondary);
   font-size: .875rem;
 }
+
+.analysis-finding-link small > .record-link { margin-block: .375rem; }
 
 .analysis-highlights .analysis-finding-link > small {
   flex-shrink: 0;

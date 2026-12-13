@@ -226,24 +226,150 @@ class DailyChronologyTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(omitted.context["previous_day"], date(2011, 12, 29))
         self.assertEqual(omitted.context["next_day"], date(2011, 12, 31))
 
-    def test_navigation_uses_rendered_day_when_local_clock_rolls_back_past_midnight(
+    def test_navigation_follows_calendar_day_when_clock_rolls_back_past_midnight(
         self,
     ):
         viewer = self.users["viewer"]
         viewer.timezone = "America/St_Johns"
         viewer.save(update_fields=["timezone"])
         midnight = datetime(2006, 10, 29, 2, 30, tzinfo=UTC)
-        self.text(collected_at=midnight - timedelta(minutes=5))
-        # This original displays a repeated 23:10 but follows the first midnight.
-        latest = self.text(collected_at=midnight + timedelta(minutes=10))
+        early = self.text(collected_at=midnight - timedelta(minutes=5))
+        late = self.text(collected_at=midnight + timedelta(minutes=10))
         self.login("viewer")
+        self.assertEqual(self.day().context["day"], date(2006, 10, 28))
+        self.assertIsNone(self.day("2006-10-28").context["next_day"])
+        self.assertEqual(
+            self.day("2006-10-29").context["previous_day"], date(2006, 10, 28)
+        )
+        at_midnight = self.text(collected_at=midnight)
         first = self.day("2006-10-28")
+        self.assertEqual(
+            [row["id"] for row in first.context["rows"]], [early.pk, late.pk]
+        )
         self.assertEqual(first.context["next_day"], date(2006, 10, 29))
         last = self.day()
         self.assertEqual(last.context["day"], date(2006, 10, 29))
-        self.assertEqual([row["id"] for row in last.context["rows"]], [latest.pk])
+        self.assertEqual([row["id"] for row in last.context["rows"]], [at_midnight.pk])
         self.assertEqual(last.context["previous_day"], date(2006, 10, 28))
         self.assertIsNone(last.context["next_day"])
+
+    def test_timezone_name_uses_displayed_summer_offset_for_every_range(self):
+        viewer = self.users["viewer"]
+        viewer.timezone = "CET"
+        viewer.save(update_fields=["timezone"])
+        self.login("viewer")
+        # ZoneInfo observes summer time for CET. PostgreSQL can parse that
+        # same name as the fixed +01:00 abbreviation.
+        before = self.text(collected_at=datetime(2026, 7, 3, 21, 59, tzinfo=UTC))
+        after = self.text(collected_at=datetime(2026, 7, 3, 22, tzinfo=UTC))
+        july3, july4 = "2026-07-03", "2026-07-04"
+        timeline = self.day(july4)
+        self.assertEqual(timeline.context["previous_day"], date(2026, 7, 3))
+        self.assertEqual(self.day(july3).context["next_day"], date(2026, 7, 4))
+        for query, expected in (
+            ({"start": july4}, [after.pk]),
+            ({"end": july3}, [before.pk]),
+            ({"start": july4, "end": july4}, [after.pk]),
+            ({"start": july3, "end": july4}, [before.pk, after.pk]),
+            ({"start": "0001-01-01", "end": "9999-12-31"}, [before.pk, after.pk]),
+        ):
+            with self.subTest(query=query):
+                page = self.client.get(
+                    self.url("chronology"), {"category": "acquired", **query}
+                )
+                self.assertEqual([row["id"] for row in page.context["rows"]], expected)
+
+    def test_split_day_positions_round_trip_to_recorded_chronology(self):
+        viewer = self.users["viewer"]
+        viewer.timezone = "America/St_Johns"
+        viewer.save(update_fields=["timezone"])
+        self.login("viewer")
+        midnight = datetime(2010, 11, 7, 2, 30, tzinfo=UTC)
+        positions = [
+            PersonLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.case.owner,
+                person=self.person,
+                title="Harbour",
+                address="Harbour",
+                observed_at=midnight + timedelta(minutes=minute),
+            )
+            for minute in (0, 30, 90)
+        ]
+        for day, indices in (("2010-11-06", [1]), ("2010-11-07", [0, 2])):
+            timeline = self.day(day, clock="utc")
+            recorded = self.client.get(timeline.context["recorded_url"])
+            for page in (timeline, recorded):
+                self.assertEqual(
+                    [row["id"] for row in page.context["rows"]],
+                    [positions[i].pk for i in indices],
+                )
+            self.assertContains(recorded, f"?view=day&amp;day={day}&amp;clock=utc")
+
+    def _rollback_trip(self, minutes):
+        viewer = self.users["viewer"]
+        viewer.timezone = "America/St_Johns"
+        viewer.save(update_fields=["timezone"])
+        self.login("viewer")
+        midnight = datetime(2010, 11, 7, 2, 30, tzinfo=UTC)
+        for minute in minutes:
+            VehicleLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.case.owner,
+                vehicle=self.vehicle,
+                title="Vehicle position",
+                address=f"{minute + 10} Harbour Road",
+                observed_at=midnight + timedelta(minutes=minute),
+            )
+        (generation,) = prepare_case_trips(self.case.owner, self.case.pk)
+        for _ in range(2):
+            process_trips(str(generation.pk), str(generation.token))
+            generation.refresh_from_db()
+        return saved_trips(self.case).get()
+
+    def test_split_day_counts_a_message_session_and_trip_once_per_calendar_day(self):
+        trip = self._rollback_trip((0, 10, 60))
+        other = Person.objects.create(case=self.case, first_name="Blair")
+        messages = [
+            TextMessageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.case.owner,
+                sender=self.person,
+                recipient=other,
+                title=f"Message {minute}",
+                body=f"Synthetic message at minute {minute}",
+                occurred_at=trip.start_at + timedelta(minutes=minute),
+            )
+            for minute in (0, 10, 60)
+        ]
+        run, _ = start_run(
+            self.case.owner,
+            self.case.pk,
+            "sessions",
+            [{"kind": "text-message", "id": str(item.pk)} for item in messages],
+            parameters={"gap_minutes": 60},
+        )
+        process_run(run.pk)
+        session = run.result.findings.get()
+        for day, count, first in (("2010-11-06", 1, 1), ("2010-11-07", 2, 0)):
+            rows = self.day(day).context["rows"]
+            self.assertCountEqual([row["id"] for row in rows], [trip.pk, session.pk])
+            group = next(row for row in rows if row["kind"] == "conversation")
+            self.assertIn(f"{count} of 3 messages on this day", group["detail"])
+            self.assertEqual(group["at"], messages[first].occurred_at)
+
+    def test_navigation_reaches_trip_only_minute_during_rollback(self):
+        trip = self._rollback_trip((-5, 10))
+        self.assertEqual(self.day("2010-11-06").context["next_day"], date(2010, 11, 7))
+        latest = self.day()
+        self.assertEqual(latest.context["day"], date(2010, 11, 7))
+        self.assertEqual([row["id"] for row in latest.context["rows"]], [trip.pk])
+
+    def test_navigation_reaches_trip_only_previous_date_during_rollback(self):
+        self._rollback_trip((0, 60))
+        self.assertEqual(
+            self.day("2010-11-07").context["previous_day"], date(2010, 11, 6)
+        )
 
     def test_archive_excludes_rows_and_days_without_active_evidence(self):
         at = datetime(2026, 7, 3, 12, tzinfo=UTC)

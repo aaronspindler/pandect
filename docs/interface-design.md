@@ -117,8 +117,9 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   date-only precision.
 - Use real links and expose the selected row with `aria-current`. The selected
   original takes the page heading, with the collection as a lower-level
-  heading. Keep search and structured filters in the URL. Keep **Apply filters**
-  and **Clear filters** close to their fields.
+  heading. When opening a source from a finding, bring the selected row into
+  view once the split layout is ready. Keep search and structured filters in
+  the URL. Keep **Apply filters** and **Clear filters** close to their fields.
 - A reader header presents the title, source and collection line, archive state,
   and **Download original**. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
@@ -270,7 +271,8 @@ to start with that image. See [screenshot review](analysis-communications.md#mes
 
 Keep **Add evidence** prominent for contributors. Lead an active case with
 waiting decisions, failures, the current editor’s Instagram imports and
-**Review top findings**. This link opens the catalogue sorted by value.
+**Review top findings** when visible findings exist. This link opens the
+catalogue sorted by value.
 **Latest records** interleaves up to three active originals and three saved
 findings, newest first, with type and localized time. Show recent Important
 marks with direct links to their sources and notes.
@@ -384,8 +386,10 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
 - In **Browse all findings**, follow the Evidence layout with a toolbar above
   the full-width results. Keep available search, Method, Evidence type, Person, Result
   history and **Apply filters** visible together on desktop.
-  In a narrow workspace, group the selectors under **Filters**. Expand
-  them when a structured filter is applied or the form has errors.
+  In a narrow workspace, group the selectors under **Filters and sort**.
+  Expand them when a structured filter is applied or the form has errors.
+  A sort alone shows **Applied** and leaves the menu closed so the findings
+  or the link to Processing remain visible.
 - Show **View cited evidence** on each catalogue finding with available
   sources. Open the exact finding at **Cited evidence**, with a Back
   link that restores the search, filters and page. Offer the conversation or

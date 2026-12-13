@@ -615,6 +615,94 @@ class EvidenceViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(changed.json()["code"], "submission_conflict")
         item = TextEvidence.objects.get(pk=first.json()["id"])
         self.assertEqual(item.body, data["body"])
+        self.assertEqual(changed.json()["detail_url"], self.url("detail", item))
+
+    def test_retry_discloses_changed_details_and_preserves_the_draft_and_original(self):
+        self.login("editor")
+        url = self.url("create")
+        data = self.payload(language="en")
+        first = self.client.post(url, data, HTTP_ACCEPT="application/json").json()
+        for field, value in (
+            ("title", "Corrected title"),
+            ("source", "Another person"),
+            ("source_description", "Other statement"),
+            ("source_url", "https://example.test/another"),
+            ("language", "fr"),
+            ("collected_at", "2026-03-21T14:30"),
+        ):
+            with self.subTest(field=field):
+                draft = data | {field: value}
+                conflict = self.client.post(url, draft, HTTP_ACCEPT="application/json")
+                self.assertEqual(conflict.status_code, 409)
+                self.assertEqual(conflict.json()["code"], "submission_conflict")
+                self.assertEqual(conflict.json()["id"], first["id"])
+                self.assertEqual(conflict.json()["detail_url"], first["detail_url"])
+                page = self.client.post(url, draft)
+                self.assertContains(page, "The saved details differ", status_code=409)
+                self.assertContains(
+                    page, f'href="{first["detail_url"]}"', status_code=409
+                )
+                self.assertEqual(page.context["form"][field].value(), value)
+                self.assertEqual(page.context["form"]["body"].value(), data["body"])
+        item = TextEvidence.objects.get()
+        self.assertEqual(
+            (item.title, item.source, item.language),
+            (data["title"], data["source"], "en"),
+        )
+        self.assertRedirects(self.client.post(url, data), first["detail_url"])
+
+    def test_retry_respects_independent_correction_and_archive(self):
+        self.login("editor")
+        url = self.url("create")
+        data = self.payload()
+        self.client.post(url, data)
+        item = TextEvidence.objects.get()
+        self.login("owner")
+        self.client.post(
+            self.url("edit", item),
+            {
+                **data,
+                "source": "Correction by owner",
+                "expected_edited_at": item.edited_at.isoformat(),
+            },
+        )
+        self.client.post(self.url("archive", item))
+        self.login("editor")
+        conflict = self.client.post(url, data, HTTP_ACCEPT="application/json")
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["detail_url"], self.url("detail", item))
+        item.refresh_from_db()
+        self.assertEqual(item.source, "Correction by owner")
+        self.assertTrue(item.is_archived)
+
+    def test_file_retry_checks_declared_metadata_and_filename(self):
+        self.login("owner")
+        submission_id = str(uuid4())
+
+        def send(**fields):
+            return self.client.post(
+                self.url("create"),
+                self.payload("document", submission_id=submission_id, **fields),
+                HTTP_ACCEPT="application/json",
+            )
+
+        self.assertEqual(send(page_count="2").status_code, 201)
+        self.assertEqual(send(page_count="02").status_code, 200)
+        changed = send(page_count="3")
+        self.assertEqual(changed.status_code, 409)
+        self.assertIn("page count", changed.json()["message"])
+        renamed = send(
+            page_count="2",
+            file=SimpleUploadedFile(
+                "different.bin",
+                b"Original document\x00\r\n",
+                content_type="application/octet-stream",
+            ),
+        )
+        self.assertEqual(renamed.status_code, 409)
+        self.assertEqual(
+            DocumentEvidence.objects.get().original_filename, "original.bin"
+        )
 
     def test_identical_original_requires_review_then_retains_a_separate_record(self):
         self.login("owner")

@@ -18,6 +18,7 @@ from django.db.models import (
 from django.db.models.functions import Cast, Coalesce, Concat, NullIf, RowNumber
 
 from core.analysis.estimate_dependencies import verified_estimate_uses
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.analysis.review_signals import REVIEW_SIGNALS
 from core.models import AnalysisFinding, AnalysisFindingSource
 
@@ -36,7 +37,13 @@ def _verified_matches(queryset, case, *, match_digests):
         )
     elif not match_digests:
         return {}
-    current = finding_queryset(case, {}).filter(match_digest__in=match_digests)
+    # Retain earlier candidates for review, but require fresh extraction for
+    # phones and web addresses before promoting a cross-source match.
+    current = (
+        finding_queryset(case, {})
+        .filter(match_digest__in=match_digests)
+        .exclude(EARLIER_IDENTIFIER_CANDIDATES)
+    )
     references = AnalysisFindingSource.objects.filter(case=case, finding__in=current)
     key_fields = (
         "finding__match_kind",

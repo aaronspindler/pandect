@@ -3,6 +3,7 @@
 import re
 
 from django import forms
+from django.contrib.postgres.aggregates import BoolOr
 from django.core.paginator import Paginator
 from django.db.models import CharField, Count, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Cast, Coalesce, Concat, Substr
@@ -14,6 +15,7 @@ from django.views.decorators.http import require_safe
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.catalogue import FindingScopeForm, finding_queryset, finding_rows
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource
 
@@ -90,6 +92,7 @@ def connections(request, case_id):
         .annotate(
             original_count=Count(identity, distinct=True),
             checksum_count=Count("sources__source_sha256", distinct=True),
+            earlier_rules=BoolOr(EARLIER_IDENTIFIER_CANDIDATES),
             partial_count=Count(
                 "pk", filter=Q(result__run__status="partial"), distinct=True
             ),
@@ -106,6 +109,9 @@ def connections(request, case_id):
     }
     digest = request.GET.get("key", "")
     kind = request.GET.get("identifier", "")
+    query = {
+        key: value for key, value in request.GET.items() if key in form.fields and value
+    }
     if digest:
         if not re.fullmatch(r"[a-f0-9]{64}", digest) or kind not in IDENTIFIERS:
             raise Http404("Connection not found.")
@@ -132,7 +138,16 @@ def connections(request, case_id):
         page = _page_rows(
             case, matching.filter(pk__in=Subquery(originals)), request.GET.get("page")
         )
+        list_page = request.GET.get("list_page", "")
+        if re.fullmatch(r"[1-9][0-9]{0,8}", list_page):
+            query["page"] = list_page
         context |= {
+            "back_url": reverse(
+                "core:analysis:connections",
+                args=[case.pk],
+                query=query,
+                fragment=f"identifier-{kind}-{digest}",
+            ),
             "page_obj": page,
             "rows": page.object_list,
             "connection": group,
@@ -152,22 +167,25 @@ def connections(request, case_id):
             )
         )
         checked = {row["id"]: row for row in finding_rows(case, samples)}
+        if page.number > 1:
+            query["list_page"] = page.number
         for group in retained:
             row = checked[group["sample_id"]]
-            query = request.GET.copy()
-            query.pop("page", None)
-            query.update(
-                {"key": group["match_digest"], "identifier": group["match_kind"]}
-            )
             group |= {
                 "label": IDENTIFIERS[group["match_kind"]],
                 "value": row["excerpt"],
                 "unavailable": row["unavailable"],
                 "duplicate_checksums": group["checksum_count"]
                 < group["original_count"],
-                "url": reverse("core:analysis:connections", kwargs={"case_id": case.pk})
-                + "?"
-                + query.urlencode(),
+                "url": reverse(
+                    "core:analysis:connections",
+                    args=[case.pk],
+                    query=query
+                    | {
+                        "key": group["match_digest"],
+                        "identifier": group["match_kind"],
+                    },
+                ),
             }
         page.object_list = retained
         context |= {"page_obj": page, "groups": retained}

@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import NON_FIELD_ERRORS, ValidationError
 from django.http import Http404
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -357,6 +357,7 @@ def _submit(request, case, form, chooser_params, result_query, query):
             [selection(value) for value in selected],
             form.parameters(),
             submission_id=form.cleaned_data["submission_id"],
+            route_token=request.POST.get("route_token", ""),
         )
     except (ValidationError, AnalysisError) as error:
         form.add_error(
@@ -446,10 +447,6 @@ def create(request, case_id, kind=None, evidence_id=None):
             chooser_context.update(operation_groups(case, operations, chooser_params))
             return render(request, "core/analysis/create.html", chooser_context)
         operation = next(iter(operations))
-    if operation == "proximity":
-        from geo.map_tiles import map_tile_context
-
-        chooser_context.update(map_tile_context(request, case))
     if operation == "journey_claims":
         from geo.journey_claim_views import create as create_comparison
 
@@ -469,6 +466,16 @@ def create(request, case_id, kind=None, evidence_id=None):
             request, case, form, chooser_params, result_query, picker_context["query"]
         ):
             return response
+        if form.has_error(NON_FIELD_ERRORS, code="review_transfers"):
+            # The policy may have changed while the submission waited for
+            # the case lock. Refresh the notice without repeating a search.
+            case = get_case(request.user, case_id, edit=True)
+            chooser_context.update(case_context(case, request.user))
+            form.refresh_processing_notice(case, request.user)
+    if operation == "proximity":
+        from geo.map_tiles import map_tile_context
+
+        chooser_context.update(map_tile_context(request, case))
     return render(
         request,
         "core/analysis/create.html#source_update"

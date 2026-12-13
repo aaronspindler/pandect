@@ -1,14 +1,14 @@
 """Count explicit structured record filters using reported case data."""
 
 import re
-from datetime import date, datetime, time, timedelta
+from datetime import date
 from zoneinfo import ZoneInfo
 
 from django.db.models import Q
 from django.utils import timezone
 
 from core.case_search.sources import name
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import local_date_range, scoped_evidence
 from core.evidence.source_clocks import (
     is_date_only_message,
     message_event_clock,
@@ -145,15 +145,6 @@ def is_filtered_count(question, filters):
     )
 
 
-def day_bounds(filters):
-    day = date.fromisoformat(filters["day"])
-    zone = ZoneInfo(filters["timezone"])
-    bounds = {"start": datetime.combine(day, time.min, zone)}
-    if day < date.max:
-        bounds["end"] = datetime.combine(day + timedelta(days=1), time.min, zone)
-    return bounds
-
-
 def count_clock(kind):
     """Use the primary recorded clock, including when its value is missing."""
     field, _ = next(timestamp_fields(kind, "all"))
@@ -166,10 +157,9 @@ def count_candidates(rows, case, kind, filters, *, through=None):
         rows = rows.filter(reported_pair(*parties))
     if "day" in filters:
         clock = count_clock(kind)
-        date_range = day_bounds(filters)
-        bounds = Q(**{clock + "__gte": date_range["start"]})
-        if "end" in date_range:
-            bounds &= Q(**{clock + "__lt": date_range["end"]})
+        day = date.fromisoformat(filters["day"])
+        zone = ZoneInfo(filters["timezone"])
+        bounds = local_date_range(clock, start=day, end=day, zone=zone)
         unknown = Q(**{clock + "__isnull": True})
         if kind == "text-message":
             unknown |= Q(is_date_only_message(case, through=through))

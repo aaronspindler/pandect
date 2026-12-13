@@ -113,8 +113,13 @@ this is no surveying tool. Radius queries avoid the polygon limitation.
 Groups use first-member anchors, without transitive proximity chains. Identical
 originals/parameters give identical groups. Visit first/last samples establish
 neither continuous presence nor actual arrival/departure. Gaps can reflect missing
-reporting. Co-location stops at 1,000 pairs with partial coverage and narrowing
-instructions.
+reporting. Co-location compares timed positions for different people or
+vehicles. The report counts eligible pairs before applying the selected
+time and distance limits, and reports how many were compared if the 1,000
+candidate cap stops the check. Travel checks count adjacent timed positions for
+the same person or vehicle and distinguish transitions within the gap limit.
+Without an eligible pair, either check reports insufficient evidence. A
+completed check can have zero matches.
 
 ## Comparing movement across periods
 

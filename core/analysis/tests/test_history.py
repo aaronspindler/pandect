@@ -11,6 +11,7 @@ from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
+from core.case_search.tests.fixtures import CONFIG as SEARCH_CONFIG
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import VehicleLocationEvidence
 from people.models import Person
@@ -124,6 +125,32 @@ class IngestHistoryTests(EvidenceViewTestMixin, TestCase):
             str(answer.pk),
         )
 
+    def test_queued_wording_check_cannot_follow_a_new_search_destination(self):
+        self.case.external_ai_enabled = True
+        self.case.save(update_fields=["external_ai_enabled"])
+        for initial in ({}, SEARCH_CONFIG):
+            with self.subTest(initial=initial.get("namespace")):
+                item = TextEvidence.objects.create(
+                    case=self.case,
+                    uploaded_by=self.users["owner"],
+                    title="Interview",
+                    body="Two witnesses saw a van near the harbour gate.",
+                )
+                with self.settings(PANDECT_CLOUDFLARE_SEARCH=initial):
+                    batch, _ = start_added_evidence_analysis(
+                        self.users["owner"], self.case.pk, "text", item.pk
+                    )
+                with (
+                    self.settings(
+                        PANDECT_CLOUDFLARE_SEARCH=SEARCH_CONFIG | {"namespace": "other"}
+                    ),
+                    patch("core.case_search.hosted.search") as search,
+                ):
+                    self.assertEqual(prepare_case_analysis_batch(batch.pk), "complete")
+                    search.assert_not_called()
+                    self.assertTrue(batch.runs.filter(operation="entities").exists())
+
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=SEARCH_CONFIG)
     def test_wording_shortlist_omits_earlier_only_pairs_from_results(self):
         def text(body, **values):
             return TextEvidence.objects.create(

@@ -1,12 +1,10 @@
 """Case-scoped vehicle filters for deterministic location reports."""
 
-from datetime import UTC, datetime, time, timedelta
-from itertools import pairwise
-
 from django import forms
 from django.utils import timezone
 
 from core.analysis.report_forms import BaseReportForm
+from core.evidence.queries import local_day_intervals
 from people.choices import record_labels
 
 
@@ -18,31 +16,7 @@ def _vehicle_choices(case):
 
 
 def trip_day_intervals(day):
-    """Return the UTC intervals whose local date is day, including split days."""
-    zone = timezone.get_current_timezone()
-    cuts = set()
-    for boundary in (day, day + timedelta(days=1)):
-        midnight = datetime.combine(boundary, time.min, zone)
-        early, late = sorted(
-            midnight.replace(fold=fold).astimezone(UTC) for fold in (0, 1)
-        )
-        cuts.update((early, late))
-        if early != late:
-            # A clock change skipped or repeated midnight. The date can also
-            # change at the transition itself, between the two UTC candidates.
-            before = early.astimezone(zone).utcoffset()
-            while (seconds := (late - early) // timedelta(seconds=1)) > 1:
-                middle = early + timedelta(seconds=seconds // 2)
-                if middle.astimezone(zone).utcoffset() == before:
-                    early = middle
-                else:
-                    late = middle
-            cuts.add(late)
-    return [
-        (start, end)
-        for start, end in pairwise(sorted(cuts))
-        if start.astimezone(zone).date() == day
-    ]
+    return local_day_intervals(day, timezone.get_current_timezone())
 
 
 class VehicleReportForm(BaseReportForm):

@@ -16,7 +16,7 @@ from core.analysis.automatic import start_added_evidence_analysis
 from core.analysis.errors import AnalysisError
 from core.evidence.capacity import EvidenceCapacityError
 from core.evidence.form_registry import evidence_form
-from core.evidence.forms import EvidenceForm
+from core.evidence.forms import COMMON_FIELDS, EvidenceForm
 from core.evidence.queries import duplicate_matches, get_evidence
 from core.evidence.types import CALL_KINDS, FILE_KINDS, KINDS
 from core.models.evidence import Evidence
@@ -63,6 +63,7 @@ class EvidenceSubmission:
     item: Evidence | None = None
     created: bool = False
     duplicates: DuplicateReview | None = None
+    conflict: str = ""
 
 
 def duplicate_review(actor, case, kind, checksum, confirmation=""):
@@ -80,9 +81,14 @@ def duplicate_review(actor, case, kind, checksum, confirmation=""):
     return None
 
 
-def _matches_submission(previous, form, kind, submission_id):
+def _matches_original(previous, form, kind, submission_id):
     if previous.sha256 != form.instance.sha256:
         return False
+    if kind in FILE_KINDS:
+        return (
+            previous.original_filename == form.instance.original_filename
+            and previous.declared_content_type == form.instance.declared_content_type
+        )
     if kind in CALL_KINDS:
         earlier_content = previous.attachments.filter(
             case_id=previous.case_id,
@@ -121,9 +127,28 @@ def submit_evidence(actor, case_id, kind, data, files):
             if not form.is_valid():
                 return EvidenceSubmission(form)
             if previous:
-                if not _matches_submission(previous, form, kind, submission_id):
-                    raise SubmissionConflict(
-                        "This submission belongs to different material."
+                if not _matches_original(previous, form, kind, submission_id):
+                    return EvidenceSubmission(
+                        form,
+                        item=previous,
+                        conflict=(
+                            "This submission already saved different original "
+                            "material. No changes were made."
+                        ),
+                    )
+                changed = [
+                    form.fields[name].label
+                    for name in (*COMMON_FIELDS, *form.type_fields)
+                    if getattr(previous, name) != getattr(form.instance, name)
+                ]
+                if changed:
+                    return EvidenceSubmission(
+                        form,
+                        item=previous,
+                        conflict=(
+                            f"The saved details differ ({', '.join(changed)}). "
+                            "No changes were made."
+                        ),
                     )
                 return EvidenceSubmission(form, item=previous)
             duplicates = duplicate_review(

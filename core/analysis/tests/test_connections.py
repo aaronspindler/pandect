@@ -69,6 +69,41 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(detail, "Partial coverage")
         self.assertContains(detail, "1 distinct checksum")
 
+    def test_group_return_uses_only_list_filters_and_clamps_a_shortened_list(self):
+        other = self.text()
+        for original in (self.note, other):
+            inputs = snapshot_sources(self.case, [{"kind": "text", "id": original.pk}])
+            self.publish(
+                sources=inputs,
+                items=[
+                    {
+                        "label": "Email",
+                        "text": f"contact{number}@example.test",
+                        "values": {"raw": f"contact{number}@example.test"},
+                        "source_ids": [inputs[0]["id"]],
+                    }
+                    for number in range(29)
+                ],
+            )
+        response = self.client.get(
+            self.url, {"page": 12, "kind": "text", "unused": "value"}
+        )
+        group = response.context["groups"][0]
+        self.assertIn("list_page=2", group["url"])
+        self.assertNotIn("unused", group["url"])
+        detail = self.client.get(group["url"])
+        back = detail.context["back_url"]
+        self.assertEqual(
+            back,
+            f"{self.url}?kind=text&page=2#identifier-email-{group['match_digest']}",
+        )
+        detail = self.client.get(group["url"] + "&list_page=-1")
+        self.assertNotIn("page=", detail.context["back_url"])
+        self.publish(sources=inputs, items=[], status="empty")
+        response = self.client.get(back)
+        self.assertEqual(response.context["page_obj"].number, 1)
+        self.assertContains(response, "No matching repeated identifiers.")
+
     def test_changed_source_withholds_identifier_and_corrupt_projection(self):
         self.match(self.note)
         other = self.text()

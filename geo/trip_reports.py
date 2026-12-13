@@ -33,7 +33,7 @@ def _read_snapshot():
         yield snapshot
 
 
-def _overlaps_day(intervals):
+def overlaps_day(intervals):
     overlap = Q(pk__in=[])
     for start, end in intervals:
         overlap |= Q(end_at__gte=start, start_at__lt=end)
@@ -51,7 +51,7 @@ def saved_trip_day(case, *, vehicle_id, day_intervals, page):
     with _read_snapshot():
         generations = current_generations(case, vehicle_id=vehicle_id)
         trips = saved_trips(case, generations=generations).filter(
-            _overlaps_day(day_intervals)
+            overlaps_day(day_intervals)
         )
         page_obj = Paginator(trips.order_by("start_at", "pk"), DAY_PAGE_SIZE).get_page(
             page
@@ -147,7 +147,7 @@ def _report(
     anchor = None
     if day_intervals is not None:
         anchor = (
-            trips.filter(_overlaps_day(day_intervals)).values("start_at", "pk").first()
+            trips.filter(overlaps_day(day_intervals)).values("start_at", "pk").first()
         )
         if anchor and jump_requested:
             preceding = trips.filter(

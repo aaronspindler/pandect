@@ -17,7 +17,7 @@ from core.analysis.execution import requires_inference
 from core.analysis.operations import OPERATIONS
 from core.analysis.reprocessing import start_reprocessing
 from core.analysis.tests.test_gateway import CONFIG
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, reprocessing_token
 from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from core.task_delivery import TaskDelivery, TaskStatus, execute_delivery
@@ -78,6 +78,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
             self.case.pk,
             submission_id=kwargs.pop("submission_id", uuid4()),
             kinds=list(kinds),
+            route_token=reprocessing_token(self.case, self.users[role], kinds),
             **kwargs,
         )
 

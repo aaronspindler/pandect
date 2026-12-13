@@ -108,8 +108,8 @@ class IMessageImportBrowserTests(BrowserTestCase):
                 )
                 match_button.focus()
                 expect(match_button).to_be_focused()
-                # The server accepts the attachment, but its receipt never reaches
-                # the browser. A retry must reconcile the manifest before sending.
+                # The server accepts the attachment, but its receipt resolves
+                # after cancellation. Retry must reconcile before sending.
                 target = self.live_server_url + upload_url
                 page.evaluate(
                     """target => {
@@ -118,10 +118,11 @@ class IMessageImportBrowserTests(BrowserTestCase):
                         const response = await send(url, options);
                         if (response.url === target && response.ok) {
                             window.fetch = send;
-                            response.json = () => new Promise((_, reject) => {
+                            response.json = () => new Promise(resolve => {
                                 options.signal.addEventListener("abort", () => {
-                                    reject(options.signal.reason);
+                                    resolve({supplied: true});
                                 });
+                                document.body.dataset.receiptPending = "1";
                             });
                         }
                         return response;
@@ -133,6 +134,9 @@ class IMessageImportBrowserTests(BrowserTestCase):
                     page.keyboard.press("Enter")
                 expect(folder_input).to_be_disabled()
                 self.assertTrue(receipt.value.ok)
+                expect(page.locator("body")).to_have_attribute(
+                    "data-receipt-pending", "1"
+                )
                 page.clock.fast_forward(181000)
                 expect(folder_input).to_be_enabled()
                 expect(page.locator("[data-image-upload-status]")).to_contain_text(

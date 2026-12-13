@@ -192,6 +192,7 @@ class AudioReviewBrowserTests(BrowserTestCase):
                 )
                 review.get_by_role("button", name="Pause", exact=True).click()
                 expect(active).to_have_count(0)
+                expect(skipped).to_have_text("Skipped 00:03–00:06.")
                 expect(
                     review.get_by_role("button", name="Play skipped section")
                 ).to_be_visible()
@@ -232,6 +233,45 @@ class AudioReviewBrowserTests(BrowserTestCase):
                 self.capture(page, engine, "review-dark-320")
                 page.emulate_media(forced_colors="active", reduced_motion="reduce")
                 self.capture(page, engine, "review-forced-colors-320")
+
+    def test_rounded_replay_start_preserves_full_skip_and_allows_later_skips(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, user=self.viewer)
+                page.goto(self.reader_url())
+                review = page.get_by_role("region", name="Recording review")
+                expect(review.locator("[data-audio-skip]")).to_be_enabled()
+                labels = review.evaluate(
+                    """review => {
+                        const audio = review.querySelector("audio");
+                        const replay = review.querySelector("[data-audio-replay]");
+                        const label = review.querySelector(
+                            "[data-audio-skipped-label]"
+                        );
+                        const tick = () => audio.dispatchEvent(new Event("timeupdate"));
+                        Object.defineProperties(audio, {
+                            currentTime: {value: 3.204372000042349, writable: true},
+                            readyState: {value: 4},
+                            paused: {value: false},
+                            seeking: {value: false},
+                        });
+                        audio.play = async () => {};
+                        review.querySelector("[data-audio-skip]").checked = true;
+                        tick();
+                        const labels = [label.textContent];
+                        for (const delta of [-0.000000000042349, 0, 0.0005]) {
+                            replay.click();
+                            audio.currentTime += delta;
+                            tick();
+                            labels.push(label.textContent);
+                        }
+                        audio.currentTime = 12;
+                        tick();
+                        return [...labels, label.textContent];
+                    }"""
+                )
+                self.assertEqual(labels[:4], ["Skipped 00:03–00:06."] * 4)
+                self.assertTrue(labels[-1].startswith("Skipped 00:12–"))
 
     def test_citation_remains_a_playable_link_without_javascript(self):
         for engine in self.engines:

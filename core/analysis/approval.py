@@ -1,7 +1,19 @@
 """Describe configured external processing destinations for investigators."""
 
-from core.analysis.execution import MAP_TILES, execution_destination
+from django.core.exceptions import ValidationError
+from django.utils.crypto import constant_time_compare
+
+from core.analysis.execution import (
+    MAP_TILES,
+    execution_confirmation,
+    execution_destination,
+)
 from core.analysis.model_catalog import PROVIDER_NAMES
+
+REVIEW_TRANSFERS = (
+    "Processing settings changed or were not reviewed. "
+    "Review the destinations and material before starting again."
+)
 
 TRANSFER_CONTENT = {
     "text": (
@@ -61,6 +73,29 @@ def scope_description(scope):
             else scope["retention"]
         ),
     }
+
+
+def transfer_confirmation(case, actor, action, executions, *, indexing=None):
+    """Bind an investigator's displayed notice to the routes it covers."""
+    external = [
+        route for route in executions if route and route["location"] == "external"
+    ]
+    if not external and not indexing:
+        return ""
+    return execution_confirmation(
+        "analysis.transfers",
+        [str(case.pk), str(actor.pk), str(case.external_ai_revision), action],
+        [external, indexing],
+    )
+
+
+class TransferReviewRequired(ValidationError):
+    """The current destinations need a fresh review before submission."""
+
+
+def require_transfer_review(submitted, expected):
+    if expected and not constant_time_compare(submitted, expected):
+        raise TransferReviewRequired(REVIEW_TRANSFERS, code="review_transfers")
 
 
 def transfer_details(executions):

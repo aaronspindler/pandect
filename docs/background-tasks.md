@@ -128,8 +128,12 @@ Owners and editors can **Review failed checks** and **Retry eligible failed
 checks** across the case. The retry skips acknowledged failures and checks with
 a newer attempt. It revalidates access, sources and approval, uses current
 settings for the original processing backend, and reports reviewed, queued and
-unavailable checks. Retries and follow-ups retain the parent batch even when
-another editor retries.
+unavailable checks. Review the displayed destinations for eligible external
+retries and their follow-up checks. New or changed destinations require a fresh
+review before queueing. Retries and follow-ups retain the parent batch even
+when another editor retries. An extraction retry can use only the follow-up
+destinations covered by both the original batch and the retry review. A service
+that comes back online later cannot expand that selection.
 
 Use **Recovery options** beside a trip or address attempt, or **Check
 interrupted processing** on a vehicle or call history import. Last progress

@@ -74,7 +74,7 @@ def evidence_findings_context(case, kind, item, params, *, form=None):
     ranked = (
         rank_findings(candidates, case)
         .annotate(raw_item=raw_finding_item(), run_id=F("result__run_id"))
-        .only("id", "result_id", "item_index", "weak")
+        .only("id", "result_id", "item_index", "weak", "label")
     )
     findings = Paginator(ranked, PER_PAGE).get_page(params.get("findings_page"))
     selection = dict(collection_params(params).items()) | scope

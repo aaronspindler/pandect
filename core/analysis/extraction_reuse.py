@@ -21,7 +21,12 @@ from core.models import AnalysisRun, ExtractionReuse
 
 PUBLISHED = ("complete", "partial", "empty", "insufficient", "unsupported")
 ACTIVE = ("queued", "running")
-SCHEDULING = ("automatic_batch", "automatic_followup", "_reprocessing")
+SCHEDULING = (
+    "automatic_batch",
+    "automatic_followup",
+    "_reprocessing",
+    "_retry_followups",
+)
 
 
 def identified_pdf(document):
