@@ -8,12 +8,28 @@ from pathlib import Path
 from zipfile import ZipFile
 
 
+def _study_file(value):
+    path = Path(value)
+    if not path.is_file(follow_symlinks=False):
+        raise argparse.ArgumentTypeError(
+            "Choose a regular study file directly. File symlinks are unsupported."
+        )
+    resolved = path.resolve()
+    if not path.is_absolute() and not resolved.is_relative_to(Path.cwd()):
+        raise argparse.ArgumentTypeError(
+            "Use an absolute path for files outside the working directory."
+        )
+    return resolved
+
+
 def write_rosters(prepare, *, description, archive_sha256, archive_label, prefix):
     import django
 
     parser = argparse.ArgumentParser(description=description)
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--source", required=True, help="Original PhotoBook manifest.")
+    parser.add_argument("archive", type=_study_file)
+    parser.add_argument(
+        "--source", type=_study_file, required=True, help="Original PhotoBook manifest."
+    )
     parser.add_argument("--output-dir", type=Path, required=True)
     args = parser.parse_args()
     os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.tests.settings")
