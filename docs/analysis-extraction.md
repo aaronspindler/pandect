@@ -77,7 +77,8 @@ the two selections. Neither the labels nor file dates establish revision
 order or authorship. Check the highlighted span from the first differing
 character through the last, including any unchanged words between them.
 Pandect rechecks each quoted passage and page against the selected extraction.
-If a citation no longer matches, it hides that finding and blocks the download.
+If a citation no longer matches, Pandect blocks the download and withholds
+the finding from previews, the result reader, Evidence chat and hosted search.
 
 - **Reordered passage** means that two individually matched passages appear
   in opposite relative order. A shifted page number alone does not count.

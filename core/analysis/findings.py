@@ -26,6 +26,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.forms import EvidenceAnalysisForm
 from core.analysis.navigation import finding_url
 from core.analysis.operations import OPERATIONS, PAIR_MESSAGE_OPERATIONS
+from core.analysis.passages import unavailable_passage
 from core.analysis.presentation import (
     measurement_formatter,
     participant_names,
@@ -457,8 +458,11 @@ def result_highlights(result, case, *, allowed, hidden_indices):
             reverse=True,
         )
     plate_readings = set()
+    source_map = {str(source.id): source for source in sources}
     for index, finding in findings:
-        if index in hidden_indices:
+        if index in hidden_indices or unavailable_passage(
+            operation, finding, source_map
+        ):
             continue
         row = _highlight_row(finding, index, run, case, sources, selected_sources)
         if row is None:

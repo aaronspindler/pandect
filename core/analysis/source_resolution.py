@@ -12,6 +12,7 @@ from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, SCREENSHOT_MESSAGES
+from core.analysis.published import published_passages
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.sources import Source
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
@@ -158,6 +159,22 @@ class SourceResolutionCache:
             raise AnalysisError("source_unavailable")
 
 
+def _check_claim_extractions(case, sources, prior_results):
+    # Claims store an interpretation and ranges, not the quoted text. Compare
+    # any separately retained passages without reading a second copy of them.
+    versions = {s.derived_result_id for s in sources if s.derived_result_id}
+    passages = published_passages(case).filter(result_id__in=versions)
+    hashes = passages.values_list("result_id", "item_index", text_sha256("text"))
+    for result_id, index, digest in hashes.iterator(chunk_size=500):
+        items = prior_results[str(result_id)].data.get("items", [])
+        text = items[index].get("text") if index < len(items) else None
+        if (
+            not isinstance(text, str)
+            or hashlib.sha256(text.encode()).hexdigest() != digest
+        ):
+            raise AnalysisError("source_changed")
+
+
 def resolve_inputs(
     run,
     case,
@@ -205,6 +222,8 @@ def resolve_inputs(
             if run._state.adding:
                 raise
             raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "content_events" and cache.with_content:
+        _check_claim_extractions(case, sources, cache.prior_results)
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
         source.kind == "text-message" and source.item.recipient_id is None
         for source in sources

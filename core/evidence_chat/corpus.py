@@ -14,7 +14,9 @@ from django.urls import reverse
 
 from core.analysis.catalogue import finding_queryset, raw_finding_item
 from core.analysis.errors import AnalysisError
+from core.analysis.important import has_available_citations
 from core.analysis.navigation import finding_url
+from core.analysis.passages import needs_passage_content
 from core.analysis.projection import is_ai_suggestion
 from core.analysis.published import PASSAGE_OPERATIONS
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
@@ -609,8 +611,11 @@ def result_sources(
     *,
     through=None,
     strict_storage=False,
-    with_content=False,
+    with_content=None,
 ):
+    if with_content is None:
+        # Discovery can share one resolution across every finding in this run.
+        with_content = needs_passage_content(run.operation)
     try:
         sources = resolve_inputs(
             run,
@@ -711,17 +716,19 @@ def material(
             legacy_message_clock,
             strict_storage,
         )
+    run = item.result.run
     if sources is None:
         sources = result_sources(
             case,
-            item.result.run,
+            run,
             include_archived,
             through=through,
             strict_storage=strict_storage,
+            with_content=surface == "finding"
+            and needs_passage_content(run.operation, item.label),
         )
     if not sources:
         return None
-    run = item.result.run
     deps = [
         dependency(k, pk)
         for k, pk in sorted({(s.kind, str(s.item.pk)) for s in sources})
@@ -735,12 +742,14 @@ def material(
         label = _passage_label(item, original)
     else:
         stored = item.canonical_item
-        if not isinstance(stored, dict):
+        by_id = {str(s.id): s for s in sources}
+        if (
+            len(by_id) != len(sources)
+            or not has_available_citations(run.operation, stored, by_id)
+            or stored["label"] != item.label
+        ):
             return None
-        cited_ids = set(stored.get("source_ids", []))
-        cited = [s for s in sources if str(s.id) in cited_ids]
-        if not cited or len(cited) != len(cited_ids):
-            return None
+        cited = [by_id[key] for key in stored["source_ids"]]
         origins = {(s.kind, str(s.item.pk)) for s in cited}
         kind, evidence_id = (
             next(iter(origins)) if len(origins) == 1 else ("finding", None)

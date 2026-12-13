@@ -6,13 +6,15 @@ from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.core.files.base import ContentFile
+from django.db.models import F
 from django.http import Http404
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from core.analysis.catalogue import raw_finding_item, resolved_findings
 from core.analysis.errors import AnalysisError
-from core.analysis.important import finding_target
+from core.analysis.important import finding_target, has_available_citations
 from core.analysis.retries import retry_analysis
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
@@ -20,6 +22,7 @@ from core.analysis.sources import Source
 from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
+from core.evidence_chat import corpus
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from document.analysis.comparison import compare
@@ -251,22 +254,43 @@ class PDFComparisonTests(EvidenceViewTestMixin, TestCase):
         )
 
     def test_readers_and_download_recheck_the_quoted_page_and_exact_range(self):
-        quote = "The west pier was quiet."
+        quote = "The west pier was quiet at 8 am."
         _, a = extract(self.case, "First", quote)
-        _, b = extract(self.case, "Second", quote)
+        _, b = extract(self.case, "Second", quote.replace("8", "9"))
         run = self.start([a, b])
         process_run(run.pk)
         result = run.result
         self.login("viewer")
         url = reverse("core:analysis:detail", args=[self.case.pk, run.pk])
         download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
-        self.assertContains(self.client.get(url), quote)
+        browse = reverse("core:analysis:browse", args=[self.case.pk])
+        with (
+            override_settings(PANDECT_MEDIA_BACKEND="r2"),
+            patch("core.analysis.source_resolution.original_exists") as exists,
+        ):
+            self.assertContains(self.client.get(browse), quote.replace("8", "9"))
+        exists.assert_not_called()
+        self.assertContains(self.client.get(url), "<mark>8</mark>")
         self.assertEqual(self.client.get(download).status_code, 200)
         finding_target(self.case, result, 0)
+        findings = result.findings.annotate(
+            raw_item=raw_finding_item(), run_id=F("result__run_id")
+        )
+        ((finding, _, sources, _),) = resolved_findings(self.case, findings)
+        self.assertTrue(
+            has_available_citations(
+                run.operation, finding.raw_item, {s.id: s for s in sources}
+            )
+        )
+        rows = corpus.rows(self.case, "finding", "", False).filter(pk=finding.pk)
+        (locator,) = corpus.discover(
+            self.case, False, selected_rows=[("finding", "", rows)]
+        )
+        self.assertIn(quote, corpus.read_window(self.case, locator)["text"])
         original = AnalysisResult.objects.get(pk=b["result_id"])
         page = original.data["items"][0]
         for change in (
-            {"text": "The east pier was quiet."},
+            {"text": quote.replace("8", "7")},
             {"values": page["values"] | {"Page": 2}},
             {"anchors": [{"page": 1, "source_id": a["id"]}]},
         ):
@@ -275,7 +299,7 @@ class PDFComparisonTests(EvidenceViewTestMixin, TestCase):
                     data=original.data | {"items": [page | change]}
                 )
                 response = self.client.get(url)
-                self.assertNotContains(response, quote)
+                self.assertNotContains(response, "The west pier")
                 self.assertContains(
                     response,
                     "Source unavailable" if "text" in change else "Result withheld",
@@ -283,12 +307,19 @@ class PDFComparisonTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(self.client.get(download).status_code, 404)
                 with self.assertRaises(Http404):
                     finding_target(self.case, result, 0)
+                self.assertIsNone(corpus.read_window(self.case, locator))
+                self.assertIsNone(corpus.read_saved_window(self.case, locator, 0, 512))
+                listing = self.client.get(browse)
+                self.assertNotContains(listing, "The west pier")
+                self.assertContains(listing, "Finding unavailable")
 
         AnalysisResult.objects.filter(pk=original.pk).update(data=original.data)
         result.data["items"][0]["anchors"][0]["extraction_ranges"][0]["start"] = 1
         AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
         self.assertContains(self.client.get(url), "Source unavailable")
         self.assertEqual(self.client.get(download).status_code, 404)
+        self.assertIsNone(corpus.read_window(self.case, locator))
+        self.assertNotContains(self.client.get(browse), "The west pier")
 
     def test_revocation_stops_publication_and_retry_keeps_selection(self):
         _, a = extract(self.case, "First", "Reviewed.")

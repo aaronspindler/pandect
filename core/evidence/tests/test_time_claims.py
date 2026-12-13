@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from types import SimpleNamespace
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
@@ -8,9 +9,12 @@ from cases.models import CaseMembership
 from core.analysis.catalogue import project_result
 from core.analysis.navigation import finding_url
 from core.analysis.services import start_run
+from core.analysis.source_resolution import resolve_snapshots
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
+from core.case_search import material
 from core.evidence.time_claims import time_claims_page
+from core.evidence_chat import corpus
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
@@ -157,6 +161,11 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
             "anchors": [anchor],
         }
         result = self.publish(inputs, [item])
+        source = SimpleNamespace(
+            surface="finding", kind="", source_key=result.findings.get().pk
+        )
+        current = material.read(self.case, source)
+        self.assertIn(item["text"], current.text)
         self.login("viewer")
         url = finding_url(self.case.pk, result.run_id, 0)
         self.assertContains(self.client.get(url), item["text"])
@@ -182,6 +191,8 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
                     self.assertNotContains(detail, item["text"])
                     self.assertNotContains(detail, "Tomorrow")
                 self.assertEqual(self.client.get(download).status_code, 404)
+                self.assertIsNone(material.read(self.case, source))
+                self.assertIsNone(corpus.read_window(self.case, current.locator))
         AnalysisResult.objects.filter(pk=result.pk).update(data={"items": [item]})
         finding = result.findings.get()
         finding.sources.update(source_sha256="f" * 64)
@@ -192,6 +203,8 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
         # Same-length changes still fit the original offsets; verify captured bytes.
         tampered = message.body.replace("Tomorrow", "Saturday")
         TextMessageEvidence.objects.filter(pk=message.pk).update(body=tampered)
+        self.assertIsNone(material.read(self.case, source))
+        self.assertIsNone(corpus.read_window(self.case, current.locator))
         self.assertEqual(
             time_claims_page(self.case, {}, 1).object_list, [{"unavailable": True}]
         )
@@ -300,3 +313,67 @@ class UnplacedTimeClaimTests(EvidenceViewTestMixin, TestCase):
         broken = self.client.get(row["url"])
         self.assertContains(broken, "Source unavailable")
         self.assertNotContains(broken, "2026-06-22")
+
+    def test_plan_from_extraction_rechecks_the_cited_page_and_range(self):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Proposal",
+            file=SimpleUploadedFile("plan.txt", b"Tomorrow we will close the office."),
+        )
+        choice = {"kind": "document", "id": document.pk}
+        extract, _ = start_run(
+            self.users["owner"], self.case.pk, "native_text", [choice]
+        )
+        self.process(extract)
+        inputs = snapshot_sources(
+            self.case, [choice | {"result_id": str(extract.result.pk)}]
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        claim = {
+            "label": "plan",
+            "text": "Office closure proposed.",
+            "values": {"status": "planned"},
+            "source_ids": [source.id],
+            "anchors": [source.anchor(start=0, end=8)],
+        }
+        result = self.publish(inputs, [claim])
+        self.login("viewer")
+        browse = reverse("core:analysis:browse", args=[self.case.pk])
+        latest = reverse("core:analysis:index", args=[self.case.pk])
+        evidence = self.url("detail", document, kind="document")
+
+        def check(valid):
+            listing = self.client.get(browse, {"history": "all"})
+            self.assertEqual(listing.context["rows"][0]["unavailable"], not valid)
+            for response in (
+                listing,
+                self.client.get(latest),
+                self.client.get(evidence),
+            ):
+                if valid:
+                    self.assertContains(response, claim["text"])
+                else:
+                    self.assertNotContains(response, claim["text"])
+            rows = corpus.rows(self.case, "finding", "", False).filter(result=result)
+            locators = corpus.discover(
+                self.case, False, selected_rows=[("finding", "", rows)]
+            )
+            self.assertEqual(bool(list(locators)), valid)
+
+        check(True)
+        saved = extract.result
+        page = saved.data["items"][0]
+        self.assertEqual(saved.passages.get().text, page["text"])
+        changed = page | {"text": page["text"].replace("Tomorrow", "Saturday")}
+        AnalysisResult.objects.filter(pk=saved.pk).update(
+            data=saved.data | {"items": [changed]}
+        )
+        check(False)
+        AnalysisResult.objects.filter(pk=saved.pk).update(data=saved.data)
+        # Historical results may have no separate search passage.
+        saved.passages.all().delete()
+        check(True)
+        claim["anchors"][0]["extraction_ranges"] = []
+        AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
+        check(False)

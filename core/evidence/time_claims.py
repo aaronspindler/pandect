@@ -62,6 +62,12 @@ def _citations(operation, item, by_id):
     return citations
 
 
+def is_time_claim(operation, label):
+    return (operation == "entities" and label == "Date candidate") or (
+        operation == "content_events" and label.strip().lower() in CLAIM_LABELS
+    )
+
+
 def unavailable_time_claim(operation, item, by_id):
     """Verify temporal passages before showing or exporting the saved canonical item."""
     if operation not in {"entities", "content_events"}:
@@ -71,10 +77,7 @@ def unavailable_time_claim(operation, item, by_id):
     label = item.get("label")
     if not isinstance(label, str):
         return True
-    temporal = (operation == "entities" and label == "Date candidate") or (
-        operation == "content_events" and label.strip().lower() in CLAIM_LABELS
-    )
-    return temporal and not _citations(operation, item, by_id)
+    return is_time_claim(operation, label) and not _citations(operation, item, by_id)
 
 
 def _claim_row(case, finding, run, sources):

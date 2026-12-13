@@ -10,6 +10,15 @@ from core.evidence.source_clocks import message_event_time, reported_message_day
 from document.analysis.comparison import matching_passages
 
 
+def needs_passage_content(operation, label=None):
+    """A shared set of searchable findings can include claims, but not date details."""
+    from core.evidence.time_claims import is_time_claim
+
+    if label is None:
+        return operation in {"document_comparison", "content_events"}
+    return operation == "document_comparison" or is_time_claim(operation, label)
+
+
 def unavailable_passage(operation, item, source_map):
     """Check exact quotations before displaying or downloading a saved finding."""
     from core.evidence.time_claims import unavailable_time_claim
@@ -66,8 +75,7 @@ def add_passage_link(row, finding, run, source, *, comparison):
         "question_synthesis",
     }:
         return
-    # Leave catalogue browsing projection-only. The reader rechecks this one
-    # canonical item and the original before highlighting a passage.
+    # The reader rechecks the exact item and original before highlighting a passage.
     link = row["sources"][0]
     link["passage"] = True
     link["url"] = original_passage_url(source, finding.pk)
