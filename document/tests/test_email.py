@@ -91,6 +91,32 @@ class EmailParserTests(SimpleTestCase):
         ):
             self.assertNotIn(private, str(item))
 
+    def test_transfer_encoding_whitespace_preserves_decoded_body_and_raw_header(self):
+        for encoding, payload in (
+            (b"base64 ", b"Q2Fmw6k="),
+            (b"quoted-printable\t", b"Caf=C3=A9"),
+        ):
+            with self.subTest(encoding=encoding):
+                header = b"Content-Transfer-Encoding: " + encoding
+                original = (
+                    b"Subject: sample\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                    + header
+                    + b"\r\n\r\n"
+                    + payload
+                )
+                preview = run_parser(
+                    "document_preview", original, options={"email": True}
+                )
+                source = file_source(original, original_filename="sample.eml")
+                result = native_text([source], {})
+                (entry,) = result["items"]
+                for item in (preview, entry):
+                    self.assertEqual(item["text"], "Subject: sample\n\nCafé")
+                    self.assertEqual(item["email_manifest"]["skipped"], [])
+                    self.assertIn(header.decode(), item["email_manifest"]["headers"])
+                self.assertFalse(preview["partial"])
+                self.assertEqual(result["outcome"], "complete")
+
     def test_conflicts_malformed_headers_and_compression_stay_out_of_the_body(self):
         for header, warning in (
             (
@@ -105,6 +131,12 @@ class EmailParserTests(SimpleTestCase):
             ),
             (b"Content-Encoding: gzip", "No supported message body"),
             (b"Content-Transfer-Encoding: unknown", "No supported message body"),
+            (b"Content-Transfer-Encoding: base64 junk", "Unclear MIME"),
+            (
+                b"Content-Transfer-Encoding: base64 \r\n"
+                b"Content-Transfer-Encoding: 7bit",
+                "Repeated Content-Transfer-Encoding",
+            ),
         ):
             with self.subTest(header=header):
                 parsed = run_parser(

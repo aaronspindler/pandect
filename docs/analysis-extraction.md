@@ -114,7 +114,8 @@ follow references or offer separate attachment downloads.
 User-Agent, X-Mailer and selected MIME fields when supplied. Compare repeated
 headers and conflicting file names here. The parser preserves encoded words
 and folded values, normalizes field separators and escapes null and invalid
-bytes. Use the original for exact bytes. Ambiguous or compressed parts cannot
+bytes. Use the original for exact bytes. The decoder accepts spaces and tabs
+around a supported transfer encoding. Ambiguous or compressed parts cannot
 supply the message body.
 
 From extraction version 5, **Download results** includes `email_manifest` on

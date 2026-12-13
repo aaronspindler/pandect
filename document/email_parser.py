@@ -53,7 +53,7 @@ class _EmailMessage(EmailMessage):
             or self.get_content_disposition() not in (None, "inline")
             or self.get_filename() is not None
             or "Content-Encoding" in self
-            or self.get("Content-Transfer-Encoding", "7bit").lower()
+            or self.get("Content-Transfer-Encoding", "7bit").strip(" \t").lower()
             not in ("7bit", "8bit", "binary", "base64", "quoted-printable")
         )
 
