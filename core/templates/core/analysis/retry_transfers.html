@@ -1,0 +1,8 @@
+{% if retry_route_token %}
+  <input type="hidden" name="route_token" value="{{ retry_route_token }}">
+  {% if retry_wording_search %}<p>Checks for repeated wording may send up to eight words from extracted text to this case’s Cloudflare AI Search index.</p>{% endif %}
+  {% if retry_transfers %}
+    <p>This retry and any follow-up checks may send the following material.</p>
+    {% include 'core/analysis/transfers.html' with transfers=retry_transfers only %}
+  {% endif %}
+{% endif %}

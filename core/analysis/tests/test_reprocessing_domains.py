@@ -14,7 +14,12 @@ from core.analysis.execution import configured_external_executions
 from core.analysis.reprocessing import start_reprocessing
 from core.analysis.tests.test_gateway import TRANSCRIPTION_CONFIG
 from core.analysis.tests.test_openai_gateway import OPENAI
-from core.analysis.tests.testing import approve_case_execution, image_bytes, wav_bytes
+from core.analysis.tests.testing import (
+    approve_case_execution,
+    image_bytes,
+    reprocessing_token,
+    wav_bytes,
+)
 from core.analysis.worker import process_run
 from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, KINDS, LOCATION_KINDS
 from core.tests.testing import EvidenceViewTestMixin
@@ -70,6 +75,7 @@ class ReprocessingDomainTests(EvidenceViewTestMixin, TestCase):
             self.case.pk,
             submission_id=uuid4(),
             kinds=list(kinds),
+            route_token=reprocessing_token(self.case, self.users["owner"], kinds),
         )
         return batch
 

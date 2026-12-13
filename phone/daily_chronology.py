@@ -8,7 +8,7 @@ from django.db.models.functions import Substr
 from django.http import Http404
 from django.utils.text import Truncator
 
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import in_intervals, scoped_evidence
 from core.evidence.source_clocks import is_date_only_message
 from core.models import AnalysisFindingSource
 from phone.conversation_instances import (
@@ -32,11 +32,12 @@ def _message_row(message):
     }
 
 
-def _instance_row(instance, members, start, end, batch_ids):
+def _instance_row(instance, members, intervals, batch_ids):
     dated = sorted(
         (m.occurred_at, m.pk)
         for m in members
-        if m.occurred_at is not None and start <= m.occurred_at < end
+        if m.occurred_at is not None
+        and any(start <= m.occurred_at < end for start, end in intervals)
     )
     first_at, first_id = dated[0]
     if first_id not in batch_ids:
@@ -67,11 +68,10 @@ def _group_row(instance, first_at, first_id, last_at, day_count):
     }
 
 
-def _saved_day_rows(sessions, start, end):
+def _saved_day_rows(sessions, intervals):
     dated = ConversationSessionMember.objects.filter(
+        in_intervals("message__occurred_at", intervals),
         session_id=OuterRef("pk"),
-        message__occurred_at__gte=start,
-        message__occurred_at__lt=end,
     ).order_by("ordinal")
     groups = sessions.annotate(
         first_id=Subquery(dated.values("message_id")[:1])
@@ -85,10 +85,7 @@ def _saved_day_rows(sessions, start, end):
             ),
             day_count=Count(
                 "members",
-                filter=Q(
-                    members__message__occurred_at__gte=start,
-                    members__message__occurred_at__lt=end,
-                ),
+                filter=in_intervals("members__message__occurred_at", intervals),
             ),
         )
         .order_by("day_start", "first_id", "pk")
@@ -103,7 +100,7 @@ def _saved_day_rows(sessions, start, end):
         )
 
 
-def _legacy_day_rows(case, batch, ids, start, end, covered, saved):
+def _legacy_day_rows(case, batch, ids, intervals, covered, saved):
     pending = iter(batch)
     message = next(pending)
     for group, members in instances_touching_messages(case, ids, exclude_saved=saved):
@@ -112,7 +109,7 @@ def _legacy_day_rows(case, batch, ids, start, end, covered, saved):
                 yield _message_row(message)
             message = next(pending, None)
         covered.update(ids.intersection(group["member_ids"]))
-        row = _instance_row(group, members, start, end, ids)
+        row = _instance_row(group, members, intervals, ids)
         if row:
             yield row
     while message:
@@ -121,17 +118,21 @@ def _legacy_day_rows(case, batch, ids, start, end, covered, saved):
         message = next(pending, None)
 
 
-def daily_message_rows(case, start, end):
+def daily_message_rows(case, intervals):
     """Stream groups once at their first exact original on the selected day."""
+    if not intervals:
+        return
     timed = _active_timed_messages(case)
     messages = (
-        timed.filter(occurred_at__gte=start, occurred_at__lt=end)
+        timed.filter(in_intervals("occurred_at", intervals))
         .only("occurred_at")
         .order_by("occurred_at", "pk")
     )
     # Eligibility is evaluated for the day independently of message pagination.
     # A long session produces one row regardless of how many pages its members span.
-    sessions = valid_sessions(case, timed).filter(first_at__lt=end, last_at__gte=start)
+    sessions = valid_sessions(case, timed).filter(
+        first_at__lt=intervals[-1][1], last_at__gte=intervals[0][0]
+    )
     saved_ids = (
         ConversationSessionMember.objects.filter(session__in=sessions)
         .order_by()
@@ -162,7 +163,7 @@ def daily_message_rows(case, start, end):
         ):
             ids = {m.pk for m in batch}
             covered = {m.pk for m in batch if m.in_saved}
-            yield from _legacy_day_rows(case, batch, ids, start, end, covered, sessions)
+            yield from _legacy_day_rows(case, batch, ids, intervals, covered, sessions)
 
     yield from merge(
         (
@@ -170,7 +171,7 @@ def daily_message_rows(case, start, end):
             for message in standalone.iterator(chunk_size=MESSAGES_PER_PAGE)
         ),
         legacy_rows(),
-        _saved_day_rows(distinct_sessions(sessions), start, end),
+        _saved_day_rows(distinct_sessions(sessions), intervals),
         key=lambda row: (row["at"], row["sort_id"]),
     )
 

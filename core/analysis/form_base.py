@@ -10,7 +10,7 @@ from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 
-from core.analysis.approval import transfer_details
+from core.analysis.approval import transfer_confirmation, transfer_details
 from core.analysis.manual import selected_analysis_variants
 from core.analysis.operations import OPERATIONS, get_operation
 from core.analysis.readiness import configuration_readiness, source_readiness
@@ -19,6 +19,7 @@ from core.evidence.types import CALL_KINDS, KIND_LABELS
 from core.models import AnalysisResult, AnalysisReview
 from phone.models import CallEvidenceAttachment
 from text.analysis.claim_comparison import EXTRACTIONS as CLAIM_EXTRACTIONS
+from text.analysis.passages import MAX_SOURCES as PASSAGE_MAX_SOURCES
 from ui.forms import localize_datetime_labels
 
 SOURCE_PAGE_SIZE = 25
@@ -431,17 +432,7 @@ class BaseAnalysisForm(forms.Form):
         self.fields = {
             name: field for name, field in self.fields.items() if name in active_fields
         }
-        routes = [route for _, route in selected_analysis_variants(case, operation, {})]
-        self.processing_unavailable = not routes
-        self.transfers = transfer_details(routes)
-        self.includes_local = any(
-            route is None or route["location"] == "local" for route in routes
-        )
-        self.configuration_readiness = (
-            configuration_readiness(operation, case=case)
-            if self.processing_unavailable
-            else ""
-        )
+        self.refresh_processing_notice(case, actor)
         self.fields["operation"].initial = operation
         selected = (
             self.data.getlist("sources")
@@ -485,6 +476,23 @@ class BaseAnalysisForm(forms.Form):
             self.initial["sources"] = [choices[0][0]]
         localize_datetime_labels(self)
 
+    def refresh_processing_notice(self, case, actor):
+        operation = self.operation_name
+        routes = [route for _, route in selected_analysis_variants(case, operation, {})]
+        self.processing_unavailable = not routes
+        self.transfers = transfer_details(routes)
+        self.route_token = (
+            transfer_confirmation(case, actor, operation, routes) if actor else ""
+        )
+        self.includes_local = any(
+            route is None or route["location"] == "local" for route in routes
+        )
+        self.configuration_readiness = (
+            configuration_readiness(operation, case=case)
+            if self.processing_unavailable
+            else ""
+        )
+
     @property
     def assumptions(self):
         return [self[name] for name in self.assumption_names]
@@ -501,11 +509,27 @@ class BaseAnalysisForm(forms.Form):
 
     def clean(self):
         data = super().clean()
-        if len(data.get("sources", [])) > settings.PANDECT_ANALYSIS_MAX_SOURCES:
+        if (
+            self.operation_name
+            in {
+                "copied_text",
+                "colocation",
+                "travel_discrepancies",
+                "location_conflicts",
+            }
+            and "sources" in data
+            and len(set(data["sources"])) < 2
+        ):
+            self.add_error(
+                "sources", "Choose at least two different sources to compare."
+            )
+        limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
+        if self.operation_name == "copied_text":
+            limit = min(limit, PASSAGE_MAX_SOURCES)
+        if len(data.get("sources", [])) > limit:
             self.add_error(
                 "sources",
-                f"Choose at most {settings.PANDECT_ANALYSIS_MAX_SOURCES} "
-                "sources for one analysis.",
+                f"Choose at most {limit} sources for one analysis.",
             )
         blocked = [
             self.readiness[value]["label"]

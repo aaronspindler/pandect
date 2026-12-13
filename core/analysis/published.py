@@ -9,6 +9,24 @@ from core.models import AnalysisResult, ExtractedPassage
 
 SUCCESSFUL = ("complete", "partial", "empty")
 PASSAGE_OPERATIONS = ("native_text", "ocr", "plate_ocr", "transcription")
+EARLIER_IDENTIFIER_VERSIONS = ("1", "2", "3")
+IDENTIFIER_WARNINGS = {
+    "Phone candidate": "Earlier rules could mistake coordinates for phone numbers.",
+    "URL": "Earlier rules could remove a closing character from a URL.",
+    "Domain candidate": "Earlier rules could count a domain inside a URL separately.",
+}
+EARLIER_IDENTIFIER_CANDIDATES = Q(
+    result__run__operation="entities",
+    result__run__method_version__in=EARLIER_IDENTIFIER_VERSIONS,
+    label__in=tuple(IDENTIFIER_WARNINGS),
+)
+
+
+def earlier_identifier_rules(run):
+    return (
+        run.operation == "entities"
+        and run.method_version in EARLIER_IDENTIFIER_VERSIONS
+    )
 
 
 def archived_result_ids(case):

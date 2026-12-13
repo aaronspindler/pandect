@@ -2,13 +2,21 @@
 
 from uuid import UUID, uuid4, uuid5
 
+from django.contrib.postgres.aggregates import BoolOr
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.http import Http404
 from django.utils import timezone
 
+from cases.external import external_services_allowed
 from cases.permissions import get_case
+from core.analysis.approval import (
+    TransferReviewRequired,
+    require_transfer_review,
+    transfer_confirmation,
+    transfer_details,
+)
 from core.analysis.bulk import start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
@@ -19,12 +27,21 @@ from core.analysis.execution import (
     configured_external_executions,
     requires_inference,
 )
+from core.analysis.history import wording_search_revision
 from core.analysis.manual import start_available_run
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.services import case_run
+from core.evidence.types import CALL_KINDS
 from core.models import AnalysisRun, CaseAnalysisBatch
 
 RETRIES_PER_STEP = 10
+EXTRACTIONS = ("native_text", "ocr", "transcription")
+TEXT_FOLLOWUPS = (
+    "text_topics",
+    "content_events",
+    "narrative_relationships",
+    "conversation_link",
+)
 
 
 def retry_route(case, run):
@@ -43,8 +60,118 @@ def retry_route(case, run):
     return parameters, available[backend]
 
 
+def _extraction_routes(case, runs, available):
+    """Check retained follow-ups without loading every failed run or its inputs."""
+    runs = runs.filter(
+        Q(parameters__automatic_followup=True)
+        | Q(operation="transcription", parameters__has_key="_transcript_group"),
+        operation__in=EXTRACTIONS,
+        batch__case=case,
+        batch__scope__type__in=("added", "reprocess"),
+    )
+    revision = str(case.external_ai_revision)
+    checks = {}
+    for op in TEXT_FOLLOWUPS:
+        if op not in available:
+            continue
+        approved = Q(**{f"batch__scope__external_grants__{op}": revision}) | Q(
+            ~Q(batch__scope__has_key="external_grants"),
+            batch__scope__external_grant_revision=revision,
+        )
+        matches = Q(**{f"batch__scope__executions__{op}:gateway": available[op]})
+        if op == "conversation_link":
+            matches &= Q(inputs__0__kind__in=CALL_KINDS)
+        checks[op] = BoolOr(approved & matches)
+    search = wording_search_revision(case)
+    if search:
+        checks["wording"] = BoolOr(
+            Q(batch__scope__type="added", batch__scope__search_revision=search)
+        )
+    eligible = runs.aggregate(**checks)
+    lookup = search if eligible.pop("wording", False) else ""
+    return {op: available[op] for op, match in eligible.items() if match}, lookup
+
+
+def retry_scope(case, *, run=None, route=None):
+    """Only disclose destinations for this retry and its retained dependencies."""
+    scope = {"executions": {}, "search_revision": ""}
+    if run is None:
+        runs = failed_checks(case)
+        pending = set(
+            runs.order_by().values_list("operation", "external_processing").distinct()
+        )
+        if not pending:
+            return None
+        if not external_services_allowed(case):
+            return scope
+        available = configured_external_executions(case)
+        scope["executions"] = {
+            op: execution
+            for op, execution in available.items()
+            if (op, True) in pending
+        }
+        if not any(op in EXTRACTIONS for op, _ in pending):
+            return scope
+        runs = runs.filter(Q(external_processing=False) | Q(operation__in=available))
+    else:
+        if route and route["location"] == "external":
+            scope["executions"][run.operation] = route
+        if (
+            not run.batch_id
+            or run.operation not in EXTRACTIONS
+            or not external_services_allowed(case)
+        ):
+            return scope
+        available = configured_external_executions(case)
+        runs = AnalysisRun.objects.filter(case=case, pk=run.pk)
+    followups, scope["search_revision"] = _extraction_routes(case, runs, available)
+    scope["executions"].update(followups)
+    return scope
+
+
+def _reviewed_followups(retained, reviewed):
+    """A service that returns after review must not expand this retry."""
+    allowed = [
+        op
+        for op, route in reviewed.get("executions", {}).items()
+        if op in TEXT_FOLLOWUPS
+        and retained.get("executions", {}).get(f"{op}:gateway") == route
+    ]
+    search = reviewed.get("search_revision")
+    if search and search == retained.get("search_revision"):
+        allowed.append("wording_search")
+    return allowed
+
+
+def retry_confirmation(case, actor, scope, *, run_id=None):
+    routes = scope["executions"]
+    return transfer_confirmation(
+        case,
+        actor,
+        ["retry", str(run_id), *routes],
+        routes.values(),
+        indexing=scope["search_revision"],
+    )
+
+
+def retry_notice(case, actor, scope, *, run_id=None):
+    return {
+        "retry_transfers": transfer_details(scope["executions"].values()),
+        "retry_wording_search": bool(scope["search_revision"]),
+        "retry_route_token": retry_confirmation(case, actor, scope, run_id=run_id),
+    }
+
+
 def retry_run(
-    actor, case, prior, *, submission_id, require_retained_inputs=False, prepared=False
+    actor,
+    case,
+    prior,
+    *,
+    submission_id,
+    require_retained_inputs=False,
+    prepared=False,
+    route_token=None,
+    reviewed_scope=None,
 ):
     batch_override = {}
     if prior.operation == "message_leads":
@@ -76,6 +203,26 @@ def retry_run(
         for source in prior.inputs
     ]
     parameters, execution = retry_route(case, prior)
+    if route_token is not None:  # Interactive retries, after any existing receipt.
+        reviewed_scope = retry_scope(case, run=prior, route=execution)
+        require_transfer_review(
+            route_token,
+            retry_confirmation(case, actor, reviewed_scope, run_id=prior.pk),
+        )
+    if (
+        prior.operation in EXTRACTIONS
+        and prior.batch_id
+        and (
+            parameters.get("automatic_followup") or parameters.get("_transcript_group")
+        )
+    ):
+        if prior.batch.case_id != case.pk:
+            raise Http404("Processing not found.")
+        parameters = parameters | {
+            "_retry_followups": _reviewed_followups(
+                prior.batch.scope, reviewed_scope or {}
+            )
+        }
     if prior.operation == "message_leads" and prior.error_code == "source_archived":
         from phone.analysis.lead_candidates import select_message_lead_sources
         from phone.message_lead_jobs import active_message_lead_focus
@@ -107,7 +254,7 @@ def retry_run(
 
 
 @transaction.atomic
-def retry_analysis(actor, case_id, run_id, *, submission_id=None):
+def retry_analysis(actor, case_id, run_id, *, submission_id=None, route_token=""):
     """Return the run to display, whether a retry was queued, and any issue code."""
     case = get_case(actor, case_id, edit=True, lock=True)
     prior = case_run(case, run_id)
@@ -124,7 +271,11 @@ def retry_analysis(actor, case_id, run_id, *, submission_id=None):
         ).first()
         if existing is not None:
             return existing, False, ""
-        run, created = retry_run(actor, case, prior, submission_id=submission_id)
+        run, created = retry_run(
+            actor, case, prior, submission_id=submission_id, route_token=route_token
+        )
+    except TransferReviewRequired:
+        return prior, False, "review_transfers"
     except ValueError, ValidationError:
         return prior, False, "source_unavailable"
     except AnalysisError as error:
@@ -169,7 +320,9 @@ def latest_failed_retry(case):
 
 
 @transaction.atomic
-def start_failed_retries(actor, case_id, *, submission_id, after_batch_id):
+def start_failed_retries(
+    actor, case_id, *, submission_id, after_batch_id, route_token=""
+):
     case = get_case(actor, case_id, edit=True, lock=True)
     existing = CaseAnalysisBatch.objects.filter(
         case=case, requested_by=actor, submission_id=submission_id
@@ -188,18 +341,20 @@ def start_failed_retries(actor, case_id, *, submission_id, after_batch_id):
         return latest, False
     if latest is None and after_batch_id is not None:
         raise ValidationError("Reload Processing to try again.")
-    if not failed_checks(case).exists():
+    scope = retry_scope(case)
+    if scope is None:
         return None, False
-    routes = configured_external_executions(case)
+    require_transfer_review(route_token, retry_confirmation(case, actor, scope))
     return start_case_analysis(
         actor,
         case.pk,
         submission_id=submission_id,
         scope={
             "type": "failed_retries",
-            "executions": routes,
+            **scope,
             "external_grants": {
-                op: case_grant_revision(case, op, route) for op, route in routes.items()
+                op: case_grant_revision(case, op, route)
+                for op, route in scope["executions"].items()
             },
         },
     )
@@ -235,6 +390,7 @@ def prepare_failed_retries(batch, case):
                 submission_id=uuid5(batch.pk, str(prior.pk)),
                 require_retained_inputs=True,
                 prepared=True,
+                reviewed_scope=batch.scope,
             )
         except (AnalysisError, Http404, ValidationError) as error:
             code = (

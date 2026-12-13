@@ -646,6 +646,21 @@
 }
 
 @media (min-width:72rem) and (min-height:36rem) {
+  .workspace-page { container:evidence-page / inline-size; }
+}
+
+/* Page zoom can leave less room than the viewport. Check the default 72rem
+   width in CSS pixels so text-only resizing keeps the desktop split view. */
+@container evidence-page (min-width:1152px) {
+  .workspace-page .case-header { padding-block:.25rem; margin-bottom:.25rem; }
+  .workspace-page .evidence-list-toolbar { padding-bottom:.25rem; }
+  .workspace-page .evidence-list-heading { margin-bottom:.125rem; }
+  .workspace-page .evidence-list-pane:has(.evidence-breakdown[open]) {
+    overflow:auto;
+  }
+  .workspace-page .evidence-list-pane:has(.evidence-breakdown[open]) .evidence-records {
+    min-height:10rem;
+  }
   .workspace-page .main-content {
     height:100dvh;
     overflow:hidden;
@@ -778,17 +793,6 @@
   .evidence-breakdown { order:2; }
   .evidence-packet-link { order:3; flex-basis:auto; font-size:.875rem; }
   .workspace-page .evidence-list-heading { row-gap:0; }
-}
-@media (min-width:72rem) and (min-height:36rem) {
-  .workspace-page .case-header { padding-block:.25rem; margin-bottom:.25rem; }
-  .workspace-page .evidence-list-toolbar { padding-bottom:.25rem; }
-  .workspace-page .evidence-list-heading { margin-bottom:.125rem; }
-  .workspace-page .evidence-list-pane:has(.evidence-breakdown[open]) {
-    overflow:auto;
-  }
-  .workspace-page .evidence-list-pane:has(.evidence-breakdown[open]) .evidence-records {
-    min-height:10rem;
-  }
 }
 @container collection-toolbar (min-width:68rem) {
   .evidence-filter-field { display:flex; align-items:center; gap:.375rem; }

@@ -11,7 +11,9 @@ selected source must be usable; none is silently dropped or replaced.
 
 ## Citations and interpretation
 
-Original/extracted quotations validate exact character offsets. Prior-finding
+Quotations must contain non-whitespace text and match the selected record
+exactly. A repeated phrase requires a character offset even if its occurrences
+overlap. Prior-finding
 quotations validate that finding's label, text and sorted JSON values, retaining
 result ID, item index, and quotation offsets. They
 appear as quoted derived findings with separate underlying source attribution.

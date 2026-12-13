@@ -38,7 +38,7 @@ from core.evidence.types import (
 from geo.map_navigation import trip_intake_params
 
 
-def _created_response(request, case, kind, item, *, created, trips_url):
+def _detail_url(request, case, kind, item, trips_url):
     url = reverse(
         "core:evidence:detail",
         args=[case.pk, kind, item.pk],
@@ -46,6 +46,11 @@ def _created_response(request, case, kind, item, *, created, trips_url):
     )
     if trips_url:
         url = citation_link(url, trips_url, case.pk, "Back to Trips")
+    return url
+
+
+def _created_response(request, case, kind, item, *, created, trips_url):
+    url = _detail_url(request, case, kind, item, trips_url)
     if wants_json(request):
         return JsonResponse(
             {"type": kind, "id": str(item.pk), "detail_url": url},
@@ -166,6 +171,7 @@ def create(request, case_id):
     )
     status = 200
     duplicates = None
+    saved_submission = None
     if request.method == "POST":
         if getattr(request, "evidence_upload_too_large", False):
             return error_response(
@@ -217,7 +223,20 @@ def create(request, case_id):
         else:
             form = submission.form
             case = form.instance.case
-            if submission.item is not None:
+            if submission.conflict:
+                status = 409
+                saved_submission = {
+                    "code": "submission_conflict",
+                    "message": submission.conflict,
+                    "type": kind,
+                    "id": str(submission.item.pk),
+                    "detail_url": _detail_url(
+                        request, case, kind, submission.item, trips_url
+                    ),
+                }
+                if wants_json(request):
+                    return JsonResponse(saved_submission, status=status)
+            elif submission.item is not None:
                 return _created_response(
                     request,
                     case,
@@ -226,7 +245,7 @@ def create(request, case_id):
                     created=submission.created,
                     trips_url=trips_url,
                 )
-            if submission.duplicates:
+            elif submission.duplicates:
                 duplicates = _duplicate_context(
                     case, form.instance, submission.duplicates
                 )
@@ -270,6 +289,7 @@ def create(request, case_id):
         **_intake_navigation(request, case),
         "form": form,
         "duplicates": duplicates,
+        "saved_submission": saved_submission,
         "kind": kind,
         "kind_label": KIND_LABELS[kind],
         "reader_template": READER_TEMPLATES[kind],

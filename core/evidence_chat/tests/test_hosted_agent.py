@@ -43,6 +43,7 @@ from core.models import (
 )
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from geo.models import PersonLocationEvidence
 from people.models import Person
 from phone.models import CommunicationContext, TextMessageEvidence
 from text.models import TextEvidence
@@ -838,8 +839,8 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         )
         return exact, calendar
 
-    def finish_structured_count(self, question):
-        with timezone.override("UTC"):
+    def finish_structured_count(self, question, zone="UTC"):
+        with timezone.override(zone):
             turn = self.ask(question)
         self.assertEqual(self.call(turn, "start").status_code, 200)
         for _ in range(6):
@@ -850,6 +851,40 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(self.call(turn, turn.plan["stage"]).status_code, 200)
         self.assertEqual(turn.status, "complete")
         return turn
+
+    def test_counts_cover_every_interval_of_the_selected_local_date(self):
+        records = [
+            PersonLocationEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                person=self.person,
+                title="Point",
+                address="Harbour",
+                observed_at=instant,
+            )
+            for instant in (
+                datetime(2010, 11, 7, 2, 30, tzinfo=UTC),
+                datetime(2010, 11, 7, 3, tzinfo=UTC),
+                datetime(2010, 11, 7, 4, tzinfo=UTC),
+                None,
+            )
+        ]
+        for day, zone, indices in (
+            ("2010-11-06", "America/St_Johns", [1]),
+            ("2010-11-07", "America/St_Johns", [0, 2]),
+            ("2011-12-30", "Pacific/Apia", []),
+            ("9999-12-31", "UTC", []),
+        ):
+            with self.subTest(day=day):
+                turn = self.finish_structured_count(
+                    f"How many person locations on {day}?", zone
+                )
+                self.assertEqual(turn.plan["matched_records"], len(indices))
+                self.assertEqual(turn.gaps, 1)
+                self.assertCountEqual(
+                    turn.sources.values_list("evidence_id", flat=True),
+                    [records[i].pk for i in [*indices, 3]],
+                )
 
     def test_dated_message_count_discloses_date_only_as_uncertain(self):
         _, calendar = self.retained_message_clocks()

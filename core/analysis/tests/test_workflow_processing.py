@@ -264,7 +264,9 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
 
         def failed_check_lookups(queries):
             return sum(
-                query["sql"].startswith('SELECT 1 AS "a" FROM "core_analysisrun"')
+                query["sql"].startswith(
+                    'SELECT DISTINCT "core_analysisrun"."operation"'
+                )
                 and '"core_analysisrun"."status" = \'failed\'' in query["sql"]
                 for query in queries
             )

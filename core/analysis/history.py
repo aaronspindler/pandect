@@ -8,10 +8,13 @@ from django.db.models import F, Q, Value
 from django.db.models.functions import Abs, Extract, Least, Length
 
 from cases.external import external_services_allowed
+from core.analysis.execution import execution_confirmation
 from core.analysis.sources import source_id
+from core.case_search.cloudflare import configured_destination
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, LOCATION_KINDS
 from phone.models import CommunicationContext
+from text.analysis import passages
 from text.analysis.shared import STOPWORDS, WORD
 
 MAX_HISTORY = 25
@@ -197,25 +200,34 @@ def location_selection(case, batch, kind, choices, originals, operation):
     )
 
 
+def wording_search_revision(case):
+    """Pin optional history lookups to both the case switch and search destination."""
+    destination = configured_destination() if external_services_allowed(case) else None
+    if not destination:
+        return ""
+    return execution_confirmation(
+        "analysis.wording_search",
+        [str(case.pk), str(case.external_ai_revision)],
+        destination,
+    )
+
+
 def wording_selection(case, batch, choices, anchor_texts):
-    limit = min(50, settings.PANDECT_ANALYSIS_MAX_SOURCES)
-    characters = 100_000 - sum(map(len, anchor_texts))
+    limit = min(passages.MAX_SOURCES, settings.PANDECT_ANALYSIS_MAX_SOURCES)
+    characters = passages.MAX_CHARACTERS - sum(map(len, anchor_texts))
     if len(choices) >= limit or characters <= 0:
+        return choices
+    revision = batch.scope.get("search_revision")
+    if not revision or revision != wording_search_revision(case):
         return choices
     words = Counter(
         word
         for body in anchor_texts
-        for word in (
-            match.group().casefold() for match in WORD.finditer(body[:100_000])
-        )
+        for word in (match.group().casefold() for match in WORD.finditer(body))
         if len(word) >= 4 and word not in STOPWORDS
     )
     terms = sorted(words, key=lambda word: (-words[word], word))[:8]
     if not terms:
-        return choices
-    if not external_services_allowed(case) or batch.scope.get("search_revision") != str(
-        case.external_ai_revision
-    ):
         return choices
     from core.case_search.hosted import HostedSearchError, search
 

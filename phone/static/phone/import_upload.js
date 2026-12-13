@@ -4,6 +4,8 @@ window.PandectPhoneImport = function (signal, fileRejected) {
 
   async function requestJSON(url, {body, token} = {}) {
     const deadline = new AbortController();
+    // Retain the combined signal through body parsing, including in WebKit.
+    const requestSignal = AbortSignal.any([signal, deadline.signal]);
     const timer = setTimeout(() => deadline.abort(), body ? 180000 : 10000);
     let response, result;
     try {
@@ -13,8 +15,9 @@ window.PandectPhoneImport = function (signal, fileRejected) {
         cache: "no-store",
         redirect: "manual",
         body,
-        signal: AbortSignal.any([signal, deadline.signal]),
+        signal: requestSignal,
       });
+      requestSignal.throwIfAborted();
       const session = window.PandectPrivateSession;
       if (session.clearIfAccessDenied(response) ||
           (response.ok && !session.matches(response.headers.get("X-Pandect-Session")))) {
@@ -22,6 +25,7 @@ window.PandectPhoneImport = function (signal, fileRejected) {
       }
       if (response.headers.get("content-type")?.includes("application/json")) {
         result = await response.json();
+        requestSignal.throwIfAborted();
       }
     } catch (error) {
       if (signal.aborted) throw error;

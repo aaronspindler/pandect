@@ -1,7 +1,8 @@
 <div class="processing-notice help-text">
+  {% if route_token %}<input type="hidden" name="route_token" value="{{ route_token }}">{% endif %}
   {% if remote_files %}Original files are stored in private Cloudflare R2. {% endif %}
   {% if transfers or indexing %}
-    {% if indexing %}Cloudflare AI Search may index eligible passages and source details.{% endif %}
+    {% if indexing %}Cloudflare AI Search may index eligible passages and source details.{% if wording_search %} Checks for repeated wording may send up to eight words to the case index.{% endif %}{% endif %}
     {% if transfers %}
       {% include 'core/analysis/transfers.html' with transfers=transfers only %}
     {% endif %}

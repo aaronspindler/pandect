@@ -388,6 +388,8 @@ class LocationOperationTests(SimpleTestCase):
         observations = [source(index, person_id=uuid4()) for index in range(50)]
         result = colocation(observations, {})
         self.assertEqual(result["outcome"], "partial")
+        self.assertEqual(result["metrics"]["Eligible pairs"], 1225)
+        self.assertEqual(result["metrics"]["Pairs compared"], 1000)
         self.assertEqual(len(result["items"]), 1_000)
         self.assertTrue(any("capped" in value for value in result["warnings"]))
 
@@ -694,13 +696,37 @@ class LocationOperationTests(SimpleTestCase):
         ]
         result = colocation(observations, {})
         self.assertEqual(result["metrics"]["Candidate pairs"], 1)
+        self.assertEqual(result["metrics"]["Pairs compared"], 6)
         self.assertIn(
             "no observed presence overlap",
             result["items"][0]["values"]["Temporal interpretation"],
         )
-        self.assertEqual(
-            colocation([source(1), source(2)], {})["metrics"]["Candidate pairs"], 0
-        )
+        distant = colocation([source(1), source(2, minute=30, person_id=uuid4())], {})
+        self.assertEqual(distant["outcome"], "complete")
+        self.assertEqual(distant["metrics"]["Pairs compared"], 1)
+        self.assertEqual(distant["metrics"]["Candidate pairs"], 0)
+
+    def test_comparisons_report_missing_pairs_after_excluding_unusable_points(self):
+        unusable = [
+            source(3, minute=None, person_id=uuid4()),
+            source(4, point=None),
+            source(5, kind="location"),
+        ]
+        for operation, other, metric in (
+            (colocation, source(2), "Pairs compared"),
+            (
+                travel_discrepancies,
+                source(2, person_id=uuid4()),
+                "Transitions compared",
+            ),
+        ):
+            for rows in ([source(1)], [source(1), other, *unusable]):
+                with self.subTest(operation=operation, size=len(rows)):
+                    result = operation(rows, {})
+                    self.assertEqual(result["outcome"], "insufficient")
+                    self.assertIn("timed positions", result["summary"])
+                    self.assertEqual(result["metrics"][metric], 0)
+                    self.assertEqual(result["items"], [])
 
     def test_travel_checks_equal_time_fast_transitions_and_gaps(self):
         observations = [
@@ -710,6 +736,8 @@ class LocationOperationTests(SimpleTestCase):
             source(4, minute=200, point=(3, 0)),
         ]
         result = travel_discrepancies(observations, {})
+        self.assertEqual(result["metrics"]["Transitions compared"], 3)
+        self.assertEqual(result["metrics"]["Transitions within gap limit"], 2)
         self.assertEqual(
             {x["label"] for x in result["items"]},
             {
@@ -719,7 +747,10 @@ class LocationOperationTests(SimpleTestCase):
             },
         )
         plausible = [source(1, point=(0, 0)), source(2, minute=60, point=(1, 0))]
-        self.assertEqual(travel_discrepancies(plausible, {})["items"], [])
+        result = travel_discrepancies(plausible, {})
+        self.assertEqual(result["outcome"], "complete")
+        self.assertEqual(result["metrics"]["Transitions compared"], 1)
+        self.assertEqual(result["items"], [])
 
     def test_conflicts_require_explicit_same_event_selection(self):
         observations = [source(1), source(2, minute=10, point=(44, -79))]

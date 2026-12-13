@@ -6,6 +6,7 @@ from django.views.decorators.http import require_safe
 from cases import transfer
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.analysis.catalogue import finding_queryset
 from core.analysis.findings import case_highlights
 from core.analysis.operations import CASE_OPERATIONS
 from core.analysis.processing import has_failed_work, has_pending_reviews
@@ -44,6 +45,7 @@ def index(request, case_id):
         context
         | {
             "latest_records": latest_records,
+            "has_findings": finding_queryset(case, {}, case_wide_latest=True).exists(),
             "needs_review": context["can_edit"] and has_pending_reviews(case),
             "needs_recovery": context["can_edit"] and has_failed_work(case),
             "has_import_receipt": (

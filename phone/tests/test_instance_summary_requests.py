@@ -23,7 +23,11 @@ from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import TRANSCRIPTION_CONFIG
-from core.analysis.tests.testing import approve_scopes, external_grant_kwargs
+from core.analysis.tests.testing import (
+    approve_scopes,
+    external_grant_kwargs,
+    reviewed_retry,
+)
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
@@ -584,7 +588,7 @@ class InstanceSummaryRequestTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(AnalysisResult.objects.filter(run=failed).exists())
         response = self.client.post(
             reverse("core:analysis:retry", args=(self.case.pk, failed.pk)),
-            {"submission_id": uuid4()},
+            reviewed_retry(self.client, failed),
         )
         self.assertEqual(response.status_code, 302)
         retried = batch.runs.get(previous_run=failed)

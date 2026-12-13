@@ -6,9 +6,8 @@ from django.conf import settings
 from cases.external import external_services_allowed
 from core.analysis.approval import transfer_details
 from core.analysis.execution import execution_destination, selected_ai_executions
-from core.analysis.reprocessing import analysis_scope
-from core.case_search.cloudflare import configured_destination
-from core.evidence.types import FILE_KINDS
+from core.analysis.reprocessing import analysis_scope, reprocessing_confirmation
+from core.evidence.types import FILE_KINDS, LOCATION_KINDS
 
 register = template.Library()
 
@@ -20,17 +19,22 @@ def screenshot_destination(case):
 
 
 @register.inclusion_tag("core/evidence/processing_notice.html")
-def processing_notice(case, *kinds, rerun=False):
+def processing_notice(case, *kinds, rerun=None, actor=None):
     kinds = kinds or FILE_KINDS
-    routes = list(analysis_scope(case, kinds)["executions"].values())
+    scope = analysis_scope(case, kinds)
+    routes = list(scope["executions"].values())
     if "text-message" in kinds and case.automatic_message_leads_enabled and not rerun:
         routes.extend(selected_ai_executions(case, "message_leads", {}).values())
-    allowed = external_services_allowed(case)
     return {
         "transfers": transfer_details(routes),
-        "indexing": allowed and bool(configured_destination()),
-        "external_allowed": allowed,
-        "rerun": rerun,
+        "indexing": bool(scope["search_revision"]),
+        "wording_search": bool(set(kinds).difference(LOCATION_KINDS)),
+        "external_allowed": external_services_allowed(case),
+        "route_token": reprocessing_confirmation(
+            case, actor, kinds, scope, evidence_id=rerun
+        )
+        if rerun
+        else "",
         "remote_files": not rerun
         and settings.PANDECT_MEDIA_BACKEND == "r2"
         and bool(set(kinds).intersection(FILE_KINDS)),

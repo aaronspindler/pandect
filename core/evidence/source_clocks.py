@@ -1,7 +1,7 @@
 """Clock roles and source details for one page of recorded chronology."""
 
 import re
-from datetime import date
+from datetime import UTC, date, datetime, time, timedelta
 from hashlib import sha256
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -24,7 +24,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
-from core.evidence.queries import local_date_range, scoped_evidence
+from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, LOCATION_KINDS
 from phone.conversations import imported_contexts
 
@@ -195,14 +195,20 @@ def messages_on_recorded_day(queryset, case, day, *, tzinfo=None):
     if weekday == 1:
         spellings.extend((dashed_week, compact_week))
     date_only = _date_only_contexts(case).filter(message_id=OuterRef("pk"))
-    bounds = local_date_range("occurred_at", start=day, end=day)
-    if tzinfo is not None:
-        queryset = queryset.alias(reporting_day=TruncDate("occurred_at", tzinfo=tzinfo))
-        del bounds["occurred_at__date__gte"], bounds["occurred_at__date__lte"]
-        bounds["reporting_day"] = day
+    # Match the SQL grouping used by message_recorded_days, including the
+    # explicit case reporting zone. Narrow by indexed timestamps first.
+    queryset = queryset.alias(reporting_day=TruncDate("occurred_at", tzinfo=tzinfo))
+    timed = Q(reporting_day=day) & ~Exists(date_only)
+    if day > date.min:
+        timed &= Q(
+            occurred_at__gte=datetime.combine(day - timedelta(days=1), time.min, UTC)
+        )
+    if day < date.max - timedelta(days=1):
+        timed &= Q(
+            occurred_at__lt=datetime.combine(day + timedelta(days=2), time.min, UTC)
+        )
     return queryset.filter(
-        Q(**bounds) & ~Exists(date_only)
-        | Exists(date_only.filter(raw_timestamp__in=spellings))
+        timed | Exists(date_only.filter(raw_timestamp__in=spellings))
     )
 
 

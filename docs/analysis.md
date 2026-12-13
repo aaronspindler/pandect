@@ -15,8 +15,10 @@ For automatic message leads, the saved comparison set determines which runs
 replace earlier results. Checks with no visible findings leave room for other
 results in the preview.
 Unavailable sources, weak plate readings and timing-only findings are excluded.
-**Review top findings** opens the catalogue sorted by value. **Findings**
-opens its default order. **Processing** shows results and run history.
+When the default catalogue has visible findings, **Review top findings** opens
+them sorted by value. **Findings** always opens the catalogue in its default
+order. **Processing** shows pending checks, results and run history, including
+checks with no findings.
 For saved possible trips, use [Trips and the investigation map](maps.md).
 
 Findings surface source-backed observations and comparisons that warrant review.
@@ -102,7 +104,10 @@ status and URL paths. Domains and hosts use lowercase, and plates use uppercase
 ASCII letters and digits. URLs and domains stay separate. Counts combine repeat
 analyses of the same original or attachment. Matching hashes flag possible
 copies. Opening a group validates its current-page sources and discloses
-unavailable records or partial coverage. Extraction can stop at 2,000
+unavailable records or partial coverage. **Back to repeated identifiers**
+returns to the group on the filtered list page, even after paging through
+occurrences. If the list has shortened, it opens the last available page.
+Extraction can stop at 2,000
 occurrences. A match establishes shared wording and leaves identity, ownership
 and source independence open.
 
@@ -155,6 +160,9 @@ The recorded question includes the corresponding **Full review:** or
 structured counts and requests to find an exact quoted term in every record
 also specify a complete review. With either scope, Pandect still counts
 recorded fields and checks literal matches without model interpretation.
+A dated count uses the local calendar date in the timezone saved with the
+question, including repeated hours across midnight. Records with no known
+time and imported date-only messages count as gaps for these questions.
 A message-only scope paired with a count of another record type, an
 unrecognized type or an invalid date asks for clarification first.
 Complete reviews enumerate the eligible records, can send excerpts in multiple
@@ -211,6 +219,12 @@ owner-approved route and can include bounded relevant active case history.
 Extraction follow-ups bind the exact extraction version. See the
 [method guides](#supported-operation-guides).
 
+For a single original, repeated-wording checks may send up to eight words
+from the source to the case's Cloudflare AI Search index to find earlier
+text or messages. The worker skips this lookup if the case approval or search
+destination changed, or if an older queued batch lacks the destination
+confirmation. Local checks continue.
+
 Individual submissions use shared limits of 64 queued or running checks per
 account, 100 per case, and 1,000 per installation. An account can start 500
 checks per UTC day. Reopening an existing submission uses its original run.
@@ -247,6 +261,12 @@ Tools to filter the catalogue by evidence type. The chooser checks configured
 routes without reading every source. Methods with a local variant remain
 available when external services are off. Unavailable methods are grouped
 by reason. Submission rechecks the selected sources and destination.
+
+Before starting a method or running checks again on one record or selected
+types, review the destinations and material on the form. If external services
+become available or the displayed routes change, the selection stays on screen
+for fresh review. A request that can run entirely locally can still proceed
+when services are paused. Retrying a saved request returns its original runs.
 
 The source picker shows 25 sources per page and keeps selections during
 search and paging. It includes exact extractions and call additions. Assign a
@@ -308,9 +328,13 @@ Progress updates in place, with a **Refresh status** fallback.
 Workers check current verified edit access and exact source integrity before
 work, transfer and publication. Cancellation prevents publication. Requests
 already sent remain with their recipients. Duplicate delivery cannot reclaim
-running or completed runs. **Run again** retains the inputs and route, which
-must still have current approval. Confirm an interrupted worker stopped before
-recovery. See [worker recovery](background-tasks.md#failure-inspection-and-recovery).
+running or completed runs. **Run again** retains the original processing backend.
+Review its current destination and material before retrying. For an automatic
+extraction, the notice also covers eligible text checks from the original batch
+and any lookup of up to eight words in the case search index. If a destination
+or case approval changes, reopen the notice before sending anything externally.
+Confirm an interrupted worker stopped before recovery. See
+[worker recovery](background-tasks.md#failure-inspection-and-recovery).
 
 ## Supported operation guides
 

@@ -14,9 +14,11 @@ from django.utils import timezone
 from core.analysis.catalogue import finding_queryset
 from core.analysis.ranking import rank_findings
 from core.analysis.review_signals import REVIEW_SIGNALS
+from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests import test_catalogue
-from core.models import AnalysisFinding
+from core.analysis.worker import process_run
+from core.models import AnalysisFinding, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 from phone.models import TextMessageEvidence
@@ -54,6 +56,79 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
                 "item_index", "review_reason", "repeat_position"
             )
         )
+
+    def test_worker_indexes_real_phones_without_ranking_coordinates_as_phones(self):
+        for number in (1, 2):
+            note = self.original(
+                f"Note {number}. GPS: 43.653225, -79.383186. "
+                f"2026-12-10 416-555-010{number}"
+            )
+            run, _ = start_run(
+                self.users["editor"],
+                self.case.pk,
+                "entities",
+                [{"kind": "text", "id": str(note.pk)}],
+            )
+            process_run(run.pk)
+            run.refresh_from_db()
+            self.assertEqual(run.status, "complete")
+            self.assertEqual(run.method_version, "4")
+        findings = finding_queryset(self.case, {})
+        self.assertCountEqual(
+            findings.filter(match_kind="phone").values_list("match_key", flat=True),
+            ["4165550101", "4165550102"],
+        )
+        self.assertEqual(findings.filter(label="Coordinate candidate").count(), 2)
+        self.assertFalse(
+            rank_findings(findings, self.case)
+            .filter(review_reason=REVIEW_SIGNALS["matched_identifier"])
+            .exists()
+        )
+        self.login("viewer")
+        response = self.client.get(
+            reverse("core:analysis:connections", args=[self.case.pk])
+        )
+        self.assertEqual(response.context["groups"], [])
+
+    def test_earlier_candidates_remain_visible_without_promoting_a_false_match(self):
+        self.login("viewer")
+        peer = self.original("GPS: 43.653225, -79.383186")
+        items = [
+            ("Phone candidate", "43.653225"),
+            ("URL", "https://example.test/wiki/Alpha_(film"),
+            ("Domain candidate", "example.org"),
+            ("Email", "shared@example.test"),
+        ]
+        older = self.publish_items(self.note, items)
+        AnalysisRun.objects.filter(pk=older.run_id).update(method_version="3")
+        self.publish_items(peer, items)
+        reasons = {index: reason for index, reason, _ in self.ranked()}
+        self.assertEqual(
+            [
+                index
+                for index, reason in reasons.items()
+                if reason == REVIEW_SIGNALS["matched_identifier"]
+            ],
+            [3],
+        )
+        url = reverse("core:analysis:connections", args=[self.case.pk])
+        groups = self.client.get(url).context["groups"]
+        self.assertEqual(
+            {group["match_kind"] for group in groups if group["earlier_rules"]},
+            {"phone", "url", "domain"},
+        )
+        phone = next(group for group in groups if group["match_kind"] == "phone")
+        for page in (
+            self.client.get(phone["url"]),
+            self.client.get(
+                reverse("core:analysis:browse", args=[self.case.pk]), {"sort": "value"}
+            ),
+            self.client.get(self.url("detail", self.note)),
+        ):
+            self.assertContains(
+                page, "Earlier rules could mistake coordinates", count=1
+            )
+        self.assertEqual(older.findings.count(), 4)
 
     def test_value_sort_mixes_all_sources_before_paging_and_preserves_citations(self):
         messages = [

@@ -22,7 +22,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.import_checks import imported_sources
 from core.analysis.retries import retry_analysis
 from core.analysis.tests.test_openai_gateway import OPENAI
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, retry_token
 from core.analysis.worker import process_run
 from core.case_search.indexing import add_sources
 from core.evidence.deletion import execute_deletion, plan_deletion
@@ -589,7 +589,12 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
             rows={initial["rows"][0]["id"]: estimate},
         )
         # Another attempt was already prepared before the original approval.
-        later, created, issue = retry_analysis(self.owner, self.case.pk, prior.pk)
+        later, created, issue = retry_analysis(
+            self.owner,
+            self.case.pk,
+            prior.pk,
+            route_token=retry_token(self.case, self.owner, prior),
+        )
         self.assertTrue(created, issue)
         with patch(
             "core.analysis.gateway.GatewayClient.image_json",
@@ -648,7 +653,12 @@ class ScreenshotImportTests(EvidenceViewTestMixin, TestCase):
                 }
             },
         )
-        retry, created, issue = retry_analysis(self.owner, self.case.pk, prior.pk)
+        retry, created, issue = retry_analysis(
+            self.owner,
+            self.case.pk,
+            prior.pk,
+            route_token=retry_token(self.case, self.owner, prior),
+        )
         self.assertTrue(created, issue)
         publish_ready(self.editor, self.case.pk, prior.pk, review["revision"])
         with patch(

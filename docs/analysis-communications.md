@@ -13,25 +13,42 @@ addresses remain unresolved. Host/email-domain normalization preserves URL paths
 and email local parts. Version 2 also identifies the literal relative dates
 “today”, “yesterday” and “tomorrow” with exact offsets. Their reference date
 remains unresolved in [Chronology](chronology.md). No AI credentials are needed.
-Version 3 excludes numeric date strings from phone candidates. Whole-number
-coordinate pairs need an explicit GPS or coordinate cue. Date and amount
-extraction stay available in the saved run. Chronology also shows date mentions.
+Version 4 scans for phone numbers outside recognized dates and valid coordinate
+pairs, including when a phone immediately follows a date. Dotted and hyphenated
+international numbers remain eligible. A date-shaped fragment inside a longer
+hyphenated number stays part of the number. Whole-number coordinate pairs
+need an explicit GPS or coordinate cue. The saved run retains dates and
+amounts. Chronology also shows date mentions.
 
 Bare domains allow ASCII labels up to 63 characters, 253 overall, and the
 [conservative suffix allowlist](../text/analysis/deterministic.py), excluding file
 extensions/dotted prose. Other suffixes and IDNs are unsupported. Domains inside
-emails/URLs are not duplicated. No DNS/availability/ownership lookup or navigation
-occurs. Inputs are retained Text/messages, identified call transcripts and selected
-completed extractions, with identifiable result versions.
+emails and URLs are excluded, including domains in query parameters. Balanced
+URL delimiters stay in the source span. No DNS lookup or navigation occurs.
+Inputs are retained Text/messages, identified call transcripts and selected
+completed extractions, with identifiable result versions. Versions 1–3 could
+misread coordinates as phones, miss phones beside dates or misread URLs and
+domains. Findings and repeated identifiers flag affected candidate types.
+These older phone, URL and domain candidates stay available for review and
+do not count towards the cross-source ranking boost. On earlier runs,
+**Run again with current rules** starts a separate check. Earlier results and
+reviews stay in history.
 
-`copied_text` allows 50 sources, 100,000 total characters and 5,000 words/source.
-It reports longest case-folded exact token runs, defaulting to eight words
-(`minimum_words`: 5–30). Whole-text alignment of at least 85% can suggest lightly
-edited wording when both sources have 1,000 words or fewer. Matching ignores
-punctuation/whitespace; displayed spans preserve originals. The first 200 matched
-pairs are retained, with reached limits marked partial. These uncalibrated rules
-establish no authorship: quotation, boilerplate, copied exports and dependence
-remain possible. Candidate spans support reviewed style exclusions.
+`copied_text` version 2 allows 50 sources, 100,000 total characters and 5,000
+tokens per source. Words and runs of digits count as tokens. Each of at least
+two sources must reach the minimum length, normally eight tokens
+(`minimum_words` accepts 5–30). The report counts eligible and compared pairs.
+The longest exact run ignores case, punctuation and whitespace. Equal-length
+ties use the earliest start in the lexically first source text, then the
+earliest start in the other. Displayed spans preserve both originals.
+
+Whole-text alignment is twice the length of the longest common ordered token
+subsequence divided by both token counts combined. Without an exact run,
+alignment of at least 85% can suggest lightly edited wording when both sources
+have at most 1,000 tokens. Pandect keeps up to 200 matched pairs in stable
+source order and marks the result partial if that limit leaves any eligible
+pairs unchecked. Quotations, templates and copied exports can explain matches.
+Review the passages before excluding them from style comparisons.
 
 `text_topics` supplies observed keywords with `include_summary: false`; otherwise
 it adds cited model topics/short summaries. English stop words impose a disclosed
@@ -499,8 +516,10 @@ and still shows counts.
 ## Conversation sessions and interaction
 
 Cited model methods allow up to 100 suggestions, 1–10 citations per suggestion,
-and 4,000 characters per suggestion or quotation. Quotations must copy
-contiguous selected text exactly. Topic and claim analysis can correct the
+and 4,000 characters per suggestion or quotation. Suggestions and quotations
+must contain non-whitespace text. Quotations must copy contiguous selected text
+exactly. Repeated wording, including overlapping occurrences, needs an exact
+start offset. Topic and claim analysis can correct the
 offset of a unique quote and retain a partial result when other suggestions
 fail validation. If all are rejected, claims fail and topics can retain
 independent keywords. Links and session summaries fail on any invalid citation.
@@ -753,7 +772,8 @@ browser matches full relative paths across the prepared conversations and sends
 referenced files one at a time. A folder of 10 GB or more can include material
 from conversations you did not select.
 Unreferenced files stay on your device. Shared-link artwork is never fetched.
-If a transfer stops, retry the folder to continue with files still needed. A
+If a transfer stops or times out, retry the folder to continue with files
+still needed. A late reply cannot start another upload. A
 single conversation also offers individual file pickers that work without
 JavaScript. Open each conversation's review to confirm its participants and
 publish its messages and supplied attachments. From an individual review,
@@ -819,6 +839,8 @@ completion result belong to the case and the account that started it.
 Return to **Import Instagram messages → Your open reviews** or **Processing**
 to find your drafts, queued publications and failed attempts. Resume an
 interrupted draft before its expiry, or choose **Cancel review** and confirm.
+If preparation times out, retry the selection. Pandect checks which files
+arrived before resuming the upload.
 Open a failed attempt and choose **Retry import** while the files are available.
 **Completed imports** lists links to the conversations in reverse start order. Canceling an unconfirmed review or
 letting it expire after 24 hours clears the staged files. Start a fresh review

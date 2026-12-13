@@ -76,6 +76,7 @@ def equivalence_key(run):
             not in {
                 "automatic_batch",
                 "automatic_followup",
+                "_retry_followups",
                 "_external_approval",
                 "_transcript_group",
             }

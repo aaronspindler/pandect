@@ -35,8 +35,10 @@ from core.analysis.operations import OPERATIONS
 from core.analysis.presentation import participant_names, participant_text
 from core.analysis.projection import finding_values, is_timing_only
 from core.analysis.published import (
+    IDENTIFIER_WARNINGS,
     SUCCESSFUL,
     archived_result_ids,
+    earlier_identifier_rules,
     latest_successful_run_id,
     latest_successful_run_ids,
 )
@@ -362,6 +364,8 @@ def resolved_findings(case, findings, *, with_content=False):
             except AnalysisError, Http404, TypeError, KeyError, ValueError:
                 checked[run.pk] = (None, "")
         sources, warning = checked[run.pk]
+        if not warning and earlier_identifier_rules(run):
+            warning = IDENTIFIER_WARNINGS.get(finding.label, "")
         cited = references.get(finding.pk, {})
         unavailable = sources is None or not cited or not cited.keys() <= sources.keys()
         if not unavailable:
@@ -591,6 +595,9 @@ def catalogue_page(
             if evidence_title:
                 break
         evidence_title = evidence_title or "Unavailable selected evidence"
+    structured_filters = any(
+        filters.get(key) for key in ("method", "kind", "person", "history")
+    )
     return {
         "form": form,
         "filters": filters,
@@ -602,7 +609,6 @@ def catalogue_page(
         "timing_visibility_url": "?" + urlencode(visibility_query),
         "pagination_query": query,
         "evidence_title": evidence_title,
-        "advanced_filters": any(
-            filters.get(key) for key in ("method", "kind", "person", "history", "sort")
-        ),
+        "structured_filters": structured_filters,
+        "advanced_filters": structured_filters or bool(filters.get("sort")),
     }

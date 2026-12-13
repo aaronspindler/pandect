@@ -42,7 +42,7 @@ def _summary(value):
 
 def _anchors(value, by_id, *, maximum):
     try:
-        anchors, quotes = validate_model_citations(
+        anchors, _ = validate_model_citations(
             value,
             by_id,
             max_citations=maximum,
@@ -50,8 +50,6 @@ def _anchors(value, by_id, *, maximum):
         )
     except ValidationError as error:
         raise AnalysisError(error.code) from None
-    if any(not quote.strip() for _, quote in quotes):
-        raise AnalysisError("model_citation_source")
     return anchors
 
 

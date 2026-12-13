@@ -38,7 +38,11 @@ from core.analysis.processing_sections import (
     status_counts,
 )
 from core.analysis.reprocessing import MODE_LABELS
-from core.analysis.retries import failed_checks, latest_failed_retry
+from core.analysis.retries import (
+    latest_failed_retry,
+    retry_notice,
+    retry_scope,
+)
 from core.case_search.indexing import search_index_state, search_index_status
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS, KINDS
@@ -484,14 +488,14 @@ def _active_work(
     return active_work
 
 
-def _failed_checks(case, all_runs, run_counts, can_edit):
+def _failed_checks(case, all_runs, run_counts, editor):
     has_failed_runs = run_counts[AnalysisRun.Status.FAILED] > 0
     failed_runs = (
         failure_preview(current_failed_runs(all_runs)) if has_failed_runs else []
     )
-    can_retry_failed = has_failed_runs and can_edit and failed_checks(case).exists()
+    scope = retry_scope(case) if has_failed_runs and editor else None
     retry_submission = retry_after = None
-    if can_retry_failed:
+    if scope is not None:
         latest_retry = latest_failed_retry(case)
         if (
             latest_retry is None
@@ -500,7 +504,8 @@ def _failed_checks(case, all_runs, run_counts, can_edit):
             retry_submission = uuid4()
             retry_after = latest_retry.pk if latest_retry else None
     return failed_runs, {
-        "failed_checks": bool(failed_runs or can_retry_failed),
+        "failed_checks": bool(failed_runs) or scope is not None,
+        **(retry_notice(case, editor, scope) if scope else {}),
         "failed_runs": failed_runs[:NEEDS_ATTENTION_LIMIT],
         "retry_submission": retry_submission,
         "retry_after": retry_after,
@@ -652,7 +657,7 @@ def index(request, case_id):
     search_pending = search_index["status"] == "queued"
     run_counts, analysis_run_counts = _run_counts(case_runs)
     failed_runs, retry_context = _failed_checks(
-        case, all_runs, run_counts, context["can_edit"]
+        case, all_runs, run_counts, request.user if context["can_edit"] else None
     )
     chat = chat_work(case, history_page, history_context["completed_only"])
     private_counts, instagram_work = private_import_work(

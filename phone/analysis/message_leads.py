@@ -128,7 +128,6 @@ def _lead(row, by_id, roles, focus):
     if (
         ids[0] != focus.id
         or len(ids) != len(set(ids))
-        or any(not quote.strip() for _, quote in quotes)
         or any(roles[key] != required_role for key in ids[1:])
         or (category == "conflict" and len(ids) != 2)
     ):

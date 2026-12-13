@@ -296,7 +296,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         )
         self.drain(self.prepare())
         trip = saved_trips(self.case).get()
-        rows = list(daily_location_rows(self.case, midnight, next_day))
+        rows = list(daily_location_rows(self.case, [(midnight, next_day)]))
         attach_daily_location_details(self.case, rows)
         self.assertEqual(
             [row["id"] for row in rows], [place.pk, sighting.pk, trip.pk, standalone.pk]
@@ -316,9 +316,9 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             overnight["url"], reverse("geo:trip_detail", args=(self.case.pk, trip.pk))
         )
-        self.assertEqual(list(daily_location_rows(self.case, midnight, midnight)), [])
+        self.assertEqual(list(daily_location_rows(self.case, [])), [])
         earlier = list(
-            daily_location_rows(self.case, midnight - timedelta(days=1), midnight)
+            daily_location_rows(self.case, [(midnight - timedelta(days=1), midnight)])
         )
         self.assertEqual([row["id"] for row in earlier], [trip.pk])
         self.assertTrue(earlier[0]["continues_after"])
@@ -335,7 +335,7 @@ class SavedTripProcessingTests(EvidenceViewTestMixin, TestCase):
             return [
                 row["id"]
                 for row in daily_location_rows(
-                    self.case, midnight, midnight + timedelta(days=1)
+                    self.case, [(midnight, midnight + timedelta(days=1))]
                 )
             ]
 

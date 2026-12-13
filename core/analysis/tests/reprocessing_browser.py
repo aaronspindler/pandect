@@ -60,6 +60,80 @@ class ReprocessingBrowserTests(BrowserTestCase):
         page.emulate_media(forced_colors="none", reduced_motion="no-preference")
 
     @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_owner_enabling_services_keeps_editor_drafts_until_review(self):
+        editor = self.make_user("reprocessing-editor")
+        for engine in self.engines:
+            case = Case.objects.create(
+                owner=self.owner,
+                name=f"Synthetic review {engine}",
+                external_ai_enabled=False,
+            )
+            CaseMembership.objects.create(case=case, user=editor, role="editor")
+            TextEvidence.objects.create(
+                case=case,
+                uploaded_by=self.owner,
+                title="Statement",
+                body="The gate was open.",
+            )
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, settings),
+                self.browser_page(engine) as (context, manual),
+            ):
+                self.authenticate(settings)
+                self.authenticate(manual, editor)
+                bulk = context.new_page()
+                manual.goto(
+                    self.url("core:analysis:create", case_id=case.pk)
+                    + "?operation=text_topics"
+                )
+                source = manual.locator(
+                    '.analysis-source-option input[type="checkbox"]'
+                )
+                source.check()
+                bulk.goto(self.url("core:analysis:reprocess", case_id=case.pk))
+                for page in (manual, bulk):
+                    expect(page.locator('input[name="route_token"]')).to_have_count(0)
+                settings.goto(self.url("cases:case_settings", case_id=case.pk))
+                settings.get_by_role("button", name="Enable external services").click()
+                expect(
+                    settings.get_by_role("button", name="Disable external services")
+                ).to_be_visible()
+                for page, action in (
+                    (manual, "Start analysis"),
+                    (bulk, "Run checks again"),
+                ):
+                    page.get_by_role("button", name=action, exact=True).click()
+                    expect(page.locator("[data-error-summary]")).to_contain_text(
+                        "Review the destinations"
+                    )
+                    expect(page.locator(".source-list")).to_contain_text(
+                        "synthetic-investigation"
+                    )
+                    expect(page.locator('input[name="route_token"]')).to_have_count(1)
+                    page.set_viewport_size({"width": 390, "height": 844})
+                    self.capture(
+                        page, engine, "review-" + action.lower().replace(" ", "-")
+                    )
+                expect(source).to_be_checked()
+                expect(
+                    bulk.get_by_role("checkbox", name="Text · 1 active")
+                ).to_be_checked()
+                batches = CaseAnalysisBatch.objects.filter(case=case)
+                runs = AnalysisRun.objects.filter(case=case)
+                self.assertFalse(self.db(batches.exists))
+                self.assertFalse(self.db(runs.exists))
+                manual.get_by_role("button", name="Start analysis", exact=True).click()
+                expect(manual.locator("#processing-history")).to_be_visible()
+                bulk.get_by_role("button", name="Run checks again", exact=True).click()
+                expect(bulk.locator("#processing-history")).to_be_visible()
+                self.assertEqual(self.db(batches.count), 2)
+                self.assertEqual(self.db(runs.count), 2)
+                self.assertEqual(
+                    self.db(runs.filter(external_processing=True).count), 1
+                )
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
     def test_multiselect_and_batch_progress_without_javascript(self):
         for engine in self.engines:
             with (

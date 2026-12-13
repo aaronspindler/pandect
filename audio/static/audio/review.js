@@ -1,6 +1,9 @@
 window.PandectPage(signal => {
   "use strict";
 
+  // A browser can round a requested seek slightly before the protected start.
+  const seekTolerance = 0.001;
+
   for (const review of document.querySelectorAll("[data-audio-review]")) mount(review);
 
   function mount(review) {
@@ -143,7 +146,7 @@ window.PandectPage(signal => {
       if (protectedRange && position >= protectedRange.end) protectedRange = null;
       if (skip.checked && !audio.paused && !audio.seeking && pendingSeek === null && audio.readyState > 0) {
         const quiet = quietAt(position);
-        const protectedPosition = protectedRange && protectedRange.start <= position;
+        const protectedPosition = protectedRange && protectedRange.start <= position + seekTolerance;
         if (quiet && !protectedPosition) {
           const end = Math.min(quiet.end, protectedRange?.start ?? quiet.end);
           if (end > position) {
@@ -204,7 +207,7 @@ window.PandectPage(signal => {
     audio.addEventListener("timeupdate", update, {signal});
     audio.addEventListener("seeking", () => {
       if (ownSeek === null || Math.abs(audio.currentTime - ownSeek) > 0.05) {
-        if (!protectedRange || audio.currentTime < protectedRange.start || audio.currentTime >= protectedRange.end) {
+        if (!protectedRange || audio.currentTime + seekTolerance < protectedRange.start || audio.currentTime >= protectedRange.end) {
           protectedRange = quietAt(audio.currentTime);
         }
       }

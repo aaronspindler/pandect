@@ -51,6 +51,9 @@
 {% if source_review_changed and not focused_finding %}<p class="notice">An address estimate used by this run is no longer selected. This result retains the estimate used at the time.</p>{% endif %}
 {% if source_archived %}<p class="notice">A selected source is archived. Restore the evidence to view this result.</p>{% elif source_unavailable %}<p class="notice">A selected source is unavailable or changed. The result is withheld until its exact retained inputs can be verified.</p>{% endif %}
 {% if run.status == 'complete' and not result and not source_unavailable %}<p class="notice">No result was saved for this run.</p>{% endif %}
+{% if result and older_identifier_rules %}
+  <p class="notice">Earlier identifier rules could mistake coordinates for phone numbers, miss numbers beside dates or misread URLs.{% if can_edit and can_retry %} <a href="#run-again">Run again with current rules</a>.{% endif %}</p>
+{% endif %}
 
 {% if result and writing_scope and not writing_profile and run.operation != 'contact_writing_search' and run.operation != 'full_writing_search' %}<p><strong>Selected period{% if run.operation == 'style_change' %}s{% endif %}</strong> · {% include 'text/writing_periods.html' with scope=writing_scope operation=run.operation only %}</p>{% endif %}
 {% if focused_finding %}
@@ -189,6 +192,7 @@
 {% partialdef retry_form %}
 <form class="form-layout" method="post" action="{% url 'core:analysis:retry' case.pk run.pk %}{{ history_suffix }}">
   {% csrf_token %}<input type="hidden" name="submission_id" value="{{ retry_submission_id }}">
+  {% include 'core/analysis/retry_transfers.html' %}
   <button class="button button-secondary" type="submit">{% if retry_button %}{{ retry_button }}{% elif retry_current_messages %}Start another run with active messages{% else %}Start another run with these inputs{% endif %}</button>
 </form>
 {% endpartialdef %}

@@ -20,7 +20,7 @@
 <div class="case-tools-desk">
 {% partialdef collection inline %}
 <div data-collection-kind="case-tools">
-  {% if needs_review or needs_recovery or private_imports or latest_records %}
+  {% if needs_review or needs_recovery or private_imports or has_findings %}
     <section aria-labelledby="resume-work-heading" class="case-tools-resume">
       <h2 id="resume-work-heading">Continue investigating</h2>
       <div class="actions">
@@ -29,7 +29,7 @@
         {% for review in private_imports %}
           <a class="record-link" href="{% url 'phone:instagram_review' case.pk review.pk %}">{% if review.state == 'failed' or review.interrupted %}Review failed Instagram import{% elif review.state == 'queued' %}View Instagram progress{% else %}Resume Instagram review{% endif %} · {{ review.thread.title|default:review.source_title|default:review.created_at }}</a>
         {% endfor %}
-        {% if latest_records %}<a class="record-link" data-workspace-link href="{% url 'core:analysis:browse' case.pk %}?sort=value">Review top findings</a>{% endif %}
+        {% if has_findings %}<a class="record-link" data-workspace-link href="{% url 'core:analysis:browse' case.pk %}?sort=value">Review top findings</a>{% endif %}
       </div>
     </section>
   {% endif %}

@@ -21,7 +21,11 @@ from core.analysis.form_base import source_choices
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.tests.test_gateway import CONFIG, TRANSCRIPTION_CONFIG
-from core.analysis.tests.testing import external_grant_kwargs, image_bytes
+from core.analysis.tests.testing import (
+    external_grant_kwargs,
+    image_bytes,
+    reprocessing_token,
+)
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, CaseAnalysisBatch
@@ -103,9 +107,26 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.login("viewer")
         browse = self.analysis_url("browse")
         processing = self.analysis_url("processing")
-        response = self.client.get(browse)
-        self.assertContains(response, "No findings yet")
-        self.assertContains(response, f'href="{processing}">View processing</a>')
+        for params in ({}, {"sort": "value"}, {"history": "all"}, {"q": "paused"}):
+            with self.subTest(params=params):
+                response = self.client.get(browse, params)
+                self.assertContains(response, "No findings yet")
+                self.assertContains(
+                    response, f'href="{processing}">View processing</a>'
+                )
+                self.assertContains(response, "including checks with no findings")
+                self.assertNotContains(response, "Try different keywords")
+                self.assertNotContains(response, "Try a name")
+                if "sort" in params:
+                    self.assertContains(response, "Filters and sort · Applied")
+                    self.assertNotContains(
+                        response, 'class="catalogue-menu" data-disclosure open'
+                    )
+        response = self.client.get(browse, {"method": "entities", "sort": "value"})
+        self.assertContains(response, 'class="catalogue-menu" data-disclosure open')
+        self.assertContains(response, "Try changing or clearing your filters")
+        self.assertNotContains(response, "Try a name")
+        self.assertNotContains(response, 'name="q"')
 
         self.enterContext(indexed(self.case, []))
         response = self.client.get(browse, {"q": "Synthetic search"})
@@ -299,7 +320,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         PANDECT_GEOCODER_VERSION="1",
         PANDECT_GEOCODER_ATTRIBUTION="Synthetic reference data",
     )
-    def test_geographic_selection_pins_the_origin_configured_at_submission(self):
+    def test_geographic_selection_requires_review_before_changing_origin(self):
         point = LocationEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -316,8 +337,14 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             "operation": "geocode_locations",
             "sources": [f"location:{point.pk}"],
             "submission_id": form["submission_id"].value(),
+            "route_token": form.route_token,
         }
         with self.settings(PANDECT_GEOCODER_URL="https://another.example.test/second"):
+            changed = self.client.post(chooser, payload)
+            self.assertContains(changed, "Review the destinations")
+            self.assertContains(changed, "https://another.example.test")
+            self.assertFalse(AnalysisRun.objects.exists())
+            payload["route_token"] = changed.context["form"].route_token
             queued = self.client.post(chooser, payload)
         self.assertEqual(queued.status_code, 302)
         run = AnalysisRun.objects.get()
@@ -373,6 +400,15 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             response.context["form"]["sources"].value(), payload["sources"]
         )
         self.assertFalse(AnalysisRun.objects.exists())
+        self.assertIn("sources", response.context["form"].errors)
+        other = LocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Second point",
+            latitude=1,
+            longitude=1,
+        )
+        payload["sources"].append(f"location:{other.pk}")
         valid = self.client.post(
             self.analysis_url("create"), payload | {"event_label": "Reported delivery"}
         )
@@ -528,6 +564,28 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertIn("private", response["Cache-Control"])
         self.assertIn("no-store", response["Cache-Control"])
         self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+
+    def test_earlier_identifier_results_offer_a_new_run_without_changing_history(self):
+        self.login("editor")
+        run = self.analysis_run()
+        original = run.result.data
+        AnalysisRun.objects.filter(pk=run.pk).update(method_version="3")
+        url = self.analysis_url("detail", run=run)
+        response = self.client.get(url)
+        self.assertContains(response, "Earlier identifier rules")
+        self.assertContains(response, "Run again with current rules")
+        retry = self.client.post(
+            self.analysis_url("retry", run=run), {"submission_id": uuid4()}
+        )
+        self.assertEqual(retry.status_code, 302)
+        next_run = AnalysisRun.objects.get(previous_run=run)
+        self.assertEqual(next_run.method_version, "4")
+        process_run(next_run.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.method_version, "3")
+        self.assertEqual(run.result.data, original)
+        self.login("viewer")
+        self.assertNotContains(self.client.get(url), "Run again with current rules")
 
     def test_read_routes_roles_superusers_and_revocation(self):
         run = self.analysis_run()
@@ -696,7 +754,13 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             '&amp;results_page=1#evidence-history-heading"',
         )
         batch_response = self.client.post(
-            url + suffix + "&results_page=2", {"submission_id": str(uuid4())}
+            url + suffix + "&results_page=2",
+            {
+                "submission_id": str(uuid4()),
+                "route_token": reprocessing_token(
+                    self.case, self.users["editor"], ["text"], evidence_id=self.note.pk
+                ),
+            },
         )
         self.assertIn(f"batch={CaseAnalysisBatch.objects.get().pk}", batch_response.url)
 
@@ -1094,6 +1158,9 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(csrf_client.post(url, payload).status_code, 403)
         self.case.external_ai_enabled = True
         self.case.save(update_fields=["external_ai_enabled"])
+        notice = self.client.post(url, payload)
+        self.assertContains(notice, "Review the destinations")
+        payload["route_token"] = notice.context["form"].route_token
         self.assertEqual(self.client.post(url, payload).status_code, 302)
         self.assertTrue(AnalysisRun.objects.get().external_processing)
 
@@ -1408,9 +1475,15 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.client.post(self.analysis_url("cancel", run=original))
         detail = self.client.get(self.analysis_url("detail", run=original))
         retry_url = self.analysis_url("retry", run=original)
-        payload = {"submission_id": detail.context["retry_submission_id"]}
-        self.assertNotContains(detail, "retry_confirmation")
+        payload = {
+            "submission_id": detail.context["retry_submission_id"],
+            "route_token": detail.context["retry_route_token"],
+        }
+        self.assertContains(detail, 'name="route_token"')
         self.login("editor")
+        stale = self.client.post(retry_url, payload, follow=True)
+        self.assertContains(stale, "Review the destinations")
+        payload["route_token"] = stale.context["retry_route_token"]
         replacement = CONFIG | {"gateway": "replacement-gateway"}
         with self.settings(PANDECT_AI_GATEWAY=replacement):
             self.case.external_ai_enabled = False
@@ -1420,6 +1493,11 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(AnalysisRun.objects.count(), 1)
             self.case.external_ai_enabled = True
             self.case.save(update_fields=["external_ai_enabled"])
+            stale = self.client.post(retry_url, payload, follow=True)
+            self.assertContains(stale, "Review the destinations")
+            self.assertContains(stale, "replacement-gateway")
+            self.assertEqual(AnalysisRun.objects.count(), 1)
+            payload["route_token"] = stale.context["retry_route_token"]
             queued = self.client.post(retry_url, payload)
             run = AnalysisRun.objects.get(previous_run=original)
             self.assertEqual(run.requested_by, self.users["editor"])

@@ -157,7 +157,12 @@ def _has_finding_support(kind, text, citations, originals, *, target, scope, lin
     )
 
 
-def _quotation_start(text, quote, start, *, recover_unique):
+def quotation_start(text, quote, start, *, recover_unique=False, max_quote_length=4000):
+    """Locate exact wording and require an offset even for overlapping repeats."""
+    if not isinstance(quote, str) or len(quote) > max_quote_length or not quote.strip():
+        raise ValidationError(
+            "A model citation refers to unavailable text.", code="model_citation_source"
+        )
     if type(start) is int and start >= 0 and text.startswith(quote, start):
         return start
     if start is None or (recover_unique and type(start) is int and start >= 0):
@@ -179,7 +184,8 @@ def _candidate_citations(candidate, by_id, *, recover_unique):
     if (
         not isinstance(candidate, dict)
         or not isinstance(candidate.get("text"), str)
-        or not 1 <= len(candidate["text"]) <= 4000
+        or len(candidate["text"]) > 4000
+        or not candidate["text"].strip()
     ):
         raise ValidationError(
             "A model suggestion lacks bounded source citations.",
@@ -209,17 +215,17 @@ def validate_model_citations(
         source_id = citation.get("source_id")
         source = by_id.get(source_id) if isinstance(source_id, str) else None
         quote = citation.get("quote")
-        if (
-            source is None
-            or not isinstance(quote, str)
-            or not 1 <= len(quote) <= max_quote_length
-        ):
+        if source is None:
             raise ValidationError(
                 "A model citation refers to unavailable text.",
                 code="model_citation_source",
             )
-        start = _quotation_start(
-            source.text, quote, citation.get("start"), recover_unique=recover_unique
+        start = quotation_start(
+            source.text,
+            quote,
+            citation.get("start"),
+            recover_unique=recover_unique,
+            max_quote_length=max_quote_length,
         )
         anchors.append(source.anchor(start=start, end=start + len(quote)))
         quotes.append((source_id, quote))
@@ -354,7 +360,7 @@ def cited_model_analysis(
             "citations. Return at most 100 items, each with 1 to 10 citations. "
             "Copy source_id exactly from the supplied source_id values; do not "
             "use participant IDs or invent or shorten source IDs. Each quote "
-            "must be a nonempty, contiguous substring of that exact source's "
+            "must be a nonblank, contiguous substring of that exact source's "
             "text, at most 4,000 characters. Copy spelling, punctuation, "
             "whitespace and Unicode characters exactly. Do not paraphrase, "
             "correct wording, add ellipses, or combine separate passages in a "

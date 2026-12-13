@@ -3,7 +3,7 @@
 import math
 import re
 import unicodedata
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import combinations
 
 from core.analysis.sources import output
@@ -413,10 +413,16 @@ def colocation(sources, parameters):
         and observed_time(source)
         and observation_point(source) is not None
     ]
+    counts = Counter(subject_key(source) for source in observed)
+    eligible = math.comb(len(observed), 2) - sum(
+        math.comb(count, 2) for count in counts.values()
+    )
+    compared = 0
     items = []
     for first, second in combinations(observed, 2):
         if subject_key(first) == subject_key(second):
             continue
+        compared += 1
         seconds = abs((observed_time(first) - observed_time(second)).total_seconds())
         if seconds > window:
             continue
@@ -453,25 +459,29 @@ def colocation(sources, parameters):
             if len(items) >= 1000:
                 break
     warnings = observation_warnings(sources, movement=True)
-    if len(items) >= 1000:
+    if compared < eligible:
         warnings.append(
             "Candidate output is capped at 1,000 pairs; narrow the "
             "selection to inspect all possible pairs."
         )
     return output(
-        "Inspect candidate co-location with source/time/position limitations.",
+        "Inspect candidate co-location with source/time/position limitations."
+        if compared
+        else "Choose timed positions for at least two different people or vehicles.",
         items=items,
         metrics=observation_metrics(sources)
         | {
+            "Eligible pairs": eligible,
+            "Pairs compared": compared,
             "Candidate pairs": len(items),
             "Time tolerance (minutes)": window / 60,
             "Distance tolerance (m)": radius,
         },
         warnings=warnings,
         outcome="partial"
-        if len(items) >= 1000
+        if compared < eligible
         else "complete"
-        if observed
+        if compared
         else "insufficient",
     )
 

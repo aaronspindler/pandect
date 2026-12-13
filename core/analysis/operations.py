@@ -27,6 +27,7 @@ from phone.analysis.screenshot_messages import OPERATION as SCREENSHOT_MESSAGES
 from phone.analysis.screenshot_messages import read_screenshots
 from text.analysis import ai as text_ai
 from text.analysis import deterministic as text
+from text.analysis import passages
 from text.analysis import workflows as text_workflows
 from text.analysis.claim_comparison import COMPARISON_KINDS, compare_claim
 from text.analysis.claim_comparison import MAX_CHARACTERS as CLAIM_CHARACTERS
@@ -63,6 +64,18 @@ PAIR_MESSAGE_OPERATIONS = frozenset(
     {"sessions", "comm_patterns", "session_summaries", "conversation_link"}
 )
 INPUT_GUIDANCE = {
+    "copied_text": (
+        "Choose at least two sources with eight or more words or numbers each. "
+        "Each source can have up to 5,000 words or numbers. "
+        f"Compare up to {passages.MAX_SOURCES} sources and "
+        f"{passages.MAX_CHARACTERS:,} characters in total."
+    ),
+    "colocation": (
+        "Choose timed positions for at least two different people or vehicles."
+    ),
+    "travel_discrepancies": (
+        "Choose at least two timed positions for the same person or vehicle."
+    ),
     "plate_ocr": (
         "One retained JPEG or PNG image. Geometric detection searches for "
         "possible plates. The model reads the central line. Misses and false "
@@ -216,7 +229,7 @@ OPERATIONS = {
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="3",
+        version="4",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "pair_authorship": Operation(
@@ -246,7 +259,8 @@ OPERATIONS = {
         "Find repeated wording",
         text.copied_text,
         TEXT,
-        max_text_characters=MAX_TEXT_CHARS,
+        version="2",
+        max_text_characters=passages.MAX_CHARACTERS,
     ),
     "text_topics": Operation(
         "Inspect keywords and topics",
@@ -362,13 +376,13 @@ OPERATIONS = {
         LOCATIONS,
     ),
     "colocation": Operation(
-        "Compare possible co-location", locations.colocation, LOCATIONS
+        "Compare possible co-location", locations.colocation, LOCATIONS, version="2"
     ),
     "travel_discrepancies": Operation(
         "Review unusual location transitions",
         movement.travel_discrepancies,
         LOCATIONS,
-        version="2",
+        version="3",
     ),
     "location_conflicts": Operation(
         "Compare reported location conflicts",

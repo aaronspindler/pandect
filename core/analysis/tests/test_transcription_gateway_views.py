@@ -40,6 +40,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
         return page, {
             "operation": "transcription",
             "submission_id": form["submission_id"].value(),
+            "route_token": form.route_token,
             "sources": [self.source],
         }
 
@@ -48,6 +49,7 @@ class TranscriptionGatewayViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(page, "Workers AI via Cloudflare AI Gateway")
         return {
             "submission_id": page.context["retry_submission_id"],
+            "route_token": page.context["retry_route_token"],
         }
 
     def test_openai_text_configuration_cannot_queue_external_transcription(self):

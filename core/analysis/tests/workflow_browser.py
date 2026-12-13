@@ -295,9 +295,10 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 )
                 expect(page.get_by_label("Sort by")).to_have_value("value")
                 page.set_viewport_size({"width": 390, "height": 844})
-                expect(page.locator(".catalogue-menu[open] > summary")).to_have_text(
-                    "Filters and sort · Applied"
-                )
+                summary = page.locator(".catalogue-menu > summary")
+                expect(summary).to_have_text("Filters and sort · Applied")
+                expect(page.locator(".catalogue-menu[open]")).to_have_count(0)
+                summary.press("Enter")
                 page.get_by_role("link", name="Clear filters and sort").press("Enter")
                 expect(page).not_to_have_url(re.compile(r"[?&]sort="))
                 page.goto(f"{browse}?sort=obsolete")
@@ -457,11 +458,11 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 filters = page.locator("form summary").filter(has_text="Filters")
                 page.set_viewport_size({"width": 390, "height": 844})
                 expect(toolbar.get_by_label("Sort by")).to_have_value("value")
-                expect(method).to_be_visible()
-                filters.press("Enter")
                 expect(method).to_be_hidden()
                 filters.press("Enter")
                 expect(method).to_be_visible()
+                filters.press("Enter")
+                expect(method).to_be_hidden()
                 page.set_viewport_size({"width": 1440, "height": 900})
                 next_control = (
                     "Alt+Tab"
@@ -1009,6 +1010,11 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(
                     pending.get_by_role("link", name=re.compile("View import$"))
                 ).to_be_visible()
+                page.evaluate("document.documentElement.style.zoom = '4'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"),
+                    page.evaluate("document.documentElement.clientWidth") + 1,
+                )
 
             with (
                 self.subTest(engine=engine),

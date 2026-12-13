@@ -375,17 +375,30 @@ class TextAnalysisTests(SimpleTestCase):
     def test_numeric_dates_do_not_also_become_phone_candidates(self):
         original = source(
             "Dates 12-01-2026, 2026-12-01 and 02/12/2026. "
-            "Call +44 20 7946 0123 or 555-0123."
+            "Call +44 20 7946 0123 or 555-0123. On 2026-12-02 +44-20-7946-0123, "
+            "+49-30-1234-5678, +39-06-1234 or 800-12-34-5678."
         )
         items = extract_entities([original], {})["items"]
         self.assertEqual(
             [item["text"] for item in items if item["label"] == "Date candidate"],
-            ["12-01-2026", "2026-12-01", "02/12/2026"],
+            ["12-01-2026", "2026-12-01", "02/12/2026", "2026-12-02"],
         )
         self.assertEqual(
             [item["text"] for item in items if item["label"] == "Phone candidate"],
-            ["+44 20 7946 0123", "555-0123"],
+            [
+                "+44 20 7946 0123",
+                "555-0123",
+                "+44-20-7946-0123",
+                "+49-30-1234-5678",
+                "+39-06-1234",
+                "800-12-34-5678",
+            ],
         )
+        for item in items:
+            anchor = item["anchors"][0]
+            self.assertEqual(
+                original.text[anchor["start"] : anchor["end"]], item["text"]
+            )
 
     def test_integer_coordinate_candidates_need_explicit_context(self):
         original = source(
@@ -397,6 +410,59 @@ class TextAnalysisTests(SimpleTestCase):
             if item["label"] == "Coordinate candidate"
         ]
         self.assertEqual([item["text"] for item in items], ["45, -73", "45.2, -73"])
+        for item in items:
+            anchor = item["anchors"][0]
+            self.assertEqual(
+                original.text[anchor["start"] : anchor["end"]], item["text"]
+            )
+
+    def test_dates_and_coordinates_leave_adjacent_phones_at_exact_offsets(self):
+        for places in range(4, 8):
+            for sign in ("", "-", "+"):
+                pair = f"{sign}{43.653225:.{places}f}, {sign}{79.383186:.{places}f}"
+                with self.subTest(pair=pair):
+                    original = source(
+                        f"GPS: {pair} 416.555.0100 on 2026-12-10 416-555-0101 "
+                        "12/10/2026 +1 (416) 555-0102"
+                    )
+                    items = extract_entities([original], {})["items"]
+                    self.assertEqual(
+                        [
+                            i["text"]
+                            for i in items
+                            if i["label"] == "Coordinate candidate"
+                        ],
+                        [pair],
+                    )
+                    phones = [i for i in items if i["label"] == "Phone candidate"]
+                    self.assertEqual(
+                        [i["text"] for i in phones],
+                        ["416.555.0100", "416-555-0101", "+1 (416) 555-0102"],
+                    )
+                    for item in items:
+                        anchor = item["anchors"][0]
+                        self.assertEqual(
+                            original.text[anchor["start"] : anchor["end"]],
+                            item["values"]["raw"],
+                        )
+
+    def test_nested_domains_and_balanced_url_delimiters(self):
+        urls = [
+            "https://example.test/wiki/Alpha_(film)",
+            "https://example.test/wiki/(nested_(film))",
+            "https://example.test/?next=second.example.org",
+            "https://example.test/a[b]",
+        ]
+        original = source(
+            f"See {urls[0]}. ({urls[1]}), {urls[2]}! [{urls[3]}]. "
+            "first.test+second.org@example.com plus separate.example.org."
+        )
+        items = extract_entities([original], {})["items"]
+        self.assertEqual([i["text"] for i in items if i["label"] == "URL"], urls)
+        self.assertEqual(
+            [i["text"] for i in items if i["label"] == "Domain candidate"],
+            ["separate.example.org"],
+        )
         for item in items:
             anchor = item["anchors"][0]
             self.assertEqual(
@@ -713,10 +779,78 @@ class TextAnalysisTests(SimpleTestCase):
         for item in result["items"]:
             self.assertEqual(len(item["anchors"]), 2)
             self.assertIn("exclusion_candidate", item["values"])
+        for selection in ([a], [source("Hi there"), source("Hi there")]):
+            insufficient = copied_text(selection, {})
+            self.assertEqual(insufficient["outcome"], "insufficient")
+            self.assertEqual(insufficient["metrics"]["pairs_compared"], 0)
+        empty = copied_text([a, unrelated], {})
+        self.assertEqual(empty["outcome"], "empty")
+        self.assertEqual(empty["metrics"]["pairs_compared"], 1)
+
+    def test_repeated_anchors_survive_source_order_and_frequency(self):
+        phrase = "we can do it at the old house"
+        short = source(f"Remember {phrase} tomorrow")
+        for size in (199, 200, 201, 217, 5000):
+            tokens = ["note"] + (phrase + " again").split() * 556
+            long = source(" ".join(tokens[:size]))
+            with self.subTest(size=size):
+                forward = copied_text([short, long], {})["items"][0]
+                reverse = copied_text([long, short], {})["items"][0]
+                self.assertEqual(forward["text"], phrase)
+                self.assertEqual(forward["values"]["right_passage"], phrase)
+                self.assertEqual(forward["anchors"], reverse["anchors"][::-1])
+                self.assertEqual(forward["values"], reverse["values"])
+                self.assertEqual(forward["anchors"][1]["start"], len("note "))
+
+    def test_numeric_differences_and_whole_text_alignment_threshold(self):
+        left = source("Pay the full amount 600 before the morning delivery")
+        right = source(left.text.replace("600", "900"))
+        result = copied_text([left, right], {})["items"][0]
+        self.assertEqual(result["values"]["token_alignment_ratio"], 0.8889)
+        self.assertIn("600", result["text"])
+        self.assertIn("900", result["values"]["right_passage"])
+        base = list(ascii_lowercase[:20])
+        reference = source(" ".join(base))
+        for changes, count in ((3, 1), (4, 0)):
+            other = base.copy()
+            for index in (4, 9, 14, 18)[:changes]:
+                other[index] = "new"
+            edited = source(" ".join(other))
+            for pair in ([reference, edited], [edited, reference]):
+                items = copied_text(pair, {})["items"]
+                self.assertEqual(len(items), count)
+                if count:
+                    self.assertEqual(items[0]["values"]["token_alignment_ratio"], 0.85)
+
+    def test_equal_length_ties_and_pair_cap_are_stable(self):
+        first, second = "one two three four five", "six seven eight nine ten"
+        a, b = source(f"{first} or {second}"), source(f"{second} and {first}")
+        forward = copied_text([a, b], {"minimum_words": 5})["items"][0]
+        reverse = copied_text([b, a], {"minimum_words": 5})["items"][0]
+        self.assertEqual(forward["anchors"], reverse["anchors"][::-1])
+        self.assertEqual(forward["text"], first)
+        originals = [source(f"{first} {second} {index}") for index in range(21)]
+        results = [copied_text(order, {}) for order in (originals, originals[::-1])]
+        for result in results:
+            self.assertEqual(result["outcome"], "partial")
+            self.assertEqual(result["metrics"]["eligible_pairs"], 210)
+            self.assertEqual(result["metrics"]["pairs_compared"], 200)
+            self.assertEqual(len(result["items"]), 200)
         self.assertEqual(
-            copied_text([source("Hi there"), source("Hi there")], {})["outcome"],
-            "empty",
+            [item["source_ids"] for item in results[0]["items"]],
+            [item["source_ids"][::-1] for item in results[1]["items"]],
         )
+
+    def test_final_pair_reaching_the_match_cap_has_complete_coverage(self):
+        first, second = "one two three four five", "six seven eight nine ten"
+        # The first twenty share a passage. The final source matches ten of them.
+        sources = [source(first) for _ in range(10)]
+        sources.extend(source(f"{first} {second}") for _ in range(10))
+        sources.append(source(second))
+        result = copied_text(sources, {"minimum_words": 5})
+        self.assertEqual(len(result["items"]), 200)
+        self.assertEqual(result["metrics"]["pairs_compared"], 210)
+        self.assertEqual(result["outcome"], "complete")
 
     def test_passage_word_limit_is_checked_before_comparing_any_pairs(self):
         oversized = source("word " * 5001)
@@ -772,6 +906,30 @@ class TextAnalysisTests(SimpleTestCase):
                 self.assertIn("Topic suggestions", " ".join(result["warnings"]))
                 self.assertNotIn("Absent quotation", str(result))
                 self.assertNotIn("Unverified suggestion", str(result))
+
+    def test_topics_reject_blank_wording_but_keep_valid_untrimmed_citations(self):
+        original = source("Lake reopened.\u2003")
+        valid = {
+            "kind": "Topic",
+            "text": "Lake access",
+            "citations": [{"source_id": original.id, "quote": " reopened."}],
+        }
+        for invalid in (
+            valid | {"text": " \t "},
+            valid
+            | {"citations": [{"source_id": original.id, "quote": " ", "start": 4}]},
+            valid | {"citations": [{"source_id": original.id, "quote": "\u2003"}]},
+        ):
+            with self.subTest(invalid=invalid):
+                result = text_topics(
+                    [original], {}, infer=Mock(return_value={"items": [invalid, valid]})
+                )
+                self.assertEqual(result["outcome"], "partial")
+                topics = [row for row in result["items"] if row["label"] == "Topic"]
+                self.assertEqual(len(topics), 1)
+                self.assertEqual(
+                    topics[0]["anchors"], [original.anchor(start=4, end=14)]
+                )
 
     def test_topic_validation_warning_never_contains_exception_text(self):
         original = source("Harbour delivery.")

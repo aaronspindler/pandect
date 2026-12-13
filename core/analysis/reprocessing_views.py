@@ -12,12 +12,16 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
-from core.analysis.approval import transfer_details
+from core.analysis.approval import TransferReviewRequired, transfer_details
 from core.analysis.automatic import start_evidence_reprocessing
 from core.analysis.bulk import resume_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.forms import EvidenceAnalysisForm
-from core.analysis.reprocessing import analysis_scope, start_reprocessing
+from core.analysis.reprocessing import (
+    analysis_scope,
+    reprocessing_confirmation,
+    start_reprocessing,
+)
 from core.analysis.retries import start_failed_retries
 from core.evidence.navigation import list_params
 from core.evidence.queries import get_evidence, scoped_evidence
@@ -64,7 +68,11 @@ def retry_failed(request, case_id):
             case_id,
             submission_id=submission_id,
             after_batch_id=after_batch_id,
+            route_token=request.POST.get("route_token", ""),
         )
+    except TransferReviewRequired as error:
+        messages.error(request, error.message)
+        return redirect(url + "#needs-attention-heading")
     except ValidationError, DatabaseError:
         messages.error(request, "Retries could not be queued. Please try again.")
     else:
@@ -104,6 +112,7 @@ def reprocess(request, case_id):
         request.POST if request.method == "POST" else None,
         counts=counts,
     )
+    shown = [kind for kind, _ in form.fields["evidence_types"].choices]
     if request.method == "POST" and form.is_valid():
         try:
             batch, created = start_reprocessing(
@@ -111,8 +120,12 @@ def reprocess(request, case_id):
                 case.pk,
                 submission_id=form.cleaned_data["submission_id"],
                 kinds=form.cleaned_data["evidence_types"],
+                reviewed_kinds=shown,
+                route_token=request.POST.get("route_token", ""),
             )
         except ValidationError as error:
+            if isinstance(error, TransferReviewRequired):
+                case = get_case(request.user, case_id, edit=True)
             form.add_error(None, error)
         except DatabaseError:
             form.add_error(None, "Reprocessing could not be queued. Please try again.")
@@ -127,6 +140,7 @@ def reprocess(request, case_id):
                 reverse("core:analysis:processing", args=[case.pk])
                 + f"?batch={batch.pk}#processing-history"
             )
+    scope = analysis_scope(case, shown)
     return render(
         request,
         "core/analysis/reprocess.html",
@@ -135,11 +149,8 @@ def reprocess(request, case_id):
             "nav_section": "processing",
             "form": form,
             "active_count": sum(counts.values()),
-            "transfers": transfer_details(
-                analysis_scope(case, [kind for kind, count in counts.items() if count])[
-                    "executions"
-                ].values()
-            ),
+            "transfers": transfer_details(scope["executions"].values()),
+            "route_token": reprocessing_confirmation(case, request.user, shown, scope),
         },
     )
 
@@ -157,6 +168,8 @@ def rerun_all(request, case_id):
                 submission_id=form.cleaned_data["submission_id"],
                 kinds=list(KIND_LABELS),
             )
+        except TransferReviewRequired:
+            return redirect("core:analysis:reprocess", case_id=case.pk)
         except ValidationError as error:
             messages.error(request, " ".join(error.messages))
         except DatabaseError:
@@ -198,9 +211,12 @@ def process_evidence(request, case_id, kind, evidence_id):
                 kind,
                 item.pk,
                 submission_id=form.cleaned_data["submission_id"],
+                route_token=request.POST.get("route_token", ""),
             )
         except (ValidationError, AnalysisError) as error:
             if isinstance(error, ValidationError):
+                if isinstance(error, TransferReviewRequired):
+                    case = get_case(request.user, case_id, edit=True)
                 form.add_error(None, error)
             elif error.code == "source_archived":
                 form.add_error(None, error_message(error.code))

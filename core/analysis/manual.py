@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from cases.permissions import get_case
+from core.analysis.approval import require_transfer_review, transfer_confirmation
 from core.analysis.execution import (
     available_executions,
     case_grant_revision,
@@ -65,7 +66,7 @@ def start_available_run(
 
 @transaction.atomic
 def start_selected_analysis(
-    actor, case_id, operation, sources, parameters, *, submission_id
+    actor, case_id, operation, sources, parameters, *, submission_id, route_token=""
 ):
     case = get_case(actor, case_id, edit=True, lock=True)
     scope = {
@@ -88,6 +89,10 @@ def start_selected_analysis(
     choices = list(selected_analysis_variants(case, operation, parameters))
     if not choices:
         raise ValidationError("No configured service is available for this analysis.")
+    require_transfer_review(
+        route_token,
+        transfer_confirmation(case, actor, operation, (route for _, route in choices)),
+    )
     if (
         len(choices) == 1
         and choices[0][1] is None

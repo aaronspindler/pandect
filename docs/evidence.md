@@ -169,9 +169,13 @@ saved entries.
 Single forms support no-JavaScript review, preserving details but requiring file
 reselection. Confirmation binds checksum, category, case, and uploader; changed
 originals require renewed duplicate review. Confirmation rechecks edit access.
-Retries resolve already-saved submissions before duplicate checks when the
-original matches the saved checksum, including after interrupted confirmation.
-Changed originals require a new submission.
+Retries check an existing submission before checking for duplicates. An exact
+retry returns the saved record, including after archiving. When the original,
+filename or validated details differ from the saved record, the form or upload
+queue shows a conflict and links to the saved evidence. Compare the entries
+and use **Edit details** for corrections. **Check submission again** compares
+the form against the same record and preserves any intervening edits. Changed
+originals require a new submission.
 
 These checks apply to single and mixed-file product intake for Document,
 Image, Audio and Text.

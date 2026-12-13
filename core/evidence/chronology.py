@@ -127,7 +127,7 @@ def chronology_records(case, filters):
                 kind=Value(kind, output_field=CharField()),
             )
             queries.append(
-                events.filter(**date_range)
+                events.filter(date_range)
                 .order_by()
                 .values("id", "title", "kind", "event_at", "event_label")
             )

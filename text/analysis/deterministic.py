@@ -3,7 +3,6 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from difflib import SequenceMatcher
 from heapq import nsmallest
 from itertools import combinations
 from urllib.parse import urlsplit
@@ -12,6 +11,7 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.sources import output
 from core.evidence.source_clocks import date_only_message_dates
+from text.analysis import passages
 from text.analysis.shared import (
     FUNCTION_WORDS,
     STOPWORDS,
@@ -22,7 +22,7 @@ from text.analysis.shared import (
 )
 
 VERSION = "text-rules-v1"
-ENTITY_VERSION = "entity-rules-v3"
+ENTITY_VERSION = "entity-rules-v4"
 ENTITY_SCOPE_WARNING = (
     "Names, organizations, and free-form addresses are not "
     "guessed by this deterministic extractor. Mentions do "
@@ -36,7 +36,10 @@ WRITING_SAMPLE_REQUIREMENT = (
 )
 QUOTATION_LIMIT_REASON = "Original excluded: too many quotation spans"
 RELATIVE_DATES = ("today", "tomorrow", "yesterday")
-NUMERIC_DATE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4}")
+# Keep a date-shaped fragment of a hyphenated phone number with its prefix.
+NUMERIC_DATE = (
+    r"(?<!\+)(?<!\d-)(?:\d{4}-\d{2}-\d{2}|\d{1,2}[/-]\d{1,2}[/-]\d{2,4})(?!-\d)"
+)
 COORDINATE_CUE = re.compile(r"\b(?:gps|coordinates?|coords?)\s*[:=]?\s*\(?\s*$", re.I)
 ABBREVIATIONS = set(
     "lol lmao brb btw idk imo imho rn tbh ttyl asap fyi omg thx pls u ur bc".split()
@@ -81,6 +84,33 @@ def _item(source, label, text, start, end, **values):
     }
 
 
+def _outside_spans(pattern, text, spans):
+    """Match uncovered portions of the original, keeping absolute offsets."""
+    cursor = 0
+    for start, end in sorted(spans):
+        if cursor < start:
+            yield from pattern.finditer(text, cursor, start)
+        cursor = max(cursor, end)
+    yield from pattern.finditer(text, cursor)
+
+
+def _trim_url(raw):
+    # Leave balanced delimiters in paths and query strings intact.
+    extra = {
+        close: raw.count(close) - raw.count(opening)
+        for opening, close in ("()", "[]", "{}")
+    }
+    end = len(raw)
+    while end:
+        last = raw[end - 1]
+        if extra.get(last, 0) > 0:
+            extra[last] -= 1
+        elif last not in ".,;!?":
+            break
+        end -= 1
+    return raw[:end]
+
+
 def extract_entities(sources, parameters):
     "Extract explicit strings only; normalization never asserts an identity."
     sources = bounded_sources(sources)
@@ -90,13 +120,11 @@ def extract_entities(sources, parameters):
             re.compile(r"(?<![\w.+-])[\w.+-]+@[\w.-]+\.[A-Za-z]{2,63}(?![\w-])"),
         ),
         ("URL", re.compile(r"https?://[^\s<>\"']+", re.I)),
-        ("Domain candidate", BARE_DOMAIN),
-        ("Phone candidate", re.compile(r"(?<!\w)\+?\d[\d () .-]{5,}\d(?!\w)")),
         (
             "Date candidate",
             re.compile(
                 rf"\b(?:{'|'.join(RELATIVE_DATES)}|"
-                rf"{NUMERIC_DATE.pattern}|"
+                rf"{NUMERIC_DATE}|"
                 r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
                 r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|"
                 r"Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?)\b",
@@ -122,11 +150,14 @@ def extract_entities(sources, parameters):
                 r"(?<![\w.])([+-]?\d{1,2}(?:\.\d+)?)\s*,\s*([+-]?\d{1,3}(?:\.\d+)?)(?!\w|\.\w)"
             ),
         ),
+        ("Domain candidate", BARE_DOMAIN),
+        ("Phone candidate", re.compile(r"(?<!\w)\+?\d[\d () .-]{5,}\d(?!\w)")),
     )
     items = []
     for source in sources:
+        reserved = defaultdict(list)
         for label, pattern in patterns:
-            for match in pattern.finditer(source.text):
+            for match in _outside_spans(pattern, source.text, reserved[label]):
                 raw = match.group()
                 start, end = match.span()
                 values = {
@@ -135,7 +166,7 @@ def extract_entities(sources, parameters):
                     "method": ENTITY_VERSION,
                 }
                 if label == "URL":
-                    raw = raw.rstrip(".,;!?)")
+                    raw = _trim_url(raw)
                     end = start + len(raw)
                     try:
                         parsed = urlsplit(raw)
@@ -173,7 +204,7 @@ def extract_entities(sources, parameters):
                     }
                 elif label == "Phone candidate":
                     digits = re.sub(r"\D", "", raw)
-                    if not 7 <= len(digits) <= 15 or NUMERIC_DATE.fullmatch(raw):
+                    if not 7 <= len(digits) <= 15:
                         continue
                     values["digits_candidate"] = digits
                 elif label == "Date candidate":
@@ -207,6 +238,10 @@ def extract_entities(sources, parameters):
                             "Assumes latitude, longitude order; requires review."
                         ),
                     }
+                if label in {"Date candidate", "Coordinate candidate"}:
+                    reserved["Phone candidate"].append((start, end))
+                elif label in {"URL", "Email"}:
+                    reserved["Domain candidate"].append((start, end))
                 items.append(_item(source, label, raw, start, end, **values))
                 if len(items) >= 2000:
                     return output(
@@ -1022,9 +1057,10 @@ def style_changes(sources, parameters, *, case=None):
 
 def copied_text(sources, parameters):
     sources = bounded_sources(sources)
-    if len(sources) > 50:
+    if len(sources) > passages.MAX_SOURCES:
         raise ValidationError(
-            "Passage comparison supports at most 50 selected sources."
+            "Passage comparison supports at most "
+            f"{passages.MAX_SOURCES} selected sources."
         )
     minimum = parameters.get("minimum_words", 8)
     if (
@@ -1033,48 +1069,70 @@ def copied_text(sources, parameters):
         or not 5 <= minimum <= 30
     ):
         raise ValidationError("Minimum matching passage length must be 5–30 words.")
-    if sum(len(s.text) for s in sources) > 100_000:
+    if sum(len(s.text) for s in sources) > passages.MAX_CHARACTERS:
         raise ValidationError(
-            "Passage comparison supports at most 100,000 selected characters."
+            "Passage comparison supports at most "
+            f"{passages.MAX_CHARACTERS:,} selected characters."
         )
+    alphabet = {}
     prepared = []
     for source in sources:
-        words = list(WORD.finditer(source.text))
+        words = list(passages.TOKEN.finditer(source.text))
         if len(words) > 5000:
-            raise ValidationError("Select sources with no more than 5,000 words each.")
-        prepared.append((source, words, [match.group().casefold() for match in words]))
+            raise ValidationError(
+                "Select sources with no more than 5,000 words or numbers each."
+            )
+        if len(words) >= minimum:
+            prepared.append((source, words, passages.encode(words, alphabet)))
+    eligible = len(prepared) * (len(prepared) - 1) // 2
+    metrics = {
+        "sources": len(sources),
+        "eligible_pairs": eligible,
+        "pairs_compared": 0,
+        "minimum_words": minimum,
+        "method": "passage-rules-v2",
+    }
+    if not eligible:
+        return output(
+            f"Choose two sources with at least {minimum} words or numbers each.",
+            outcome="insufficient",
+            metrics=metrics,
+        )
+
+    # Canonical traversal makes ties and the capped set of matched pairs stable.
+    # Keep the investigator's left/right order in the displayed passages.
+    order = sorted(
+        range(len(prepared)),
+        key=lambda i: (prepared[i][0].text, str(prepared[i][0].id)),
+    )
     items = []
-    for (left, left_words, a), (right, right_words, b) in combinations(prepared, 2):
-        matcher = SequenceMatcher(None, a, b, autojunk=True)
-        blocks = [
-            block for block in matcher.get_matching_blocks() if block.size >= minimum
-        ]
-        if not blocks:
-            # A bounded lightly edited passage can have shorter exact runs.
-            if len(a) < minimum or len(b) < minimum or max(len(a), len(b)) > 1000:
+    for i, j in combinations(order, 2):
+        left, left_words, a = prepared[i]
+        right, right_words, b = prepared[j]
+        metrics["pairs_compared"] += 1
+        block = passages.longest_run(a, b, minimum)
+        if block is None:
+            if max(len(a), len(b)) > 1000:
                 continue
-            ratio = matcher.ratio()
+            ratio = passages.alignment_ratio(a, b)
             if ratio < 0.85:
                 continue
             spans = [(0, len(left.text)), (0, len(right.text))]
-            basis = "Whole-text token alignment; at least 85% similarity"
+            basis = "Whole-text alignment of at least 85% of word and number tokens"
         else:
-            block = max(blocks, key=lambda x: (x.size, -x.a, -x.b))
+            first, second, size = block
             spans = [
-                (
-                    left_words[block.a].start(),
-                    left_words[block.a + block.size - 1].end(),
-                ),
-                (
-                    right_words[block.b].start(),
-                    right_words[block.b + block.size - 1].end(),
-                ),
+                (left_words[first].start(), left_words[first + size - 1].end()),
+                (right_words[second].start(), right_words[second + size - 1].end()),
             ]
-            ratio = matcher.ratio()
+            ratio = passages.alignment_ratio(a, b)
             basis = (
-                f"Case-folded exact run of {block.size} words; "
-                "whitespace and punctuation ignored for comparison"
+                f"Exact run of {size} word and number tokens, ignoring case, "
+                "whitespace and punctuation"
             )
+        if i > j:
+            left, right = right, left
+            spans.reverse()
         items.append(
             {
                 "label": "Candidate reused wording",
@@ -1096,17 +1154,18 @@ def copied_text(sources, parameters):
                 },
             }
         )
-        if len(items) >= 200:
+        if len(items) >= 200 and metrics["pairs_compared"] < eligible:
             return output(
                 "Found candidate reused wording; comparison limit reached.",
                 items=items,
+                metrics=metrics,
                 warnings=["Only the first 200 matching source pairs are retained."],
                 outcome="partial",
             )
     return output(
         f"Found {len(items)} candidate reused passages.",
         items=items,
-        metrics={"sources": len(sources), "minimum_words": minimum, "method": VERSION},
+        metrics=metrics,
         warnings=[
             (
                 "Common wording, templates, quotations, and repeated "

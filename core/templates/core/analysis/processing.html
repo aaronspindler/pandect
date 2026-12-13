@@ -201,6 +201,7 @@
       <input type="hidden" name="submission_id" value="{{ retry_submission }}">
       {% if retry_after %}<input type="hidden" name="after_batch" value="{{ retry_after }}">{% endif %}
       <p class="processing-meta" id="processing-retry-scope">Retries eligible checks across this case, including checks outside your history filters.</p>
+      {% include 'core/analysis/retry_transfers.html' %}
       <button class="button button-secondary" type="submit" aria-describedby="processing-retry-scope">Retry eligible failed checks</button>
     </form>
     {% endif %}

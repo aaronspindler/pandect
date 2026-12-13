@@ -45,10 +45,17 @@ window.PandectPage((signal) => {
     // Only restore scrolling for the current navigation entry; keep evidence out
     // of persistent browser storage. Canonical links/Back remain the baseline.
     const state = history.state || {};
-    if (typeof state.evidenceScroll === "number") records.scrollTop = state.evidenceScroll;
-    else if (selected && selected.getBoundingClientRect().bottom > records.getBoundingClientRect().bottom) {
-      selected.scrollIntoView({block:"nearest"});
-    }
+    const restorePosition = () => {
+      if (typeof state.evidenceScroll === "number") records.scrollTop = state.evidenceScroll;
+      else if (selected && selected.getBoundingClientRect().bottom > records.getBoundingClientRect().bottom) {
+        selected.scrollIntoView({block:"nearest"});
+      }
+    };
+    // On a cold load or workspace visit, the list may not have its own
+    // scroll area until the evidence stylesheet arrives.
+    const styles = document.querySelector("[data-evidence-styles]");
+    if (styles && !styles.sheet) styles.addEventListener("load", restorePosition, {once:true, signal});
+    else restorePosition();
     records.addEventListener("click", (event) => {
       if (event.target.closest(".evidence-row, .evidence-match-link")) {
         history.replaceState({...history.state, evidenceScroll: records.scrollTop}, "");
@@ -109,6 +116,7 @@ window.PandectPage((signal) => {
     const failed = count("failed"), duplicates = count("duplicate"), unknown = count("unknown");
     const summary = [`${count("added")} of ${entries.length} files added.`];
     if (duplicates) summary.push(`${duplicates} exact duplicate${duplicates === 1 ? " needs" : "s need"} review.`);
+    if (count("conflict")) summary.push(`${count("conflict")} saved with different details.`);
     if (failed) summary.push(`${failed} failed.`);
     if (unknown) summary.push(`${unknown} unconfirmed.`);
     if (stopRequested) summary.push(running ? "Stopping after this file." : "Pending uploads are paused.");
@@ -186,7 +194,7 @@ window.PandectPage((signal) => {
     entry.node.dataset.state = state;
     entry.retry.hidden = entry.invalidFile || !["failed", "unknown", "duplicate"].includes(state) || blocked;
     entry.retry.textContent = state === "duplicate" ? "Add duplicate anyway" : "Retry this file";
-    entry.matches.hidden = state !== "duplicate";
+    entry.matches.hidden = state !== "duplicate" && state !== "conflict";
     entry.remove.hidden = ["uploading", "saving", "added", "unknown"].includes(state) || running;
     entry.inputs.forEach((input) => input.disabled = Boolean(entry.frozen) || state === "added" || blocked);
     entry.resetShared.disabled = Boolean(entry.frozen) || state === "added" || blocked || running;
@@ -326,6 +334,10 @@ window.PandectPage((signal) => {
         setStatus(entry, "added", "Added to this case.");
         const link = element("a", "View evidence (opens in a new tab)", {href:result.detail_url, target:"_blank", rel:"noopener", class:"record-link"});
         entry.node.append(link); announce(`${entry.file.name} added.`);
+      } else if (xhr.status === 409 && result?.code === "submission_conflict" && result.detail_url) {
+        setStatus(entry, "conflict", result.message);
+        entry.matches.replaceChildren(element("a", "Review saved evidence (opens in a new tab)", {href:result.detail_url, target:"_blank", rel:"noopener", class:"record-link"}));
+        announce(`${entry.file.name}: ${result.message}`);
       } else if (xhr.status === 409 && result?.code === "duplicate_evidence") {
         entry.frozen = null;
         entry.duplicateConfirmation = result.confirmation;

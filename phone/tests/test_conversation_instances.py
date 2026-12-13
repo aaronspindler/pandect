@@ -207,7 +207,9 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(originals[-1].session_marker, "Session ends")
         start = originals[0].occurred_at
         with CaptureQueriesContext(connection) as reads:
-            rows = list(daily_message_rows(self.case, start, start + timedelta(days=1)))
+            rows = list(
+                daily_message_rows(self.case, [(start, start + timedelta(days=1))])
+            )
         # Whole-session validation must not repeat for every 50 originals.
         self.assertLessEqual(len(reads), 5)
         self.assertEqual([r["id"] for r in rows], [group.pk])
@@ -234,7 +236,7 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(originals[0].session_marker, "Multiple groupings")
         self.assertEqual(originals[-1].session_marker, "Session ends")
         start = originals[0].occurred_at
-        rows = list(daily_message_rows(self.case, start, start + timedelta(days=1)))
+        rows = list(daily_message_rows(self.case, [(start, start + timedelta(days=1))]))
         attach_daily_message_previews(self.case, rows)
         self.assertEqual({r["id"] for r in rows}, {session.pk, fragment.pk})
         self.assertTrue(all(r["overlap"] for r in rows))
@@ -588,7 +590,9 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.message(5, timed=False)
         start = datetime(2026, 1, 1, tzinfo=UTC)
         with patch("phone.daily_chronology.MESSAGES_PER_PAGE", 2):
-            rows = list(daily_message_rows(self.case, start, start + timedelta(days=1)))
+            rows = list(
+                daily_message_rows(self.case, [(start, start + timedelta(days=1))])
+            )
         attach_daily_message_previews(self.case, rows)
         self.assertEqual(
             [r["id"] for r in rows], [current.pk, overlap.pk, ungrouped.pk]
@@ -616,7 +620,7 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.publish_groups([first, second])
         TextMessageEvidence.objects.filter(pk=second.pk).update(sha256="f" * 64)
         start = datetime(2026, 1, 1, tzinfo=UTC)
-        rows = list(daily_message_rows(self.case, start, start + timedelta(days=1)))
+        rows = list(daily_message_rows(self.case, [(start, start + timedelta(days=1))]))
         self.assertEqual([r["id"] for r in rows], [first.pk, second.pk])
         self.assertEqual([r["kind"] for r in rows], ["message", "message"])
 
@@ -639,6 +643,6 @@ class ConversationInstanceTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(early.session_groups)
         self.assertFalse(last.session_groups)
         start = datetime(2026, 1, 1, tzinfo=UTC)
-        rows = list(daily_message_rows(self.case, start, start + timedelta(days=1)))
+        rows = list(daily_message_rows(self.case, [(start, start + timedelta(days=1))]))
         self.assertEqual([row["id"] for row in rows], [early.pk, last.pk])
         self.assertEqual([row["kind"] for row in rows], ["message", "message"])

@@ -34,6 +34,7 @@ class ReprocessingViewTests(EvidenceViewTestMixin, TestCase):
         return {
             "submission_id": str(form["submission_id"].value()),
             "evidence_types": ["text", "location"],
+            "route_token": response.context["route_token"],
         } | overrides
 
     def test_processing_links_to_read_only_selection_screen(self):

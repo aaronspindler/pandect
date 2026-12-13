@@ -580,10 +580,27 @@ class CaseFindingsTests(EvidenceViewTestMixin, TestCase):
             body="Synthetic",
         )
         home = self.client.get(self.index_url())
-        self.assertContains(
-            home, reverse("core:analysis:browse", args=[self.case.pk]) + "?sort=value"
-        )
         self.assertContains(home, source.title)
+        self.assertNotContains(home, "Review top findings")
+        self.assertNotContains(home, "Continue investigating")
+        run, _ = start_run(
+            self.case.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(source.pk)}],
+        )
+        self.assertNotContains(self.client.get(self.index_url()), "Review top findings")
+        process_run(run.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.status, "empty")
+        self.assertNotContains(self.client.get(self.index_url()), "Review top findings")
+        self.entities(self.source())
+        self.login("viewer")
+        self.assertContains(
+            self.client.get(self.index_url()),
+            reverse("core:analysis:browse", args=[self.case.pk]) + "?sort=value",
+        )
+        self.login("owner")
         chooser = self.client.get(reverse("core:analysis:create", args=[self.case.pk]))
         for response in (home, chooser):
             available = {

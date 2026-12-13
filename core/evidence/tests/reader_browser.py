@@ -125,6 +125,14 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 expect(state).to_be_visible()
                 summary.press("Enter")
                 expect(state).to_be_hidden()
+                expect(page.locator(".evidence-list-pane")).to_be_visible()
+                page.evaluate("document.documentElement.style.zoom = '4'")
+                expect(page.locator(".evidence-list-pane")).to_be_hidden()
+                expect(page.locator("#evidence-reader")).to_be_visible()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"),
+                    page.evaluate("document.documentElement.clientWidth") + 1,
+                )
 
                 page.goto(
                     self.url("core:evidence:create", case_id=self.case.pk)
@@ -218,6 +226,40 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                 expect(page.get_by_label("Source URL", exact=True)).to_have_value(
                     "https://example.com/source"
                 )
+
+    def test_opening_a_finding_source_waits_for_the_split_view(self):
+        from core.analysis.services import start_run
+        from core.analysis.worker import process_run
+
+        record = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Earliest interview",
+            body="Contact sample@example.test.",
+        )
+        for number in range(24):
+            self.make_text_record(f"Source {number}")
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(record.pk)}],
+        )
+        process_run(run.pk)
+        pending = []
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.authenticate(page)
+                page.goto(self.url("core:analysis:browse", case_id=self.case.pk))
+                # Withhold the stylesheet until the workspace has replaced the list.
+                stylesheet = "**/*workspace*.css*"
+                page.route(stylesheet, lambda route: pending.append(route), times=1)
+                with page.expect_request(stylesheet):
+                    page.locator(".analysis-finding-rows small a").press("Enter")
+                selected = page.locator('.evidence-row[aria-current="true"]')
+                expect(selected).to_have_text(record.title)
+                pending.pop().continue_()
+                expect(selected).to_be_in_viewport()
 
     def test_evidence_table_metadata_and_responsive_navigation(self):
         sender = Person.objects.create(case=self.case, first_name="Jordan Smith")

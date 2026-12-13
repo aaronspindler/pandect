@@ -3,13 +3,14 @@
 from heapq import merge
 from operator import itemgetter
 
-from django.db.models import Count, Exists, F, Max, Min, OuterRef
+from django.db.models import Case, Count, Exists, F, Max, Min, OuterRef, When
 from django.db.models.functions import Greatest
 
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import in_intervals, scoped_evidence
 from core.evidence.types import LOCATION_KINDS
 from geo.trip_models import VehicleTripSource
 from geo.trip_processing import format_trips, saved_trips
+from geo.trip_reports import overlaps_day
 
 
 def _members(case):
@@ -50,10 +51,15 @@ def daily_trip_covers(case, instant):
     )
 
 
-def _trip_rows(trips, start, end):
-    ordered = trips.annotate(day_at=Greatest("start_at", start)).order_by(
-        "day_at", "pk"
+def _trip_rows(trips, intervals):
+    # A trip spanning a rollback appears once, at its first instant on this date.
+    first_overlap = Case(
+        *(
+            When(start_at__lt=end, then=Greatest("start_at", start))
+            for start, end in intervals
+        )
     )
+    ordered = trips.annotate(day_at=first_overlap).order_by("day_at", "pk")
     for trip in ordered.iterator(chunk_size=25):
         yield {
             "at": trip.day_at,
@@ -62,14 +68,14 @@ def _trip_rows(trips, start, end):
             "trip": trip,
             "start_at": trip.start_at,
             "end_at": trip.end_at,
-            "continues_before": trip.start_at < start,
-            "continues_after": trip.end_at >= end,
+            "continues_before": trip.start_at < intervals[0][0],
+            "continues_after": trip.end_at >= intervals[-1][1],
         }
 
 
-def _observation_rows(case, kind, start, end, trips):
+def _observation_rows(case, kind, intervals, trips):
     records = scoped_evidence(case, kind).filter(
-        is_archived=False, observed_at__gte=start, observed_at__lt=end
+        in_intervals("observed_at", intervals), is_archived=False
     )
     fields = [
         "pk",
@@ -117,14 +123,14 @@ def _observation_rows(case, kind, start, end, trips):
         }
 
 
-def daily_location_rows(case, start, end):
-    """Merge sortable entries in [start, end), retaining full trip endpoints."""
-    if start == end:  # A change of timezone offset can skip an entire civil date.
+def daily_location_rows(case, intervals):
+    """Merge the day's sortable entries, retaining full trip endpoints."""
+    if not intervals:
         return iter(())
-    trips = _complete_trips(case).filter(end_at__gte=start, start_at__lt=end)
+    trips = _complete_trips(case).filter(overlaps_day(intervals))
     return merge(
-        _trip_rows(trips, start, end),
-        *(_observation_rows(case, kind, start, end, trips) for kind in LOCATION_KINDS),
+        _trip_rows(trips, intervals),
+        *(_observation_rows(case, kind, intervals, trips) for kind in LOCATION_KINDS),
         key=itemgetter("at", "kind", "id"),
     )
 

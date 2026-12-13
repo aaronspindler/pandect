@@ -28,6 +28,7 @@ class AnalysisRoutingFormTests(EvidenceViewTestMixin, TestCase):
         return {
             "operation": operation,
             "submission_id": page.context["form"]["submission_id"].value(),
+            "route_token": page.context["form"].route_token,
             "sources": [f"text:{self.note.pk}"],
         }
 
@@ -74,6 +75,10 @@ class AnalysisRoutingFormTests(EvidenceViewTestMixin, TestCase):
         self.assertFalse(AnalysisRun.objects.exists())
 
         external_grant_kwargs(self.case, "content_events")
+        review = self.client.post(self.url, payload)
+        self.assertContains(review, "Review the destinations")
+        self.assertFalse(AnalysisRun.objects.exists())
+        payload["route_token"] = review.context["form"].route_token
         self.assertEqual(self.client.post(self.url, payload).status_code, 302)
         run = AnalysisRun.objects.get()
         self.assertEqual(run.parameters["backend"], "gateway")

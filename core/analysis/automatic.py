@@ -131,10 +131,13 @@ def start_call_history_analysis(actor, batch):
 
 
 @transaction.atomic
-def start_evidence_reprocessing(actor, case_id, kind, evidence_id, *, submission_id):
+def start_evidence_reprocessing(
+    actor, case_id, kind, evidence_id, *, submission_id, route_token=""
+):
     """Queue the broad analysis suite for one explicitly selected original."""
+    from core.analysis.approval import require_transfer_review
     from core.analysis.bulk import start_case_analysis
-    from core.analysis.reprocessing import analysis_scope
+    from core.analysis.reprocessing import analysis_scope, reprocessing_confirmation
 
     case = get_case(actor, case_id, edit=True, lock=True)
     original = get_evidence(case, kind, evidence_id)
@@ -149,11 +152,16 @@ def start_evidence_reprocessing(actor, case_id, kind, evidence_id, *, submission
         return existing, False
     if original.is_archived:
         raise AnalysisError("source_archived")
+    scope.update(analysis_scope(case, [kind]))
+    require_transfer_review(
+        route_token,
+        reprocessing_confirmation(case, actor, [kind], scope, evidence_id=original.pk),
+    )
     return start_case_analysis(
         actor,
         case.pk,
         submission_id=submission_id,
-        scope=scope | analysis_scope(case, [kind]),
+        scope=scope,
     )
 
 

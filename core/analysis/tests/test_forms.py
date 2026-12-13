@@ -199,9 +199,18 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(valid.parameters()["dwell_minutes"], 0)
 
     def test_location_assumptions_match_the_operation_parameters(self):
+        second = PersonLocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Second point",
+            person=self.person,
+            latitude=1,
+            longitude=1,
+        )
+        selected = [self.choice, f"person-location:{second.pk}"]
         for operation in ("location_quality", "travel_discrepancies"):
             with self.subTest(operation=operation):
-                form = self.form(self.data(operation, distance_m=250))
+                form = self.form(self.data(operation, distance_m=250, sources=selected))
                 self.assertTrue(form.is_valid(), form.errors)
                 self.assertEqual(form.parameters()["distance_m"], 250)
                 self.assertEqual(
@@ -214,6 +223,7 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         conflict = self.form(
             self.data(
                 "location_conflicts",
+                sources=selected,
                 event_label="Reported delivery",
                 distance_m="unused",
                 time_window_minutes="unused",
@@ -221,6 +231,33 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertTrue(conflict.is_valid(), conflict.errors)
         self.assertEqual(conflict.parameters(), {"event_label": "Reported delivery"})
+
+    def test_comparisons_need_two_distinct_sources(self):
+        note = self.text()
+        for operation in (
+            "copied_text",
+            "colocation",
+            "travel_discrepancies",
+            "location_conflicts",
+        ):
+            choice = f"text:{note.pk}" if operation == "copied_text" else self.choice
+            for choices in ([choice], [choice, choice]):
+                with self.subTest(operation=operation, choices=len(choices)):
+                    form = self.form(
+                        self.data(operation, sources=choices, event_label="Delivery")
+                    )
+                    self.assertFalse(form.is_valid())
+                    self.assertIn(
+                        "at least two different sources", form.errors["sources"][0]
+                    )
+
+    def test_repeated_wording_enforces_its_source_limit_before_queueing(self):
+        choices = [f"text:{self.text().pk}" for _ in range(51)]
+        form = self.form(self.data("copied_text", sources=choices))
+        self.assertFalse(form.is_valid())
+        self.assertIn("at most 50 sources", form.errors["sources"][0])
+        allowed = self.form(self.data("copied_text", sources=choices[:50]))
+        self.assertTrue(allowed.is_valid(), allowed.errors)
 
     def test_movement_periods_are_explicit_disjoint_and_retained_as_aware_timestamps(
         self,

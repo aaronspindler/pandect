@@ -21,6 +21,7 @@ from config.tests.browser_base import CaseBrowserTestCase
 from core.case_search.tests.fixtures import indexed
 from document.models import DocumentEvidence
 from image.models import ImageEvidence
+from text.models import TextEvidence
 
 
 class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
@@ -264,6 +265,91 @@ class EvidenceIntakeBrowserTests(CaseBrowserTestCase):
                 )
                 self.assertEqual(saved.sha256, retained.sha256)
                 self.assertEqual(Path(saved.file.path).read_bytes(), original)
+
+    def test_retry_of_a_changed_source_preserves_the_draft_and_saved_record(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(
+                    self.url("core:evidence:create", case_id=self.case.pk)
+                    + "?kind=text"
+                )
+                token = page.locator('input[name="submission_id"]').input_value()
+                saved = self.db(
+                    TextEvidence.objects.create,
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    submission_id=token,
+                    title=f"Statement {engine}",
+                    source="First witness",
+                    body="The north gate was open.",
+                )
+                page.get_by_label("Title", exact=True).fill(saved.title)
+                page.get_by_label("Original text", exact=True).fill(saved.body)
+                page.locator("[data-additional-evidence-details] summary").click()
+                source = page.get_by_label("Source", exact=True)
+                source.fill("Another witness")
+                page.get_by_role("button", name="Save text", exact=True).click()
+                warning = page.locator("[data-error-summary]")
+                expect(warning).to_be_focused()
+                expect(warning).to_contain_text("The saved details differ (Source)")
+                expect(source).to_have_value("Another witness")
+                link = warning.get_by_role("link", name="Open saved evidence")
+                self.assertIn(str(saved.pk), link.get_attribute("href"))
+                self.capture(page, engine, "changed-submission")
+                source.fill(saved.source)
+                page.get_by_role("button", name="Check submission again").press("Enter")
+                expect(page.locator(".original-text")).to_have_text(saved.body)
+                self.assertIn(str(saved.pk), page.url)
+                self.assertEqual(
+                    self.db(TextEvidence.objects.get, submission_id=token).source,
+                    saved.source,
+                )
+
+    def test_changed_file_receipt_links_to_saved_details_and_stops_retries(self):
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page)
+                page.goto(self.url("core:evidence:create", case_id=self.case.pk))
+                name = f"statement-{engine}.txt"
+                original = f"Provenance review {engine}".encode()
+                page.locator("#id_file").set_input_files(
+                    {"name": name, "mimeType": "text/plain", "buffer": original}
+                )
+                entry = page.locator(".upload-entry")
+                submission_id = (
+                    entry.locator(".upload-status")
+                    .get_attribute("id")
+                    .removeprefix("status-")
+                )
+                committed = self.db(
+                    DocumentEvidence.objects.create,
+                    case=self.case,
+                    uploaded_by=self.owner,
+                    submission_id=submission_id,
+                    title=name,
+                    source="Corrected source",
+                    file=SimpleUploadedFile(name, original, content_type="text/plain"),
+                )
+                page.get_by_role("button", name="Upload file", exact=True).click()
+                expect(entry).to_have_attribute("data-state", "conflict")
+                expect(entry).to_contain_text("saved details differ")
+                link = entry.get_by_role("link", name="Review saved evidence")
+                expect(link).to_have_attribute(
+                    "href",
+                    self.url(
+                        "core:evidence:detail",
+                        case_id=self.case.pk,
+                        kind="document",
+                        evidence_id=committed.pk,
+                    ).removeprefix(self.live_server_url),
+                )
+                expect(
+                    entry.get_by_role("button", name="Retry this file")
+                ).to_have_count(0)
+                entry.get_by_role("button", name="Remove from queue").click()
+                expect(entry).to_have_count(0)
 
     def test_uncertain_commit_retry_and_proxy_size_limit_recovery(self):
         for engine in self.engines:

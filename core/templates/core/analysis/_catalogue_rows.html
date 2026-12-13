@@ -11,7 +11,7 @@
       {% if not item.headline and item.preview and item.preview != item.label %}<p>{{ item.preview }}</p>{% endif %}
       {% if item.review_reason %}<small>{{ item.review_reason }}</small>{% endif %}
       {% if item.warning %}<small>{{ item.warning }}</small>{% endif %}
-      {% if item.sources %}{% with source=item.sources.0 %}<small><a href="{{ source.url }}">{{ source.title }}</a>{% if source.archived %} · Archived{% endif %}{% if item.more_source_count %} · {{ item.more_source_count }} more source{{ item.more_source_count|pluralize }}{% endif %}</small>{% endwith %}{% endif %}
+      {% if item.sources %}{% with source=item.sources.0 %}<small><a class="record-link" href="{{ source.url }}">{{ source.title }}</a>{% if source.archived %} · Archived{% endif %}{% if item.more_source_count %} · {{ item.more_source_count }} more source{{ item.more_source_count|pluralize }}{% endif %}</small>{% endwith %}{% endif %}
       {% if history == 'all' %}<small>Run requested {{ item.created_at|date:'d M Y, H:i T' }}</small>{% endif %}
       {% if item.excerpt != item.preview %}<details class="disclosure"><summary>Matching search details</summary><p>{{ item.excerpt }}</p></details>{% endif %}
       {% endif %}
