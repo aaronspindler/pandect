@@ -40,6 +40,7 @@ from core.analysis.published import (
     SUCCESSFUL,
     archived_result_ids,
     earlier_identifier_rules,
+    earlier_plate_warning,
     latest_successful_run_id,
     latest_successful_run_ids,
 )
@@ -369,6 +370,8 @@ def resolved_findings(case, findings, *, with_content=False):
         sources, warning = checked[run.pk]
         if not warning and earlier_identifier_rules(run):
             warning = IDENTIFIER_WARNINGS.get(finding.label, "")
+        if not warning:
+            warning = earlier_plate_warning(run)
         cited = references.get(finding.pk, {})
         unavailable = sources is None or not cited or not cited.keys() <= sources.keys()
         if not unavailable:

@@ -40,7 +40,7 @@ from core.analysis.navigation import (
 )
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import measurement_formatter
-from core.analysis.published import earlier_identifier_rules
+from core.analysis.published import earlier_identifier_rules, earlier_plate_warning
 from core.analysis.result_reader import ResultReader
 from core.analysis.retries import (
     acknowledge_failure,
@@ -444,6 +444,7 @@ def _add_run_actions(request, context):
         and finished
     )
     context["older_identifier_rules"] = earlier_identifier_rules(run)
+    context["earlier_plate_warning"] = earlier_plate_warning(run)
     if (
         run.operation == TRANSCRIPTION_COMPARISON
         and run.previous_run_id

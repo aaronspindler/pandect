@@ -48,6 +48,58 @@ def plate_scene(*, angle=8, distractors=False):
         return stream.getvalue()
 
 
+def plate_reply(text="TEST 482", *, partial=False, alternatives=(), clue=""):
+    """Script a vision response independently of the local region detector."""
+    return {
+        "text": text,
+        "partial": partial,
+        "alternatives": list(alternatives),
+        "jurisdiction_clue": clue,
+    }
+
+
+def plate_fixture(kind):
+    """Change one known panel or replace it with a negative control."""
+    from PIL import ImageFilter
+
+    if kind in ("straight", "tilted", "steep"):
+        return plate_scene(angle={"straight": 0, "tilted": 8, "steep": 40}[kind])
+    frame = Image.open(io.BytesIO(plate_scene(angle=0)))
+    draw = ImageDraw.Draw(frame)
+    if kind == "cropped":
+        frame = frame.crop((0, 0, 1220, 1600))
+    elif kind == "blurred":
+        frame = frame.filter(ImageFilter.GaussianBlur(6))
+    elif kind == "partial":
+        draw.rectangle((1244, 785, 1420, 896), fill="white")
+    elif kind == "unreadable":
+        draw.rectangle((1010, 790, 1420, 890), fill="white")
+        for x in range(1040, 1370, 48):
+            draw.ellipse((x, 808, x + 25, 868), fill="navy")
+    elif kind == "no plate":
+        frame = Image.new("RGB", (2400, 1600), "#303844")
+    elif kind in ("blank panel", "sign", "ambiguous"):
+        draw.rectangle((1000, 750, 1439, 929), fill="white", outline="black", width=6)
+        line = {"sign": "EXIT ONLY", "ambiguous": "TEST 4B2"}.get(kind, "")
+        font = ImageFont.load_default(size=64)
+        draw.text((1035, 807), line, fill="navy", font=font)
+        if kind == "ambiguous":
+            # Blend just the B and 8. Keep a fictional clue in the crop.
+            letter = frame.crop((1238, 807, 1283, 881))
+            digit = Image.new("RGB", letter.size, "white")
+            ImageDraw.Draw(digit).text((0, 0), "8", fill="navy", font=font)
+            mark = Image.blend(letter, digit, 0.5).filter(ImageFilter.GaussianBlur(1.5))
+            frame.paste(mark, (1238, 807))
+            draw.text(
+                (1340, 847), "NORTH", fill="navy", font=ImageFont.load_default(size=18)
+            )
+    else:
+        raise ValueError(kind)
+    stream = io.BytesIO()
+    frame.save(stream, format="PNG")
+    return stream.getvalue()
+
+
 def jpeg_bytes(*, size=(1000, 240), multiple_pictures=False):
     with Image.new("RGB", size, "white") as image:
         ImageDraw.Draw(image).text(

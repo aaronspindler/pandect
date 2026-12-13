@@ -18,7 +18,7 @@ from django.db.models import (
 from django.db.models.functions import Cast, Coalesce, Concat, NullIf, RowNumber
 
 from core.analysis.estimate_dependencies import verified_estimate_uses
-from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES, UNQUALIFIED_PLATES
 from core.analysis.review_signals import REVIEW_SIGNALS
 from core.models import AnalysisFinding, AnalysisFindingSource
 
@@ -47,7 +47,7 @@ def _verified_matches(queryset, case, *, match_digests):
     current = (
         finding_queryset(case, {})
         .filter(match_digest__in=match_digests)
-        .exclude(EARLIER_IDENTIFIER_CANDIDATES)
+        .exclude(EARLIER_IDENTIFIER_CANDIDATES | UNQUALIFIED_PLATES)
     )
     references = AnalysisFindingSource.objects.filter(case=case, finding__in=current)
     key_fields = (

@@ -22,7 +22,7 @@ from core.analysis.catalogue import (
     raw_finding_item,
 )
 from core.analysis.navigation import add_finding_returns
-from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES, UNQUALIFIED_PLATES
 from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource
 
@@ -72,9 +72,13 @@ def connections(request, case_id):
     form = IdentifierForm(request.GET, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    findings = finding_queryset(
-        case, {key: value for key, value in filters.items() if key != "q"}
-    ).exclude(match_kind="")
+    findings = (
+        finding_queryset(
+            case, {key: value for key, value in filters.items() if key != "q"}
+        )
+        .exclude(match_kind="")
+        .exclude(UNQUALIFIED_PLATES)
+    )
     results = discover(case, request.user, filters.get("q"), kind="finding")
     if filters.get("q") and not results.notice:
         findings = findings.filter(pk__in=results.findings)

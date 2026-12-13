@@ -6,6 +6,7 @@ from django.db.models.expressions import RawSQL
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisResult, ExtractedPassage
+from image.analysis import PLATE_LINE
 
 SUCCESSFUL = ("complete", "partial", "empty")
 PASSAGE_OPERATIONS = ("native_text", "ocr", "plate_ocr", "transcription")
@@ -20,6 +21,23 @@ EARLIER_IDENTIFIER_CANDIDATES = Q(
     result__run__method_version__in=EARLIER_IDENTIFIER_VERSIONS,
     label__in=tuple(IDENTIFIER_WARNINGS),
 )
+# Older projections already have match keys. The bounded preview contains the
+# original line, and the v3 projection recorded the model's partial flag here.
+# Check both before grouping, without rewriting historical results or passages.
+UNQUALIFIED_PLATES = Q(result__run__operation="plate_ocr") & (
+    Q(weak=True)
+    | ~Q(preview__regex=PLATE_LINE)
+    | Q(search_text__contains="\nIncomplete recognition: True")
+)
+
+
+def earlier_plate_warning(run):
+    if run.operation == "plate_ocr" and run.method_version in ("1", "2", "3"):
+        return (
+            "Earlier plate checks could index partial or ambiguous readings. "
+            "Check the original before using this text."
+        )
+    return ""
 
 
 def earlier_identifier_rules(run):

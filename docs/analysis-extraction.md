@@ -72,7 +72,58 @@ Older OCR results with saved layout retain their word spans, reading orders, con
 
 ### Vehicle plate candidates
 
-A bounded OpenCV step detects up to five roughly rectangular regions. It scores geometry and the alignment of character-like connected components, then rectifies and prepares a central text crop. The approved vision model receives the prepared JPEG. Each reading records that JPEG's checksum, the original checksum and the normalized original rectangle. The private crop and source preview are available within the artifact budget. A weak geometric candidate retains its reading for review and contributes no searchable text. Review every candidate against the original.
+Open **Find vehicle plates** in **Processing** or the image's **Analysis
+history**. Check the proposed text against the processed crop and the marked
+region on the source image. The image title opens the original. **Back to
+finding** returns to that reading. A matching string cannot establish vehicle
+identity, ownership or driver presence.
+
+OpenCV checks up to 1,000 contours locally and keeps up to five rectangular
+regions. The score measures shape and character alignment. Even a high score
+can describe a sign. **Show weak regions** reveals candidates below 50/100.
+No detected region, a skipped crop and a crop with no readable plate text are
+separate outcomes. None rules out a plate.
+
+For each available crop, Pandect sends only the prepared central-line JPEG
+through the [configured vision route](analysis.md#external-ai-configuration).
+This includes weak regions. **Finding details** shows the corner positions,
+crop bounds, enhancement settings and model. **Download results** includes
+the normalized original rectangle and checksums of the original and prepared
+JPEG. The private source preview and processed crop can be omitted at the
+byte limit.
+
+From method version 4, only a complete, single reading at or above the filter can
+enter extracted text. It must have 3–12 ASCII letters or digits with optional
+single spaces or hyphens between characters. The derived comparison key removes
+those separators and uppercases letters for [repeated identifiers and sighting
+groups](analysis.md#sighting-groups). A reading flagged partial, a question mark,
+other punctuation, competing readings such as B/8, or another line keeps the
+reading out of search and matching. Pandect shows up to four model alternatives
+without generating substitutions. Visible jurisdiction wording from the crop
+is a separate clue for review. Headers can fall outside the crop. No jurisdiction,
+registration format, stacked layout or other script has been validated.
+
+Versions 1–3 retain their results, passages and derived references. Earlier
+partial or ambiguous text may still appear in searches and saved extractions.
+Current comparisons exclude weak regions, readings marked incomplete and
+lines outside this profile. A saved sighting proposal relying on such a match
+keeps its history with further review closed. Check the original and use
+**Run again with current rules** to create a separate reading.
+
+#### Generated plate checks
+
+The [generated scenes](../image/tests/testing.py) and [region and response
+tests](../image/tests/test_plates.py) exercise two separate stages.
+
+| Stage | Observed result on these fixtures |
+| --- | --- |
+| Local detection, eight plate scenes | Five regions passed the filter. The straight and 8° plates, obscured suffix, blended B/8 and unreadable row all had rectangle edges within four original pixels of their targets. A 40° plate, cropped frame and six-pixel Gaussian blur produced no region. |
+| Local detection, three negative controls | The empty scene produced no region. A blank panel fell below the filter. An EXIT ONLY sign passed it. |
+| Scripted vision responses for seven crops | Two complete lines entered extracted text. The partial, B/8 and weak-panel readings stayed available for review. Empty responses for the unreadable row and sign supplied no text. |
+
+The local baseline used OpenCV 5.1.0 and Pillow 13.0.0. The responses were
+mocked. These checks measure neither live transcription accuracy nor performance
+on real plates. A model can return a plausible but incorrect complete line.
 
 ### Other extraction anchors
 

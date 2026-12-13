@@ -1,5 +1,8 @@
 """Case-authorized plate processing, private crops, and publication integrity."""
 
+import base64
+import hashlib
+import json
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -11,13 +14,17 @@ from django.urls import reverse
 
 from cases.models import CaseMembership
 from core.analysis.artifacts import decode_artifact
-from core.analysis.catalogue import project_result
+from core.analysis.catalogue import finding_queryset, project_result
 from core.analysis.errors import AnalysisError
 from core.analysis.forms import analysis_form
+from core.analysis.projection import finding_values
+from core.analysis.ranking import review_context
 from core.analysis.services import start_run
+from core.analysis.sightings import candidate_links, prepare_proposal, start_sighting
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.sources import output
-from core.analysis.tests.test_openai_gateway import OPENAI
+from core.analysis.tests.test_gateway import response
+from core.analysis.tests.test_openai_gateway import OPENAI, openai_reply
 from core.analysis.tests.testing import (
     external_grant_kwargs,
     mock_worker_operation,
@@ -35,7 +42,8 @@ from core.models import (
 from core.parsers import run_parser
 from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
-from image.tests.testing import plate_scene
+from image.tests.testing import plate_fixture, plate_reply, plate_scene
+from text.analysis.synthesis import finding_text
 
 
 @override_settings(PANDECT_AI_GATEWAY=OPENAI)
@@ -68,24 +76,19 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             file=ContentFile(original, name="scored-plate.jpeg"),
         )
         parsed = run_parser("plate_ocr", original)
-        for region in parsed["candidates"]:
-            if region["plate_score"] < 50:
-                for attempt in region["attempts"]:
-                    attempt["text"] = "<b>NOISE987</b>"
-                    attempt["confidence"] = 100
         if only_weak:
             parsed["candidates"] = parsed["candidates"][:1]
             parsed["candidates"][0]["plate_score"] = 0
         run = self.start(image=image)
         readings = [
-            ("<b>NOISE987</b>" if region["plate_score"] < 50 else "TEST 482", False)
+            plate_reply("<b>NOISE987</b>" if region["plate_score"] < 50 else "TEST 482")
             for region in parsed["candidates"]
             for attempt in region["attempts"]
         ]
         with (
             patch("image.analysis.plates.run_parser", return_value=parsed),
             patch(
-                "core.analysis.gateway.GatewayClient.read_image", side_effect=readings
+                "core.analysis.gateway.GatewayClient.image_json", side_effect=readings
             ),
         ):
             process_run(run.pk)
@@ -208,7 +211,152 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             reverse("core:analysis:detail", args=[self.case.pk, run.pk])
         )
         self.assertContains(response, "LEGACY123")
+        self.assertContains(response, "Earlier plate checks could index partial")
         self.assertNotContains(response, "Show weak regions")
+
+    @override_settings(PANDECT_AI_GATEWAY=OPENAI | {"max_request_bytes": 1024 * 1024})
+    def test_mocked_vision_response_stays_with_exact_crop_outside_search(self):
+        original = plate_fixture("ambiguous")
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["editor"],
+            title="Ambiguous scene",
+            file=ContentFile(original, name="unclear.png"),
+        )
+        run = self.start("editor", image)
+        reply = plate_reply(
+            "TEST 4?2",
+            partial=True,
+            alternatives=("TEST 4B2", "TEST 482"),
+            clue="NORTH",
+        )
+        with patch("core.analysis.gateway.build_opener") as transport:
+            transport.return_value.open.return_value = response(openai_reply(reply))
+            process_run(run.pk)
+        run.refresh_from_db()
+        self.assertEqual(run.status, "partial", run.error_code)
+        self.assertEqual(run.method_version, "4")
+        request = transport.return_value.open.call_args.args[0]
+        payload = json.loads(request.data)
+        self.assertFalse(payload["store"])
+        prompt, crop = payload["input"][0]["content"]
+        self.assertIn("single central registration line", prompt["text"])
+        submitted = base64.b64decode(crop["image_url"].split(",", 1)[1])
+        self.assertNotEqual(submitted, original)
+        receipt = GatewayRequest.objects.get(run=run, case=self.case)
+        self.assertEqual(receipt.status, "complete")
+        result = run.result
+        (item,) = result.data["items"]
+        self.assertFalse(item["text"])
+        self.assertEqual(
+            item["values"]["Input SHA-256"], hashlib.sha256(original).hexdigest()
+        )
+        self.assertEqual(
+            item["values"]["Recognition JPEG SHA-256"],
+            hashlib.sha256(submitted).hexdigest(),
+        )
+        self.assertEqual(
+            result.artifacts.get(metadata={"finding_index": 0}).sha256,
+            hashlib.sha256(submitted).hexdigest(),
+        )
+        self.assertFalse(result.passages.exists())
+        self.assertFalse(result.findings.exists())
+        self.assertFalse(candidate_links(self.case, f"image:{image.pk}"))
+        self.case.external_ai_enabled = False
+        self.case.save(update_fields=["external_ai_enabled"])
+        self.login("viewer")
+        url = (
+            reverse("core:analysis:detail", args=[self.case.pk, run.pk]) + "?finding=1"
+        )
+        page = self.client.get(url)
+        for literal in (
+            "TEST 4?2",
+            "TEST 4B2",
+            "TEST 482",
+            "NORTH",
+            "review only",
+            "driver presence",
+        ):
+            self.assertContains(page, literal)
+        self.assertContains(page, "Source image with the possible plate region marked")
+        self.assertNotContains(page, "Derived comparison key")
+        self.assertNotContains(
+            self.client.get(self.url("detail", image, kind="image")), "TEST 4B2"
+        )
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(url).status_code, 404)
+
+    def test_earlier_partial_key_cannot_create_or_confirm_a_plate_match(self):
+        peer = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Another photograph",
+            file=ContentFile(plate_scene(angle=0), name="other.jpg"),
+        )
+        earlier = self.start()
+        current = self.start(image=peer)
+        with patch(
+            "core.analysis.gateway.GatewayClient.image_json", return_value=plate_reply()
+        ):
+            for run in (earlier, current):
+                process_run(run.pk)
+                run.refresh_from_db()
+                self.assertEqual(run.status, "partial", run.error_code)
+        anchor = f"image:{self.image.pk}"
+        (pair,) = candidate_links(self.case, anchor)
+        proposal = start_sighting(
+            self.users["owner"],
+            self.case.pk,
+            anchor,
+            [pair["token"]],
+            {},
+            submission_id=uuid4(),
+        )
+        process_run(proposal.pk)
+        self.login("owner")
+        detail = reverse(
+            "core:analysis:sighting_detail", args=[self.case.pk, proposal.pk]
+        )
+        self.assertContains(self.client.get(detail), "Accept for review")
+        # Reproduce an already published v3 snapshot with its old match key,
+        # passage and saved proposal. Only the partial flag distinguished it.
+        result = earlier.result
+        item = result.data["items"][0]
+        item["values"]["Incomplete recognition"] = True
+        AnalysisRun.objects.filter(pk=earlier.pk).update(method_version="3")
+        AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
+        result.findings.update(
+            search_text=finding_values("plate_ocr", item)["search_text"]
+        )
+        self.assertEqual(result.findings.get().match_key, "TEST482")
+        self.assertEqual(result.passages.get().text, "TEST 482")
+        self.assertFalse(candidate_links(self.case, anchor))
+        with self.assertRaises(AnalysisError):
+            prepare_proposal(self.case, anchor, [pair["token"]], [], [])
+        self.assertFalse(review_context(finding_queryset(self.case, {}), self.case)[0])
+        listing = self.client.get(
+            reverse("core:analysis:connections", args=[self.case.pk])
+        )
+        self.assertEqual(listing.context["groups"], [])
+        self.assertContains(
+            self.client.get(self.url("detail", self.image, kind="image")),
+            "Earlier plate checks",
+        )
+        page = self.client.get(detail)
+        self.assertContains(page, "An earlier plate reading is uncertain")
+        self.assertNotContains(page, "Accept for review")
+        review = reverse(
+            "core:analysis:sighting_review", args=[self.case.pk, proposal.pk]
+        )
+        self.assertEqual(
+            self.client.post(
+                review, {"decision": "accepted", "revision": ""}
+            ).status_code,
+            409,
+        )
+        self.assertFalse(proposal.result.reviews.exists())
 
     def test_local_form_only_selects_one_original_and_never_requests_cloud_approval(
         self,
@@ -239,14 +387,21 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
     def test_real_processing_keeps_exact_crops_search_and_current_private_access(self):
         run = self.start()
         with patch(
-            "core.analysis.gateway.GatewayClient.read_image",
-            return_value=("TEST 482", False),
+            "core.analysis.gateway.GatewayClient.image_json",
+            return_value=plate_reply(clue="NORTH"),
         ) as gateway:
             process_run(run.pk)
         gateway.assert_called_once()
         run.refresh_from_db()
         self.assertEqual(run.status, "partial", run.error_code)
         self.assertFalse(GatewayRequest.objects.filter(run=run).exists())
+        finding = run.result.findings.get()
+        self.assertEqual(finding.match_key, "TEST482")
+        self.assertNotIn("NORTH", finding.search_text)
+        item = run.result.data["items"][0]
+        self.assertEqual(item["values"]["Derived comparison key"], "TEST482")
+        self.assertEqual(item["jurisdiction_clue"], "NORTH")
+        self.assertNotIn("NORTH", finding_text(item))
         passages = list(
             ExtractedPassage.objects.filter(result=run.result).values_list(
                 "text", flat=True
@@ -302,6 +457,26 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.client.get(url).status_code, 404)
         with self.image.file.open("rb") as original:
             self.assertEqual(original.read(), self.original)
+
+    def test_queued_old_version_and_invalid_second_reading_do_not_publish(self):
+        old = self.start()
+        AnalysisRun.objects.filter(pk=old.pk).update(method_version="3")
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Mixed scene",
+            file=ContentFile(plate_scene(distractors=True), name="mixed.jpeg"),
+        )
+        current = self.start(image=image)
+        with patch(
+            "core.analysis.gateway.GatewayClient.image_json",
+            side_effect=[plate_reply(), plate_reply() | {"alternatives": 8}],
+        ) as client:
+            self.assertEqual(process_run(old.pk), "processing_version_unavailable")
+            client.assert_not_called()
+            self.assertEqual(process_run(current.pk), "gateway_invalid_response")
+            self.assertEqual(client.call_count, 2)
+        self.assertFalse(AnalysisResult.objects.filter(run__in=[old, current]).exists())
 
     def test_revoked_editor_cannot_publish_a_queued_plate_run(self):
         run = self.start("editor")
