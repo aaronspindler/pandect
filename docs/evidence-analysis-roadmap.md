@@ -5,10 +5,11 @@ Future priorities. See [case analysis](analysis.md) and the
 
 ## Qualify interpretation and related-passage retrieval
 
-Qualify synthesis on representative sanitized selections: supporting/contrary
-passages, negation, cancellation, hearsay, ambiguous references, unknowns and
-abstention. Retain model/runtime identities; measure interpretation separately
-from quotation agreement. Implementation and mocked tests do not establish quality.
+Extend the [fictional qualification](retrieval-qualification.md#results-from-13-december-2026)
+to representative sanitized selections with supporting and contrary passages,
+negation, cancellation, hearsay, ambiguous references, unknowns and abstention.
+Retain model and runtime identities. Measure interpretation separately from
+quotation agreement. Mocked tests alone cannot establish quality.
 
 Evaluate paraphrases, negation, ambiguous references and irrelevant hits on
 representative sanitized cases. Current [search](cloudflare-search.md) retrieves
