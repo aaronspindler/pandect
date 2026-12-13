@@ -43,6 +43,24 @@ passages linked to the saved extraction and its source image or PDF page.
 Existing links and [Important marks](cases.md#important-items) open the exact
 saved entry. **Download results** keeps the result and its provenance in JSON.
 
+**Handwriting and mixed text remain unsupported.** Check the original even if
+**Read text in images** says **Complete**. OCR reports uncertainty for a whole
+image or page and cannot tell you which handwritten words or scripts it missed.
+
+OCR v7 (Python 3.14.9, Pillow 13.0.0) prepared 12 synthetic English pages.
+We used one JPEG and one PNG each for handprint, cursive, mixed print and
+handwriting, blurred writing, blank pages and 90° rotation. Fonts simulated
+the writing. An independent assistant read the prepared JPEGs without seeing
+the answers. It made one capitalization error across 17 legible lines, with
+no words added or omitted. It left both blurred lines unresolved and both
+blank pages empty.
+
+No OCR model ran, so recognition accuracy remains unknown. Before adding a
+profile, test the approved vision model and route against independent
+transcripts of real English handwriting from multiple writers. Measure
+omissions, substitutions, invented text and unflagged gaps by layout,
+including rotated, unreadable, blank and unsupported-script controls.
+
 ## Email extraction
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected
