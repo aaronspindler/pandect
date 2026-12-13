@@ -95,7 +95,11 @@ def refresh_vehicle_trips(case, vehicle_ids):
 
 
 def result_published(result):
-    if result.run.operation in ("evidence_chat", "narrative_relationships"):
+    if result.run.operation in (
+        "evidence_chat",
+        "narrative_relationships",
+        "image_similarity",
+    ):
         return
     index_id = (
         HostedSearchIndex.objects.filter(case_key=result.case_id, retired=False)

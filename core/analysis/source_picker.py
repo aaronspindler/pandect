@@ -405,7 +405,10 @@ def source_choices(
     reverse=False,
     extractions_by_kind=EXTRACTIONS_BY_KIND,
 ):
-    if operation == "plate_ocr" or operation in CALL_RECORDING_OPERATIONS:
+    if (
+        operation in {"plate_ocr", "image_similarity"}
+        or operation in CALL_RECORDING_OPERATIONS
+    ):
         extractions_by_kind = {}
     choices = list(
         islice(

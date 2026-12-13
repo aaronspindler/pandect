@@ -27,6 +27,7 @@ METHOD_WARNINGS = (
 
 GROUPED_RESULTS = "core/analysis/result_groups.html"
 RESULT_VIEWS = {
+    "image_similarity": (image.present, GROUPED_RESULTS),
     **dict.fromkeys(
         ("image_metadata", "ocr", "plate_ocr"),
         (image.present, "image/analysis/results.html"),

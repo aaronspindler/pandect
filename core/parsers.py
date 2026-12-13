@@ -54,6 +54,7 @@ PARSER_MODULES = {
     "plate_ocr": "image.analysis.plate_parser",
     "chat_bubbles": "image.analysis.chat_parser",
     "image_preview": "image.parsers",
+    "image_similarity": "image.analysis.similarity_parser",
     "audio": "audio.parsers",
     "audio_preview": "audio.parsers",
     "audio_timeline": "audio.parsers",

@@ -39,6 +39,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "question_synthesis",
                 "sighting_group",
                 "style_change",
+                "image_similarity",
                 "proximity",
                 "location_conflicts",
                 "journey_claims",
