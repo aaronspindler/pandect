@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from audio.analysis import ai as audio_ai
 from audio.analysis import comparison as audio_comparison
 from audio.analysis import metadata as audio_metadata
+from audio.analysis.recordings import compare_recordings
 from core.analysis.sightings import build_sighting_group
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
@@ -19,6 +20,7 @@ from image.analysis import ai as image_ai
 from image.analysis import metadata as image_metadata
 from image.analysis import similarity
 from image.analysis.plates import plate_ocr
+from image.analysis.qr import qr_codes
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
@@ -77,6 +79,10 @@ INPUT_GUIDANCE = {
     "travel_discrepancies": (
         "Choose at least two timed positions for the same person or vehicle."
     ),
+    "qr_codes": (
+        "Choose one JPEG or PNG. Check up to eight QR regions locally. "
+        "Links stay as text. Small, damaged or blurred codes can be missed."
+    ),
     "plate_ocr": (
         "One retained JPEG or PNG image. Geometric detection searches for "
         "possible plates. The model reads the central line. Misses and false "
@@ -118,6 +124,11 @@ INPUT_GUIDANCE = {
         "and 64 MiB per original. Larger decoded recordings use a mono "
         "copy at up to 16 kHz. Supplied transcripts remain separate. Review "
         "automatic text and coverage against the original."
+    ),
+    "recording_comparison": (
+        "Choose two recordings to check for an exact copy, or two saved "
+        "transcripts of one recording to compare wording at matching times. "
+        "Supplied transcripts have no verified timing."
     ),
     "sessions": (
         "Retained text messages, grouped by reported participants and message "
@@ -209,6 +220,13 @@ OPERATIONS = {
         inference="vision",
         authorize_worker=True,
     ),
+    "qr_codes": Operation(
+        "Read QR codes",
+        qr_codes,
+        ("image",),
+        additional_on_evidence=True,
+        context_required=True,
+    ),
     "plate_ocr": Operation(
         "Find vehicle plates",
         plate_ocr,
@@ -231,6 +249,12 @@ OPERATIONS = {
         audio_comparison.compare_transcription,
         ("audio", "phone-call", "facetime"),
         inference="transcription",
+        context_required=True,
+    ),
+    "recording_comparison": Operation(
+        "Compare recordings and transcripts",
+        compare_recordings,
+        ("audio", "phone-call", "facetime"),
         context_required=True,
     ),
     "entities": Operation(
@@ -452,9 +476,13 @@ OPERATION_GROUPS = {
             "Inspect recording properties and numerical signal intervals."
         ),
         "ocr": "Compare suggested text with the original image or scanned page.",
+        "qr_codes": "Read exhibit labels beside their marked QR regions.",
         "plate_ocr": "Compare possible plate readings and their source regions.",
         "transcription": (
             "Read candidate speech with recording timestamps and coverage gaps."
+        ),
+        "recording_comparison": (
+            "Check for an exact audio copy or replay disputed transcript passages."
         ),
     },
     "What does the writing show?": {

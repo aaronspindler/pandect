@@ -23,7 +23,7 @@ from core.models import AnalysisResult, AnalysisReview
 from phone.models import CallEvidenceAttachment
 
 SOURCE_PAGE_SIZE = 25
-CALL_RECORDING_OPERATIONS = {"audio_metadata", "transcription"}
+CALL_RECORDING_OPERATIONS = {"audio_metadata", "transcription", "recording_comparison"}
 EXTRACTIONS_BY_KIND = {
     "document": ("native_text", "ocr"),
     "image": ("ocr", "plate_ocr"),
@@ -115,6 +115,12 @@ def _result_choices(result, originals, candidates):
         attachment = source.get("attachment_id") or "-"
         prefix = f"{kind}:{key}:{attachment}:{result.pk}"
         label = f"{caption} · {method} · {stamp:%d %b %Y %H:%M %Z}"
+        if result.run.operation == "transcription":
+            recording = f" · Recording {attachment[:8]}" if attachment != "-" else ""
+            label = (
+                f"{caption}{recording} · Transcript {result.pk.hex[:8]} "
+                f"· {stamp:%d %b %Y %H:%M:%S %Z}"
+            )
         if estimates is None:
             yield prefix, label
             continue
@@ -147,9 +153,10 @@ def _addition_choices(case, item, kind, caption, audio, cursor, reverse):
         additions = _after(additions, addition, reverse=reverse)
     ordering = ("-created_at", "-pk") if reverse else ("created_at", "pk")
     for addition in additions.order_by(*ordering).iterator(chunk_size=25):
+        reference = f" · Recording {addition.pk.hex[:8]}" if audio else ""
         yield (
             f"{kind}:{item.pk}:{addition.pk}",
-            f"{caption} · {_addition_label(addition, audio)}",
+            f"{caption} · {_addition_label(addition, audio)}{reference}",
         )
 
 
@@ -355,8 +362,9 @@ def _retained_labels(case, operation, tokens, evidence, extractions_by_kind):
     )
     for (kind, key, attachment), item in additions.items():
         if (kind, key) in captions:
+            reference = f" · Recording {attachment[:8]}" if audio else ""
             labels[f"{kind}:{key}:{attachment}"] = (
-                f"{captions[kind, key]} · {_addition_label(item, audio)}"
+                f"{captions[kind, key]} · {_addition_label(item, audio)}{reference}"
             )
     versions = defaultdict(dict)
     review_keys = set()
@@ -405,10 +413,13 @@ def source_choices(
     reverse=False,
     extractions_by_kind=EXTRACTIONS_BY_KIND,
 ):
-    if (
-        operation in {"plate_ocr", "image_similarity"}
-        or operation in CALL_RECORDING_OPERATIONS
-    ):
+    if operation in {
+        "plate_ocr",
+        "qr_codes",
+        "image_similarity",
+        "audio_metadata",
+        "transcription",
+    }:
         extractions_by_kind = {}
     choices = list(
         islice(

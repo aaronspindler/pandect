@@ -29,7 +29,7 @@ GROUPED_RESULTS = "core/analysis/result_groups.html"
 RESULT_VIEWS = {
     "image_similarity": (image.present, GROUPED_RESULTS),
     **dict.fromkeys(
-        ("image_metadata", "ocr", "plate_ocr"),
+        ("image_metadata", "ocr", "plate_ocr", "qr_codes"),
         (image.present, "image/analysis/results.html"),
     ),
     "native_text": (document.present, GROUPED_RESULTS),
@@ -37,6 +37,7 @@ RESULT_VIEWS = {
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),
     ),
+    "recording_comparison": (audio.present, GROUPED_RESULTS),
     **dict.fromkeys(
         (
             "entities",

@@ -98,6 +98,7 @@ def result_published(result):
     if result.run.operation in (
         "evidence_chat",
         "narrative_relationships",
+        "qr_codes",
         "image_similarity",
     ):
         return

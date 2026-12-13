@@ -10,6 +10,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from audio.navigation import audio_reader_params
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
@@ -130,6 +131,8 @@ def _chooser_navigation(request, case, origin):
     collection_origin = reader_params is not None
     reader_params = reader_params or {}
     if evidence:
+        if origin.kind == "audio" or origin.kind in CALL_KINDS:
+            reader_params.update(audio_reader_params(request.GET))
         evidence_url = reverse(
             "core:evidence:detail",
             args=[case.pk, evidence[0], evidence[1].pk],
@@ -284,6 +287,11 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         origin.direct
         or choose_retained
         or (call_recording and origin.evidence is not None and not origin.all_sources)
+        or (
+            operation == "recording_comparison"
+            and origin.focused_source.count(":") == 3
+            and not origin.all_sources
+        )
     )
     exact_source = (
         "" if choose_retained or origin.all_sources else origin.focused_source

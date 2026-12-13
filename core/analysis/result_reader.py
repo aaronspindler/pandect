@@ -294,7 +294,8 @@ class ResultReader:
         artifacts = self.result.artifacts.filter(case=self.case)
         self.previews = (
             previews_by_result(self.case, artifacts).get(self.result.pk, {})
-            if self.run.operation in {"ocr", "plate_ocr"} or self.selection.focused
+            if self.run.operation in {"ocr", "plate_ocr", "qr_codes"}
+            or self.selection.focused
             else {}
         )
         self.snapshots = list(
@@ -422,6 +423,7 @@ class ResultReader:
             "message_leads",
             "session_summaries",
             "conversation_link",
+            "recording_comparison",
         } or (self.selection.focused and self.run.operation == "question_synthesis")
         links = [
             self._source_link(item, source_id, values, show_excerpt)
@@ -486,6 +488,9 @@ class ResultReader:
             ),
             "observed_at": getattr(source.item, "observed_at", None),
         }
+        if self.run.operation == "recording_comparison" and source.derived_result_id:
+            link["label"] = f"Transcript {source.derived_result_id[:8]}"
+            link["derived_label"] = source.item.title
         if (
             self.selection.focused
             and self.run.operation == "message_leads"

@@ -42,6 +42,7 @@ RUN_DETAIL_OPERATIONS = (
     "image_metadata",
     "native_text",
     "ocr",
+    "qr_codes",
     "sessions",
 )
 RUN_DETAIL_LABELS = {
