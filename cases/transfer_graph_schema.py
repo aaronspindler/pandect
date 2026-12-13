@@ -78,6 +78,10 @@ FIELDS = {
         "id batch_id number group_index raw observed_at received_at speed_kmh "
         "errors duplicate fingerprint"
     ),
+    "geo.deviceassociationreview": (
+        "id case_id first_row_id second_row_id method source_sha256 "
+        "reviewed_by_id decision reviewed_at"
+    ),
     "geo.vehiclelocationevidence": (
         "id case_id uploaded_by_id created_at edited_at title description source "
         "source_url source_description collected_at sha256 submission_id "

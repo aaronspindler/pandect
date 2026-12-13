@@ -59,6 +59,42 @@ vehicle's history. **Imported observations** is visible immediately and links to
 each original with its CSV row, receipt time, asset labels and parser
 provenance.
 
+## Review a device association dispute
+
+Open either completed import and look under **Device assignments**. **Compare**
+appears when another completed import in this case reports the exact same
+Asset and Serial Number but an investigator confirmed a different vehicle.
+Both labels must be present. Capitalization, spaces and leading zeros matter.
+**Confirmed vehicle assignments** shows the saved choices, including incomplete
+labels and assignments whose rows were all skipped as possible duplicates.
+
+Pandect compares ten other imports per page, most recently completed first.
+Use **Next imports** to check older imports. Within those ten imports, **Next
+disputes** shows another 25 differences. Each comparison links to both source
+CSVs, confirmations and current vehicle records. **Inspect CSV rows** opens
+the relevant part of the page. Expand a row to read its original cells and
+open its observation when retained. Each import shows 25 rows per page.
+
+Matching labels alone cannot identify a device or vehicle. A device can move,
+labels can be reused, plates can be copied and a vehicle selection can be
+mistaken. Serial Number identifies a reported device label, never a VIN.
+The comparison runs locally and uses no plate readings or sightings.
+
+With both CSVs active, owners and editors can accept or reject a link between
+the two assignments or choose **Leave unresolved**. **Save decision** adds a
+dated, attributed interpretation to **Review history**. Both mappings,
+the original checksums and all observations stay unchanged. If a decision or vehicle
+detail changes while the form is open, review the updated comparison before
+saving again. Viewers can read the history.
+
+Each review references the first retained CSV row of each group and binds
+the comparison method (`asset-serial.v1`), source checksums, row fingerprints,
+parser versions, timezones, assignments and duplicate choices. Archiving a CSV
+keeps that history. Permanent deletion of either CSV includes these reviews in
+the deletion inventory. The other CSV and its observations remain. A
+[case transfer](cases.md#transfer-a-case) carrying these decisions requires a
+destination with device association review support.
+
 ## Supported columns and interpretation
 
 Use exactly these nine headers in any order. Pandect accepts a UTF-8 BOM and

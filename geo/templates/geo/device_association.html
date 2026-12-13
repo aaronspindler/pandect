@@ -1,0 +1,68 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Device association dispute · {{ case.name }}{% endblock %}
+{% block content %}
+<div class="detail-layout">
+  <a class="back-link" href="{{ back_url }}">Back to import</a>
+  <header class="page-header">
+    <div><h1>Device association dispute</h1>
+      <p>Two imports report Asset <strong>{{ pair.0 }}</strong> and Serial Number <strong>{{ pair.1 }}</strong> with different vehicle assignments.</p>
+    </div>
+  </header>
+  <dl class="metadata-grid">
+    {% for item in assignments %}
+    <div>
+      <dt>{% if forloop.first %}This import{% else %}Other import{% endif %}</dt>
+      <dd>
+        <a class="record-link" href="{% url 'vehicle:detail' case.pk item.vehicle.pk %}">{{ item.label }}</a>
+        <div>{{ item.vehicle.color }}{% if item.vehicle.color %} · {% endif %}Plate {{ item.vehicle.license_plate|default:"not supplied" }} · VIN {{ item.vehicle.vin|default:"not supplied" }}</div>
+        <p>Confirmed by {{ item.batch.requested_by|history_name:case }} · Completed <time datetime="{{ item.batch.completed_at|date:'c' }}">{{ item.batch.completed_at|date:'j M Y, H:i T' }}</time></p>
+        <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'document' item.batch.document_id %}">{{ item.batch.document.original_filename }}</a>{% if item.batch.document.is_archived %} · Archived{% endif %}
+        <div class="actions"><a class="record-link" href="#{{ item.page_key }}">Inspect {{ item.rows.paginator.count }} CSV row{{ item.rows.paginator.count|pluralize }}<span class="sr-only"> for {{ item.label }}</span></a>
+        <a class="record-link" href="{% url 'geo:vehicle_import_review' case.pk item.batch.pk %}?assignment={{ item.anchor.group_index }}#assignment-{{ item.anchor.group_index }}">Import confirmation<span class="sr-only"> for {{ item.label }}</span></a></div>
+      </dd>
+    </div>
+    {% endfor %}
+  </dl>
+  <p>Devices can move, labels can be reused, plates can be copied and a vehicle choice can be mistaken. Serial Number is not a VIN. This comparison uses no sightings.</p>
+  <section class="content-section" aria-labelledby="decision">
+    <h2 id="decision" tabindex="-1" data-workspace-anchor-focus>Link both vehicle assignments to one device?</h2>
+    {% if latest %}
+      <p><strong>{{ latest.get_decision_display }}</strong> by {{ latest.reviewed_by|history_name:case }} · <time datetime="{{ latest.reviewed_at|date:'c' }}">{{ latest.reviewed_at|date:'j M Y, H:i:s T' }}</time></p>
+      {% if changed %}<p class="notice">The source or vehicle details have changed since this decision.</p>{% endif %}
+      <details class="disclosure"{% if request.GET.history %} open{% endif %}>
+        <summary id="history">Review history · {{ history.paginator.count }}</summary>
+        <ul>{% for entry in history %}<li>{{ entry.get_decision_display }} by {{ entry.reviewed_by|history_name:case }} · <time datetime="{{ entry.reviewed_at|date:'c' }}">{{ entry.reviewed_at|date:'j M Y, H:i:s T' }}</time> · {{ entry.method }}</li>{% endfor %}</ul>
+        {% include 'ui/components/pagination.html' with page=history label='Review history' parameter='history' query=request.GET anchor='history' only %}
+      </details>
+    {% else %}<p>No decision recorded.</p>{% endif %}
+    {% if archived %}<p class="notice" role="alert">Both source CSVs must be active to record a decision.</p>
+    {% elif form %}
+      <form method="post" class="form-layout" data-unsaved-form>
+        {% csrf_token %}{% include 'ui/components/form_fields.html' with form=form %}
+        <div class="actions">
+          <button class="button button-primary" type="submit">Save decision</button>
+          <a class="button button-secondary" href="{{ back_url }}">Cancel</a>
+        </div>
+      </form>
+    {% else %}<p>Viewers can inspect the assignments and review history.</p>{% endif %}
+  </section>
+  {% for item in assignments %}
+    <section class="content-section" aria-labelledby="{{ item.page_key }}">
+      <h2 id="{{ item.page_key }}" tabindex="-1" data-workspace-anchor-focus>CSV rows for {{ item.label }}</h2>
+      <p>{{ item.batch.document.original_filename }} · {{ item.batch.timezone }} · {{ item.batch.parser_version }}</p>
+      {% for row in item.rows %}
+      <details class="import-observation">
+        <summary>Row {{ row.number }} · {{ row.observed_at|date:"j M Y, H:i:s T" }}{% if row.skipped %} · Possible duplicate skipped{% elif row.duplicate %} · Possible duplicate kept{% endif %}</summary>
+        {% if row.observation %}
+          <a class="record-link" href="{% url 'core:evidence:detail' case.pk 'vehicle-location' row.observation.pk %}">Open observation · CSV row {{ row.number }}{% if row.observation.is_archived %} · Archived{% endif %}</a>
+        {% elif not row.skipped %}<p>Imported observation unavailable.</p>{% endif %}
+        {% include 'geo/import_review.html#original_cells' with row=row only %}
+      </details>
+      {% endfor %}
+      {% include 'ui/components/pagination.html' with page=item.rows label=item.label parameter=item.page_key query=request.GET anchor=item.page_key only %}
+      <a class="record-link" href="#decision">Back to decision</a>
+    </section>
+  {% endfor %}
+</div>
+{% endblock %}

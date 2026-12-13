@@ -54,4 +54,9 @@ urlpatterns = [
         import_views.vehicle_import_review,
         name="vehicle_import_review",
     ),
+    path(
+        "evidence/vehicle-locations/import/<uuid:import_id>/devices/<int:group>/<uuid:other_id>/",
+        import_views.device_association,
+        name="device_association",
+    ),
 ]
