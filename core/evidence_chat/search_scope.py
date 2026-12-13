@@ -9,7 +9,7 @@ from core.evidence.source_clocks import is_date_only_message
 from core.evidence.types import KINDS
 from core.models import ChatTurn
 
-QUOTED_TEXT = re.compile(r"""“[^”]*”|‘[^’]*’|"[^"]*"|(?<!\w)'[^']*'(?!\w)""")
+WORD_CHAR = re.compile(r"\w")
 SCOPE_TOKEN = re.compile(r"(?:^|[\s(\[:])(type|from|through|on):(\S*)", re.I)
 SCOPE_TYPES = (*KINDS, "finding")
 FIELDS = {"passage": "extraction", "finding": "finding"}
@@ -32,6 +32,30 @@ FULL_REVIEW_VERSION = 4
 REVIEW_INTENT_REQUIRED = "chat_review_intent_required"
 
 
+def _unquoted(question):
+    """Replace complete quotations with spaces, leaving unmatched quotes literal."""
+    closers = {"“": "”", "‘": "’", '"': '"', "'": "'"}
+    parts = []
+    start = 0
+    for index, quote in enumerate(question):
+        if index < start or quote not in closers:
+            continue
+        end = question.find(closers[quote], index + 1)
+        if end == -1:
+            # No later opener of this kind can close. Scan that suffix only once.
+            del closers[quote]
+            continue
+        if quote == "'" and (
+            (index > 0 and WORD_CHAR.match(question, index - 1))
+            or WORD_CHAR.match(question, end + 1)
+        ):
+            continue
+        parts.extend((question[start:index], " "))
+        start = end + 1
+    parts.append(question[start:])
+    return "".join(parts)
+
+
 def review_population(question, *, explicit=False):
     """Identify the population the investigator explicitly asked chat to review."""
     if explicit:
@@ -39,7 +63,7 @@ def review_population(question, *, explicit=False):
         # prefix can describe a smaller set, e.g. all records in one excerpt.
         question = question.partition(":")[0].strip().rstrip(".!? ")
     else:
-        question = QUOTED_TEXT.sub(" ", question)
+        question = _unquoted(question)
     enumerated = ENUMERATED.fullmatch if explicit else ENUMERATED.match
     full = FULL_REVIEW.fullmatch if explicit else FULL_REVIEW.match
     if match := enumerated(question):
@@ -67,7 +91,7 @@ def _scope(question, timezone_name):
     """Parse only explicit, unquoted filters. Never apply a partial scope."""
     selected = {}
     start = end = None
-    for field, value in SCOPE_TOKEN.findall(QUOTED_TEXT.sub(" ", question)):
+    for field, value in SCOPE_TOKEN.findall(_unquoted(question)):
         field = field.lower()
         value = value.rstrip(".?!,)]").lower()
         if field == "type":

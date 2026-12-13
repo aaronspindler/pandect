@@ -7,7 +7,7 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.errors import AnalysisError
 from core.analysis.result_validation import validate_output
-from core.models import FileEvidence
+from core.models import ChatTurn, FileEvidence
 from core.parser_contract import valid_region
 from phone.instagram_parser import (
     PARSER_VERSION,
@@ -334,6 +334,7 @@ def _check_saved_chats(instances):
         _check_reply(row.answer)
         if (
             row.status in {"queued", "running"}
+            or len(row.question) > ChatTurn._meta.get_field("question").max_length
             or (row.review_of_id and row.review_of.chat_id != row.chat_id)
             or historical_fields(
                 "core.chatturn",
