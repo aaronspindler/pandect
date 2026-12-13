@@ -310,6 +310,19 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                                 map_panel, f"Map positioning at {width}x{height}"
                             ).to_have_css("position", "sticky" if sticky else "static")
                             control = rows.last.locator("[data-day-toggle]")
+                            stacked_sticky = sticky and width == 390
+                            if stacked_sticky:
+                                # The map is already sticky on desktop. Wait for
+                                # resize to reserve its height above the list.
+                                page.wait_for_function(
+                                    """([control, panel]) =>
+                                        parseFloat(getComputedStyle(control).scrollMarginTop)
+                                        >= panel.getBoundingClientRect().height""",
+                                    arg=[
+                                        control.element_handle(),
+                                        map_panel.element_handle(),
+                                    ],
+                                )
                             control.focus()
                             expect(
                                 control, f"Trip control at {width}x{height}"
@@ -320,7 +333,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                                 ).to_be_in_viewport(ratio=1)
                             else:
                                 expect(canvas).not_to_be_in_viewport()
-                            if (width, height) == (390, 1024):
+                            if stacked_sticky:
                                 self.assertTrue(
                                     control.evaluate(
                                         """(control, panel) =>
