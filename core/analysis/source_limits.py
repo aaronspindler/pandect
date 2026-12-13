@@ -73,6 +73,8 @@ def check_operation_source_limits(case, operation, parameters, selections):
                 raise ValidationError(
                     f"Each original can have up to {MAX_DOCUMENT_CHARS:,} characters."
                 )
+    if operation == "recording_comparison" and len(selections) != 2:
+        raise ValidationError("Choose exactly two recordings or two saved transcripts.")
     if operation == OPERATION:
         validate_selection(parameters, selections)
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":

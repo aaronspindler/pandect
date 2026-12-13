@@ -33,6 +33,10 @@ MODEL_VALIDATION_MESSAGES = {
 
 
 ERROR_MESSAGES = {
+    "invalid_recording_pair": (
+        "Choose two different recordings, or two saved transcript versions "
+        "of the same recording. Each source needs retained audio."
+    ),
     "invalid_audio_comparison": (
         "Choose valid reviewed intervals within a supported recording."
     ),

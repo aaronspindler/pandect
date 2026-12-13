@@ -36,6 +36,7 @@ RESULT_VIEWS = {
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),
     ),
+    "recording_comparison": (audio.present, GROUPED_RESULTS),
     **dict.fromkeys(
         (
             "entities",

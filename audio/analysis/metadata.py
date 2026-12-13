@@ -14,7 +14,8 @@ from core.storage import open_private_file, verify_open_file_contents
 from .sources import _audio_input
 
 
-def _read_timeline(source):
+def inspect_original(source, *, parser=None):
+    """Verify the retained recording bytes before any optional decoding."""
     record = source.attachment if source.attachment is not None else source.item
     if not record.file:
         raise AnalysisError("retained_file_required")
@@ -24,8 +25,10 @@ def _read_timeline(source):
     try:
         with open_private_file(record, source.item.case_id) as stream:
             verify_open_file_contents(stream, record.byte_size, checksum)
+            if not parser:
+                return None, checksum
             stream.seek(0)
-            return run_parser("audio_timeline", stream), checksum
+            return run_parser(parser, stream), checksum
     except OSError:
         raise AnalysisError("source_unavailable") from None
 
@@ -45,7 +48,7 @@ def audio_metadata(sources, parameters):
             )
             continue
         if timeline_only:
-            parsed, checksum = _read_timeline(source)
+            parsed, checksum = inspect_original(source, parser="audio_timeline")
         else:
             content, checksum = read_source(source)
             parsed = run_parser("audio", content)

@@ -163,6 +163,34 @@ The recording reader keeps spoken suggestions tied to the exact saved
 transcript and offers each cited interval on the same original time scale.
 See [reviewing a recording](original-previews.md#review-a-recording).
 
+### Compare recordings and transcripts
+
+Choose **Compare recordings and transcripts** under **All analysis methods**.
+Select two Audio originals or recordings attached to Phone calls or FaceTime
+calls. The local worker checks both original files against their retained
+sizes and SHA-256 checksums. As in the duplicate report, it compares the
+recording bytes, excluding call and attachment record hashes. A match can
+indicate shared material. Different bytes leave excerpt reuse, overlap and
+re-encoding unresolved. Both originals and their attribution stay separate.
+
+For a wording dispute, open a recording with at least two saved transcripts
+and choose **Compare versions**. Keep the version you were reading checked and
+choose another. Open a difference to review both quoted passages. Each
+transcript link opens its saved entry. **Open original** opens the
+[recording reader](original-previews.md#review-a-recording) at that version
+and interval. Listen before relying on either candidate.
+
+The comparison pairs unique, non-overlapping segments with identical start
+and end times on that exact recording. It ignores surrounding whitespace
+and keeps case, internal spacing and punctuation. The first 500 differing
+intervals have individual links. The summary counts all aligned intervals
+and differences. Gaps, coarse timing and ambiguous or unmatched intervals
+remain unaligned. Supplied transcripts lack verified recording times and are
+excluded. Missing or changed originals prevent a new result. The comparison
+retains a checksum of each selected transcript's ordered entries. If an entry
+changes, moves or disappears, the saved comparison is withheld. This check
+uses retained versions locally and makes no new transcription request.
+
 ### Compare transcription on selected intervals
 
 From a saved transcription, choose **Compare transcription**. Select up to six
