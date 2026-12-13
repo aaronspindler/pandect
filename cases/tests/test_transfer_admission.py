@@ -51,6 +51,7 @@ class TransferAdmissionTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(delivery.args_kwargs["args"], [str(ready.pk)])
 
+    @override_settings(PANDECT_CASE_TRANSFER_STORAGE_BYTES=32 * 1024**3)
     def test_import_worker_capacity_is_shared_across_accounts(self):
         with patch("cases.transfer.enabled", return_value=True):
             first = transfer.start_import(self.users["owner"])

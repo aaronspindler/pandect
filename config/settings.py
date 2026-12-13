@@ -360,17 +360,16 @@ if any(
     for value in PANDECT_CASE_TRANSFER_TRUSTED_SHA256
 ):
     raise ImproperlyConfigured("Set valid SHA-256 hashes for trusted case packages.")
-PANDECT_CASE_TRANSFER_MAX_BYTES = int(
-    os.environ.get("PANDECT_CASE_TRANSFER_MAX_BYTES", str(64 * 1024 * 1024))
+PANDECT_CASE_TRANSFER_MAX_BYTES = 4 * 1024**3
+_transfer_storage = int(
+    os.environ.get("PANDECT_CASE_TRANSFER_STORAGE_BYTES") or 40 * 1024**3
 )
-PANDECT_CASE_TRANSFER_STORAGE_BYTES = int(
-    os.environ.get("PANDECT_CASE_TRANSFER_STORAGE_BYTES", str(1024 * 1024 * 1024))
+if _transfer_storage <= 0:
+    raise ImproperlyConfigured("Set a positive case transfer staging budget.")
+# Older budgets must fit one version 2 import, including metadata and its index.
+PANDECT_CASE_TRANSFER_STORAGE_BYTES = max(
+    _transfer_storage, 4 * PANDECT_CASE_TRANSFER_MAX_BYTES + 2 * 1024**3 + 256 * 1024**2
 )
-if not (
-    0 < PANDECT_CASE_TRANSFER_MAX_BYTES <= PANDECT_MAX_FILE_BYTES
-    and PANDECT_CASE_TRANSFER_STORAGE_BYTES >= PANDECT_CASE_TRANSFER_MAX_BYTES * 4
-):
-    raise ImproperlyConfigured("Set consistent case transfer byte limits.")
 PANDECT_INVITATION_DAYS = 7
 FILE_UPLOAD_HANDLERS = [
     "core.evidence.uploads.LimitedUploadHandler",

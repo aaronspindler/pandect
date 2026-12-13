@@ -48,10 +48,10 @@ a destination that supports those matches. They carry retained memberships and
 decision attribution. See [case transfer limits](operations.md#case-transfer).
 
 On the destination, sign in to a verified account and choose **All cases →
-Import case**. Check the receiving hostname and upload limit, upload the
-package, then enter its recovery code. Ask the receiving operator to approve
-the package SHA-256 from the trusted source before verifying an external
-package. Keep the upload page open until Pandect
+Import case**. Check the receiving hostname and upload limit. Upload the
+encrypted package (up to 4 GiB), then enter its recovery code. Ask the
+receiving operator to approve the package SHA-256 from the trusted source
+before verifying an external package. Keep the upload page open until Pandect
 asks for the code. If a large upload is interrupted, retry from the same page
 with the same file to continue from the last saved part. Review the verified
 counts and omissions. You can change the destination case name before confirming.

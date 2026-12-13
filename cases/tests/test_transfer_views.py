@@ -2,6 +2,7 @@
 
 from datetime import timedelta
 from unittest.mock import patch
+from uuid import uuid4
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
@@ -71,6 +72,25 @@ class TransferViewTests(TestCase):
         self.assertContains(landing, "testserver")
         self.assertContains(landing, "Maximum package size")
         self.assertContains(landing, f'href="{reverse("cases:case_list")}?q=example"')
+
+    def test_import_offers_and_admits_up_to_four_gibibytes(self):
+        self.client.force_login(self.recipient)
+        limit = 4 * 1024**3
+        route = reverse("cases:transfer_import")
+        self.assertEqual(self.client.get(route).context["max_package_bytes"], limit)
+        upload = self.client.post(route, follow=True)
+        self.assertContains(upload, f'data-max-package-bytes="{limit}"')
+        self.assertEqual(upload.context["max_upload_chunk_bytes"], 32 * 1024**2)
+        headers = {"X-Pandect-Upload-ID": str(uuid4())}
+        for size, status in ((limit, 200), (limit + 1, 409)):
+            with self.subTest(size=size):
+                headers["X-Pandect-Upload-Size"] = str(size)
+                response = self.client.get(
+                    upload.context["upload_chunk_url"], headers=headers
+                )
+                self.assertEqual(response.status_code, status)
+                if status == 409:
+                    self.assertEqual(response.json()["code"], "limit")
 
     def test_export_owner_reviews_current_omissions_and_saves_code_once(self):
         route = reverse("cases:transfer_export", args=[self.case.pk])
