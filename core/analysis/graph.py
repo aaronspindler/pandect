@@ -88,12 +88,30 @@ def _reader(case, actor, finding, run, sources, source):
             )
         if has_original_text:
             row["excerpt"] = source_excerpt(source, row["anchors"])
+        target, original, anchors, _, _ = citation_targets(
+            raw | {"index": finding.item_index},
+            source,
+            row["anchors"],
+            operation=run.operation,
+            result_id=finding.result_id,
+            focused_id=finding.pk,
+            focused=True,
+        )
         if getattr(record, "file", None) and record.byte_size > MAX_BYTES:
             row["oversized"] = MAX_BYTES
         elif source.kind == "image":
-            # Serve the one checked, re-encoded preview even without scripting.
-            jpeg = image_preview(source.item, actor_id=actor.pk)
+            regions = [a for a in anchors if a.get("region")]
+            space = regions[0].get("coordinate_space") if len(regions) == 1 else None
+            jpeg = image_preview(
+                source.item,
+                actor_id=actor.pk,
+                orient=space != "original_unoriented_pixels",
+            )
             row["image"] = "data:image/jpeg;base64," + b64encode(jpeg).decode("ascii")
+            if space in ("original_unoriented_pixels", "oriented_image"):
+                row["marked_preview"] = marked_preview_region(
+                    row["image"], regions[0]["region"]
+                )
         elif getattr(record, "file", None):
             with preview_slot(actor.pk, case.pk):
                 verify_file_contents(
@@ -111,22 +129,9 @@ def _reader(case, actor, finding, run, sources, source):
         else:
             row["unavailable"] = True
             return row
-    target, original, anchors, _, _ = citation_targets(
-        raw | {"index": finding.item_index},
-        source,
-        row["anchors"],
-        operation=run.operation,
-        result_id=finding.result_id,
-        focused_id=finding.pk,
-        focused=True,
-    )
     row.update(source_url=target, anchors=anchors)
     if source.derived_result_id:
         row["original_url"] = original
-    if row.get("image"):
-        regions = [a["region"] for a in anchors if a.get("region")]
-        if len(regions) == 1:
-            row["marked_preview"] = marked_preview_region(row["image"], regions[0])
     return row
 
 

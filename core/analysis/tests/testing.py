@@ -175,7 +175,13 @@ def graph_photo(case):
             "label": f"Possible plate · region {n}",
             "text": text,
             "source_ids": [inputs[0]["id"]],
-            "anchors": [{"source_id": inputs[0]["id"], "region": region}],
+            "anchors": [
+                {
+                    "source_id": inputs[0]["id"],
+                    "region": region,
+                    "coordinate_space": "original_unoriented_pixels",
+                }
+            ],
             "values": {"Minimum word confidence (0–100)": score},
         }
         for n, (text, region, score) in enumerate(

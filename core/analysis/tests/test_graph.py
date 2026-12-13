@@ -1,6 +1,8 @@
 """The graph is a read-only view of currently verifiable finding references."""
 
+from base64 import b64decode
 from hashlib import sha256
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,12 +13,14 @@ from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
+from PIL import Image
 
 from cases.models import CaseMembership
 from core.analysis.catalogue import project_result
 from core.analysis.graph import FINDINGS_PER_PAGE, SOURCES_PER_FINDING
 from core.analysis.source_resolution import resolve_snapshots
 from core.analysis.source_selection import snapshot_source_references
+from core.analysis.sources import source_item
 from core.analysis.tests.testing import graph_photo, wav_bytes
 from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisFindingSource, AnalysisResult, AnalysisRun
@@ -105,6 +109,61 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                         for q in queries
                     )
                 )
+
+    def test_preview_matches_the_saved_image_coordinate_space(self):
+        exif = Image.Exif()
+        exif[274] = 6  # Rotate 90 degrees clockwise for display.
+        buffer = BytesIO()
+        with Image.new("RGB", (160, 80), "white") as image:
+            image.paste("black", (16, 8, 48, 24))
+            image.save(buffer, "JPEG", exif=exif)
+        photo = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.case.owner,
+            title="Rotated photo",
+            file=ContentFile(buffer.getvalue(), name="rotated.jpg"),
+        )
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "image", "id": photo.pk}]
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        regions = [
+            ("original_unoriented_pixels", [0.1, 0.1, 0.3, 0.3]),
+            ("oriented_image", [0.7, 0.1, 0.9, 0.3]),
+        ]
+        items = [
+            source_item(
+                source,
+                space,
+                text="LOCAL",
+                anchors=[source.anchor(region=region, coordinate_space=space)],
+            )
+            for space, region in regions
+        ]
+        self.publish(inputs=inputs, items=items)
+        (group,) = self.groups()
+        for edge, item in zip(group["edges"], items, strict=True):
+            with self.subTest(space=item["label"]):
+                reader = self.client.get(edge["url"]).context["reader"]
+                self.assertEqual(reader["anchors"], item["anchors"])
+                mark = reader["marked_preview"]
+                jpeg = b64decode(mark["url"].split(",")[1])
+                with Image.open(BytesIO(jpeg)) as preview:
+                    self.assertFalse(preview.getexif())
+                    x = round((mark["x"] + mark["width"] / 2) * preview.width / 100)
+                    y = round((mark["y"] + mark["height"] / 2) * preview.height / 100)
+                    self.assertLess(max(preview.getpixel((x, y))), 16)
+
+    def test_unclear_image_regions_leave_the_preview_unmarked(self):
+        first, second = self.items
+        first["anchors"][0]["coordinate_space"] = "unknown"
+        second["anchors"].append(first["anchors"][0])
+        self.publish()
+        (group,) = self.groups()
+        for edge in group["edges"]:
+            response = self.client.get(edge["url"])
+            self.assertContains(response, "data:image/jpeg")
+            self.assertNotContains(response, "Cited region on the original image")
 
     def test_low_ocr_warning_follows_the_selected_plate_reading(self):
         self.publish()
@@ -224,7 +283,9 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
         (group,) = self.groups()
         derived, *neighbors = group["edges"]
         self.assertEqual(len(neighbors), 2)
-        self.assertContains(self.client.get(derived["url"]), "Open cited version")
+        selected = self.client.get(derived["url"])
+        self.assertContains(selected, "Open cited version")
+        self.assertContains(selected, "Cited region on the original image")
         (part,) = anchor["extraction_ranges"]
         for ranges in (
             [{}],
