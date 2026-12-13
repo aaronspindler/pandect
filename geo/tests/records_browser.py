@@ -478,10 +478,10 @@ class LocationAndVehicleBrowserTests(CaseBrowserTestCase):
                     self.assertEqual(json.loads(content)["latitude"], "0.000000")
                     page.get_by_role("link", name="Edit details", exact=True).click()
                     expect(page.locator("#id_address")).to_have_count(0)
-                    page.get_by_label("Source", exact=True).fill(
-                        "Updated synthetic source"
-                    )
+                    updated_source = "Updated synthetic source"
+                    page.get_by_label("Source", exact=True).fill(updated_source)
                     page.get_by_role("button", name="Save changes", exact=True).click()
+                    expect(page.get_by_text(updated_source, exact=True)).to_be_visible()
                     self.db(record.refresh_from_db)
-                    self.assertEqual(record.source, "Updated synthetic source")
+                    self.assertEqual(record.source, updated_source)
                     self.assertEqual(hashlib.sha256(content).hexdigest(), record.sha256)

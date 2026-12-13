@@ -375,6 +375,7 @@ class InstagramImportBrowserTests(BrowserTestCase):
                     self.db(DocumentEvidence.objects.filter(case=self.case).exists)
                 )
                 page.get_by_role("button", name="Cancel and clear staged files").click()
+                expect(page.get_by_text("Instagram review canceled.")).to_be_visible()
                 review = self.db(InstagramReview.objects.get, pk=review_id)
                 self.assertEqual(review.state, "cancelled")
                 self.assertFalse(self.db(review.files.exists))
