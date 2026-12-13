@@ -780,6 +780,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         expected = {
             "sources_in_scope": 4,
             "documents": 1,
+            "coverage": {"pending": 3, "partial": 1},
             "awaiting_upload": 2,
             "indexing": 1,
             "rechecking": 1,

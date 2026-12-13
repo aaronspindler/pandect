@@ -9,6 +9,8 @@ from django.utils import timezone
 
 from cases.external import external_services_allowed
 from cases.permissions import get_case, require_verified_email
+from core.analysis.errors import AnalysisError
+from core.evidence_chat.search_budget import timed_query
 from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
@@ -31,7 +33,7 @@ from .lifecycle import (
     retire,
     sync_index,
 )
-from .material import rows, source_count, surfaces
+from .material import rows, source_coverage, surfaces
 from .notices import NOTICES
 from .policy import authorize
 
@@ -172,7 +174,7 @@ def search_index_state(case):
     return index, status, code
 
 
-def search_index_status(case, *, count_passages=True):
+def search_index_status(case, *, count_passages=True, count_sources=False):
     index, status, code = search_index_state(case)
     recheck = getattr(index, "recheck", None)
     if code == "search_unavailable":
@@ -188,25 +190,40 @@ def search_index_status(case, *, count_passages=True):
     if index:
         items = HostedSearchItem.objects.filter(source__index=index)
         indexed = Q(status__in=("completed", "check"))
+        if count_passages or count_sources:
+            try:
+                with timed_query(seconds=1, error_code="search_coverage_timeout"):
+                    coverage, categories = source_coverage(case, index)
+            except AnalysisError:
+                counts["coverage_incomplete"] = True
+            else:
+                sources_in_scope = coverage.total()
+                counts["coverage"] = coverage
+                counts["categories"] = categories
+                counts["documents"] = coverage["indexed"] + coverage["partial"]
         if count_passages:
-            sources_in_scope = source_count(case)
             # These are local passage receipts. Discovery may still add to them.
-            counts = items.aggregate(
-                documents=Count("source_id", filter=indexed, distinct=True),
-                passages=Count("pk", filter=indexed),
-                awaiting_upload=Count("pk", filter=Q(status__in=("queued", "recover"))),
-                indexing=Count("pk", filter=Q(status="poll")),
-                rechecking=Count("pk", filter=Q(status="check")),
-                failed=Count("pk", filter=Q(status="error") | exhausted_deletions()),
-                pending_removal=Count("pk", filter=Q(status="delete")),
-                checked_at=Max("checked_at", filter=~Q(status="delete")),
+            counts.update(
+                items.aggregate(
+                    passages=Count("pk", filter=indexed),
+                    awaiting_upload=Count(
+                        "pk", filter=Q(status__in=("queued", "recover"))
+                    ),
+                    indexing=Count("pk", filter=Q(status="poll")),
+                    rechecking=Count("pk", filter=Q(status="check")),
+                    failed=Count(
+                        "pk", filter=Q(status="error") | exhausted_deletions()
+                    ),
+                    pending_removal=Count("pk", filter=Q(status="delete")),
+                    checked_at=Max("checked_at", filter=~Q(status="delete")),
+                )
             )
             counts["preparing"] = status == "queued" and (
                 index.phase < len(surfaces())
                 or HostedSearchSource.objects.filter(index=index, dirty=True).exists()
                 or HostedSearchRefresh.objects.filter(index=index).exists()
             )
-        else:
+        elif not count_sources:
             counts["passages"] = int(items.filter(indexed).exists())
     return {
         "status": status,
@@ -214,7 +231,7 @@ def search_index_status(case, *, count_passages=True):
             "disabled": "External services are off for this case or installation.",
             "unprepared": "The private search instance is awaiting preparation.",
             "queued": "Cloudflare search indexing is in progress.",
-            "ready": "Cloudflare search is ready.",
+            "ready": "Search indexing finished.",
             "failed": "Cloudflare search indexing needs attention.",
         }[status],
         "reason": reason,

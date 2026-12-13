@@ -30,3 +30,24 @@ NOTICES = {
 
 def search_notice(code):
     return NOTICES.get(code, NOTICES["search_unavailable"])
+
+
+def coverage_notice(index):
+    if index.get("coverage_incomplete"):
+        return "The case coverage check did not finish."
+    if index["reason"]:
+        return index["reason"]
+    counts = index.get("coverage", {})
+    gaps = [
+        f"{counts[key]:,} {label}"
+        for key, label in (
+            ("pending", "pending"),
+            ("partial", "partially indexed or under recheck"),
+            ("omitted", "omitted"),
+            ("unavailable", "unavailable since indexing"),
+        )
+        if counts.get(key)
+    ]
+    if gaps:
+        return "Case sources · " + " · ".join(gaps) + "."
+    return index["label"] if index["status"] != "ready" else ""

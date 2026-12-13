@@ -241,9 +241,12 @@ def prepare_window(case, source):
     found = material.read(case, source, source.offset)
     dates = material.event_dates(case, source, found.locator) if found else None
     if dates is None:
+        if items.filter(status__in=("completed", "check")).exists():
+            source.unavailable_since_indexing = True
         items.update(status="delete")
         source.dirty = False
     else:
+        source.unavailable_since_indexing = False
         identity = {
             "version": found.locator["version"],
             "event_start": dates[0],
@@ -270,7 +273,7 @@ def prepare_window(case, source):
                 item.save(update_fields=["status"])
         source.offset += material.WINDOW
         source.dirty = source.offset < found.locator["length"]
-    source.save(update_fields=["dirty", "offset"])
+    source.save(update_fields=["dirty", "offset", "unavailable_since_indexing"])
 
 
 def prepare_passages(case, sources, *, limit=PREPARE_LIMIT):

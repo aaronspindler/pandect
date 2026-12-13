@@ -15,6 +15,7 @@ from django.db import OperationalError, connection, connections, transaction
 from django.db.models.deletion import Collector
 from django.test import TransactionTestCase
 from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import Case
@@ -326,6 +327,96 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             "metadata": metadata,
         }
 
+    @patch.object(cloudflare, "ensure_instance")
+    @patch.object(cloudflare, "request")
+    def test_search_coverage_survives_removal_and_clears_after_resync(
+        self, request, ensure
+    ):
+        doc, retired = self.indexed_document()
+        text, pending = self.create_sources(2)
+        visible = self.complete_passage(text.pk)
+        self.client.force_login(self.owner)
+        search = reverse("core:search:results", args=[self.case.pk])
+        progress = reverse("core:analysis:processing", args=[self.case.pk])
+        verified = {"item": {"key": visible.filename}, "text": text.body}
+        unavailable = {"item": {"key": retired.filename}, "text": doc.title}
+        request.return_value = {"chunks": [unavailable, verified]}
+        with patch.object(doc.file.storage, "exists", side_effect=OSError):
+            response = self.client.get(search, {"q": "dispatch"})
+            self.assertContains(response, "1 ranked passage returned.")
+            self.assertContains(response, "Search coverage is incomplete.")
+            self.assertNotContains(response, doc.title)
+            request.return_value = {"chunks": [unavailable]}
+            response = self.client.get(search, {"q": "dispatch"})
+            self.assertNotContains(response, "No verified")
+            self.assertContains(response, "Search coverage is incomplete.")
+            self.deliver()
+        self.assertEqual(self.index.error_code, "search_storage_unavailable")
+        self.assertContains(self.client.get(progress), "Waiting to retry indexing")
+        self.assertTrue(self.items.filter(pk=retired.pk, status="completed").exists())
+        doc.file.storage.delete(doc.file.name)
+        self.deliver()
+        self.deliver()
+        self.assertFalse(self.items.filter(pk=retired.pk).exists())
+        request.return_value = {"chunks": [verified, unavailable, unavailable]}
+        response = self.client.get(search, {"q": "dispatch"})
+        self.assertContains(response, "1 ranked passage returned.")
+        self.assertNotContains(response, doc.title)
+        self.assertNotContains(response, str(pending.pk))
+        self.assertContains(
+            response, 'href="' + progress + '#case-search-index-progress"'
+        )
+        self.assertContains(response, "1 pending · 1 unavailable since indexing")
+        self.assertLess(
+            response.content.index(b"case-search-hit"),
+            response.content.index(b"1 pending"),
+        )
+        request.return_value = {"chunks": []}
+        empty = self.client.get(search, {"q": "absent"})
+        self.assertEqual(empty.context["notice"], response.context["notice"])
+        status = self.client.get(progress).context["search_index"]
+        self.assertEqual(
+            status["coverage"], {"pending": 1, "indexed": 1, "unavailable": 1}
+        )
+        self.assertEqual(status["passages"], 1)
+
+        remote = {
+            visible.pk.hex: self.inventory_row(
+                material.current_upload(self.case, visible)
+            )
+        }
+        request.side_effect = self.inventory_provider(remote, [], [])
+        for _ in range(5):
+            self.deliver()
+            if self.index.status != "queued":
+                break
+        self.assertEqual(self.index.status, "ready")
+        self.assertContains(self.client.get(progress), "1 unavailable since indexing")
+        doc.file.storage.save(doc.file.name, ContentFile(b"Original dispatch"))
+        self.assertTrue(recheck_case_search(self.case, self.owner, self.index.pk))
+        for _ in range(50):
+            self.deliver()
+            if self.index.status != "queued":
+                break
+        self.assertEqual(self.index.status, "ready")
+        self.assertIsNotNone(
+            HostedSearchRecheck.objects.get(index=self.index).rechecked_at
+        )
+        self.assertEqual(
+            self.client.get(progress).context["search_index"]["coverage"],
+            {"indexed": 3},
+        )
+        replacement = self.items.get(source_id=retired.source_id)
+        self.assertNotEqual(retired.pk, replacement.pk)
+        request.side_effect = None
+        request.return_value = {
+            "chunks": [{"item": {"key": replacement.filename}, "text": doc.title}]
+        }
+        recovered = self.client.get(search, {"q": "dispatch"})
+        self.assertContains(recovered, "1 ranked passage returned.")
+        self.assertNotContains(recovered, "Check indexing status")
+        ensure.assert_called_once()
+
     def orphan_row(self, index=None):
         key = uuid4().hex
         return {
@@ -363,6 +454,27 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(self.items.filter(status="completed").count(), 3)
         uploads, deleted = [], []
 
+        request.side_effect = self.inventory_provider(remote, uploads, deleted)
+        for _ in range(100):
+            self.deliver()
+            if self.index.status != "queued":
+                break
+        self.assertEqual(self.index.status, "ready", self.index.error_code)
+        checkpoint.refresh_from_db()
+        self.assertIsNone(checkpoint.page)
+        self.assertIsNotNone(checkpoint.rechecked_at)
+        self.assertCountEqual(uploads, [stale.filename, missing.filename])
+        self.assertCountEqual(deleted, ["/items/" + orphan, "/items/" + stale.pk.hex])
+        self.assertEqual(set(remote), {kept.pk.hex, stale.pk.hex, missing.pk.hex})
+        self.assertTrue(
+            self.items.filter(pk=missing.pk, available_at=missing.available_at).exists()
+        )
+        ensure.assert_called_once()
+        self.assertTrue(recheck_case_search(self.case, self.owner, self.index.pk))
+        checkpoint.refresh_from_db()
+        self.assertEqual(checkpoint.page, 0)
+
+    def inventory_provider(self, remote, uploads, deleted):
         def provider(current, method, path, **kwargs):
             self.assertEqual(current.pk, self.index.pk)
             if kwargs.get("include_result_info"):
@@ -392,25 +504,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             remote[row["id"]] = row
             return row
 
-        request.side_effect = provider
-        for _ in range(100):
-            self.deliver()
-            if self.index.status != "queued":
-                break
-        self.assertEqual(self.index.status, "ready", self.index.error_code)
-        checkpoint.refresh_from_db()
-        self.assertIsNone(checkpoint.page)
-        self.assertIsNotNone(checkpoint.rechecked_at)
-        self.assertCountEqual(uploads, [stale.filename, missing.filename])
-        self.assertCountEqual(deleted, ["/items/" + orphan, "/items/" + stale.pk.hex])
-        self.assertEqual(set(remote), {kept.pk.hex, stale.pk.hex, missing.pk.hex})
-        self.assertTrue(
-            self.items.filter(pk=missing.pk, available_at=missing.available_at).exists()
-        )
-        ensure.assert_called_once()
-        self.assertTrue(recheck_case_search(self.case, self.owner, self.index.pk))
-        checkpoint.refresh_from_db()
-        self.assertEqual(checkpoint.page, 0)
+        return provider
 
     @patch.object(cloudflare, "inventory_page")
     @patch.object(cloudflare, "request")

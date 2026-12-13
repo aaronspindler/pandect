@@ -14,7 +14,13 @@ from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 
-from cases.permissions import case_context, get_case, searchable_cases
+from cases.external import external_services_allowed
+from cases.permissions import (
+    case_context,
+    get_case,
+    get_case_for_verified_user,
+    searchable_cases,
+)
 from config.access import product_login_required
 from core.evidence.citation_navigation import citation_link
 
@@ -27,7 +33,7 @@ from .indexing import (
     search_index_status,
 )
 from .material import kind_label
-from .notices import NOTICES, search_notice
+from .notices import NOTICES, coverage_notice, search_notice
 from .sources import TYPE_CHOICES
 
 SEARCH_FILTER_FIELDS = ("type", "start", "end")
@@ -92,7 +98,9 @@ class SearchForm(forms.Form):
         }
 
 
-def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
+def result_rows(
+    case, actor, query, limit, filters=None, *, deadline=None, warnings=None
+):
     rows = []
     timing = {"deadline": deadline} if deadline is not None else {}
     for found, start, text in hits(
@@ -103,10 +111,12 @@ def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
         filters=filters,
         records=True,
         interactive=True,
+        warnings=warnings,
         **timing,
     ):
         url = found.url
         loc = found.locator
+        label = kind_label(loc)
         if loc["surface"] == "original" and loc["kind"] == "text":
             # Indexed text has a newline between the original and its metadata.
             # A mixed chunk can identify an original passage when the investigator's
@@ -115,17 +125,20 @@ def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
             if original and (
                 len(original) == len(text) or query.casefold() in original.casefold()
             ):
+                label, text = "Original text", original
                 url = reverse(
                     "core:evidence:detail",
                     args=(case.pk, "text", loc["pk"]),
                     query={"passage": f"{start}-{start + len(original)}"},
                     fragment="cited-passage",
                 )
+            elif query.casefold() in text[len(original) :].casefold():
+                label, text = "Record details", text[len(original) :].strip()
         rows.append(
             {
                 "title": loc["label"],
                 "url": url,
-                "label": kind_label(loc),
+                "label": label,
                 "excerpt": text[:360],
             }
         )
@@ -147,18 +160,18 @@ def results(request, case_id):
     context = case_context(case, request.user) | {
         "search_form": form,
         "case_search_query": request.GET.get("q", "").strip(),
-        "index": search_index_status(case, count_passages=False),
         "result_limit": CASE_RESULT_LIMIT,
     }
     if not context["search_permitted"]:
         context["notice"] = NOTICES[
             "search_disabled"
-            if context["index"]["status"] == "disabled"
+            if not external_services_allowed(case)
             else "search_configuration"
         ]
         return render(request, "core/case_search/results.html", context)
     valid = form.is_valid()
     limited = False
+    warnings = set()
     if valid:
         context["filters_applied"] = any(
             form.cleaned_data[key] for key in SEARCH_FILTER_FIELDS
@@ -166,7 +179,12 @@ def results(request, case_id):
     if valid and (query := form.cleaned_data["q"]):
         try:
             rows = result_rows(
-                case, request.user, query, CASE_RESULT_LIMIT, form.filters()
+                case,
+                request.user,
+                query,
+                CASE_RESULT_LIMIT,
+                form.filters(),
+                warnings=warnings,
             )
             params = {
                 key: form.cleaned_data[key]
@@ -179,6 +197,26 @@ def results(request, case_id):
         except HostedSearchError as exc:
             context["notice"] = search_notice(exc.code)
             limited = exc.code == "search_view_budget"
+    incomplete = bool(warnings)
+    if incomplete:
+        context["notice"] = NOTICES["search_storage_unavailable"]
+    elif not context.get("notice") and valid:
+        index = search_index_status(case, count_passages=False, count_sources=True)
+        context["notice"] = coverage_notice(index)
+        incomplete = index.get("coverage_incomplete") or index["reason"]
+    if incomplete and not context.get("rows"):
+        context.pop("rows", None)
+    # The query or coverage check may have outlived the grant that authorized it.
+    current = get_case_for_verified_user(request.user.pk, case.pk)
+    context.update(case_context(current, request.user))
+    if (
+        not context["search_permitted"]
+        or current.external_ai_revision != case.external_ai_revision
+    ):
+        context.pop("rows", None)
+        context["notice"] = NOTICES[
+            "search_preparing" if context["search_permitted"] else "search_disabled"
+        ]
     response = render(
         request,
         "core/case_search/results.html",

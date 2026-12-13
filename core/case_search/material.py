@@ -1,8 +1,10 @@
 """Read a bounded window and canonical locator directly from the authorized case."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 
+from django.contrib.postgres.aggregates import BoolOr
+from django.db.models import Case, Count, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce
 from django.urls import reverse
 
@@ -11,10 +13,11 @@ from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import KIND_LABELS
 from core.evidence_chat import corpus
+from core.models import HostedSearchSource
 from socialmedia.models import SocialAccount
 
 from .cloudflare import HostedSearchError
-from .sources import dated, sources
+from .sources import LABELS, dated, sources
 
 RECORDS = {
     "person": (
@@ -100,14 +103,54 @@ def rows(case, surface, kind, through=None):
     return qs
 
 
-def source_count(case):
-    """Count the worker's discovery inventory before passage preparation."""
+def source_coverage(case, index):
+    """Count each eligible source once, independent of ranked hits or old receipts."""
+    sources = HostedSearchSource.objects.filter(
+        index=index, source_key=OuterRef("pk")
+    ).annotate(
+        indexed=BoolOr(Q(hostedsearchitem__status__in=("completed", "check"))),
+        pending=BoolOr(Q(hostedsearchitem__status__in=("queued", "recover", "poll"))),
+        needs_check=BoolOr(Q(hostedsearchitem__status__in=("error", "check"))),
+        state=Case(
+            When(unavailable_since_indexing=True, then=Value("unavailable")),
+            When(
+                Q(dirty=True) | Q(pending=True) | Q(needs_check=True),
+                indexed=True,
+                then=Value("partial"),
+            ),
+            When(indexed=True, then=Value("indexed")),
+            When(Q(dirty=True) | Q(pending=True), then=Value("pending")),
+            default=Value("omitted"),
+        ),
+    )
+    # Group in PostgreSQL, including sources still awaiting initial discovery.
     first, *others = (
-        rows(case, surface, kind).order_by().values_list("pk", flat=True)
+        rows(case, surface, kind)
+        .order_by()
+        .values(
+            category=Value(
+                {
+                    "attachment": "Call attachment",
+                    "passage": "Extraction",
+                    "social": "Social account",
+                }.get(surface, LABELS.get(kind or surface, "Other"))
+            ),
+            coverage=Subquery(
+                sources.filter(surface=surface, kind=kind).values("state")
+            ),
+        )
+        .annotate(total=Count("pk"))
         for surface, kind in surfaces()
     )
-    # Each surface is separate work, even if two surfaces share a UUID.
-    return first.union(*others, all=True).count()
+    counts = Counter()
+    categories = defaultdict(set)
+    undiscovered = "pending" if index.phase < len(surfaces()) else "omitted"
+    for row in first.union(*others, all=True).order_by():
+        state = row["coverage"] or undiscovered
+        counts[state] += row["total"]
+        categories[state].add(row["category"])
+    categories["indexed"].update(categories["partial"])
+    return counts, {key: ", ".join(sorted(names)) for key, names in categories.items()}
 
 
 def _read(

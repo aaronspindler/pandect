@@ -17,6 +17,7 @@ from django.utils import timezone
 from cases.models import CaseMembership
 from core.analysis.catalogue import project_result, raw_finding_item
 from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
+from core.analysis.errors import AnalysisError
 from core.analysis.projection import finding_values
 from core.analysis.source_selection import snapshot_sources
 from core.case_search import cloudflare, hosted, lifecycle, material
@@ -708,6 +709,93 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.side_effect = revoke
         with self.assertRaisesMessage(cloudflare.HostedSearchError, "search_disabled"):
             hosted.search(self.case, self.users["editor"], "file")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_changed_archived_and_foreign_candidates_cannot_supply_coverage(
+        self, request
+    ):
+        self.setup_item()
+        self.login("viewer")
+        search = reverse("core:search:results", args=[self.case.pk])
+        self.original.title = "Updated heading"
+        self.original.save(update_fields=["title"])
+        omitted = self.text()
+        HostedSearchSource.objects.filter(source_key=omitted.pk).update(dirty=False)
+        foreign = TextEvidence.objects.create(
+            case=self.other_case,
+            uploaded_by=self.users["outsider"],
+            title="Other",
+            body="Elsewhere",
+        )
+        HostedSearchSource.objects.create(
+            index=self.index,
+            surface="original",
+            kind="text",
+            source_key=foreign.pk,
+            unavailable_since_indexing=True,
+        )
+        request.return_value = {"chunks": [self.chunk] * 3}
+        changed = self.client.get(search, {"q": "harbour"})
+        self.assertContains(changed, "1 partially indexed or under recheck")
+        self.assertContains(changed, "1 omitted")
+        self.assertNotContains(changed, "unavailable since indexing")
+        TextEvidence.objects.filter(pk=self.original.pk).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        archived = self.client.get(search, {"q": "harbour"})
+        self.assertNotContains(archived, "partially indexed")
+        for response in (changed, archived):
+            self.assertEqual(response.context["rows"], [])
+            for hidden in (
+                self.original.title,
+                "café",
+                "ranked passage returned",
+                "#cited-passage",
+            ):
+                self.assertNotContains(response, hidden)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_coverage_timeout_does_not_hide_hits_or_claim_no_match(self, request):
+        self.setup_item()
+        self.login("viewer")
+        search = reverse("core:search:results", args=[self.case.pk])
+        with patch(
+            "core.case_search.indexing.source_coverage",
+            side_effect=AnalysisError("search_coverage_timeout"),
+        ):
+            request.return_value = self.response
+            partial = self.client.get(search, {"q": "harbour"})
+            self.assertContains(partial, "1 ranked passage returned.")
+            self.assertContains(partial, "The case coverage check did not finish.")
+            request.return_value = {"chunks": []}
+            empty = self.client.get(search, {"q": "harbour"})
+            self.assertNotContains(empty, "No verified")
+            self.assertContains(empty, "Check indexing status")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_withdrawal_during_coverage_discards_hits_and_counts(self, request):
+        self.setup_item()
+        request.return_value = self.response
+        self.login("viewer")
+        search = reverse("core:search:results", args=[self.case.pk])
+
+        def withdraw(case, index):
+            counts = material.source_coverage(case, index)
+            self.toggle(False)
+            return counts
+
+        with patch("core.case_search.indexing.source_coverage", side_effect=withdraw):
+            response = self.client.get(search, {"q": "harbour"})
+        self.assertContains(response, "External services are off")
+        for hidden in ("café", "#cited-passage", "pending", "Check indexing status"):
+            self.assertNotContains(response, hidden)
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(search, {"q": "harbour"}).status_code, 404)
+        self.assertEqual(request.call_count, 1)
 
     @patch("core.case_search.cloudflare.request")
     def test_disable_reenable_and_whole_case_deletion_keep_cleanup_destination(

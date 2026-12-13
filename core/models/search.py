@@ -76,6 +76,8 @@ class HostedSearchSource(models.Model):
     source_key = models.UUIDField()
     dirty = models.BooleanField(default=True)
     offset = models.PositiveIntegerField(default=0)
+    # A missing source outlives the removal of its last indexed receipt.
+    unavailable_since_indexing = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         constraints = [
