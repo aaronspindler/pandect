@@ -33,6 +33,7 @@ from core.evidence_chat import (
     services,
 )
 from core.evidence_chat.forms import QuestionForm
+from core.evidence_chat.search_scope import review_population, search_filters
 from core.evidence_chat.usage import interaction_usage
 from core.models import (
     AnalysisRun,
@@ -601,9 +602,24 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(self.call(turn, "start").status_code, 200)
         self.assertEqual(search.call_args.kwargs["filters"], {"record_type": "text"})
 
-    def test_filter_adjacent_to_review_prefix(self):
-        from core.evidence_chat.search_scope import search_filters
+    def test_only_paired_quotes_hide_scope_filters(self):
+        for question in (
+            'Find "a type:audio clip" and ‘a type:image file’ type:document',
+            "Find 'a type:video clip' and “a type:text record” type:document",
+            "Find “a type:text note “from:here” type:document",
+            "Find “unfinished “notes ‘labels type:document 'a type:text note'",
+            "Don't hide type:document in Jo's note.",
+            "Find 'the type:document isn't known.",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    search_filters(question, "UTC"), {"record_type": "document"}
+                )
+        self.assertEqual(
+            review_population("“Full review” Review all messages"), "text-message"
+        )
 
+    def test_filter_adjacent_to_review_prefix(self):
         self.assertEqual(
             search_filters("Full review:type:document Find receipts", "UTC"),
             {"record_type": "document"},

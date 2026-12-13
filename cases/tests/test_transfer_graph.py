@@ -185,6 +185,34 @@ class TransferGraphTests(TestCase):
             repeated, _ = capture(current)
             self.assertEqual(repeated["actors"], graph["actors"])
 
+    def test_saved_chat_question_limit_in_both_package_formats(self):
+        chat = EvidenceChat.objects.create(
+            case=self.case, title="Saved review", created_by=self.owner
+        )
+        ChatTurn.objects.create(
+            case=self.case,
+            chat=chat,
+            asked_by=self.owner,
+            ordinal=1,
+            question="é" * 2000,
+            status=ChatTurn.Status.COMPLETE,
+            mode="full",
+            plan={"review_version": 1},
+            submission_id=uuid4(),
+        )
+        graph, _ = capture(self.case)
+        turn = graph["records"]["core.chatturn"][0]
+        self.assertEqual(turn["question"], "é" * 2000)
+        turn["question"] += "?"
+        with self.assertRaisesMessage(GraphError, "Invalid saved chat state"):
+            validate(graph)
+        with DiskRecords.open(1024**2) as records:
+            for label, rows in graph["records"].items():
+                for row in rows:
+                    records.add(label, row)
+            with self.assertRaisesMessage(GraphError, "Invalid saved chat state"):
+                validate({**graph, "records": records})
+
     def test_roundtrip_preserves_note_author_and_saved_citation(self):
         thread = EvidenceChat.objects.create(
             case=self.case, title="Question thread", created_by=self.owner

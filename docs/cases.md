@@ -67,6 +67,8 @@ case and can invite collaborators through normal case settings. External
 services start disabled. Accounts, collaborator access, invitation tokens,
 provider approvals, unfinished work and worker progress timestamps stay
 with the source installation.
+Case transfer rejects packages containing an Evidence chat question longer than
+2,000 characters. Shortening a saved question could change its review scope.
 For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
