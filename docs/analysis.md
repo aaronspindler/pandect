@@ -114,6 +114,8 @@ alone do not combine records. Narrative relationships stay in their own review
 screen.
 
 Select a finding to highlight its displayed sources and inspect the citation.
+Both the finding link and the citation flag **Low OCR score** when a saved
+plate reading has a low word score. Check the text against the original image.
 **Next source** and **Previous source** reach further citations. Use **Open
 original** for the full reader, then **Back to graph** to return to the same
 page and selected link. These links work with a keyboard and without JavaScript.

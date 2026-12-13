@@ -176,9 +176,13 @@ def graph_photo(case):
             "text": text,
             "source_ids": [inputs[0]["id"]],
             "anchors": [{"source_id": inputs[0]["id"], "region": region}],
+            "values": {"Minimum word confidence (0–100)": score},
         }
-        for n, (text, region) in enumerate(
-            [("LOCAL", [0.26, 0.21, 0.43, 0.53]), ("12345", [0.55, 0.21, 0.7, 0.53])],
+        for n, (text, region, score) in enumerate(
+            [
+                ("LOCAL", [0.26, 0.21, 0.43, 0.53], 10),
+                ("12345", [0.55, 0.21, 0.7, 0.53], 97),
+            ],
             start=1,
         )
     ]

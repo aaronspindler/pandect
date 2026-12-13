@@ -27,6 +27,7 @@
               {% if edge.row.ai_suggestion %}<small>AI suggestion</small>{% endif %}
               <strong>{% firstof edge.row.summary_text edge.row.label %}</strong>
               {% if edge.row.summary_text %}<small>{{ edge.row.label }}</small>{% endif %}
+              {% if edge.row.low_ocr_score %}<small>Low OCR score</small>{% endif %}
               <span class="sr-only">Cites {{ group.title }}</span>
               {% if edge.total > 1 %}<small>Source {{ edge.number }} of {{ edge.total }}</small>{% endif %}
               {% if edge.current %}<small>Selected</small>{% endif %}
@@ -74,6 +75,7 @@
     {% endif %}
     <h3>{% if reader.ai_suggestion %}AI suggestion · {% endif %}{{ reader.label }}</h3>
     {% if reader.text %}<p>{{ reader.text }}</p>{% endif %}
+    {% if reader.low_ocr_score %}<p class="analysis-finding-limit"><strong>Low OCR score</strong></p>{% endif %}
     {% if reader.excerpt and reader.excerpt != reader.text %}<blockquote class="analysis-source-excerpt">{{ reader.excerpt }}</blockquote>{% endif %}
     {% if reader.partial %}<p class="badge">Partial coverage</p>{% endif %}
     {% if reader.warning %}<p>{{ reader.warning }}</p>{% endif %}

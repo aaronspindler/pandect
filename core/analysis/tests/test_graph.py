@@ -106,6 +106,15 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                     )
                 )
 
+    def test_low_ocr_warning_follows_the_selected_plate_reading(self):
+        self.publish()
+        graph = self.client.get(self.graph)
+        warning = "Low OCR score"
+        self.assertContains(graph, warning, count=1)
+        low, high = next(iter(graph.context["groups"]))["edges"]
+        self.assertContains(self.client.get(low["url"]), warning, count=2)
+        self.assertContains(self.client.get(high["url"]), warning, count=1)
+
     def test_unreadable_or_changed_bytes_preserve_retriable_citation(self):
         self.publish()
         path = self.media_root / self.photo.file.name

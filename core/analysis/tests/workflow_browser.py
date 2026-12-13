@@ -165,6 +165,10 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                         expect(
                             reader.get_by_role("heading", name=item["label"])
                         ).to_be_visible()
+                        for section in (link, reader):
+                            expect(section.get_by_text("Low OCR score")).to_be_visible(
+                                visible=item is items[0]
+                            )
                         expect(link).to_have_attribute("aria-current", "true")
                         expect(
                             graph.get_by_text("Cited by selected finding")
