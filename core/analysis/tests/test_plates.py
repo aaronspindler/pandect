@@ -35,6 +35,7 @@ from core.case_search.tests.fixtures import indexed
 from core.models import (
     AnalysisArtifact,
     AnalysisResult,
+    AnalysisReview,
     AnalysisRun,
     ExtractedPassage,
     GatewayRequest,
@@ -44,6 +45,8 @@ from core.tests.testing import EvidenceViewTestMixin
 from image.models import ImageEvidence
 from image.tests.testing import plate_fixture, plate_reply, plate_scene
 from text.analysis.synthesis import finding_text
+from text.models import TextEvidence
+from vehicle.models import Vehicle
 
 
 @override_settings(PANDECT_AI_GATEWAY=OPENAI)
@@ -288,6 +291,16 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
         ).delete()
         self.assertEqual(self.client.get(url).status_code, 404)
 
+    def mark_reading_incomplete(self, result, index=0):
+        # Reproduce a published v3 snapshot with its old match key and passage.
+        item = result.data["items"][index]
+        item["values"]["Incomplete recognition"] = True
+        AnalysisRun.objects.filter(pk=result.run_id).update(method_version="3")
+        AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
+        result.findings.filter(item_index=index).update(
+            search_text=finding_values("plate_ocr", item)["search_text"]
+        )
+
     def test_earlier_partial_key_cannot_create_or_confirm_a_plate_match(self):
         peer = ImageEvidence.objects.create(
             case=self.case,
@@ -320,16 +333,8 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             "core:analysis:sighting_detail", args=[self.case.pk, proposal.pk]
         )
         self.assertContains(self.client.get(detail), "Accept for review")
-        # Reproduce an already published v3 snapshot with its old match key,
-        # passage and saved proposal. Only the partial flag distinguished it.
         result = earlier.result
-        item = result.data["items"][0]
-        item["values"]["Incomplete recognition"] = True
-        AnalysisRun.objects.filter(pk=earlier.pk).update(method_version="3")
-        AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
-        result.findings.update(
-            search_text=finding_values("plate_ocr", item)["search_text"]
-        )
+        self.mark_reading_incomplete(result)
         self.assertEqual(result.findings.get().match_key, "TEST482")
         self.assertEqual(result.passages.get().text, "TEST 482")
         self.assertFalse(candidate_links(self.case, anchor))
@@ -357,6 +362,139 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             409,
         )
         self.assertFalse(proposal.result.reviews.exists())
+
+    def test_identifier_extraction_respects_each_retained_plate_reading(self):
+        plate = self.start()
+        source = plate.inputs[0]["id"]
+        items = [
+            {
+                "label": f"Possible plate · region {index + 1} · reading 1",
+                "text": value,
+                "source_ids": [source],
+                "anchors": [
+                    {
+                        "source_id": source,
+                        "region": [0, index * 0.5, 0.5, index * 0.5 + 0.3],
+                        "coordinate_space": "original_unoriented_pixels",
+                    }
+                ],
+                "values": {"Weak plate region": False, "Incomplete recognition": False},
+            }
+            # A legitimate identifier may occupy only part of a plate line.
+            for index, value in enumerate(("CA VAN-76", "REF-42"))
+        ]
+        data = output("Retained readings", items=items, outcome="partial")
+        with mock_worker_operation(plate, Mock(return_value=data)):
+            process_run(plate.pk)
+        note = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Log",
+            body="Saw REF-42 and VAN-76.",
+        )
+        run, _ = start_run(
+            self.users["owner"],
+            self.case.pk,
+            "entities",
+            [
+                {"kind": "text", "id": str(note.pk)},
+                {
+                    "kind": "image",
+                    "id": str(self.image.pk),
+                    "result_id": str(plate.result.pk),
+                },
+            ],
+        )
+        process_run(run.pk)
+        self.assertEqual(run.result.findings.count(), 4)
+        for value in ("REF-42", "VAN-76"):
+            Vehicle.objects.create(case=self.case, license_plate=value)
+        self.login("owner")
+        listing = reverse("core:analysis:connections", args=[self.case.pk])
+        groups = self.client.get(listing).context["groups"]
+        earlier = next(group for group in groups if group["value"] == "REF-42")
+
+        def review(group, row, decision="accepted"):
+            action = reverse(
+                "core:analysis:identifier_review",
+                args=[self.case.pk, row["id"]],
+                query={"identifier": "identifier", "key": group["match_digest"]},
+            )
+            return self.client.post(
+                action,
+                {"decision": decision, "revision": row["links"][0]["revision"]},
+            )
+
+        _, image = self.client.get(earlier["url"]).context["rows"]
+        self.assertEqual(image["sources"][0]["id"], self.image.pk)
+        self.assertEqual(review(earlier, image, "rejected").status_code, 302)
+        rows = self.client.get(earlier["url"]).context["rows"]
+        self.mark_reading_incomplete(plate.result, index=1)
+        self.assertEqual(self.client.get(earlier["url"]).status_code, 404)
+        for row in rows:
+            # Neither a stale image review nor a text review relying on it can save.
+            self.assertEqual(review(earlier, row).status_code, 404)
+        history = AnalysisReview.objects.get().result
+        detail = reverse("core:analysis:detail", args=[self.case.pk, history.run_id])
+        self.assertContains(self.client.get(detail), "Rejected")
+        matches, _ = review_context(finding_queryset(self.case, {}), self.case)
+        valid = run.result.findings.filter(match_key="VAN-76")
+        self.assertCountEqual(matches, valid.values_list("id", flat=True))
+        (group,) = self.client.get(listing).context["groups"]
+        self.assertEqual(group["value"], "VAN-76")
+        _, image = self.client.get(group["url"]).context["rows"]
+        self.assertEqual(image["sources"][0]["id"], self.image.pk)
+        self.assertEqual(review(group, image).status_code, 302)
+        self.assertEqual(AnalysisReview.objects.count(), 2)
+        self.assertEqual(plate.result.passages.get(item_index=1).text, "REF-42")
+        self.assertEqual(run.result.findings.count(), 4)
+        # Only the last occurrence is damaged. An intact note cannot rely on
+        # that old image projection, and both neighbouring citations still count.
+        text, _ = rows
+        self.assertEqual(text["sources"][0]["id"], note.pk)
+        *prefix, last = run.result.data["items"]
+        self.assertEqual(last["text"], "REF-42")
+        self.assertEqual(prefix[-1]["text"], "VAN-76")
+        (anchor,) = last["anchors"]
+        missing = dict(anchor)
+        del missing["extraction_ranges"]
+        empty = anchor | {"extraction_ranges": []}
+        unpinned = anchor | {"derived_result_id": None}
+        (part,) = anchor["extraction_ranges"]
+        unknown = anchor | {"extraction_ranges": [part | {"finding_index": 99}]}
+        invalid = anchor | {"extraction_ranges": [part | {"start": "unknown"}]}
+        for damage, tail in (
+            ("missing item", []),
+            ("empty item", [{}]),
+            ("no anchors", [last | {"anchors": []}]),
+            ("no reading ID", [last | {"anchors": [unpinned]}]),
+            ("no ranges", [last | {"anchors": [missing]}]),
+            ("empty ranges", [last | {"anchors": [empty]}]),
+            ("swapped source", [last | {"source_ids": prefix[0]["source_ids"]}]),
+            ("copied note", [prefix[0]]),
+            ("unknown reading", [last | {"anchors": [unknown]}]),
+            ("invalid range", [last | {"anchors": [invalid]}]),
+            ("different reading", [last | {"anchors": prefix[-1]["anchors"]}]),
+            ("copied neighbour", [prefix[-1]]),
+        ):
+            with self.subTest(damage=damage):
+                AnalysisResult.objects.filter(pk=run.result.pk).update(
+                    data=run.result.data | {"items": prefix + tail}
+                )
+                groups = self.client.get(listing).context["groups"]
+                self.assertEqual(
+                    [(g["value"], g["original_count"]) for g in groups], [("VAN-76", 2)]
+                )
+                matches, _ = review_context(finding_queryset(self.case, {}), self.case)
+                self.assertCountEqual(matches, valid.values_list("id", flat=True))
+                self.assertEqual(review(earlier, text).status_code, 404)
+        self.assertEqual(AnalysisReview.objects.count(), 2)
+        # A damaged extraction cannot supply a comparison from its old projection.
+        for invalid in (None, {}, "unavailable"):
+            AnalysisResult.objects.filter(pk=run.result.pk).update(
+                data={"items": invalid}
+            )
+            self.assertEqual(self.client.get(listing).context["groups"], [])
 
     def test_local_form_only_selects_one_original_and_never_requests_cloud_approval(
         self,

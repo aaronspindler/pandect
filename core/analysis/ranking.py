@@ -18,7 +18,7 @@ from django.db.models import (
 from django.db.models.functions import Cast, Coalesce, Concat, NullIf, RowNumber
 
 from core.analysis.estimate_dependencies import verified_estimate_uses
-from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES, UNQUALIFIED_PLATES
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.analysis.review_signals import REVIEW_SIGNALS
 from core.models import AnalysisFinding, AnalysisFindingSource
 
@@ -29,7 +29,7 @@ MAX_MATCH_ORIGINALS = 5
 def _verified_matches(queryset, case, *, match_digests):
     # Files can disappear and source snapshots can change. Count only keys with
     # two different, currently readable originals and distinct content hashes.
-    from core.analysis.catalogue import finding_queryset, finding_rows
+    from core.analysis.catalogue import finding_rows, identifier_queryset
 
     if match_digests is None:
         # Deduplicate only the lookup keys. Otherwise PostgreSQL can rescan
@@ -45,9 +45,9 @@ def _verified_matches(queryset, case, *, match_digests):
     # Retain earlier candidates for review, but require fresh extraction for
     # phones and web addresses before promoting a cross-source match.
     current = (
-        finding_queryset(case, {})
+        identifier_queryset(case, {})
         .filter(match_digest__in=match_digests)
-        .exclude(EARLIER_IDENTIFIER_CANDIDATES | UNQUALIFIED_PLATES)
+        .exclude(EARLIER_IDENTIFIER_CANDIDATES)
     )
     references = AnalysisFindingSource.objects.filter(case=case, finding__in=current)
     key_fields = (

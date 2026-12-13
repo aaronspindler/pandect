@@ -18,15 +18,15 @@ from cases.permissions import case_context, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.catalogue import (
     FindingScopeForm,
-    finding_queryset,
     finding_rows,
+    identifier_queryset,
     marked_finding,
     raw_finding_item,
 )
 from core.analysis.errors import AnalysisError
 from core.analysis.identifier_links import RULES, add_links, review_history, save_review
 from core.analysis.navigation import add_finding_returns
-from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES, UNQUALIFIED_PLATES
+from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource, AnalysisReview
 
@@ -112,7 +112,7 @@ def review(request, case_id, finding_id):
     decision = request.POST.get("decision")
     if kind not in RULES or decision not in AnalysisReview.Decision.values:
         raise Http404("Link unavailable.")
-    matching = finding_queryset(case, {}).filter(
+    matching = identifier_queryset(case, {}).filter(
         match_kind=kind,
         match_digest=request.GET.get("key", ""),
         result__run__operation="entities",
@@ -178,12 +178,8 @@ def connections(request, case_id):
     form = IdentifierForm(request.GET, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    findings = (
-        finding_queryset(
-            case, {key: value for key, value in filters.items() if key != "q"}
-        )
-        .exclude(match_kind="")
-        .exclude(UNQUALIFIED_PLATES)
+    findings = identifier_queryset(
+        case, {key: value for key, value in filters.items() if key != "q"}
     )
     results = discover(case, request.user, filters.get("q"), kind="finding")
     if filters.get("q") and not results.notice:

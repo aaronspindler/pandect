@@ -43,6 +43,7 @@ from core.analysis.published import (
     earlier_plate_warning,
     latest_successful_run_id,
     latest_successful_run_ids,
+    unqualified_identifiers,
 )
 from core.analysis.ranking import rank_findings
 from core.analysis.sources import original_text_range
@@ -235,6 +236,15 @@ class CatalogueForm(FindingScopeForm):
                 key=lambda choice: choice[1],
             ),
         ]
+
+
+def identifier_queryset(case, filters):
+    """Apply the same exclusions to comparison, ranking and link review."""
+    return (
+        finding_queryset(case, filters)
+        .exclude(match_kind="")
+        .exclude(unqualified_identifiers(case))
+    )
 
 
 def finding_queryset(

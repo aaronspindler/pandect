@@ -106,9 +106,14 @@ registration format, stacked layout or other script has been validated.
 Versions 1–3 retain their results, passages and derived references. Earlier
 partial or ambiguous text may still appear in searches and saved extractions.
 Current comparisons exclude weak regions, readings marked incomplete and
-lines outside this profile. A saved sighting proposal relying on such a match
-keeps its history with further review closed. Check the original and use
-**Run again with current rules** to create a separate reading.
+lines outside this profile. This also applies to identifiers extracted from
+those readings. If a saved extraction used an excluded reading, an identifier
+from that image can count only when its saved source and citation agree and
+the cited range in an eligible reading contains the exact identifier. Other
+eligible regions in the same image can still count. A saved sighting proposal
+relying on an excluded reading keeps its history with further review closed.
+Check the original and use **Run again with current rules** to create a
+separate reading.
 
 #### Generated plate checks
 
