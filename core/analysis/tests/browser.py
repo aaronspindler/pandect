@@ -662,9 +662,26 @@ class AnalysisBrowserTests(BrowserTestCase):
                 page.emulate_media(color_scheme="light", forced_colors="none")
                 page.goto(catalogue_url)
                 row = page.get_by_role("listitem").filter(has_text=address)
-                expect(
-                    row.get_by_role("link", name="View in conversation", exact=True)
-                ).to_have_attribute("href", target_url)
+                row_id = row.get_attribute("id")
+                conversation = row.get_by_role(
+                    "link", name="View in conversation", exact=True
+                )
+                target = urlsplit(conversation.get_attribute("href"))
+                self.assertEqual(target.path, conversation_path)
+                self.assertEqual(target.fragment, f"message-{target_message.pk}")
+                query = parse_qs(target.query)
+                self.assertTrue(query.pop("source_return"))
+                self.assertEqual(query, {"message": [str(target_message.pk)]})
+                conversation.press("Enter")
+                expect(page.locator(f"#message-{target_message.pk}")).to_have_attribute(
+                    "data-selected-message", ""
+                )
+                page.wait_for_load_state("load")
+                page.get_by_role("link", name="Back to findings", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(f"{catalogue_url}#{row_id}")
+                expect(row).to_be_focused()
                 open_cited = row.get_by_role(
                     "link", name="View cited evidence", exact=True
                 )
@@ -756,7 +773,7 @@ class AnalysisBrowserTests(BrowserTestCase):
                     group.press("Enter")
                     expect(page.get_by_text("Page 1 of 2")).to_be_visible()
                     first = page.locator(".analysis-finding-rows li").first
-                    source = first.locator("small a")
+                    source = first.get_by_role("link", name="Open cited passage")
                     finding = first.locator("a").first
                     for width, size in (
                         (1440, "100%"),
@@ -775,8 +792,12 @@ class AnalysisBrowserTests(BrowserTestCase):
                         box = source.bounding_box()
                         self.assertGreaterEqual(box["height"], 44)
                         self.assertGreaterEqual(box["width"], 44)
-                        above = finding.bounding_box()
-                        self.assertLessEqual(above["y"] + above["height"], box["y"])
+                        lead = finding.bounding_box()
+                        self.assertTrue(
+                            lead["x"] + lead["width"] <= box["x"]
+                            or lead["y"] + lead["height"] <= box["y"],
+                            "The source and finding need separate touch targets.",
+                        )
                         below = (
                             page.locator(".analysis-finding-rows li")
                             .nth(1)
@@ -790,13 +811,20 @@ class AnalysisBrowserTests(BrowserTestCase):
                         expect(source).to_be_in_viewport()
                         self.capture(page, engine, "identifier-sources-large-text")
                     source_url = urljoin(page.url, source.get_attribute("href"))
+                    address = finding.inner_text()
                     source.tap()
                     expect(page).to_have_url(source_url)
-                    page.go_back()
+                    expect(page.locator("mark#cited-passage")).to_have_text(address)
+                    page.get_by_role("link", name="Back to comparison").tap()
+                    expect(first).to_be_focused()
                     page.get_by_role("navigation", name="Connection pages").get_by_text(
                         "Next"
                     ).click()
                     expect(page.get_by_text("Page 2 of 2")).to_be_visible()
+                    finding.press("Enter")
+                    page.get_by_role("link", name="Back to comparison").press("Enter")
+                    expect(page.get_by_text("Page 2 of 2")).to_be_visible()
+                    expect(first).to_be_focused()
                     page.get_by_role("link", name="Back to repeated identifiers").press(
                         "Enter"
                     )
@@ -1616,7 +1644,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 )
                 page.get_by_role("link", name="Compare matching sources").press("Enter")
                 expect(
-                    page.get_by_role("link", name="Pickup receipt", exact=True)
+                    page.get_by_role(
+                        "link", name="Pickup receipt · Open cited passage", exact=True
+                    )
                 ).to_be_visible()
                 page.go_back()
                 page.get_by_role(

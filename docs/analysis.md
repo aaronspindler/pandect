@@ -41,11 +41,18 @@ before applying record filters. A zero count applies to that ranked set.
 Clear the query to browse by method, evidence type, exact
 evidence or person without hosted search. Pages contain 25 findings. Person
 filters use linked locations and cited communication participants. The evidence
-reader opens the exact-source filter. **View cited evidence** opens a finding
-at its citations. A row with one cited message or observation can also link
-directly to its conversation or trip. **Back to findings** restores the search,
-filters and page.
+reader opens the exact-source filter. **Open cited passage** checks the saved
+finding and its original text, message or supplied call transcript. Pandect
+reads the cited original on demand and highlights a single verified range.
+Saved quotations must match the wording at that position. If it cannot verify
+one range, the reader explains why there is no highlight.
+**View cited evidence** opens the full citations,
+including multiple sources and extraction versions. A row with one cited
+message or observation can also link directly to its conversation or trip.
+From the finding, original or linked conversation, **Back to findings**
+restores the search, sort, filters, page and row.
 **Mark important** saves the exact result in [Important](cases.md#important-items).
+The Important label follows that result and item in Findings and the evidence reader.
 
 Choose **Sort by → Highest value first** to rank the entire filtered list before
 pagination. Possible conflicts between direct accounts, explicit secrecy requests
@@ -104,7 +111,15 @@ status and URL paths. Domains and hosts use lowercase, and plates use uppercase
 ASCII letters and digits. URLs and domains stay separate. Counts combine repeat
 analyses of the same original or attachment. Matching hashes flag possible
 copies. Opening a group validates its current-page sources and discloses
-unavailable records or partial coverage. **Back to repeated identifiers**
+unavailable records or partial coverage. For an exact match in an original
+text, message or supplied call transcript, the comparison quotes nearby wording
+and highlights the match. Ellipses indicate omitted text. Reported sender,
+message time or date, call time and collection time are labeled separately when
+known. A supplied transcript identifies its attachment, even when a call has
+several. **View in conversation**
+opens a cited direct message in context. **Back to comparison** returns from
+the original, finding or conversation to the same group, filters, page and row.
+**Back to repeated identifiers**
 returns to the group on the filtered list page, even after paging through
 occurrences. If the list has shortened, it opens the last available page.
 Extraction can stop at 2,000

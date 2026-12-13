@@ -17,6 +17,13 @@ document page, or recording interval when the citation supplies that location.
 Opening notes, marking an item or editing its details also preserves a
 manually selected document page.
 
+Applying or clearing filters in the split view leaves the selected original
+open, including a cited passage. If the selected record is outside the
+current page, **Show in list** locates it in the active or archived collection.
+On smaller screens the action opens the list at the selected record.
+When filters are present the link explains that it clears them. Opening a
+different record leaves the previous record's citation behind.
+
 Readers keep originals beside their source-linked findings. **Findings (count)**
 near the title jumps to every current finding citing the record or its attachments,
 25 per page. **Info** holds provenance, integrity, saved descriptions and
@@ -37,13 +44,23 @@ The full original, saved title and import attribution remain available.
 Owners and editors can open **Evidence → Prepare evidence packet** to choose up
 to 12 active records across searches and pages. **Important originals only**
 limits the picker to active evidence marked Important. You can also open that
-view from **Important items**. Notes, generated replies and findings stay out
-of the selection. The picker does not fill in excerpts for you. Choose **Add selected sources** before paging or changing
-filters. Checking a box alone leaves the choice on the current page.
-**Selected sources** shows what you have collected and
-lets you remove sources. **Clear filters** keeps those selections.
-**Prepare exhibits** makes one exhibit per
-source. Use the original to check wording and record a page, message or time
+view from **Important items**. The separate counts show how many active
+originals are marked. For a marked finding, use **Review cited originals**
+to open Important items in another tab. You can inspect and mark the original
+there, or clear filters and choose it directly. Notes, generated replies and
+findings stay out of the packet. The picker leaves the excerpt for you to enter.
+
+Checking a box keeps a choice pending across pages and filters. **Checked
+outside these results** lists checked originals outside the current page.
+Uncheck individual records or use **Clear checks** to discard the pending
+choices. With JavaScript, the live count distinguishes checked records from
+records in the packet. **Add selected sources** explicitly adds all checked
+originals, including those outside the page, after checking their versions.
+**Selected sources** lists the originals in the packet and lets you remove
+individual records. **Clear filters** keeps both pending and added sources.
+If a checked or selected original changes, review the remaining choices and
+reselect the changed original when appropriate. **Prepare exhibits** makes one
+exhibit per source. Use the original to check wording and record a page, message or time
 reference. Number each exhibit, enter the disclosure copy, and remove sensitive
 details as needed. Mark it as supporting, contrary or unresolved. The packet
 chronology uses the dates you enter and puts undated exhibits last.

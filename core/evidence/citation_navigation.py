@@ -45,8 +45,11 @@ def citation_link(url, origin, case_id, label):
         not in {
             "core:analysis:detail",
             "core:analysis:browse",
+            "core:analysis:connections",
             "core:analysis:report",
             "core:chat:reply",
+            "core:evidence:chronology",
+            "core:important:list",
             "core:search:results",
             "geo:case_map",
             "phone:conversation_detail",

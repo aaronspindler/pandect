@@ -1,5 +1,18 @@
 window.PandectPage((signal) => {
   "use strict";
+  const checked = document.querySelector("[data-packet-checked]");
+  if (checked) {
+    const picker = checked.closest("form");
+    const update = () => {
+      const count = picker.querySelectorAll('input[name="source"]:checked').length;
+      checked.textContent = count + " checked · ";
+      checked.hidden = false;
+      picker.querySelector('button[name="action"][value="discard"]').hidden = count === 0;
+    };
+    picker.addEventListener("change", update, {signal});
+    window.addEventListener("pageshow", update, {signal});
+    update();
+  }
   const announce = (message) => {
     const region = document.querySelector("[data-evidence-status]");
     if (region) region.textContent = message;
@@ -49,6 +62,11 @@ window.PandectPage((signal) => {
       if (typeof state.evidenceScroll === "number") records.scrollTop = state.evidenceScroll;
       else if (selected && selected.getBoundingClientRect().bottom > records.getBoundingClientRect().bottom) {
         selected.scrollIntoView({block:"nearest"});
+      }
+      // Locating the row moves the list, but the independent reader should
+      // still show the cited words and the preceding lines.
+      if (location.hash === "#cited-passage" || (selected && location.hash === "#" + selected.id)) {
+        document.getElementById("cited-passage")?.scrollIntoView();
       }
     };
     // On a cold load or workspace visit, the list may not have its own

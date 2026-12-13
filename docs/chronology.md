@@ -18,7 +18,8 @@ chronology, unplaced evidence and time claims, and extracted date references.
 Opening **Recorded chronology** from a day sets both date filters to that day.
 While scrolling, use **Recorded events** beside a date to open that exact day.
 Switching back from a single-day range reopens that date. Both links keep your
-local or UTC display choice.
+local or UTC display choice. **Back to daily timeline** returns from a linked
+original or conversation to the same day, page and entry.
 
 ## Reading a day
 
@@ -53,7 +54,12 @@ Recorded events use communications' `occurred_at` and locations' `observed_at`.
 both as separate rows. Open an original to inspect its reported time and source.
 
 Filter by source type, explicit person or vehicle link, and inclusive local dates.
-The closed filter summary shows the current selection. Each original can
+The closed filter summary always names the category, including the default
+**Reported events**. When the category is empty, **Show acquisition times**
+or **Show reported events** switches categories, keeping the source filters,
+local date range and clock display. A collection time alone does not place
+the event on that day. **Back to chronology** returns from a cited original
+or time claim to the same row and page. Each original can
 link a person or a vehicle. Clear one of these filters to switch between them.
 Invalid filters show a correction before any results are reported.
 **Show UTC times** keeps the filters and page. Results paginate at 25. Equal

@@ -10,6 +10,7 @@ from django.views.decorators.http import require_safe
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
+from core.evidence.citation_navigation import citation_link
 from core.evidence.daily_chronology import daily_chronology
 from core.evidence.queries import local_date_range, person_evidence, scoped_evidence
 from core.evidence.source_clocks import (
@@ -77,7 +78,7 @@ class ChronologyForm(SourceForm):
     def summary(self):
         for field in self:
             value = field.value()
-            if not value or (field.name == "category" and value == "observed"):
+            if not value:
                 continue
             if hasattr(field.field, "choices"):
                 value = dict(field.field.choices).get(value, value)
@@ -154,12 +155,18 @@ def _undated_originals(case, filters):
     return queries[0].union(*queries[1:], all=True).order_by("title", "kind", "id")
 
 
-def _link_originals(case, rows, person):
+def _link_originals(case, rows, person, origin):
     params = {"person": person.pk} if person else None
     for row in rows:
         row["label"] = KIND_LABELS[row["kind"]]
-        row["url"] = reverse(
+        row["anchor"] = (
+            f"record-{row['kind']}-{row['id']}-{row.get('event_label', 'undated')}"
+        )
+        url = reverse(
             "core:evidence:detail", args=[case.pk, row["kind"], row["id"]], query=params
+        )
+        row["url"] = citation_link(
+            url, f"{origin}#{row['anchor']}", case.pk, "Back to chronology"
         )
 
 
@@ -178,12 +185,23 @@ def _unplaced(request, case, *, references):
         context["claims"] = time_claims_page(
             case, filters, request.GET.get("page"), dates_only=references
         )
+        origin = request.get_full_path()
+        for claim in context["claims"]:
+            if claim.get("unavailable"):
+                continue
+            for link in [claim, *claim["citations"]]:
+                link["url"] = citation_link(
+                    link["url"],
+                    f"{origin}#{claim['anchor']}",
+                    case.pk,
+                    "Back to chronology",
+                )
         if not references:
             originals = Paginator(_undated_originals(case, filters), 25).get_page(
                 request.GET.get("originals_page")
             )
             originals.object_list = list(originals.object_list)
-            _link_originals(case, originals, filters["person"])
+            _link_originals(case, originals, filters["person"], origin)
             attach_unplaced_dates(case, originals.object_list)
             context["originals"] = originals
     return render(
@@ -211,7 +229,9 @@ def chronology(request, case_id):
     page = Paginator(records, 25).get_page(request.GET.get("page"))
     rows = list(page.object_list)
     if rows:
-        _link_originals(case, rows, form.cleaned_data.get("person"))
+        _link_originals(
+            case, rows, form.cleaned_data.get("person"), request.get_full_path()
+        )
         attach_clock_details(case, rows)
         attach_candidate_journeys(case, rows)
     return render(

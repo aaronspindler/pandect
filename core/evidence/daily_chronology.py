@@ -14,6 +14,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import case_context
+from core.evidence.citation_navigation import citation_link
 from core.evidence.queries import (
     in_intervals,
     local_date_range,
@@ -252,9 +253,17 @@ def daily_chronology(request, case):
     if not 1 <= page < maxsize // PAGE_SIZE:
         raise Http404("Timeline page unavailable.")
     rows, more = _day_page(case, form.intervals, page)
+    origin = request.get_full_path()
     for row in rows:
         row["label"] = ROW_LABELS[row["kind"]]
         row.setdefault("start_at", row["at"])
+        kind = row["kind"]
+        if kind == "collected":
+            kind += f"-{row['source_kind']}"
+        row["anchor"] = f"timeline-{day.isoformat()}-{kind}-{row['id']}"
+        row["url"] = citation_link(
+            row["url"], f"{origin}#{row['anchor']}", case.pk, "Back to daily timeline"
+        )
     recorded = {"start": day.isoformat(), "end": day.isoformat()}
     if show_utc:
         recorded["clock"] = "utc"

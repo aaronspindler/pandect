@@ -262,6 +262,87 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
                 response = self.client.get(url)
                 self.assertContains(response, "04/03/26")
                 self.assertContains(response, "Date candidate")
+                self.assertContains(response, "From Invoice correspondence")
+
+    def test_equal_finding_titles_have_distinct_locators_and_exact_marks(self):
+        sources = [
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                title="Dispatch",
+                body=f"Version {n} for dispatch@example.test.",
+            )
+            for n in range(3)
+        ]
+        results = []
+        for source in sources:
+            run, result = self.run_entities(source)
+            results.append(result)
+            if source != sources[-1]:
+                self.client.post(
+                    self.important_url("mark_finding", run_id=run.pk, item_index=0),
+                    {"action": "mark"},
+                )
+        self.login("viewer")
+        links = []
+        for url in [
+            self.important_url("list"),
+            reverse("core:analysis:index", args=[self.case.pk]),
+        ]:
+            response = self.client.get(url)
+            for source, result in zip(sources[:2], results[:2], strict=True):
+                label = (
+                    f"dispatch@example.test · From Dispatch · Text {str(source.pk)[:8]}"
+                    f" · Result {str(result.pk)[:8]}, item 1"
+                )
+                self.assertContains(response, f'aria-label="Notes for {label} (0)"')
+            self.assertNotContains(response, "Add note for")
+        for row in self.client.get(self.important_url("list")).context["rows"]:
+            target = row["target"]
+            links.append(target["link_label"])
+            self.assertContains(
+                self.client.get(row["notes_url"]), target["source_label"]
+            )
+            self.assertContains(
+                self.client.get(target["original_url"]), "Back to Important items"
+            )
+        self.assertEqual(len(set(links)), 2)
+        findings = self.client.get(reverse("core:analysis:browse", args=[self.case.pk]))
+        self.assertEqual(
+            {row["result_id"] for row in findings.context["rows"] if row["important"]},
+            {result.pk for result in results[:2]},
+        )
+        self.assertContains(findings, '<span class="badge">Important</span>', count=2)
+        for source in sources:
+            reader = self.client.get(self.url("detail", source))
+            (finding,) = reader.context["findings_page"]
+            self.assertEqual(finding["important"], source != sources[-1])
+
+    def test_same_value_in_one_original_distinguishes_each_item_and_rerun(self):
+        source = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Dispatch",
+            body="dispatch@example.test and again dispatch@example.test",
+        )
+        first, saved = self.run_entities(source)
+        second, repeated = self.run_entities(source, previous_run=first)
+        marks = [(first, saved, 0), (first, saved, 1), (second, repeated, 0)]
+        for run, _, index in marks:
+            self.client.post(
+                self.important_url("mark_finding", run_id=run.pk, item_index=index),
+                {"action": "mark"},
+            )
+        response = self.client.get(self.important_url("list"))
+        for _, result, index in marks:
+            label = (
+                f"dispatch@example.test · From Dispatch · Text {str(source.pk)[:8]}"
+                f" · Result {str(result.pk)[:8]}, item {index + 1}"
+            )
+            self.assertContains(
+                response, f'aria-label="Notes for {label} (0)"', count=1
+            )
+            self.assertContains(response, f'aria-label="Add note for {label}"', count=1)
 
     def test_finding_citation_returns_through_mark_and_preserves_catalogue_filters(
         self,
@@ -349,6 +430,15 @@ class ImportantItemTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(response, f"/{run.pk}/?", count=1)
         self.assertContains(response, "#finding-2")
         self.assertNotContains(response, f"/{rerun.pk}/?")
+        catalogue = reverse("core:analysis:browse", args=[self.case.pk])
+        rows = self.client.get(catalogue, {"history": "all"}).context["rows"]
+        self.assertEqual(
+            [(row["result_id"], row["item_index"]) for row in rows if row["important"]],
+            [(result.pk, 1)],
+        )
+        self.assertFalse(
+            any(row["important"] for row in self.client.get(catalogue).context["rows"])
+        )
 
         # Simulate a retained snapshot that no longer matches its source.
         TextEvidence.objects.filter(pk=source.pk).update(sha256="a" * 64)

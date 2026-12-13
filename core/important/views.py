@@ -4,7 +4,7 @@ from urllib.parse import urlencode
 from django import forms
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Count, Q
+from django.db.models import Count
 from django.http import Http404, HttpResponseBadRequest
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -18,16 +18,17 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.catalogue import raw_finding_item
 from core.analysis.important import finding_target
-from core.analysis.published import archived_result_ids
 from core.analysis.source_resolution import SourceResolutionCache
+from core.evidence.citation_navigation import citation_link
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
-from core.models import ImportantItem, ImportantNote
+from core.models import ImportantNote
 from phone.presentation import message_labels
 from ui.dialogs import form_saved, render_quick_form
 from ui.live import render_live
 
 from .navigation import list_url, page_number, with_return
+from .queries import packet_mark_counts, visible_marks
 from .reader import reader_return_token, reader_return_url
 from .services import (
     RESULT_RELATION,
@@ -101,6 +102,13 @@ def _page_rows(case, items, number):
             rows.append({"item": item})
             continue
         params = {"important_page": number, "important_item": str(item.pk)}
+        if target.get("original_url"):
+            target["original_url"] = citation_link(
+                target["original_url"],
+                list_url(case, page=number, item_id=item.pk),
+                case.pk,
+                "Back to Important items",
+            )
         rows.append(
             {
                 "item": item,
@@ -118,18 +126,8 @@ def _page_rows(case, items, number):
 
 
 def _visible_marks(case):
-    archived = Q(pk__in=[])
-    for kind in KIND_LABELS:
-        archived |= Q(
-            evidence_kind=kind,
-            evidence_id__in=scoped_evidence(case, kind)
-            .filter(is_archived=True)
-            .values("pk"),
-        )
     return (
-        ImportantItem.objects.filter(case=case, marked_at__isnull=False)
-        .exclude(archived)
-        .exclude(finding_result_id__in=archived_result_ids(case))
+        visible_marks(case)
         .select_related("marked_by", "chat_turn__chat", RESULT_RELATION)
         .defer(
             "finding_result__data",
@@ -153,11 +151,13 @@ def index(request, case_id):
     page = Paginator(_visible_marks(case), PER_PAGE).get_page(
         page_number(request.GET.get("page", ""))
     )
+    context = case_context(case, request.user)
+    if context["can_edit"]:
+        context["mark_counts"] = packet_mark_counts(case)
     return render_live(
         request,
         "core/important/list.html",
-        case_context(case, request.user)
-        | {"rows": _page_rows(case, list(page), page.number), "page_obj": page},
+        context | {"rows": _page_rows(case, list(page), page.number), "page_obj": page},
         collection=True,
     )
 

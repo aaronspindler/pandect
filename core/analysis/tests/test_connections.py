@@ -1,12 +1,16 @@
 """Connection groups preserve original identities and conservative coverage."""
 
+from datetime import UTC, datetime
+
 from django.test import TestCase
 from django.urls import reverse
 
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.tests.test_catalogue import CatalogueTests
+from core.important.services import set_finding_mark
 from core.models import AnalysisFindingSource, AnalysisReview
 from core.tests.testing import EvidenceViewTestMixin
+from phone.models import CallEvidenceAttachment, PhoneCallEvidence, TextMessageEvidence
 from text.models import TextEvidence
 
 
@@ -42,6 +46,162 @@ class ConnectionTests(EvidenceViewTestMixin, TestCase):
         self.match(self.note, parameters={"version": 2})
         response = self.client.get(self.url)
         self.assertEqual(response.context["page_obj"].paginator.count, 0)
+
+    def test_occurrences_quote_only_verified_original_ranges_and_return_to_the_group(
+        self,
+    ):
+        address = "shared@example.test"
+        text = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Order",
+            body="Not in the excerpt "
+            + "x" * 200
+            + f" Before <script> {address} after.",
+        )
+        message = TextMessageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Dispatch update",
+            sender=self.person,
+            recipient=self.person,
+            body=f"From {address}. Use the west gate.",
+            occurred_at=datetime(2026, 11, 12, 16, tzinfo=UTC),
+            collected_at=datetime(2026, 11, 13, 14, tzinfo=UTC),
+        )
+        for original, kind in [(text, "text"), (message, "text-message")]:
+            inputs = snapshot_sources(self.case, [{"kind": kind, "id": original.pk}])
+            start = original.body.index(address)
+            self.publish(
+                sources=inputs,
+                items=[
+                    {
+                        "label": "Email",
+                        "text": address,
+                        "source_ids": [inputs[0]["id"]],
+                        "anchors": [
+                            {
+                                "source_id": inputs[0]["id"],
+                                "start": start,
+                                "end": start + len(address),
+                            }
+                        ],
+                    }
+                ],
+                status="partial" if original == message else "complete",
+            )
+        groups = self.client.get(
+            self.url, {"identifier_type": "email", "history": "all"}
+        )
+        url = groups.context["groups"][0]["url"] + "&page=1&list_page=2"
+        response = self.client.get(url)
+        self.assertContains(response, "<mark>shared@example.test</mark>", count=2)
+        self.assertContains(response, "Before &lt;script&gt;")
+        self.assertNotContains(response, "Not in the excerpt")
+        self.assertContains(response, "Use the west gate.")
+        self.assertContains(response, "Partial coverage")
+        self.assertContains(response, "Message time")
+        self.assertContains(response, "Collected")
+        row = next(row for row in response.context["rows"] if row.get("context_link"))
+        citation = self.client.get(row["cited_evidence_url"])
+        through_finding = citation.context["items"][0]["sources"][0]["url"]
+        self.assertContains(
+            self.client.get(through_finding), '<mark id="cited-passage"'
+        )
+        for link in [
+            row["url"],
+            row["cited_evidence_url"],
+            row["sources"][0]["url"],
+            row["context_link"][0],
+        ]:
+            with self.subTest(link=link):
+                reader = self.client.get(link)
+                self.assertContains(reader, "Back to comparison")
+                self.assertEqual(
+                    reader.context["citation_back_url"], f"{url}#finding-{row['id']}"
+                )
+        TextMessageEvidence.objects.filter(pk=message.pk).update(
+            body=f"From {address}. New private wording."
+        )
+        response = self.client.get(url)
+        self.assertNotContains(response, "New private wording")
+        self.assertNotContains(response, "Use the west gate")
+        self.assertContains(response, "Finding unavailable")
+        self.assertContains(response, "<mark>shared@example.test</mark>", count=1)
+        changed = self.client.get(row["sources"][0]["url"])
+        self.assertNotContains(changed, '<mark id="cited-passage"')
+        self.assertContains(changed, "without a highlight")
+        self.assertNotContains(
+            self.client.get(through_finding), '<mark id="cited-passage"'
+        )
+
+    def test_supplied_transcripts_stay_bound_to_the_exact_attachment(self):
+        owner = self.users["owner"]
+        call = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=owner,
+            title="Dispatch call",
+            sender=self.person,
+            recipient=self.person,
+            occurred_at=datetime(2026, 11, 12, 16, tzinfo=UTC),
+        )
+        address = "dispatch@example.test"
+        first, second = [
+            CallEvidenceAttachment.objects.create(
+                case=self.case,
+                uploaded_by=owner,
+                phone_call=call,
+                transcript=f"{address} {wording}",
+            )
+            for wording in ("Provisional time.", "No confirmation.")
+        ]
+        for attachment in (first, second):
+            inputs = snapshot_sources(
+                self.case,
+                [{"kind": "phone-call", "id": call.pk, "attachment_id": attachment.pk}],
+            )
+            key = inputs[0]["id"]
+            result = self.publish(
+                sources=inputs,
+                items=[
+                    {
+                        "label": "Email",
+                        "text": address,
+                        "source_ids": [key],
+                        "anchors": [
+                            {"source_id": key, "start": 0, "end": len(address)}
+                        ],
+                    }
+                ],
+            )
+            set_finding_mark(owner, self.case.pk, result.run_id, 0, action="mark")
+        marks = self.client.get(reverse("core:important:list", args=[self.case.pk]))
+        for attachment in (first, second):
+            self.assertContains(marks, f"Attachment {str(attachment.pk)[:8]}")
+        group = self.client.get(self.url).context["groups"][0]["url"]
+        comparison = self.client.get(group)
+        self.assertContains(comparison, "Call time", count=2)
+        self.assertContains(comparison, "Supplied transcript", count=2)
+        self.assertContains(comparison, "No confirmation.")
+        self.assertContains(comparison, "Provisional time.")
+        url = next(
+            row["sources"][0]["url"]
+            for row in comparison.context["rows"]
+            if str(first.pk) in row["sources"][0]["url"]
+        )
+        original = self.client.get(url)
+        self.assertContains(original, '<mark id="cited-passage"')
+        self.assertContains(original, "Back to comparison")
+        self.assertNotContains(original, "No confirmation.")
+        switched = self.client.get(url.replace(str(first.pk), str(second.pk)))
+        self.assertNotContains(switched, '<mark id="cited-passage"')
+        self.assertContains(switched, "without a highlight")
+        CallEvidenceAttachment.objects.filter(pk=first.pk).update(
+            transcript=f"{address} Changed transcript."
+        )
+        changed = self.client.get(group)
+        self.assertNotContains(changed, "Changed transcript.")
+        self.assertContains(changed, "Finding unavailable")
 
     def test_group_collapses_versions_and_discloses_duplicates_and_coverage(
         self,

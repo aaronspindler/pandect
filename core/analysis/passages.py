@@ -1,0 +1,102 @@
+"""Read a bounded neighbourhood of an exact match in a retained original."""
+
+from django.http import Http404
+from django.urls import reverse
+
+from core.analysis.errors import AnalysisError
+from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
+from core.analysis.sources import original_text_range
+from core.evidence.source_clocks import message_event_time, reported_message_day
+
+
+def with_cited_original_text(case, resolved):
+    """Fetch bodies only for cited originals on this page, never every run input."""
+    page = list(resolved)
+    selections = {}
+    for finding, run, sources, _ in page:
+        if len(sources) == 1 and sources[0].has_original_text:
+            selections[finding.pk] = next(
+                entry for entry in reversed(run.inputs) if entry["id"] == sources[0].id
+            )
+    cache = SourceResolutionCache(case, active_only=True)
+    cache.prepare(selections.values())
+    for finding, run, sources, warning in page:
+        if selection := selections.get(finding.pk):
+            try:
+                (original,) = resolve_snapshots([selection], case, cache=cache)
+            except AnalysisError, Http404:
+                sources = []
+            else:
+                source = sources[0]
+                sources = (
+                    [original]
+                    if (original.item, original.attachment)
+                    == (source.item, source.attachment)
+                    else []
+                )
+        yield finding, run, sources, warning
+
+
+def add_passage_link(row, finding, run, source, *, comparison):
+    if not source.has_original_text:
+        return
+    if comparison:
+        offsets = original_text_range(source, finding.raw_item, run.operation)
+        if not offsets:
+            return
+        row["passage"] = _excerpt(source, *offsets)
+    elif run.operation not in {
+        "entities",
+        "content_events",
+        "text_topics",
+        "message_leads",
+        "claim_comparison",
+        "copied_text",
+        "session_summaries",
+        "question_synthesis",
+    }:
+        return
+    # Leave catalogue browsing projection-only. The reader rechecks this one
+    # canonical item and the original before highlighting a passage.
+    link = row["sources"][0]
+    link["passage"] = True
+    link["url"] = original_passage_url(source, finding.pk)
+    if source.attachment:
+        link["title"] += f" · Supplied transcript {str(source.attachment.pk)[:8]}"
+
+
+def original_passage_url(source, finding_id):
+    query = {"cited_finding": finding_id}
+    if source.attachment:
+        query["audio_attachment"] = source.attachment.pk
+    return reverse(
+        "core:evidence:detail",
+        args=[source.item.case_id, source.kind, source.item.pk],
+        query=query,
+        fragment="cited-passage",
+    )
+
+
+def _excerpt(source, start, end):
+    text = source.text
+    left = max(0, start - 110)
+    right = min(len(text), end + 110)
+    passage = {
+        "before": ("…" if left else "") + text[left:start],
+        "match": text[start : min(start + 160, end)],
+        "after": ("…" if end - start > 160 else "")
+        + text[end:right]
+        + ("…" if right < len(text) else ""),
+        "collected": source.item.collected_at,
+    }
+    if source.attachment:
+        passage["reported"] = source.item.occurred_at
+        passage["time_label"] = "Call time"
+    elif source.kind == "text-message":
+        passage["reported"] = message_event_time(source.item)
+        passage["time_label"] = "Message time"
+        if not passage["reported"]:
+            passage["day"] = reported_message_day(source.item)
+        if source.item.sender and source.item.sender.case_id == source.item.case_id:
+            passage["sender"] = source.item.sender
+    return passage

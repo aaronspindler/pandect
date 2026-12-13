@@ -1,6 +1,7 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
 from dataclasses import dataclass
+from uuid import UUID
 
 from django.core.paginator import Paginator
 from django.db.models import F
@@ -18,6 +19,7 @@ from core.analysis.navigation import (
     query_suffix,
     retained_finding_url,
 )
+from core.analysis.passages import original_passage_url
 from core.analysis.presentation import measurement_formatter
 from core.analysis.projection import is_timing_only
 from core.analysis.ranking import rank_findings, review_context
@@ -26,6 +28,7 @@ from core.analysis.result_views import (
     focused_finding_context,
     result_view,
 )
+from core.analysis.sources import original_text_range
 from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.source_clocks import message_event_time, reported_message_day
 from core.evidence.time_claims import unavailable_time_claim
@@ -49,6 +52,7 @@ class _FindingSelection:
     entries: list
     explicit: bool
     focused: bool
+    focused_id: UUID | None
     show_weak: bool
     reasons: dict
     context: dict
@@ -153,10 +157,11 @@ def _select_findings(case, result, operation, query):
     entries = finding_page.object_list
     if selected_position is not None:
         entries = [entries[selected_position % FINDINGS_PER_PAGE]]
+    focused_id = None
     if focused and entries and (priority := priorities.get(entries[0][0])):
-        _, reason, pk = priority
-        if reason and pk in matches:
-            match_kind, digest = matches[pk]
+        _, reason, focused_id = priority
+        if reason and focused_id in matches:
+            match_kind, digest = matches[focused_id]
             context["review_followup"] = (
                 "Compare matching sources",
                 reverse(
@@ -165,15 +170,16 @@ def _select_findings(case, result, operation, query):
                     query={"identifier": match_kind, "key": digest},
                 ),
             )
-        elif reason and pk in estimates:
+        elif reason and focused_id in estimates:
             context["review_followup"] = (
                 "Open analysis that used this estimate",
-                reverse("core:analysis:detail", args=[case.pk, estimates[pk]]),
+                reverse("core:analysis:detail", args=[case.pk, estimates[focused_id]]),
             )
     return _FindingSelection(
         entries=entries,
         explicit=selected_position is not None,
         focused=focused,
+        focused_id=focused_id,
         show_weak=show_weak,
         reasons={
             index: priorities[index][1] for index, _ in entries if index in priorities
@@ -311,6 +317,8 @@ class ResultReader:
 
     def _add_reader_links(self, context):
         index, finding = self.selection.entries[0]
+        if self.selection.focused_id and "return_findings" in self.history:
+            context["findings_anchor"] = f"#finding-{self.selection.focused_id}"
         if self.run.operation in {"sessions", "session_summaries"}:
             from phone.conversation_instances import result_instance_url
 
@@ -521,6 +529,14 @@ class ResultReader:
                 original_url += f"?document_page={pages.pop()}#document-preview"
                 if source.derived_result_id is None:
                     url = original_url
+        elif (
+            self.selection.focused_id
+            and not interval
+            and len(item["source_ids"]) == 1
+            and source.has_original_text
+        ):
+            if original_text_range(source, item, self.run.operation):
+                url = original_passage_url(source, self.selection.focused_id)
         elif (
             self.selection.focused
             and source.kind == "text"

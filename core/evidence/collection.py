@@ -1,7 +1,7 @@
 """Paginated evidence collections shared by readers and person records."""
 
 from django.core.paginator import Paginator
-from django.db.models import Case, CharField, Value, When
+from django.db.models import Case, CharField, Q, Value, When
 from django.urls import reverse
 
 from core.case_search.discovery import Discovery, discover
@@ -22,6 +22,26 @@ from core.models import ImportantItem
 from people.choices import record_labels
 from people.models import Person
 from phone.presentation import message_labels
+
+PAGE_SIZE = 25
+
+
+def original_page(case, kind, item):
+    """Count records ahead of an original in the unfiltered collection on demand."""
+    earlier = []
+    for other in KINDS:
+        before = Q(created_at__gt=item.created_at)
+        if other < kind:
+            before |= Q(created_at=item.created_at)
+        elif other == kind:
+            before |= Q(created_at=item.created_at, pk__lt=item.pk)
+        earlier.append(
+            scoped_evidence(case, other)
+            .filter(before, is_archived=item.is_archived)
+            .order_by()
+            .values("pk")
+        )
+    return 1 + earlier[0].union(*earlier[1:], all=True).count() // PAGE_SIZE
 
 
 def person_attribution(kind, person):
@@ -128,7 +148,7 @@ def collection_context(
     combined = (
         queries[0].union(*queries[1:], all=True).order_by("-created_at", "kind", "id")
     )
-    page = Paginator(combined, 25).get_page(params.get("page"))
+    page = Paginator(combined, PAGE_SIZE).get_page(params.get("page"))
     if len(queries) > 1 and (stop := page.end_index()):
         start = page.start_index() - 1
         # A row beyond the first `stop` of its kind cannot reach this page.

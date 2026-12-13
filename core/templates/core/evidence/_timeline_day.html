@@ -15,7 +15,7 @@
       </div>
       <div class="day-entry">
         <p class="day-kind">{{ row.label }}{% if row.partial %} · Partial coverage{% endif %}{% if row.overlap %} · Multiple groupings{% endif %}</p>
-        <a data-workspace-link class="record-link" href="{{ row.url }}">{{ row.title }}</a>
+        <a id="{{ row.anchor }}" data-workspace-anchor-focus data-workspace-link class="record-link" href="{{ row.url }}">{{ row.title }}</a>
         {% if row.detail %}<p>{{ row.detail }}</p>{% endif %}
         {% if row.clock_note %}<p>{{ row.clock_note }}</p>{% endif %}
         {% if row.end_out_of_range %}<p>Calculated end outside the supported range.</p>{% endif %}

@@ -22,6 +22,7 @@ from cases.models import CaseMembership
 from core.analysis.catalogue import (
     CatalogueForm,
     catalogue_page,
+    cited_original_range,
     finding_rows,
     project_result,
 )
@@ -29,7 +30,9 @@ from core.analysis.operations import get_operation
 from core.analysis.projection import equivalence_key, identifier_key
 from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
+from core.analysis.sources import Source, original_text_range
 from core.analysis.worker import process_run
+from core.important.services import set_finding_mark
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
@@ -79,6 +82,159 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
             f"{self.url}?method=entities#finding-{row['id']}",
         )
         self.assertContains(source, "Back to findings")
+
+    def test_direct_passage_rechecks_the_exact_original_and_refuses_ambiguous_ranges(
+        self,
+    ):
+        text = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Directory",
+            body="🌊 a@example.test <again> a@example.test",
+        )
+        inputs = snapshot_sources(self.case, [{"kind": "text", "id": text.pk}])
+        start = text.body.rindex("a@example.test")
+        anchor = {"source_id": inputs[0]["id"], "start": start, "end": len(text.body)}
+        self.publish(
+            sources=inputs,
+            items=[
+                {
+                    "label": "Email",
+                    "source_ids": [inputs[0]["id"]],
+                    "text": "a@example.test",
+                    "anchors": anchors,
+                }
+                for anchors in [
+                    [anchor],
+                    [anchor, anchor],
+                    [anchor | {"start": 0}],
+                    [anchor | {"source_id": str(uuid4())}],
+                    [anchor | {"start": False}],
+                    [anchor | {"end": len(text.body) + 1}],
+                    [],
+                ]
+            ],
+        )
+        self.login("viewer")
+        with CaptureQueriesContext(connection) as queries:
+            rows = self.client.get(self.url).context["rows"]
+        self.assertFalse(
+            any('"core_analysisresult"."data"' in q["sql"] for q in queries)
+        )
+        source_url = rows[0]["sources"][0]["url"]
+        original = self.client.get(source_url)
+        self.assertContains(
+            original, 'a@example.test &lt;again&gt; <mark id="cited-passage"'
+        )
+        self.assertEqual(original.context["passage"], f"{start}-{len(text.body)}")
+        for row in rows[1:]:
+            self.assertTrue(row["cited_evidence_url"])
+            self.assertNotContains(
+                self.client.get(row["sources"][0]["url"]), '<mark id="cited-passage"'
+            )
+        wrong = self.client.get(
+            reverse("core:evidence:detail", args=[self.case.pk, "text", self.note.pk]),
+            {"cited_finding": rows[0]["id"], "passage": "1-4"},
+        )
+        self.assertNotContains(wrong, '<mark id="cited-passage"')
+        TextEvidence.objects.filter(pk=text.pk).update(body="Other text " + text.body)
+        self.assertNotContains(self.client.get(source_url), '<mark id="cited-passage"')
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(source_url).status_code, 404)
+
+    def test_direct_passage_defers_uncited_extraction_payloads(self):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Additional source",
+            file=ContentFile(b"Unrelated", name="other.txt"),
+        )
+        original = {"kind": "document", "id": document.pk}
+        extraction = self.publish(
+            sources=snapshot_sources(self.case, [original]),
+            operation="native_text",
+        )
+        inputs = snapshot_sources(
+            self.case,
+            [
+                {"kind": "text", "id": self.note.pk},
+                original | {"result_id": extraction.pk},
+            ],
+        )
+        key = inputs[0]["id"]
+        result = self.publish(
+            sources=inputs,
+            items=[
+                {
+                    "label": "Identifier candidate",
+                    "source_ids": [key],
+                    "text": "Original",
+                    "anchors": [{"source_id": key, "start": 0, "end": 8}],
+                }
+            ],
+        )
+        finding = result.findings.get()
+        with CaptureQueriesContext(connection) as queries:
+            offsets = cited_original_range(self.case, "text", self.note, finding.pk)
+        self.assertEqual(offsets, (0, 8))
+        sql = "\n".join(query["sql"] for query in queries)
+        self.assertIn("jsonb_extract_path", sql)
+        self.assertNotIn(', "core_analysisresult"."data"', sql)
+
+    def test_single_verbatim_quotes_must_match_the_text_at_the_saved_offsets(self):
+        message = TextMessageEvidence(body="Yes. No.")
+        source = Source(str(uuid4()), "text-message", message)
+        item = {
+            "source_ids": [source.id],
+            "text": "Yes.",
+            "anchors": [source.anchor(start=0, end=4)],
+        }
+        for operation in ("message_leads", "claim_comparison"):
+            with self.subTest(operation=operation):
+                self.assertEqual(original_text_range(source, item, operation), (0, 4))
+                other = item | {"anchors": [source.anchor(start=5, end=8)]}
+                self.assertIsNone(original_text_range(source, other, operation))
+
+    def test_multiple_sources_use_citation_order_and_keep_full_citations(self):
+        records = [
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.users["owner"],
+                title=title,
+                body=title,
+            )
+            for title in ("Background", "Order", "Correction")
+        ]
+        inputs = snapshot_sources(
+            self.case, [{"kind": "text", "id": item.pk} for item in records]
+        )
+        keys = {entry["evidence_id"]: entry["id"] for entry in inputs}
+        result = self.publish(
+            sources=inputs,
+            items=[
+                {
+                    "label": "Shared wording",
+                    "text": "Compare the versions.",
+                    "source_ids": [
+                        keys[str(item.pk)] for item in reversed(records[1:])
+                    ],
+                }
+            ],
+        )
+        set_finding_mark(
+            self.users["owner"], self.case.pk, result.run_id, 0, action="mark"
+        )
+        self.login("viewer")
+        marks = self.client.get(reverse("core:important:list", args=[self.case.pk]))
+        target = marks.context["rows"][0]["target"]
+        self.assertIn("From Correction", target["source_label"])
+        self.assertIn("1 more source", target["source_label"])
+        self.assertIn(str(records[2].pk), target["original_url"])
+        catalogue = self.client.get(self.url)
+        self.assertNotContains(catalogue, "Open cited passage")
+        self.assertContains(catalogue, "View cited evidence")
 
     def publish(
         self,
@@ -438,6 +594,14 @@ class CatalogueTests(EvidenceViewTestMixin, TestCase):
         )
         page = self.page(person=self.person.pk)
         self.assertEqual([row["label"] for row in page["rows"]], ["Person finding"])
+        self.login("viewer")
+        url = f"{self.url}?person={self.person.pk}&sort=value"
+        row = self.client.get(url).context["rows"][0]
+        conversation = self.client.get(row["context_link"][0])
+        self.assertContains(conversation, "Back to findings")
+        self.assertEqual(
+            conversation.context["citation_back_url"], f"{url}#finding-{row['id']}"
+        )
         self.assertEqual(
             self.page(person=self.person.pk, evidence=unrelated.pk)[
                 "page_obj"

@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 from django.test import TestCase
 from django.urls import reverse
@@ -74,6 +75,49 @@ class ChronologyTests(EvidenceViewTestMixin, TestCase):
         self.assertNotContains(response, "Undated message")
         response = self.client.get(self.chronology_url(), {"category": "all"})
         self.assertEqual(len(response.context["rows"]), 3)
+        self.assertEqual(len({row["anchor"] for row in response.context["rows"]}), 3)
+
+    def test_collection_only_day_explains_filter_and_returns_to_same_source(self):
+        self.message(collected_at=datetime(2026, 11, 13, 14, tzinfo=UTC))
+        self.login("viewer")
+        filters = {
+            "start": "2026-11-13",
+            "end": "2026-11-13",
+            "person": str(self.person.pk),
+            "type": "text-message",
+            "clock": "utc",
+        }
+        response = self.client.get(self.chronology_url(), filters | {"page": "3"})
+        self.assertContains(response, "Category Reported events")
+        self.assertContains(
+            response, "No reported events for this day with these filters."
+        )
+        self.assertContains(response, "Show acquisition times")
+        filters["category"] = "acquired"
+        acquisition = reverse(
+            "core:evidence:chronology", args=[self.case.pk], query=filters
+        )
+        self.assertContains(
+            response,
+            'href="?' + urlsplit(acquisition).query.replace("&", "&amp;") + '"',
+        )
+        response = self.client.get(acquisition)
+        (row,) = response.context["rows"]
+        self.assertEqual(row["event_label"], "Collected")
+        self.assertContains(response, f'id="{row["anchor"]}"')
+        reader = self.client.get(row["url"])
+        self.assertContains(reader, "Back to chronology")
+        self.assertEqual(
+            reader.context["citation_back_url"], f"{acquisition}#{row['anchor']}"
+        )
+        parts = urlsplit(row["url"])
+        token = parse_qs(parts.query)["source_return"][0]
+        invalid = self.client.get(parts.path, {"source_return": token + "x"})
+        self.assertNotContains(invalid, "Back to chronology")
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        self.assertEqual(self.client.get(row["url"]).status_code, 404)
 
     def test_date_range_uses_user_timezone_and_keeps_recorded_utc(self):
         user = self.users["owner"]
@@ -123,9 +167,9 @@ class ChronologyTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertContains(response, "Choose a person or a vehicle", status_code=400)
         self.assertContains(response, "Remove vehicle", status_code=400)
-        self.assertNotContains(response, "No retained timestamps", status_code=400)
+        self.assertNotContains(response, "Show acquisition times", status_code=400)
         response = self.client.get(self.chronology_url(), {"start": "bad"})
-        self.assertNotContains(response, "No retained timestamps", status_code=400)
+        self.assertNotContains(response, "No reported events", status_code=400)
 
     def test_person_vehicle_and_source_filters_are_case_scoped(self):
         instant = datetime(2026, 11, 10, 12, tzinfo=UTC)

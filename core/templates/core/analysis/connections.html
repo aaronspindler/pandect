@@ -10,8 +10,10 @@
 </header>
 {% if search_notice %}<p>Showing identifiers without keyword filtering.</p>{% endif %}
 {% if connection %}
-<p>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</p>
-<a class="record-link" href="{{ back_url }}">Back to repeated identifiers</a>
+<div class="actions">
+  <span>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</span>
+  <a class="record-link" href="{{ back_url }}">Back to repeated identifiers</a>
+</div>
 {% include 'core/analysis/_catalogue_rows.html' with rows=rows case=case can_edit=can_edit only %}
 {% else %}
 <form method="get" class="search-form" aria-label="Filter identifiers">

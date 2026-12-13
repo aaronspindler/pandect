@@ -305,6 +305,85 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Clear filters and sort").press("Enter")
                 expect(page).to_have_url(re.compile(rf"^{re.escape(browse)}\??$"))
 
+    def test_open_page_two_passage_locate_source_and_return_to_ranked_row(self):
+        directory = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Route directory",
+            body="\n\n".join(
+                f"Route {n:02} · route{n:02}@example.test" for n in range(1, 28)
+            ),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(directory.pk)}],
+        )
+        process_run(run.pk)
+        for number in range(26):
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=f"Later note {number}",
+                body="Synthetic supporting material.",
+            )
+        url = self.url("core:analysis:browse", case_id=self.case.pk)
+        url += f"?kind=text&evidence={directory.pk}&method=entities&sort=value&page=2"
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                page.set_viewport_size({"width": 1212, "height": 799})
+                page.goto(url)
+                row = page.locator(".analysis-finding-rows > li").filter(
+                    has_text="route27@example.test"
+                )
+                row_id = row.get_attribute("id")
+                row.get_by_role(
+                    "link", name="Route directory · Open cited passage"
+                ).press("Enter")
+                expect(page).to_have_url(re.compile(r"#cited-passage$"))
+                passage_url = page.url
+                mark = page.locator("mark#cited-passage")
+                expect(mark).to_have_text("route27@example.test")
+                expect(mark).to_be_focused()
+                expect(mark).to_be_in_viewport()
+                self.assertGreater(mark.bounding_box()["y"], 150)
+                self.capture(page, engine, "catalogue-verified-passage")
+                page.get_by_role("link", name="Show in list", exact=True).press("Enter")
+                expect(page).to_have_url(re.compile(f"#workspace-row-{directory.pk}$"))
+                selected = page.locator(".evidence-row.is-selected")
+                expect(selected).to_contain_text(directory.title)
+                expect(selected).to_be_in_viewport()
+                expect(mark).to_have_text("route27@example.test")
+                expect(mark).to_be_in_viewport()
+                page.get_by_role("link", name="Back to findings", exact=True).press(
+                    "Enter"
+                )
+                expect(page).to_have_url(f"{url}#{row_id}")
+                expect(row).to_be_focused()
+            with (
+                self.subTest(engine=engine, javascript=False),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page, self.viewer)
+                page.set_viewport_size({"width": 390, "height": 844})
+                page.goto(passage_url)
+                expect(
+                    page.get_by_role("link", name="Back to findings")
+                ).to_be_visible()
+                locate = page.get_by_role("link", name="Show in list", exact=True)
+                expect(locate).to_be_visible()
+                locate.press("Enter")
+                expect(page).to_have_url(
+                    self.url("core:evidence:list", case_id=self.case.pk)
+                    + f"?page=2#workspace-row-{directory.pk}"
+                )
+                target = page.locator(f"#workspace-row-{directory.pk}")
+                expect(target).to_be_focused()
+                expect(target).to_be_in_viewport()
+                self.capture(page, engine, "catalogue-located-mobile")
+
     def test_findings_reset_links_keep_their_scope_after_live_paging(self):
         from core.models import AnalysisFinding
 
@@ -340,7 +419,13 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 self.sign_in(page, self.viewer)
                 page.goto(self.live_server_url + browse_path)
                 search = page.get_by_role("searchbox", name="Search findings")
-                search.fill("@example.test")
+                with page.expect_response(
+                    lambda response: (
+                        response.headers.get("x-pandect-live") == "collection"
+                        and "q=%40example.test" in response.url
+                    )
+                ):
+                    search.fill("@example.test")
                 expect(page).to_have_url(re.compile(r"[?&]q=%40example\.test(?:&|$)"))
                 pages = page.get_by_role("navigation", name="Finding pages")
                 with page.expect_response(
@@ -563,7 +648,27 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     page.get_by_role("heading", name="Email occurrences", exact=True)
                 ).to_be_visible()
                 expect(page.locator(".analysis-finding-rows > li")).to_have_count(2)
+                expect(page.locator("blockquote")).to_have_count(2)
+                occurrence = page.locator(".analysis-finding-rows > li").filter(
+                    has_text=self.message.title
+                )
+                expect(occurrence).to_contain_text("Reported sender")
+                expect(occurrence).to_contain_text("Message time")
+                expect(occurrence).to_contain_text("Collected")
                 self.capture_layouts(page, engine, "connection-occurrences")
+                for action in (
+                    "Open cited passage",
+                    "View in conversation",
+                    "View cited evidence",
+                    "person-00@example.test",
+                ):
+                    occurrence.get_by_role("link", name=action).press("Enter")
+                    if action == "Open cited passage":
+                        expect(page.locator("mark#cited-passage")).to_have_text(
+                            "person-00@example.test"
+                        )
+                    page.get_by_role("link", name="Back to comparison").press("Enter")
+                    expect(occurrence).to_be_focused()
 
                 page.goto(self.url("core:evidence:chronology", case_id=self.case.pk))
                 expect(
@@ -698,14 +803,17 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(claim).to_be_focused()
                 claim.press("Enter")
                 expect(page.get_by_text("tomorrow", exact=True).first).to_be_visible()
-                page.go_back()
-                page.locator("section[aria-labelledby='undated-heading']").get_by_role(
-                    "link", name=note.title
-                ).press("Enter")
+                page.get_by_role("link", name="Back to chronology").press("Enter")
+                expect(claim).to_be_focused()
+                original = page.locator(
+                    "section[aria-labelledby='undated-heading']"
+                ).get_by_role("link", name=note.title)
+                original.press("Enter")
                 expect(
                     page.get_by_role("heading", name=note.title, exact=True)
                 ).to_be_visible()
-                page.go_back()
+                page.get_by_role("link", name="Back to chronology").press("Enter")
+                expect(original).to_be_focused()
                 expect(claim).to_be_visible()
         self.assertEqual(
             self.db(AnalysisRun.objects.filter(case=self.case).count), before
@@ -813,10 +921,13 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 page.go_back()
                 message_link = page.locator(f'a[href$="#message-{self.message.pk}"]')
                 message_link.press("Enter")
-                expect(page).to_have_url(
-                    re.compile(f"message={self.message.pk}#message-{self.message.pk}$")
+                expect(page).to_have_url(re.compile(f"#message-{self.message.pk}$"))
+                self.assertEqual(
+                    parse_qs(urlsplit(page.url).query)["message"],
+                    [str(self.message.pk)],
                 )
-                page.go_back()
+                page.get_by_role("link", name="Back to daily timeline").press("Enter")
+                expect(message_link).to_be_focused()
                 expect(date).to_have_value("2026-11-15")
                 page.get_by_role("link", name="Newer dates", exact=True).press("Enter")
                 expect(date).to_have_value("2026-11-16")
@@ -829,14 +940,26 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(link).to_be_focused()
                 link.press("Enter")
                 expect(page).to_have_url(re.compile(re.escape(source)))
-                page.go_back()
+                page.get_by_role("link", name="Back to daily timeline").press("Enter")
+                expect(link).to_be_focused()
                 expect(date).to_have_value("2026-11-16")
                 page.get_by_role("link", name="Recorded chronology", exact=True).press(
                     "Enter"
                 )
+                summary = page.locator("summary").filter(has_text="Filter chronology")
+                expect(summary).to_contain_text("2026-11-16")
+                expect(summary).to_contain_text("Reported events")
                 expect(
-                    page.locator("summary").filter(has_text="Filter chronology")
-                ).to_contain_text("2026-11-16")
+                    page.get_by_text("No reported events for this day.")
+                ).to_be_visible()
+                page.get_by_role("link", name="Show acquisition times").press("Enter")
+                expect(summary).to_contain_text("Acquisition times")
+                expect(page).to_have_url(re.compile("clock=utc"))
+                expect(page.locator(".record-row")).to_contain_text("Collected")
+                self.capture(page, engine, "chronology-collected")
+                link.press("Enter")
+                page.get_by_role("link", name="Back to chronology").press("Enter")
+                expect(link).to_be_focused()
 
     def test_daily_timeline_scrolls_between_days_and_opens_the_exact_date(self):
         for day in (16, 20):

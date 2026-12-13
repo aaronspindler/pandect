@@ -118,8 +118,13 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
 - Use real links and expose the selected row with `aria-current`. The selected
   original takes the page heading, with the collection as a lower-level
   heading. When opening a source from a finding, bring the selected row into
-  view once the split layout is ready. Keep search and structured filters in
-  the URL. Keep **Apply filters** and **Clear filters** close to their fields.
+  view once the split layout is ready. Offer **Show in list** if the record
+  falls outside the current page. When the reader hides the collection, offer
+  the same action in the reader and open the list at that row.
+  Keep search and structured filters in the URL.
+  Keep the filter panel, controls and focus outlines inside the pane with or
+  without keyword search. **Apply filters** and **Clear filters** keep the
+  original, cited position and link to the referring screen.
 - A reader header presents the title, source and collection line, archive state,
   and **Download original**. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
@@ -146,8 +151,12 @@ confirmation. Cancel returns to the same context. See [evidence
 retention and deletion](evidence.md#permanent-deletion).
 
 The packet picker can limit the source list to active originals marked
-Important. Changing the source list preserves exhibit edits for unchanged
-records. Review the current preview before download. Notes and generated
+Important. Show marked findings and marked originals separately, with a route
+to inspect cited originals. Distinguish checked records from added sources,
+keep checks across pages and filters and show off-page choices before adding.
+Make **Add selected sources** available above long lists as well as below.
+Changing the source list preserves exhibit edits for unchanged records.
+Review the current preview before download. Findings, notes and generated
 answers stay outside this selection.
 
 ## Conversation reading
@@ -275,7 +284,9 @@ waiting decisions, failures, the current editor’s Instagram imports and
 catalogue sorted by value.
 **Latest records** interleaves up to three active originals and three saved
 findings, newest first, with type and localized time. Show recent Important
-marks with direct links to their sources and notes.
+marks with direct links to their sources and notes. Name the cited original
+in finding marks, note headings, dialogs and accessible action names. Use
+the saved result and item index for Important labels in findings lists.
 
 Keep **Case records** and **Reports** compact. Group available methods by
 question. Show unavailable methods below them by setup requirement, linking

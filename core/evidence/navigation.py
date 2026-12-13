@@ -138,6 +138,14 @@ def reader_location(request, kind):
             audio.pop("audio_attachment", None)
         if kind == "audio" or "audio_attachment" in audio:
             params.update(audio)
+    if (kind in {"text", "text-message"} or "audio_attachment" in params) and (
+        finding := request.GET.get("cited_finding")
+    ):
+        try:
+            params["cited_finding"] = str(UUID(finding))
+        except ValueError:
+            pass
+        params.pop("passage", None)
     token = request.GET.get("source_return", "")
     if token and len(token) <= 8192:
         params["source_return"] = token

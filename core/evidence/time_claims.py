@@ -104,6 +104,7 @@ def _claim_row(case, finding, run, sources):
         label = "Relative date" if values.get("relative") is True else "Date reference"
         status = values.get("interpretation", "")
     return {
+        "anchor": f"claim-{finding.pk}",
         "label": label,
         "status": status,
         "text": item["text"] if ai else "",

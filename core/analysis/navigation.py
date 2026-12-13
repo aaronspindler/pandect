@@ -1,11 +1,13 @@
 """Finding pages and source links share one zero-based index convention."""
 
 from enum import StrEnum
+from functools import partial
 from urllib.parse import parse_qsl, urlencode
 from uuid import UUID
 
 from django.urls import reverse
 
+from core.evidence.citation_navigation import citation_link
 from core.evidence.navigation import collection_params
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import KIND_LABELS
@@ -202,6 +204,27 @@ def retained_finding_url(case_id, run, item_index, *, history=None, show_weak=Fa
     return finding_url(
         case_id, run.pk, item_index, history=history, show_weak=show_weak
     )
+
+
+def add_finding_returns(rows, path, case_id, *, comparison=False):
+    """Keep the exact list row when opening a finding's original or conversation."""
+    for row in rows:
+        back = partial(
+            citation_link,
+            origin=f"{path}#finding-{row['id']}",
+            case_id=case_id,
+            label="Back to comparison" if comparison else "Back to findings",
+        )
+        # Catalogue detail links already carry the validated return_findings query.
+        if comparison:
+            row["url"] = back(row["url"])
+            if row.get("cited_evidence_url"):
+                row["cited_evidence_url"] = back(row["cited_evidence_url"])
+        if row["sources"]:
+            source = row["sources"][0]
+            source["url"] = back(source["url"])
+        if link := row.get("context_link"):
+            row["context_link"] = (back(link[0]), link[1])
 
 
 def citation_context_links(case, sources):

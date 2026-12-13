@@ -105,14 +105,38 @@
   top:calc(100% + .5rem);
   right:0;
   width:17rem;
-  max-width:calc(100vw - 2rem);
+  max-width:100cqi;
   max-height:70dvh;
+}
+
+/* Without the search field, Filters starts at the left edge of the pane. */
+.evidence-filters:only-child .evidence-filter-panel {
+  left:0;
+  right:auto;
+}
+
+@container collection-toolbar (max-width:20rem) {
+  .evidence-search-row { flex-wrap:wrap; }
+  .evidence-search-row > .collection-query { flex-basis:100%; flex-wrap:wrap; }
+  .evidence-search-row .collection-query > label {
+    position:static;
+    flex-basis:100%;
+    margin-top:.25rem;
+  }
+  .evidence-search-row .collection-query input[type=search] { padding-top:0; }
+  .evidence-filters:not(:only-child) { margin-inline-start:auto; }
+  .evidence-filters > summary { height:auto; min-height:44px; }
+  .evidence-filter-panel { padding:.5rem; }
 }
 
 .evidence-filter-panel label {
   display:block;
   margin-bottom:.25rem;
   font-size:.875rem;
+}
+
+.evidence-filter-panel :is(select, button, a) {
+  scroll-margin-block:.5rem;
 }
 
 .evidence-filter-panel select {
@@ -368,7 +392,8 @@
   gap:.5rem;
 }
 
-#cited-passage {
+mark#cited-passage {
+  scroll-margin-block-start:min(25dvh, 12rem);
   color:var(--text);
   background:var(--selected);
   text-decoration:underline 2px var(--accent);
@@ -686,7 +711,8 @@
   .evidence-reader {
     overflow:auto;
   }
-  .evidence-reader .back-link[data-collection-context] {
+  .evidence-reader .back-link[data-collection-context],
+  .evidence-reader .evidence-locate {
     display:none;
   }
 }

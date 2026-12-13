@@ -38,6 +38,27 @@
   grid-column:1 / -1;
 }
 
+.packet-add {
+  margin-block:.75rem;
+}
+
+.packet-sources fieldset {
+  min-width:0;
+  margin:0;
+  padding:.5rem .75rem;
+  border:1px solid var(--divider);
+  border-radius:var(--radius);
+}
+
+.packet-sources legend {
+  padding-inline:.25rem;
+  font-weight:600;
+}
+
+.packet-picker .field-checkbox label {
+  gap:.5rem;
+}
+
 .packet-selected {
   border-top:1px solid var(--divider);
   padding-top:1rem;

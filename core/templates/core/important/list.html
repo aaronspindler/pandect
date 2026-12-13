@@ -5,24 +5,30 @@
 {% block content %}
 <header class="page-header">
   <h1>Important items</h1>
-  {% if can_edit %}<a class="button button-secondary" href="{% url 'core:evidence:packet' case.pk %}?important=1">Prepare packet from important evidence</a>{% endif %}
   <a class="button button-secondary" href="{% url 'core:analysis:index' case.pk %}">Back to Case Tools</a>
 </header>
 {% partialdef collection inline %}
 <div data-collection-kind="important" data-collection-count="{{ page_obj.paginator.count }}">
 {% if rows %}
-  <p>{{ page_obj.paginator.count }} item{{ page_obj.paginator.count|pluralize }}</p>
+  {% if can_edit %}
+  <div class="actions">
+    {% include 'core/important/packet_marks.html' %}
+    <a class="button button-secondary" href="{% url 'core:evidence:packet' case.pk %}?important=1">Prepare packet from important evidence</a>
+  </div>
+  {% else %}<p>{{ page_obj.paginator.count }} item{{ page_obj.paginator.count|pluralize }}</p>{% endif %}
   <ul class="record-list">
     {% for row in rows %}
-      <li class="record-row" id="important-{{ row.item.pk }}">
+      <li class="record-row" id="important-{{ row.item.pk }}" tabindex="-1" data-workspace-anchor-focus>
         {% if row.target %}
           <div>
-            <a class="record-link" href="{{ row.source_url }}"><strong>{{ row.target.title }}</strong></a>
+            <a class="record-link" href="{{ row.source_url }}"{% if row.target.link_label %} aria-label="{{ row.target.link_label }}"{% endif %}><strong>{{ row.target.title }}</strong></a>
             <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small>
             <small>Marked by {{ row.item.marked_by|history_name:case }} · <time datetime="{{ row.item.marked_at|date:'c' }}">{{ row.item.marked_at|date:'j M Y, H:i T' }}</time></small>
           </div>
-          <div class="actions"><a data-notes-for="{{ row.target.title }}" class="button button-secondary" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.title }} ({{ row.note_count }})">Notes · {{ row.note_count }}</a>
-            {% if can_edit %}<a data-quick-form data-saved-link="View notes" class="button button-secondary" href="{{ row.notes_url }}#write-note">Add note</a>{% endif %}
+          <div class="actions">
+            {% if row.target.original_url %}<a class="record-link" href="{{ row.target.original_url }}" aria-label="Open original · {{ row.target.source_label }}">Open original</a>{% endif %}
+            <a data-notes-for="{{ row.target.link_label|default:row.target.title }}" class="button button-secondary" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.link_label|default:row.target.title }} ({{ row.note_count }})">Notes · {{ row.note_count }}</a>
+            {% if can_edit %}<a data-quick-form data-saved-link="View notes" class="button button-secondary" href="{{ row.notes_url }}#write-note" aria-label="Add note for {{ row.target.link_label|default:row.target.title }}">Add note</a>{% endif %}
           </div>
         {% else %}
           <strong>Source unavailable</strong>

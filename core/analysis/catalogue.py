@@ -32,6 +32,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.execution import requires_inference
 from core.analysis.navigation import citation_context_links, retained_finding_url
 from core.analysis.operations import OPERATIONS
+from core.analysis.passages import add_passage_link, with_cited_original_text
 from core.analysis.presentation import participant_names, participant_text
 from core.analysis.projection import finding_values, is_timing_only
 from core.analysis.published import (
@@ -43,6 +44,7 @@ from core.analysis.published import (
     latest_successful_run_ids,
 )
 from core.analysis.ranking import rank_findings
+from core.analysis.sources import original_text_range
 from core.case_search.discovery import discover
 from core.evidence.queries import person_evidence, scoped_evidence
 from core.evidence.source_clocks import message_event_time
@@ -51,6 +53,7 @@ from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
     AnalysisRun,
+    ImportantItem,
 )
 from people.choices import set_record_choices
 from people.models import Person
@@ -401,11 +404,58 @@ def resolved_findings(case, findings, *, with_content=False):
         yield finding, run, cited_sources, warning
 
 
-def finding_rows(case, findings, *, show_weak=False, navigation=None):
+def cited_original_range(case, kind, item, finding_id, *, attachment=None):
+    """Recheck a direct link on demand, including the version read by this request."""
+    findings = (
+        # Date references are inspectable run details outside the catalogue.
+        finding_queryset(
+            case, {"history": "all", "weak": "1"}, include_run_details=True
+        )
+        .filter(
+            pk=finding_id,
+            sources__case=case,
+            sources__kind=kind,
+            sources__evidence_id=item.pk,
+        )
+        .annotate(raw_item=raw_finding_item(), run_id=F("result__run_id"))
+        .only("id", "result_id", "item_index", "label")
+    )
+    resolved = resolved_findings(case, findings)
+    for finding, run, sources, _ in with_cited_original_text(case, resolved):
+        if len(sources) != 1:
+            return None
+        source = sources[0]
+        if (
+            not source.has_original_text
+            or source.item != item
+            or source.item.sha256 != item.sha256
+            or source.attachment != attachment
+            or source.text != (attachment.transcript if attachment else item.body)
+        ):
+            return None
+        return original_text_range(source, finding.raw_item, run.operation)
+    return None
+
+
+def marked_finding(case):
+    return Exists(
+        ImportantItem.objects.filter(
+            case=case,
+            marked_at__isnull=False,
+            finding_result_id=OuterRef("result_id"),
+            item_index=OuterRef("item_index"),
+        )
+    )
+
+
+def finding_rows(case, findings, *, show_weak=False, navigation=None, comparison=False):
     """Resolve only the page, without fetching canonical result payloads."""
     rows = []
     single_citations = []
-    for finding, run, cited_sources, warning in resolved_findings(case, findings):
+    resolved = resolved_findings(case, findings)
+    if comparison:
+        resolved = with_cited_original_text(case, resolved)
+    for finding, run, cited_sources, warning in resolved:
         unavailable = not cited_sources
         url = retained_finding_url(
             case.pk,
@@ -418,6 +468,7 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
             "id": finding.pk,
             "result_id": finding.result_id,
             "item_index": finding.item_index,
+            "important": getattr(finding, "important", False),
             "label": "Finding unavailable" if unavailable else finding.label,
             "excerpt": "" if unavailable else finding.excerpt,
             "preview": "" if unavailable else finding.preview,
@@ -444,15 +495,6 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
             "sources": [],
         }
         if not unavailable:
-            if navigation is not None:
-                anchor = (
-                    "sighting-links"
-                    if run.operation == "sighting_group"
-                    else f"finding-evidence-{finding.item_index + 1}"
-                )
-                row["cited_evidence_url"] = f"{url.partition('#')[0]}#{anchor}"
-                if len(cited_sources) == 1:
-                    single_citations.append((row, cited_sources[0]))
             row["participant_names"] = (
                 participant_names(cited_sources) if row["uses_ai"] else {}
             )
@@ -500,6 +542,18 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None):
                         row["first_message_at"] = min(times)
                         row["last_message_at"] = max(times)
             row["more_source_count"] = max(0, len(row["sources"]) - 1)
+            if navigation is not None:
+                anchor = (
+                    "sighting-links"
+                    if run.operation == "sighting_group"
+                    else f"finding-evidence-{finding.item_index + 1}"
+                )
+                row["cited_evidence_url"] = f"{url.partition('#')[0]}#{anchor}"
+                if len(cited_sources) == 1:
+                    single_citations.append((row, cited_sources[0]))
+                    add_passage_link(
+                        row, finding, run, cited_sources[0], comparison=comparison
+                    )
         rows.append(row)
     if single_citations:
         context_links = citation_context_links(
@@ -561,6 +615,7 @@ def catalogue_page(
     queryset = queryset.annotate(
         excerpt=F("preview"),
         run_id=F("result__run_id"),
+        important=marked_finding(case),
     ).only("id", "case_id", "result_id", "item_index", "label", "weak", "preview")
     page = Paginator(queryset, PER_PAGE).get_page(params.get(page_parameter))
     query = {

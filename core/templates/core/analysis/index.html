@@ -71,9 +71,9 @@
       {% for row in recent_marks %}
         <li class="record-row">
           {% if row.target %}
-          <div><a class="record-link" href="{{ row.source_url }}">{{ row.target.title }}</a>
+          <div><a class="record-link" href="{{ row.source_url }}"{% if row.target.link_label %} aria-label="{{ row.target.link_label }}"{% endif %}>{{ row.target.title }}</a>
           <small>{{ row.target.label }}{% for qualifier in row.target.qualifiers %} · {{ qualifier }}{% endfor %}</small></div>
-          <a class="record-link" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.title }} ({{ row.note_count }})">Notes ({{ row.note_count }})</a>
+          <a class="record-link" href="{{ row.notes_url }}" aria-label="Notes for {{ row.target.link_label|default:row.target.title }} ({{ row.note_count }})">Notes ({{ row.note_count }})</a>
           {% else %}Source unavailable{% endif %}
         </li>
       {% endfor %}
