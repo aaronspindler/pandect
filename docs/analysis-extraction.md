@@ -12,6 +12,7 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | Image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
 | Audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
+| Read QR codes | One retained JPEG or single-frame PNG | Local decoding of up to eight QR regions. [Check the value against the marked source](#qr-exhibit-labels). |
 | Find vehicle plates | One retained JPEG/PNG image | Geometric detection and a model reading of a prepared crop for each possible plate. Crops, source rectangles, preparation details and detection scores remain reviewable. This is a bounded heuristic for roughly horizontal rectangular plates with a central Latin text line; other shapes, scripts and layouts can be missed. |
 | Transcription | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings), English input | Candidate text with source recording intervals and original-timeline chunk offsets. No speaker identity or diarization. |
 
@@ -73,6 +74,44 @@ Older OCR results with saved layout retain their word spans, reading orders, con
 ### Vehicle plate candidates
 
 A bounded OpenCV step detects up to five roughly rectangular regions. It scores geometry and the alignment of character-like connected components, then rectifies and prepares a central text crop. The approved vision model receives the prepared JPEG. Each reading records that JPEG's checksum, the original checksum and the normalized original rectangle. The private crop and source preview are available within the artifact budget. A weak geometric candidate retains its reading for review and contributes no searchable text. Review every candidate against the original.
+
+### QR exhibit labels
+
+To match a photographed exhibit tag to an inventory entry when the tag has
+no printed number, open the image and choose **Analyze evidence → Read QR
+codes**. Owners and editors can start this local check. Case members can open
+the saved result in **Processing** or **Analysis history**. Choose a region to
+see its value, the outlined area and the link to the original. Use **Back to
+finding** to return. A match alone cannot verify the tag or its contents.
+
+The reader displays printable UTF-8 as literal text. Blank values, control
+characters and other unsupported bytes appear in hexadecimal. Links and instructions
+stay inert. **Finding details** includes any [identifier spans](analysis-communications.md#supported-text-operations)
+within the decoded value. **Download results** keeps the exact value, QR
+symbology, original checksum and normalized rectangle. QR results stay out
+of hosted search and Evidence chat.
+
+The isolated parser checks the primary picture once. It flattens transparency
+on white and uses a JPEG copy up to 1,024 pixels on the longest side, in
+original pixel orientation before EXIF rotation. OpenCV locates possible codes
+in grayscale and checks up to eight regions from left to right. The saved
+preview marks the same pixels used for decoding. The original stays unchanged.
+The result lists unreadable regions and discloses omitted regions or pictures.
+Small, blurred or damaged symbols can escape detection entirely. **No QR code
+detected** cannot rule them out. Linear barcodes are outside this check.
+
+In the [synthetic evaluation](../image/tests/test_qr.py), none of six labels
+had a printed identifier. The local check recovered all six values
+exactly across clear, quarter-turned, enlarged, paired and simulated camera
+images. The camera fixture added perspective, blur and JPEG compression.
+Each rectangle edge fell within 1% of the expected image dimension. A damaged
+region beside a readable code returned no value. A more heavily damaged
+code escaped detection in the pilot. A blank image had no detections and
+a GIF was unsupported. A nine-code grid reported one omission.
+This saves an export to a separate reader for this specific task. It supports
+checking a selected exhibit on demand, with no scan of every upload. These
+fixtures do not establish accuracy on real photographs or investigator time
+savings.
 
 ### Other extraction anchors
 

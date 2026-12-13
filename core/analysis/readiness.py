@@ -41,6 +41,7 @@ COORDINATE_OPERATIONS = {
 FILE_OPERATIONS = {
     "native_text",
     "image_metadata",
+    "qr_codes",
     "audio_metadata",
     "ocr",
     "plate_ocr",

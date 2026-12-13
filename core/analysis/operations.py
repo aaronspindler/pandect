@@ -18,6 +18,7 @@ from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
 from image.analysis import metadata as image_metadata
 from image.analysis.plates import plate_ocr
+from image.analysis.qr import qr_codes
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
@@ -75,6 +76,10 @@ INPUT_GUIDANCE = {
     ),
     "travel_discrepancies": (
         "Choose at least two timed positions for the same person or vehicle."
+    ),
+    "qr_codes": (
+        "Choose one JPEG or PNG. Check up to eight QR regions locally. "
+        "Links stay as text. Small, damaged or blurred codes can be missed."
     ),
     "plate_ocr": (
         "One retained JPEG or PNG image. Geometric detection searches for "
@@ -200,6 +205,13 @@ OPERATIONS = {
         version="7",
         inference="vision",
         authorize_worker=True,
+    ),
+    "qr_codes": Operation(
+        "Read QR codes",
+        qr_codes,
+        ("image",),
+        additional_on_evidence=True,
+        context_required=True,
     ),
     "plate_ocr": Operation(
         "Find vehicle plates",
@@ -441,6 +453,7 @@ OPERATION_GROUPS = {
             "Inspect recording properties and numerical signal intervals."
         ),
         "ocr": "Compare suggested text with the original image or scanned page.",
+        "qr_codes": "Read exhibit labels beside their marked QR regions.",
         "plate_ocr": "Compare possible plate readings and their source regions.",
         "transcription": (
             "Read candidate speech with recording timestamps and coverage gaps."

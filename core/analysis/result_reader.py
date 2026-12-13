@@ -293,7 +293,8 @@ class ResultReader:
         artifacts = self.result.artifacts.filter(case=self.case)
         self.previews = (
             previews_by_result(self.case, artifacts).get(self.result.pk, {})
-            if self.run.operation in {"ocr", "plate_ocr"} or self.selection.focused
+            if self.run.operation in {"ocr", "plate_ocr", "qr_codes"}
+            or self.selection.focused
             else {}
         )
         self.snapshots = list(

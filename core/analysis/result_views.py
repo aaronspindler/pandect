@@ -28,7 +28,7 @@ METHOD_WARNINGS = (
 GROUPED_RESULTS = "core/analysis/result_groups.html"
 RESULT_VIEWS = {
     **dict.fromkeys(
-        ("image_metadata", "ocr", "plate_ocr"),
+        ("image_metadata", "ocr", "plate_ocr", "qr_codes"),
         (image.present, "image/analysis/results.html"),
     ),
     "native_text": (document.present, GROUPED_RESULTS),

@@ -33,9 +33,10 @@ need exact source anchors and reviewable comparisons.
 - **Face grouping/reference comparison:** require quality screening, attributed
   references, false-match evaluation, no-match outcomes, review and a compatible
   configured inference route.
-- **Demand-led additions:** translation, speaker separation, QR/barcode decoding,
-  document classification and object/scene labels. Prioritize these only for a
-  concrete supported workflow.
+- **Demand-led additions:** translation, speaker separation, barcode formats
+  beyond [QR exhibit labels](analysis-extraction.md#qr-exhibit-labels), document
+  classification and object/scene labels. Prioritize these only for a concrete
+  supported workflow.
 
 **Complete when:** representative material needs less review work while exposing
 errors, alternatives and source anchors. Evaluate negatives and resource limits

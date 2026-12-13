@@ -19,7 +19,7 @@ from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from image.models import ImageEvidence
-from image.tests.testing import jpeg_bytes, plate_scene
+from image.tests.testing import jpeg_bytes, plate_scene, qr_image, qr_label
 
 
 @override_settings(PANDECT_AI_GATEWAY=OPENAI)
@@ -222,6 +222,129 @@ class PlateBrowserTests(BrowserTestCase):
 
 
 class ImagePreviewBrowserTests(CaseBrowserTestCase):
+    def test_qr_regions_open_literal_values_and_return_to_the_exact_source(self):
+        import numpy as np
+
+        payload = "https://e.invalid/x?a=b&c=2"
+        script = '<script>alert("qr")</script>'
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Exhibit labels",
+            file=ContentFile(
+                qr_image(np.column_stack((qr_label(script), qr_label(payload)))),
+                name="labels.png",
+            ),
+        )
+        original_url = self.url(
+            "core:evidence:detail",
+            case_id=self.case.pk,
+            kind="image",
+            evidence_id=image.pk,
+        )
+        requested = []
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.on("request", lambda request: requested.append(request.url))
+                page.route("https://e.invalid/**", lambda route: route.abort())
+                page.goto(original_url + "?type=image")
+                page.get_by_text("Analyze evidence", exact=True).press("Space")
+                page.get_by_role("link", name="Read QR codes", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("button", name="Start analysis", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
+                ).to_be_visible()
+                self.db(
+                    process_run, UUID(page.url.split("?")[0].rstrip("/").split("/")[-1])
+                )
+                page.reload()
+                result_url = page.url
+                expect(
+                    page.get_by_role("link", name="Back to evidence", exact=True)
+                ).to_have_attribute(
+                    "href", re.compile(r"\?type=image#evidence-reader$")
+                )
+                expect(page.get_by_text(script, exact=True)).to_be_visible()
+                expect(page.get_by_text(payload, exact=True)).to_be_visible()
+                expect(page.locator('a[href*="e.invalid"]')).to_have_count(0)
+                page.get_by_text("Compare QR codes with the image", exact=True).press(
+                    "Space"
+                )
+                expect(
+                    page.get_by_role("img", name="Source image with QR regions marked")
+                ).to_be_visible()
+                self.capture(page, engine, "qr-regions")
+                entry = page.get_by_role("link", name="QR code · region 2", exact=True)
+                entry.focus()
+                expect(entry).to_be_focused()
+                entry.press("Enter")
+                marked = page.get_by_role(
+                    "img", name="Source image with the QR region marked"
+                )
+                expect(marked).to_be_visible()
+                expect(page.get_by_text(payload, exact=True)).to_be_visible()
+                expect(page.get_by_text(script, exact=True)).to_have_count(0)
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"qr-source-{width}x{height}")
+                cited = page.get_by_role("region", name="Cited evidence")
+                cited.get_by_role("link", name=image.title, exact=True).press("Enter")
+                expect(
+                    page.get_by_role("heading", name=image.title, exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                expect(marked).to_be_visible()
+                page.wait_for_load_state("load")
+            with (
+                self.subTest(engine=engine, javascript=True),
+                self.browser_page(engine) as (_, page),
+            ):
+                self.authenticate(page)
+                page.on("request", lambda request: requested.append(request.url))
+                page.route("https://e.invalid/**", lambda route: route.abort())
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.goto(result_url)
+                expect(page.get_by_text(script, exact=True)).to_be_visible()
+                expect(page.locator('a[href*="e.invalid"]')).to_have_count(0)
+                self.capture(page, engine, "qr-values-dark")
+                page.emulate_media(forced_colors="active")
+                page.set_viewport_size({"width": 360, "height": 800})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                page.get_by_role("link", name="QR code · region 1", exact=True).focus()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 361
+                )
+                self.capture(page, engine, "qr-values-forced-colors")
+                page.emulate_media(forced_colors="none")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.zoom = '4'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"),
+                    page.evaluate("document.documentElement.clientWidth") + 1,
+                )
+                self.capture(page, engine, "qr-values-zoom")
+        self.assertTrue(all(url.startswith(self.live_server_url) for url in requested))
+
     def test_images_sidebar_viewer_zoom_pan_and_no_javascript(self):
         retained = ImageEvidence.objects.create(
             case=self.case,

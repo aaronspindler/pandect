@@ -33,6 +33,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
             {name for name, spec in OPERATIONS.items() if spec.context_required},
             {
                 "claim_comparison",
+                "qr_codes",
                 "contact_writing_search",
                 "full_writing_search",
                 "pair_authorship",

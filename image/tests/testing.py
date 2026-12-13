@@ -5,6 +5,23 @@ import io
 from PIL import Image, ImageDraw, ImageFont
 
 
+def qr_label(payload="EXHIBIT-042"):
+    """A QR-only exhibit tag with four white modules around the symbol."""
+    import cv2
+    import numpy as np
+
+    grid = cv2.QRCodeEncoder_create().encode(payload)
+    return np.kron(
+        np.pad(grid, 2, constant_values=255), np.ones((8, 8), dtype=np.uint8)
+    )
+
+
+def qr_image(pixels, fmt="PNG"):
+    stream = io.BytesIO()
+    Image.fromarray(pixels).save(stream, format=fmt, quality=76)
+    return stream.getvalue()
+
+
 def plate_scene(*, angle=8, distractors=False):
     """Fictional plate in a larger scene, with a separate header and frame."""
     background = "#303844"

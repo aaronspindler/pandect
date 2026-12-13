@@ -269,6 +269,19 @@ ANALYSES = {
             "and records omitted pages."
         ),
     },
+    "qr_codes": {
+        "label": "Read QR codes",
+        "description": "Read a QR label locally beside its marked region.",
+        "example": (
+            "A photograph shows an exhibit tag with no printed number. Compare "
+            "the decoded tag with the inventory entry."
+        ),
+        "setup": "Choose one JPEG or single-frame PNG. No AI setup is needed.",
+        "limit": (
+            "Checks up to eight QR regions. Small or damaged codes may be missed. "
+            "Links stay as text."
+        ),
+    },
     "plate_ocr": {
         "label": "Read a possible vehicle plate",
         "description": (

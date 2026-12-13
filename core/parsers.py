@@ -52,6 +52,7 @@ PARSER_MODULES = {
     "image": "image.parsers",
     "ocr": "image.parsers",
     "plate_ocr": "image.analysis.plate_parser",
+    "qr_codes": "image.analysis.qr_parser",
     "chat_bubbles": "image.analysis.chat_parser",
     "image_preview": "image.parsers",
     "audio": "audio.parsers",
