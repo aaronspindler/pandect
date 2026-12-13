@@ -17,6 +17,7 @@ from cases.permissions import case_context, get_case
 from cases.records import edit_case_record, list_case_records, log_record_change
 from config.access import product_login_required
 from core.analysis.reports import report
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.queries import same_case_evidence
 from geo.map_navigation import (
     import_trips_return_query,
@@ -77,6 +78,7 @@ def vehicle_detail(request, case_id, vehicle_id):
         "vehicle/detail.html",
         {
             **context,
+            **citation_navigation_context(request),
             "trip_report": trip_report,
             "imports": Paginator(
                 VehicleLocationImport.referencing_vehicle(vehicle)

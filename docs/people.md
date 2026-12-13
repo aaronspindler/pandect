@@ -77,6 +77,10 @@ Choose **Add social account** to record a named platform and reported username,
 preserving spelling/punctuation. Optional **Source / citation** records the
 reported association; ownership remains unverified.
 
+From [Repeated identifiers](analysis.md#findings-and-related-records), a
+matching username opens its row even when the list spans several pages.
+**Back to comparison** returns to the cited occurrence.
+
 Each exact platform/username pair is allowed once per person. Hosted People
 search includes these fields. Viewers inspect. Owners and editors edit or
 confirm removal. Stale edits retain drafts, and changed removal targets need

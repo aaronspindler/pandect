@@ -219,7 +219,7 @@ class CatalogueForm(FindingScopeForm):
         ]
         methods = set(
             AnalysisRun.objects.filter(case=case)
-            .exclude(operation__in=OPERATIONS)
+            .exclude(operation__in=(*OPERATIONS, "identifier_link"))
             .order_by()
             .values_list("operation", flat=True)
             .distinct()
@@ -557,6 +557,13 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None, comparison
                     add_passage_link(
                         row, finding, run, cited_sources[0], comparison=comparison
                     )
+                    if comparison and run.operation == "entities":
+                        row["identifier_run"] = run
+                        row["identifier_input"] = next(
+                            entry
+                            for entry in run.inputs
+                            if entry["id"] == cited_sources[0].id
+                        )
         rows.append(row)
     if single_citations:
         context_links = citation_context_links(

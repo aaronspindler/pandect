@@ -415,6 +415,7 @@ class ResultReader:
         item.update(finding_images(finding, row["index"], self.previews))
         show_excerpt = self.run.operation in {
             "entities",
+            "identifier_link",
             "copied_text",
             "text_topics",
             "content_events",

@@ -526,6 +526,16 @@ def detail(request, case_id, run_id):
     _add_source_details(request, context)
     if inputs.result is not None:
         _add_result(request, context, inputs, writing, history, finding_history)
+        if run.operation == "identifier_link":
+            context["operation_label"] = "Identifier link review"
+            reviews = inputs.result.reviews.filter(case=case).select_related(
+                "reviewed_by__historical_attribution"
+            )
+            if context.get("focused_finding"):
+                reviews = reviews.filter(item_index=context["items"][0]["index"])
+            context["identifier_reviews"] = Paginator(reviews, 25).get_page(
+                request.GET.get("reviews")
+            )
     else:
         context.update(citation_navigation_context(request))
     _add_run_actions(request, context)
