@@ -60,6 +60,83 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
 
+    def test_email_inspection_uses_inert_keyboard_disclosures(self):
+        from document.tests.test_email import manifest_email
+
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Saved receipt",
+            file=ContentFile(manifest_email(), name="receipt.eml"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(source.pk)}],
+        )
+        process_run(run.pk)
+        detail = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        remote = []
+
+        def block(route):
+            remote.append(route.request.url)
+            route.abort()
+
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.route("https://example.test/**", block)
+                for label, url in (
+                    ("preview", self.detail_url(source)),
+                    ("result", detail + "?finding=1"),
+                ):
+                    page.goto(url)
+                    parts = page.get_by_text("Skipped email parts (4)", exact=True)
+                    parts.press("Enter")
+                    expect(parts).to_be_focused()
+                    expect(
+                        page.get_by_text("forwarded.eml", exact=True)
+                    ).to_be_visible()
+                    raw = page.get_by_text("Raw email headers", exact=True)
+                    page.keyboard.press("Tab")
+                    expect(raw).to_be_focused()
+                    page.keyboard.press("Enter")
+                    expect(
+                        page.get_by_text("https://example.test/remote")
+                    ).to_be_visible()
+                    expect(
+                        page.locator('details a[href*="example.test"]')
+                    ).to_have_count(0)
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        parts.evaluate("node => node.scrollIntoView({block: 'start'})")
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            width + 1,
+                        )
+                        self.capture(page, capture, f"email-{label}-{width}x{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                raw.scroll_into_view_if_needed()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "email-dark-zoom")
+                page.emulate_media(forced_colors="active")
+                self.capture(page, capture, "email-forced")
+                self.assertEqual(remote, [])
+
     def test_statement_cell_opens_exact_page_and_returns(self):
         source = DocumentEvidence.objects.create(
             case=self.case,

@@ -96,12 +96,40 @@ saved entry. **Download results** keeps the result and its provenance in JSON.
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected
 message headers (From, To, Cc, Bcc, Date, Subject and Message-ID) and one body
-locally. The displayed headers are decoded and unfolded. The body prefers plain
+locally. The searchable headers are decoded and unfolded. The body prefers plain
 text, falling back to text extracted from HTML. HTML layout, scripts, embedded
 resources, links in attributes and other non-text content are excluded. No URL is
 fetched. The retained result and reader disclose when alternate bodies,
 attachments or other MIME parts were skipped, when conversion was lossy, and when
 decoding problems were detected. Consider them when assessing search coverage.
+
+Open **Skipped email parts** on the [original](original-previews.md#documents)
+or the saved extraction to see each omitted part’s reported name, MIME type
+and disposition when available. Part 1.2 is the second child of the first
+part. Forwarded messages and attached containers each appear once. Their
+contents stay in the original. Pandect does not unpack archives, run scripts,
+follow references or offer separate attachment downloads.
+
+**Raw email headers** shows the selected fields before decoding, plus Sender,
+User-Agent, X-Mailer and selected MIME fields when supplied. Compare repeated
+headers and conflicting file names here. The parser preserves encoded words
+and folded values, normalizes field separators and escapes null and invalid
+bytes. Use the original for exact bytes. Ambiguous or compressed parts cannot
+supply the message body.
+
+From extraction version 5, **Download results** includes `email_manifest` on
+the email entry alongside its source, checksum and parser version. Earlier
+results stay unchanged. Inspected part headers share 64 KiB of normalized
+UTF-8 per email, including a colon, a space and a line feed per field and
+the full escapes for null and invalid bytes.
+Over-limit headers or structure leave the email unsupported. Inventories
+share 512 KiB per extraction run. When an inventory does not fit, the message
+text remains available with partial coverage.
+
+The inventory adds no searchable text. On the
+[synthetic email](../document/tests/test_email.py), it listed all three named
+attachments and the alternate HTML body. The previous text and skipped count
+identified none of the names. This comparison covers only that fixture.
 
 Search and follow-up analysis cite the retained extraction and the original email
 file. Headers are claims in the email and can be missing or forged. They do not

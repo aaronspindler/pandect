@@ -9,6 +9,8 @@ from core.parsers import read_source, run_parser
 from document.email_parser import is_email_filename
 from document.statement import MAX_LAYOUT_BYTES
 
+MAX_EMAIL_MANIFEST_BYTES = 512 * 1024
+
 
 def _pdf_item(source, page, common):
     values = common | {"Page": page["page"]}
@@ -59,6 +61,7 @@ def native_text(sources, parameters):
     incomplete_pages = 0
     incomplete_email = 0
     layout_budget = MAX_LAYOUT_BYTES
+    email_budget = MAX_EMAIL_MANIFEST_BYTES
     layout_gaps = 0
     total_pages = 0
     total_text_bytes = 0
@@ -67,16 +70,22 @@ def native_text(sources, parameters):
         if source.kind != "document" or source.attachment is not None:
             raise AnalysisError("unsupported_input")
         content, checksum = read_source(source)
-        parsed = run_parser(
-            "document",
-            content,
-            options={
-                "layout_budget": layout_budget,
-                "email": is_email_filename(
-                    getattr(source.item, "original_filename", "")
-                ),
-            },
-        )
+        email = is_email_filename(getattr(source.item, "original_filename", ""))
+        try:
+            parsed = run_parser(
+                "document",
+                content,
+                options={"layout_budget": layout_budget, "email": email},
+            )
+        except AnalysisError as error:
+            if not email or error.code not in {
+                "email_header_limit",
+                "email_structure_limit",
+                "malformed_input",
+                "extracted_text_limit",
+            }:
+                raise
+            parsed = {"status": "unsupported", "reason": error.code}
         if parsed["status"] == "unsupported":
             unsupported += 1
             items.append(
@@ -110,8 +119,19 @@ def native_text(sources, parameters):
                 items.append(_pdf_item(source, page, common))
         elif parsed["format"] == "Email":
             total_text_bytes += len(parsed["text"].encode())
-            incomplete_email += parsed["partial"]
-            items.append(_email_item(source, parsed, common))
+            item = _email_item(source, parsed, common)
+            manifest = parsed["email_manifest"]
+            size = len(json.dumps(manifest))
+            if size <= email_budget:
+                email_budget -= size
+                item["email_manifest"] = manifest
+                incomplete_email += parsed["partial"]
+            else:
+                item["values"]["Coverage"] += (
+                    " Email metadata omitted at the size limit. Check the original."
+                )
+                incomplete_email += 1
+            items.append(item)
         else:
             text = parsed["text"]
             total_text_bytes += len(text.encode())

@@ -189,7 +189,7 @@ class StatementReaderTests(EvidenceViewTestMixin, TestCase):
         gateway.assert_not_called()
         run.refresh_from_db()
         self.assertEqual(run.status, "partial", run.error_code)
-        self.assertEqual(run.result.provenance["method_version"], "4")
+        self.assertEqual(run.result.provenance["method_version"], "5")
         self.assertEqual(run.result.passages.count(), 2)
         rerun = self.start(run)
         process_run(rerun.pk)

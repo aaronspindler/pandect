@@ -182,7 +182,7 @@ OPERATIONS = {
         max_text_characters=LEAD_CHARACTERS,
     ),
     "native_text": Operation(
-        "Extract document text", documents.native_text, ("document",), version="4"
+        "Extract document text", documents.native_text, ("document",), version="5"
     ),
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
