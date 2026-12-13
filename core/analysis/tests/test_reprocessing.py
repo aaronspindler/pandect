@@ -38,6 +38,7 @@ class ReprocessingTests(EvidenceViewTestMixin, TestCase):
                 "pair_authorship",
                 "question_synthesis",
                 "sighting_group",
+                "source_dependence",
                 "style_change",
                 "proximity",
                 "location_conflicts",

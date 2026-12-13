@@ -9,6 +9,7 @@ from audio.analysis import ai as audio_ai
 from audio.analysis import comparison as audio_comparison
 from audio.analysis import metadata as audio_metadata
 from core.analysis.sightings import build_sighting_group
+from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
@@ -64,6 +65,11 @@ PAIR_MESSAGE_OPERATIONS = frozenset(
     {"sessions", "comm_patterns", "session_summaries", "conversation_link"}
 )
 INPUT_GUIDANCE = {
+    "source_dependence": (
+        f"Choose 2–{MAX_ORIGINALS} different originals. Choose a saved extraction "
+        "instead of the file to check both wording and file bytes. Wording checks "
+        "need 8–5,000 words or numbers per source and up to 100,000 characters total."
+    ),
     "copied_text": (
         "Choose at least two sources with eight or more words or numbers each. "
         "Each source can have up to 5,000 words or numbers. "
@@ -254,6 +260,13 @@ OPERATIONS = {
         version="3",
         context_required=True,
         max_text_characters=MAX_TEXT_CHARS,
+    ),
+    "source_dependence": Operation(
+        "Check source independence",
+        compare_sources,
+        TEXT,
+        context_required=True,
+        max_text_characters=passages.MAX_CHARACTERS,
     ),
     "copied_text": Operation(
         "Find repeated wording",
@@ -459,6 +472,9 @@ OPERATION_GROUPS = {
         "style_profiles": "Inspect descriptive writing measurements and examples.",
         "style_change": "Compare two writing samples and their coverage.",
         "pair_authorship": "Examine whether two samples support common authorship.",
+        "source_dependence": (
+            "Check for matching files or passages before counting independent support."
+        ),
         "copied_text": "Compare matching passages and their source positions.",
         "text_topics": (
             "Review frequent words and available source-cited topic suggestions."

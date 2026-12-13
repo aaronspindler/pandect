@@ -459,6 +459,26 @@ ANALYSES = {
             "leave the direction of copying open."
         ),
     },
+    "source_dependence": {
+        "label": "Check source independence",
+        "description": (
+            "Compare file checksums and shared passages. Record whether two "
+            "accounts draw on the same source and explain your decision."
+        ),
+        "example": (
+            "Two reports say “Bay 4 remains closed until Safety signs the release.” "
+            "Check whether both quote the same hold notice before counting them "
+            "as separate accounts."
+        ),
+        "setup": (
+            "Included. Choose two to eight originals. Select a saved text "
+            "extraction to check both the file and its wording."
+        ),
+        "limit": (
+            "A standard template can explain shared wording. A missing match "
+            "leaves independence unresolved."
+        ),
+    },
     "text_topics": {
         "label": "Count keywords and review topics",
         "description": (

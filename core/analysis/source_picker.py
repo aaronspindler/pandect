@@ -127,18 +127,18 @@ def _result_choices(result, originals, candidates):
 
 
 def _addition_label(addition, audio):
-    if audio:
+    if audio or (audio is None and addition.original_filename):
         return addition.original_filename
     stamp = timezone.localtime(addition.created_at)
     return f"Supplied transcript {stamp:%d %b %Y %H:%M %Z}"
 
 
 def _addition_choices(case, item, kind, caption, audio, cursor, reverse):
-    additions = (
-        item.attachments.filter(case=case)
-        .exclude(**{"file" if audio else "transcript": ""})
-        .only("id", "created_at", "original_filename")
+    additions = item.attachments.filter(case=case).only(
+        "id", "created_at", "original_filename"
     )
+    if audio is not None:
+        additions = additions.exclude(**{"file" if audio else "transcript": ""})
     if cursor:
         try:
             addition = additions.get(pk=cursor[2])
@@ -300,7 +300,9 @@ def _source_choices(
                         item,
                         kind,
                         caption,
-                        operation in CALL_RECORDING_OPERATIONS,
+                        None
+                        if operation == "source_dependence"
+                        else operation in CALL_RECORDING_OPERATIONS,
                         parts if seek else None,
                         reverse,
                     )
@@ -344,7 +346,11 @@ def _retained_labels(case, operation, tokens, evidence, extractions_by_kind):
         for (kind, key), item in selected_originals(case, wanted).items()
         if not item.is_archived
     }
-    audio = operation in CALL_RECORDING_OPERATIONS
+    audio = (
+        None
+        if operation == "source_dependence"
+        else operation in CALL_RECORDING_OPERATIONS
+    )
     labels = {
         f"{kind}:{key}": caption
         for (kind, key), caption in captions.items()

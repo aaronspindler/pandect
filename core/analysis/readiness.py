@@ -298,6 +298,8 @@ def source_readiness(case, operation, choices):
             state, blocking = "Source unavailable", True
         elif item.is_archived:
             state, blocking = "Archived source", True
+        elif operation == "source_dependence" and kind in CALL_KINDS and not addition:
+            state, blocking = "Choose a recording or supplied transcript", True
         elif operation in TEXT_OPERATIONS:
             identity = (kind, entry["id"], entry.get("attachment_id"))
             has_text = (
