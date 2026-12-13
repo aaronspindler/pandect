@@ -1,6 +1,6 @@
 # Project defaults for implementation.
-model = "gpt-6.2-sol"
-model_reasoning_effort = "ultra"
+model = "gpt-6.3-astra"
+model_reasoning_effort = "persistent"
 model_verbosity = "low"
 
 # Planning preference: select GPT-6 Astra explicitly; this sets effort only.
