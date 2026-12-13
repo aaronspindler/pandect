@@ -47,7 +47,7 @@ BROWSER_GROUP_2 = \
 	text.tests.claim_comparison_browser \
 	text.tests.writing_browser
 
-.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check browser-check-group-1 browser-check-group-2 browser-test-modules repository-check install-hooks
+.PHONY: sync run lint format test configuration-check database-check static-check validate check security-check compose-smoke browser-check browser-check-group-1 browser-check-group-2 browser-test-modules repository-check install-hooks prune
 
 sync:
 	$(UV) sync --locked
@@ -106,6 +106,9 @@ repository-check:
 
 install-hooks:
 	git config --local core.hooksPath .githooks
+
+prune:
+	sh scripts/prune-branches.sh
 
 check: static-check test database-check
 
