@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 import wave
-from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from unittest.mock import patch
 from uuid import uuid4
@@ -17,13 +16,14 @@ from audio.models import AudioEvidence
 from cases.models import CaseMembership
 from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
-from core.analysis.form_base import source_choices
 from core.analysis.operations import get_operation
 from core.analysis.services import start_run
+from core.analysis.source_picker import source_choices
 from core.analysis.tests.test_gateway import CONFIG, TRANSCRIPTION_CONFIG
 from core.analysis.tests.testing import (
     external_grant_kwargs,
     image_bytes,
+    mock_worker_operation,
     reprocessing_token,
 )
 from core.analysis.worker import process_run
@@ -874,10 +874,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
 
                 if stage == "queued":
                     archive(source)
-                with patch(
-                    "core.analysis.worker.get_operation",
-                    return_value=replace(operation, function=analyze),
-                ) as resolve_operation:
+                with mock_worker_operation(run, analyze) as resolve_operation:
                     self.assertEqual(process_run(run.pk), "source_archived")
                 if stage == "queued":
                     resolve_operation.assert_not_called()

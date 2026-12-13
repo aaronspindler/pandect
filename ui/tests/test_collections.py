@@ -4,7 +4,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from cases.models import CaseMembership
-from core.case_search.hosted import NOTICES, HostedSearchError
+from core.case_search.cloudflare import HostedSearchError
+from core.case_search.notices import NOTICES
 from core.case_search.tests.fixtures import CONFIG, indexed
 from core.tests.testing import EvidenceViewTestMixin
 from phone.models import TextMessageEvidence

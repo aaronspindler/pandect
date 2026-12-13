@@ -6,9 +6,9 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
+from core.evidence.source_clocks import reported_record_clock
 from core.evidence.types import CALL_KINDS
 from core.models import AnalysisResult
-from text.analysis.shared import reported_record_clock
 
 CLAIM_KINDS = ("text-message", "phone-call", "facetime")
 COMPARISON_KINDS = (*CLAIM_KINDS, "text", "document", "image", "audio")

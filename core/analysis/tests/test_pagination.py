@@ -9,8 +9,8 @@ from django.test import TestCase
 from django.urls import reverse
 
 from cases.models import CaseMembership
-from core.analysis.form_base import source_choices
 from core.analysis.presentation import measurement_formatter
+from core.analysis.source_picker import source_choices
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence

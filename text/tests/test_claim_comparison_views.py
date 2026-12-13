@@ -10,7 +10,7 @@ from django.utils.html import escape
 
 from cases.models import CaseMembership
 from core.analysis.errors import AnalysisError, error_message
-from core.analysis.form_base import SOURCE_PAGE_SIZE
+from core.analysis.source_picker import SOURCE_PAGE_SIZE
 from core.analysis.sources import source_id
 from core.analysis.tests.test_gateway import CONFIG
 from core.analysis.tests.testing import (

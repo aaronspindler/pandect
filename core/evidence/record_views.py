@@ -18,12 +18,14 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.deletion import (
     CHANGED,
-    deletion_manifest_response,
-    deletion_review_context,
     execute_deletion,
     get_deletion_target,
-    load_deletion_review,
     plan_deletion,
+)
+from core.evidence.deletion_review import (
+    deletion_manifest_response,
+    deletion_review_context,
+    load_deletion_review,
     save_deletion_review,
 )
 from core.evidence.form_registry import TYPE_FIELDS, evidence_form

@@ -1,5 +1,6 @@
 """Counts and bounded previews shared by processing workloads."""
 
+from collections import Counter
 from dataclasses import dataclass
 
 from django.db.models import Count, QuerySet, Window
@@ -22,18 +23,23 @@ COMPLETED_PREVIEW_LIMIT = 3
 class WorkSection:
     """Supply active rows and totals to the overview alongside template data."""
 
-    active: QuerySet
+    active: dict[str, QuerySet]
     counts: dict
-    failures: list
+    failure_count: int
     context: dict
 
 
+def active_by_status(work, field="status"):
+    return {status: work.filter(**{field: status}) for status in ACTIVE_RUNS}
+
+
 def status_counts(work, field="status"):
-    return dict(work.values_list(field).annotate(count=Count("*")).order_by())
+    return Counter(dict(work.values_list(field).annotate(count=Count("*")).order_by()))
 
 
 def failure_preview(queryset):
     """Count only the actionable attempts represented in this section."""
-    return list(
-        queryset.annotate(current_count=Window(Count("*")))[: NEEDS_ATTENTION_LIMIT + 1]
+    rows = list(
+        queryset.annotate(current_count=Window(Count("*")))[:NEEDS_ATTENTION_LIMIT]
     )
+    return rows, rows[0].current_count if rows else 0

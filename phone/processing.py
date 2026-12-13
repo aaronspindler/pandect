@@ -7,7 +7,6 @@ from django.db.models import Case, Count, F, Q, Value, When
 
 from core.analysis.navigation import ProcessingPage
 from core.analysis.processing_sections import (
-    ACTIVE_RUNS,
     COMPLETED_PREVIEW_LIMIT,
     NEEDS_ATTENTION_LIMIT,
     PROCESSED_RUNS,
@@ -33,6 +32,24 @@ FAILED_CALL_IMPORTS = (
 )
 
 
+CALL_REVIEW = Q(status=CallHistoryImport.Status.REVIEW, document__is_archived=False)
+CALL_FAILURE = Q(status__in=FAILED_CALL_IMPORTS, document__is_archived=False)
+DAILY_QUEUED = ("pending", "queued")
+DAILY_UNFINISHED = (*DAILY_QUEUED, "running")
+
+
+def current_daily(case):
+    return case_daily_reports(case).filter(
+        current=True, configuration=daily_configuration(case)
+    )
+
+
+def active_daily(case):
+    if not daily_enabled(case):
+        return case_daily_reports(case).none()
+    return current_daily(case).filter(status__in=DAILY_UNFINISHED)
+
+
 def case_call_imports(case):
     return CallHistoryImport.objects.filter(
         case=case,
@@ -43,26 +60,20 @@ def case_call_imports(case):
 
 
 def daily_work(case, history_page):
-    reports = (
-        case_daily_reports(case)
-        .select_related("pair")
-        .defer("source_ids", "result", "execution")
+    def for_display(reports):
+        return reports.select_related("pair").defer("source_ids", "result", "execution")
+
+    active_reports = for_display(active_daily(case)).order_by("day", "pk")
+    finished_reports = for_display(
+        case_daily_reports(case).exclude(status__in=DAILY_UNFINISHED)
     )
-    current_reports = reports.filter(
-        current=True, configuration=daily_configuration(case)
-    )
-    unfinished = ("pending", *ACTIVE_RUNS)
-    active_reports = (
-        current_reports.filter(status__in=unfinished)
-        if daily_enabled(case)
-        else reports.none()
-    )
-    finished_reports = reports.exclude(status__in=unfinished)
-    daily_counts = Counter(status_counts(finished_reports))
+    daily_counts = status_counts(finished_reports)
     daily_counts.update(status_counts(active_reports))
     daily_counts["queued"] += daily_counts.pop("pending", 0)
-    failed_daily = failure_preview(
-        current_reports.filter(status="failed").order_by("-updated_at", "pk")
+    failed_daily, failure_count = failure_preview(
+        for_display(current_daily(case).filter(status="failed")).order_by(
+            "-updated_at", "pk"
+        )
     )
     completed_reports = finished_reports.filter(status__in=PROCESSED_RUNS).order_by(
         "-updated_at", "pk"
@@ -73,13 +84,16 @@ def daily_work(case, history_page):
     )
     recent_completed_reports = list(completed_reports[:COMPLETED_PREVIEW_LIMIT])
     return WorkSection(
-        active_reports,
+        {
+            "queued": active_reports.filter(status__in=DAILY_QUEUED),
+            "running": active_reports.filter(status="running"),
+        },
         daily_counts,
-        failed_daily,
+        failure_count,
         {
             "daily_history": daily_history,
-            "failed_daily": failed_daily[:NEEDS_ATTENTION_LIMIT],
-            "more_failed_daily": len(failed_daily) > NEEDS_ATTENTION_LIMIT,
+            "failed_daily": failed_daily,
+            "more_failed_daily": failure_count > NEEDS_ATTENTION_LIMIT,
             "completed_reports": recent_completed_reports,
         },
     )
@@ -98,47 +112,42 @@ def call_import_work(request, case, history_page):
             "is_running",
         )
     )
-    active_call_imports = call_imports.filter(status__in=ACTIVE_CALL_IMPORTS)
-    call_imports_to_review = call_imports.filter(
-        status=CallHistoryImport.Status.REVIEW,
-        document__is_archived=False,
-    )
-    failed_call_imports = failure_preview(
-        call_imports.filter(status__in=FAILED_CALL_IMPORTS, document__is_archived=False)
+    active = call_imports.filter(status__in=ACTIVE_CALL_IMPORTS)
+    call_imports_to_review = call_imports.filter(CALL_REVIEW)
+    failed_call_imports, failure_count = failure_preview(
+        call_imports.filter(CALL_FAILURE)
     )
     call_import_counts = call_imports.aggregate(
         queued=Count("pk", filter=Q(status__in=ACTIVE_CALL_IMPORTS, is_running=False)),
         running=Count("pk", filter=Q(status__in=ACTIVE_CALL_IMPORTS, is_running=True)),
         complete=Count("pk", filter=Q(status=CallHistoryImport.Status.COMPLETED)),
         failed=Count("pk", filter=Q(status__in=FAILED_CALL_IMPORTS)),
-        review=Count(
-            "pk",
-            filter=Q(
-                status=CallHistoryImport.Status.REVIEW, document__is_archived=False
-            ),
-        ),
+        review=Count("pk", filter=CALL_REVIEW),
     )
-    history_calls = call_imports
+    reviews = Paginator(call_imports_to_review, 10)
+    reviews.count = call_import_counts["review"]
     completed_calls = call_imports.filter(status=CallHistoryImport.Status.COMPLETED)
     call_import_history = history_page(
-        history_calls,
+        call_imports,
         ProcessingPage.CALL_IMPORTS,
         25,
         completed=completed_calls,
         failed=Q(status__in=FAILED_CALL_IMPORTS),
     )
     return WorkSection(
-        active_call_imports,
+        {
+            "queued": active.filter(is_running=False),
+            "running": active.filter(is_running=True),
+        },
         call_import_counts,
-        failed_call_imports,
+        failure_count,
         {
             "completed_calls": completed_calls[:COMPLETED_PREVIEW_LIMIT],
-            "call_reviews": Paginator(call_imports_to_review, 10).get_page(
+            "call_reviews": reviews.get_page(
                 request.GET.get(ProcessingPage.CALL_REVIEWS)
             ),
-            "failed_call_imports": failed_call_imports[:NEEDS_ATTENTION_LIMIT],
-            "more_failed_call_imports": len(failed_call_imports)
-            > NEEDS_ATTENTION_LIMIT,
+            "failed_call_imports": failed_call_imports,
+            "more_failed_call_imports": failure_count > NEEDS_ATTENTION_LIMIT,
             "call_import_history": call_import_history,
         },
     )
@@ -155,9 +164,7 @@ def private_import_work(case, user, can_edit):
         if can_edit
         else InstagramReview.objects.none()
     )
-    private_counts = (
-        Counter(status_counts(instagram, "stage")) if can_edit else Counter()
-    )
+    private_counts = status_counts(instagram, "stage") if can_edit else Counter()
     instagram_work = {
         stage: instagram.filter(stage=stage)[:5]
         for stage in ("draft", "queued", "failed", "complete")

@@ -1,11 +1,18 @@
+import hashlib
 import json
+import subprocess
+import sys
+from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
+from zipfile import ZipFile
 
 from django.test import SimpleTestCase
 
 from scripts import evaluate_frozen_writer_transfer as transfer
+from scripts import prepare_persuasion_writer_transfer as persuasion
+from scripts import prepare_wiki_writer_transfer as wiki
 from scripts.evaluate_writer_recovery import Search
 
 
@@ -31,6 +38,66 @@ def manifest(label, count):
 
 
 class FrozenWriterTransferTests(SimpleTestCase):
+    def test_preparation_commands_start_before_django_setup(self):
+        for module in (wiki, persuasion):
+            with self.subTest(command=module.__name__):
+                result = subprocess.run(
+                    [sys.executable, "-m", module.__name__, "--help"],
+                    cwd=Path(__file__).resolve().parents[2],
+                    env={},
+                    capture_output=True,
+                    text=True,
+                    timeout=15,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn("--output-dir", result.stdout)
+
+    def test_preparation_checks_both_digests_before_writing_numbered_rosters(self):
+        source = manifest("source", 1)
+        roster = manifest("café", 1)
+        root = Path(self.enterContext(TemporaryDirectory()))
+        path = root / "source.json"
+        path.write_text(json.dumps(source))
+        archive = root / "data.zip"
+        with ZipFile(archive, "w") as data:
+            data.writestr("study.json", "{}")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        model = {"source_sha256": transfer._digest(source)}
+        for module, builder, prefix in (
+            (wiki, "rosters", "cga-wiki"),
+            (persuasion, "prepare", "persuasion-transfer"),
+        ):
+            destination = root / prefix
+            args = [
+                "prepare",
+                str(archive),
+                "--source",
+                str(path),
+                "--output-dir",
+                str(destination),
+            ]
+            with (
+                self.subTest(prefix=prefix),
+                patch("sys.argv", args),
+                patch("sys.stderr", StringIO()),
+                patch("sys.stdout", StringIO()),
+                patch.object(module, builder, return_value=[roster]) as prepare,
+            ):
+                with self.assertRaises(SystemExit):
+                    module.main()
+                with patch.object(transfer, "frozen_model", return_value=model):
+                    with self.assertRaises(SystemExit):
+                        module.main()
+                    prepare.assert_not_called()
+                    self.assertFalse(destination.exists())
+                    with patch.object(module, "ARCHIVE_SHA256", digest):
+                        module.main()
+                self.assertEqual(prepare.call_args.args[1], source["documents"])
+                output = destination / f"{prefix}-1.json"
+                self.assertEqual(
+                    output.read_text(), json.dumps(roster, ensure_ascii=False) + "\n"
+                )
+
     def test_model_is_exact_and_modified_cutoff_is_rejected(self):
         frozen = transfer.frozen_model()
         self.assertEqual(frozen["cutoff"], 3.1452554792101637)

@@ -119,6 +119,7 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
         return os.environ.get("PANDECT_BROWSER_ENGINES", "chromium,webkit").split(",")
 
     def authenticate(self, context):
+        self.use_activity_polling(context)
         context.add_cookies(
             [
                 {
@@ -1142,8 +1143,6 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
                         )
 
                 context.route("**/*", serve)
-                # The WSGI fixture exercises the map with polling.
-                context.add_init_script("window.EventSource = undefined;")
                 page = context.new_page()
                 errors = []
                 page.on(

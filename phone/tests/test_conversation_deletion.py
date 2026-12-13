@@ -14,6 +14,7 @@ from django.utils import timezone
 from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
 from core.evidence import deletion
+from core.evidence.deletion_plan import CASE_CONFLICT
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
@@ -325,7 +326,7 @@ class ConversationDeletionTests(EvidenceTestMixin, TestCase):
         self.deliver("preparing")
 
         review = self.client.get(response.url, {"download": "manifest"})
-        self.assertContains(review, deletion.CASE_CONFLICT)
+        self.assertContains(review, CASE_CONFLICT)
         self.assertNotContains(review, str(foreign_batch.pk))
         self.assertTrue(self.still_exists(message))
         self.assertTrue(self.still_exists(grouping))

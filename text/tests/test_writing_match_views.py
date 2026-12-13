@@ -11,7 +11,13 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.models import CommunicationContext, TextMessageEvidence
+from text.analysis.attributed_sources import (
+    confirmed_writing_originals,
+    writing_originals,
+)
 from text.analysis.writing_match import compare_writing
+from text.analysis.writing_samples import sequence_messages, verify_writing_original
+from text.writing_match_views import _references
 
 SAMPLE = (
     "Before dawn our noisy kettle rattled on the kitchen table. A small brown "
@@ -47,6 +53,19 @@ class WritingMatchViewTests(EvidenceViewTestMixin, TestCase):
             title=title,
             body=body,
         )
+
+    def test_checksum_verification_never_fetches_a_field_per_message(self):
+        for _ in range(5):
+            self.message(self.person)
+        with self.assertNumQueries(1):
+            _, _, coverage = _references(writing_originals(self.case), [self.person])
+            self.assertEqual(coverage["sampled_messages"], 5)
+        with self.assertNumQueries(1):
+            rows = list(sequence_messages(confirmed_writing_originals(self.case), 2049))
+            self.assertEqual(len(rows), 5)
+            for row in rows:
+                verify_writing_original(row, row.excerpt)
+                self.assertEqual(row.sender, self.person)
 
     def test_compares_live_originals_without_saved_reports_and_returns_sources(self):
         self.login("editor")
@@ -134,9 +153,9 @@ class WritingMatchViewTests(EvidenceViewTestMixin, TestCase):
         self.message(self.person, body="w" * 22, title="Too long")
         newest = self.message(self.person, body="more text", title="Most recent")
         with (
-            patch("text.writing_match_views.MAX_MESSAGES", 3),
-            patch("text.writing_match_views.MAX_MESSAGE_CHARS", 20),
-            patch("text.writing_match_views.MAX_PERSON_CHARS", 15),
+            patch("text.analysis.writing_samples.MAX_MESSAGES", 3),
+            patch("text.analysis.writing_samples.MAX_MESSAGE_CHARS", 20),
+            patch("text.analysis.writing_samples.MAX_PERSON_CHARS", 15),
         ):
             response = self.client.post(self.address(), {"sample": SAMPLE})
             self.assertEqual(response.status_code, 200)
@@ -164,8 +183,8 @@ class WritingMatchViewTests(EvidenceViewTestMixin, TestCase):
         for person in (self.person, self.peer, extra):
             self.message(person)
         with (
-            patch("text.writing_match_views.MAX_PEOPLE", 2),
-            patch("text.writing_match_views.MAX_CHOICES", 2),
+            patch("text.analysis.writing_samples.MAX_PEOPLE", 2),
+            patch("text.analysis.writing_samples.MAX_CHOICES", 2),
         ):
             url = self.address(person=extra.pk)
             initial = self.client.get(url)

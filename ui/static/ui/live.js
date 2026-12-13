@@ -240,12 +240,12 @@
         if (needsFragment) {
           fragmentDue = true;
           const requestedUrl = location.href;
-          const fragment = await fetch(requestedUrl, {...options, headers: {"X-Pandect-Live": "1", Accept: "text/html"}});
-          if (!checkAccess(fragment)) return;
+          const fragment = await window.PandectPrivateSession.fetchHTML(requestedUrl, {
+            signal: controller.signal, headers: {"X-Pandect-Live": "1"},
+          });
+          if (!fragment || stopped) return;
           if (fragment.headers.get("X-Pandect-Live") !== "1") throw Error("Update unavailable");
-          const html = await fragment.text();
-          if (stopped) return;
-          const next = new DOMParser().parseFromString(html, "text/html");
+          const next = fragment.page;
           if (requestedUrl !== location.href) {
             forceNext = true;
             if (loadSaved) refreshSaved = true;
@@ -306,8 +306,10 @@
       }
     }
     function forceRefresh() {
-      if (stopped || paused()) return;
-      forceNext = true;
+      if (stopped) return;
+      // A missing page still needs an access check while progress is paused.
+      snapshotDue = true;
+      forceNext = !paused();
       refresh();
     }
     savedControls?.addEventListener("click", event => {

@@ -13,6 +13,7 @@ from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+from core.analysis.batch_submission import start_case_analysis
 from core.attempts import verify_interruption, worker_attempt
 from core.storage import file_integrity, retain_uploaded_originals, staged_file_upload
 from document.models import DocumentEvidence
@@ -503,7 +504,6 @@ def _publish(batch, started):
         current.completed_at = current.finished_at = timezone.now()
         current.processed_rows = current.row_count
         current.save()
-        from core.analysis.bulk import start_case_analysis
         from core.analysis.reprocessing import analysis_scope
         from geo.trip_processing import invalidate_vehicle_trips
 

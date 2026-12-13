@@ -13,6 +13,12 @@ from django.http import Http404
 
 from cases.permissions import get_case, require_verified_email
 from core.analysis.approval import require_transfer_review, transfer_confirmation
+from core.analysis.batch_progress import (
+    preparation_error_code,
+    retained_cursor_time,
+    save_source_cursor,
+)
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
     GEOGRAPHIC,
@@ -32,7 +38,12 @@ from core.analysis.history import (
 )
 from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
-from core.analysis.source_limits import check_material_size
+from core.analysis.source_limits import (
+    MODEL_WINDOW,
+    WORDING_WINDOW,
+    check_material_size,
+    text_groups,
+)
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
 from core.analysis.source_selection import snapshot_source_references
 from core.analysis.sources import source_id
@@ -41,7 +52,6 @@ from core.evidence.types import CALL_KINDS, COMMUNICATION_KINDS, KINDS, LOCATION
 from core.models import AnalysisRun, CaseAnalysisBatch
 from core.storage import private_file
 from phone.models import CallEvidenceAttachment
-from text.analysis import passages
 
 MODEL_PARAMETERS = {
     "transcription": {},
@@ -195,7 +205,6 @@ def start_reprocessing(
             "Reprocessing for these evidence types is already in progress. "
             "Follow its progress in Processing."
         )
-    from core.analysis.bulk import start_case_analysis
 
     return start_case_analysis(actor, case.pk, submission_id=submission_id, scope=scope)
 
@@ -217,7 +226,6 @@ def _source_time_field(kind, additions):
 
 
 def _next_page(batch, case):
-    from core.analysis.bulk import retained_cursor_time
 
     call_history = batch.scope["type"] == "call-history"
     phases = [
@@ -289,27 +297,12 @@ def _next_page(batch, case):
 
 
 def _error(batch, kind, evidence_id, code, *, operation=""):
-    # Reprocessing counts failed preparation attempts, independently of its
-    # bounded error sample. Legacy local batches keep counting unavailable sources.
-    batch.unavailable_sources += 1
-    if len(batch.preparation_errors) < 100:
-        batch.preparation_errors.append(
-            {
-                "kind": kind,
-                "evidence_id": str(evidence_id),
-                "operation": operation,
-                "message": error_message(code),
-            }
-        )
-
-
-def _preparation_error_code(error):
-    if isinstance(error, AnalysisError) or (
-        isinstance(error, ValidationError)
-        and getattr(error, "code", "") == "source_material_limit"
-    ):
-        return error.code
-    return "source_unavailable"
+    batch.record_preparation_error(
+        error_message(code),
+        kind=kind,
+        evidence_id=str(evidence_id),
+        operation=operation,
+    )
 
 
 def _followup_allowed(batch, previous_run, operation):
@@ -386,7 +379,7 @@ def _queue(
             batch,
             choices[0]["kind"],
             choices[0]["id"],
-            _preparation_error_code(error),
+            preparation_error_code(error),
             operation=operation,
         )
     else:
@@ -424,18 +417,6 @@ def _has_model_route(batch, operation):
     return f"{operation}:gateway" in batch.scope["executions"]
 
 
-def _groups(entries, *, count, characters):
-    group, size = [], 0
-    for choice, length in entries:
-        if group and (len(group) >= count or size + length > characters):
-            yield group
-            group, size = [], 0
-        group.append(choice)
-        size += length
-    if group:
-        yield group
-
-
 def _text_checks(
     batch,
     entries,
@@ -462,9 +443,8 @@ def _text_checks(
         previous_run=previous_run,
         source_cache=source_cache,
     )
-    limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
     local_checks = batch.scope.get("mode") != "external"
-    for choices in _groups(entries, count=limit, characters=1_000_000):
+    for choices in text_groups(entries):
         if local_checks:
             queue("entities", choices)
             queue(
@@ -486,11 +466,7 @@ def _text_checks(
                     queue("sessions", group, parameters)
                 queue("comm_patterns", group, parameters)
     if local_checks:
-        for choices in _groups(
-            entries,
-            count=min(passages.MAX_SOURCES, limit),
-            characters=passages.MAX_CHARACTERS,
-        ):
+        for choices in text_groups(entries, **WORDING_WINDOW):
             selection, parameters = choices, {}
             if history and _followup_allowed(batch, previous_run, "wording_search"):
                 case, rows = history
@@ -506,7 +482,7 @@ def _text_checks(
                 or batch.scope.get("analysis_version") != ANALYSIS_VERSION
             ):
                 queue("copied_text", selection, parameters)
-    for choices in _groups(entries, count=min(20, limit), characters=16_000):
+    for choices in text_groups(entries, **MODEL_WINDOW):
         models("text_topics", choices, {"include_summary": True})
         models("content_events", choices)
         models("narrative_relationships", choices)
@@ -549,8 +525,7 @@ def _history_communication(
         minutes=minutes,
         include_calls=minutes == 10,
         session_replies=minutes == 60,
-        count=20 if model else None,
-        characters=16_000 if model else 1_000_000,
+        **(MODEL_WINDOW if model else {}),
         anchor_chars=sum(len(body) for _, body in selected),
     )
     return combined, comparison_parameters(choices, combined, parameters)
@@ -607,13 +582,12 @@ def _communication_checks(batch, case, kind, rows, choices, source_cache):
     if not _has_model_route(batch, "conversation_link"):
         return
     # Model bounds apply to whole originals; never truncate message bodies.
-    for group in _groups(
+    for group in text_groups(
         [
             (choice, len(getattr(row, "body", "")))
             for row, choice in zip(rows, choices, strict=True)
         ],
-        count=min(20, settings.PANDECT_ANALYSIS_MAX_SOURCES),
-        characters=16_000,
+        **MODEL_WINDOW,
     ):
         extras = [choice for choice in combined if choice["kind"] != kind]
         # Other message bodies have not been included in this chunk's character bound.
@@ -636,7 +610,6 @@ def _communication_checks(batch, case, kind, rows, choices, source_cache):
 
 def prepare_reprocessing(batch, case):
     """Prepare one bounded group inside the batch cursor's transaction."""
-    from core.analysis.bulk import save_source_cursor
 
     if batch.scope.get("analysis_version") != ANALYSIS_VERSION:
         validate_reprocessing_executions(batch)
@@ -668,7 +641,7 @@ def prepare_added_evidence(batch, case):
             if attachment is None:
                 raise Http404
     except (AnalysisError, Http404) as error:
-        code = error.code if isinstance(error, AnalysisError) else "source_unavailable"
+        code = preparation_error_code(error)
         _error(batch, kind, evidence_id, code)
     else:
         batch.source_kind = kind
@@ -706,7 +679,6 @@ def prepare_added_evidence(batch, case):
 
 
 def prepare_vehicle_import(batch, case):
-    from core.analysis.bulk import retained_cursor_time, save_source_cursor
     from core.analysis.import_checks import imported_sources
 
     kind, observations = imported_sources(case, batch.scope)
@@ -768,7 +740,7 @@ def _prepare_sources(batch, case, kind, additions, rows):
             snapshots = snapshot_source_references(case, [choice])
             (source,) = resolve_snapshots(snapshots, case, cache=source_cache)
         except (AnalysisError, ValidationError, Http404) as error:
-            _error(batch, kind, item_id, _preparation_error_code(error))
+            _error(batch, kind, item_id, preparation_error_code(error))
             processed += 1
             continue
         processed += 1

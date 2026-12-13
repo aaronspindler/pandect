@@ -1,52 +1,15 @@
 """Deterministic vehicle-location coverage, timing, and telemetry reports."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 
-from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 
 from core.analysis.reports import report
-from core.tests.testing import EvidenceViewTestMixin
-from document.models import DocumentEvidence
-from geo.models import VehicleLocationEvidence, VehicleLocationImport
-
-INSTANT = datetime(2026, 10, 27, 12, tzinfo=UTC)
+from core.analysis.tests.report_fixtures import INSTANT, ReportTestMixin
+from geo.models import VehicleLocationEvidence
 
 
-class VehicleReportTests(EvidenceViewTestMixin, TestCase):
-    def batch(self):
-        document = DocumentEvidence.objects.create(
-            case=self.case,
-            uploaded_by=self.users["owner"],
-            title="Synthetic CSV",
-            file=SimpleUploadedFile("synthetic.csv", b"retained csv bytes"),
-        )
-        return VehicleLocationImport.objects.create(
-            case=self.case,
-            uploaded_by=self.users["owner"],
-            document=document,
-            timezone="UTC",
-        )
-
-    def observation(self, **values):
-        if values.get("is_archived"):
-            values |= {
-                "archive_changed_at": INSTANT,
-                "archive_changed_by": self.users["owner"],
-            }
-        return VehicleLocationEvidence.objects.create(
-            **(
-                {
-                    "case": self.case,
-                    "uploaded_by": self.users["owner"],
-                    "title": "Synthetic observation",
-                    "vehicle": self.vehicle,
-                    "address": "10 Example Street",
-                }
-                | values
-            )
-        )
-
+class VehicleReportTests(ReportTestMixin, TestCase):
     def test_vehicle_findings_preserve_unknown_zero_order_gaps_and_provenance(self):
         batch = self.batch()
         raw = {"Heading": " nw ", "Trigger": "Ignition On", "Time Summary": "51m"}

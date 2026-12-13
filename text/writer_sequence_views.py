@@ -6,8 +6,8 @@ from uuid import UUID
 from django import forms
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import F, Q, Value
-from django.db.models.functions import Concat, Substr
+from django.db.models import Q, Value
+from django.db.models.functions import Concat
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.debug import sensitive_post_parameters
@@ -18,18 +18,9 @@ from config.access import product_login_required
 from core.evidence.source_clocks import attach_message_dates
 from people.choices import record_labels
 from people.models import Person
+from text.analysis import writing_samples as samples
 from text.analysis.attributed_sources import confirmed_writing_originals
 from text.analysis.writer_sequence import SequenceMessage, compare_sequence
-from text.writing_match_views import (
-    MAX_CHOICES,
-    MAX_MESSAGE_CHARS,
-    MAX_MESSAGES,
-    MAX_PERSON_CHARS,
-    _name_choices,
-    require_current_writing_case,
-    verify_writing_original,
-    writing_conversation,
-)
 
 MAX_SAMPLE_CHARS = 8000
 PAGE_SIZE = 20
@@ -114,43 +105,19 @@ def _assignments(data, form):
             break
         roles[pk] = values[0]
         counts[values[0]] += 1
-        if len(roles) > 3 * MAX_MESSAGES:
+        if len(roles) > 3 * samples.MAX_MESSAGES:
             break
-    if counts and max(counts.values()) > MAX_MESSAGES:
-        form.add_error(None, f"Choose up to {MAX_MESSAGES} messages in each role.")
+    if counts and max(counts.values()) > samples.MAX_MESSAGES:
+        form.add_error(
+            None, f"Choose up to {samples.MAX_MESSAGES} messages in each role."
+        )
     return roles
-
-
-def _message_rows(originals, body_chars):
-    fields = ("first_name", "last_name", "email", "phone_number")
-    return (
-        originals.select_related("sender", "recipient")
-        .only(
-            "pk",
-            "title",
-            "sha256",
-            "occurred_at",
-            "group_source_id",
-            "image_source_anchor",
-            *(
-                f"{relation}__{field}"
-                for relation in ("sender", "recipient")
-                for field in fields
-            ),
-        )
-        .annotate(
-            excerpt=Substr("body", 1, body_chars),
-            native_thread=F("communication_context__native_thread_id"),
-            source_parser=F("communication_context__parser_version"),
-        )
-        .order_by(F("occurred_at").asc(nulls_last=True), "pk")
-    )
 
 
 def _sequence_conversation(row):
     # The same two participants can use several channels or reported threads.
     # Keep unknown and known thread IDs separate, even for a direct pair.
-    key = writing_conversation(row)
+    key = samples.writing_conversation(row)
     if not key:
         return None
     channel = (row.source_parser or "").partition("-")[0]
@@ -191,12 +158,12 @@ def _comparison(form, people, selected, roles):
     sample, displayed = [], []
     for row in selected:
         role = roles.get(row.pk)
-        limit = MAX_MESSAGE_CHARS if role in writers else MAX_SAMPLE_CHARS
+        limit = samples.MAX_MESSAGE_CHARS if role in writers else MAX_SAMPLE_CHARS
         if len(row.excerpt) > limit:
             raise ValidationError(
                 f"A selected message exceeds the {limit:,}-character limit."
             )
-        verify_writing_original(row, row.excerpt)
+        samples.verify_writing_original(row, row.excerpt)
         if role is None:
             continue  # The anchor identifies a conversation; it contributes no writing.
         characters[role] += len(row.body)
@@ -210,9 +177,10 @@ def _comparison(form, people, selected, roles):
         else:
             sample.append(item)
             displayed.append({"body": row.body, "id": row.pk, "title": row.title})
-    if any(characters[role] > MAX_PERSON_CHARS for role in writers):
+    if any(characters[role] > samples.MAX_PERSON_CHARS for role in writers):
         raise ValidationError(
-            f"Limit each writer’s references to {MAX_PERSON_CHARS:,} characters."
+            "Limit each writer’s references to "
+            f"{samples.MAX_PERSON_CHARS:,} characters."
         )
     if characters["disputed"] > MAX_SAMPLE_CHARS:
         raise ValidationError(
@@ -234,9 +202,9 @@ def _comparison(form, people, selected, roles):
             if body := line.strip():
                 sample.append(SequenceMessage(body, conversation, None))
                 displayed.append({"body": body, "id": None, "title": None})
-        if len(sample) > MAX_MESSAGES:
+        if len(sample) > samples.MAX_MESSAGES:
             raise ValidationError(
-                f"Paste up to {MAX_MESSAGES} messages in the disputed sequence."
+                f"Paste up to {samples.MAX_MESSAGES} messages in the disputed sequence."
             )
     else:
         contexts = {item.conversation for item in sample}
@@ -296,8 +264,8 @@ def writer_sequence(request, case_id):
         if submitted
         else []
     )
-    choices = _name_choices(roster, names, pinned, focus)
-    people = {p.pk: p for p in choices[:MAX_CHOICES]}
+    choices = samples.name_choices(roster, names, pinned, focus)
+    people = {p.pk: p for p in choices[: samples.MAX_CHOICES]}
     form = WriterSequenceForm(
         data,
         people=people,
@@ -327,7 +295,9 @@ def writer_sequence(request, case_id):
     if anchor:
         selected_ids.add(anchor)
     selected = list(
-        _message_rows(originals.filter(pk__in=selected_ids), MAX_SAMPLE_CHARS + 1)
+        samples.sequence_messages(
+            originals.filter(pk__in=selected_ids), MAX_SAMPLE_CHARS + 1
+        )
     )
     if len(selected) != len(selected_ids):
         form.add_error(
@@ -340,12 +310,12 @@ def writer_sequence(request, case_id):
     if compare and form.is_valid():
         try:
             result = _comparison(form, people, selected, roles)
-            require_current_writing_case(request.user, case)
+            samples.require_current_writing_case(request.user, case)
         except ValidationError as error:
             result = None
             form.add_error(None, error)
     page = Paginator(
-        _message_rows(_matching(originals, search), 220), PAGE_SIZE
+        samples.sequence_messages(_matching(originals, search), 220), PAGE_SIZE
     ).get_page(page_number)
     message_rows = list(page)
     attach_message_dates(case, message_rows)
@@ -376,12 +346,12 @@ def writer_sequence(request, case_id):
             "message_rows": message_rows,
             "selected_rows": selected_rows,
             "result": result,
-            "name_filter_needed": people_count > MAX_CHOICES,
+            "name_filter_needed": people_count > samples.MAX_CHOICES,
             "selection_counts": {role: counts[role] for role in ROLES},
             "people_count": people_count,
-            "message_limit": MAX_MESSAGES,
-            "message_char_limit": MAX_MESSAGE_CHARS,
-            "person_char_limit": MAX_PERSON_CHARS,
+            "message_limit": samples.MAX_MESSAGES,
+            "message_char_limit": samples.MAX_MESSAGE_CHARS,
+            "person_char_limit": samples.MAX_PERSON_CHARS,
             "sample_char_limit": MAX_SAMPLE_CHARS,
         },
         status=400 if submitted and form.errors else 200,

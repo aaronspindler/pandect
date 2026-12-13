@@ -7,7 +7,8 @@ from django.test import TestCase
 from django.utils import timezone
 
 from cases.deletion import CaseDeletionBlocked, delete_case_record
-from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletion
+from core.evidence.deletion import execute_deletion, plan_deletion
+from core.evidence.deletion_plan import CASE_CONFLICT
 from core.evidence.queries import scoped_evidence
 from core.storage import canonical_bytes
 from core.tests.testing import EvidenceTestMixin

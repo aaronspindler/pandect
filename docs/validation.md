@@ -261,8 +261,10 @@ hygiene, and runs static and automation contract checks. Full runs also exercise
   unavailable. A [separate workflow](../.github/workflows/security.yml) runs both
   audits weekly and on demand.
 
-The workflow owns uv cache settings and native BuildKit cache scopes. CI removes
-its locally built smoke image after the test and tears down its Buildx builder
+The [shared uv action](../.github/actions/setup-uv/action.yml) pins uv, requires
+checksums and restores the dependency cache. The workflows choose which jobs
+can save it and own the native BuildKit cache scopes. CI removes its locally
+built smoke image after the test and tears down its Buildx builder
 at job exit. [CD](operations.md#continuous-deployment)
 builds again from the tested source and uses the matching architecture's cache.
 Full CI jobs restore caches and the designated `main` push jobs save them.

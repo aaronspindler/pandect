@@ -20,9 +20,9 @@ from text.analysis.attributed_sources import (
 )
 from text.analysis.authorship_pilot import DEFAULT_COUNTS, run_pilot
 from text.analysis.writer_sequence import SequenceMessage
-from text.writer_sequence_views import _message_rows
-from text.writing_match_views import (
+from text.analysis.writing_samples import (
     MAX_MESSAGE_CHARS,
+    sequence_messages,
     verify_writing_original,
     writing_conversation,
 )
@@ -122,7 +122,7 @@ def _read_histories(case, labels, selections):
     if max(totals) > MAX_WRITER_CHARS:
         raise CommandError(f"Limit each writer to {MAX_WRITER_CHARS:,} characters.")
 
-    originals = list(_message_rows(sources, MAX_MESSAGE_CHARS + 1))
+    originals = list(sequence_messages(sources, MAX_MESSAGE_CHARS + 1))
     if len(originals) != len(assignment):
         raise CommandError("One or more selected originals are unavailable.")
     attach_message_dates(case, originals)

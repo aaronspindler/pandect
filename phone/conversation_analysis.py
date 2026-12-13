@@ -110,12 +110,56 @@ def conversation_analysis_context(
     findings, inline, shared, timing_only_count = _finding_selection(
         case, messages, show_weak=show_weak
     )
-    visible_ids = {item.pk for item in visible_messages}
-    previews = {}
-    reasons = {}
+    previews, reasons, selected_page, load_on_open = _message_previews(
+        case, messages, visible_messages, inline, selected, params.get("analysis_page")
+    )
+    shared_page_number = params.get("conversation_analysis_page")
+    shared_page, shared_reasons = _shared_preview(case, shared, shared_page_number)
+    reasons.update(shared_reasons)
+    displayed_ids = set(shared_reasons)
+    for preview in previews.values():
+        displayed_ids.update(preview["finding_ids"])
+    row_by_id = _displayed_rows(
+        case, messages, findings, displayed_ids, reasons, params
+    )
+    for message in visible_messages:
+        preview = previews[message.pk]
+        message_rows = [row_by_id[pk] for pk in preview["finding_ids"]]
+        anchor = f"#message-analysis-{message.pk}"
+        paginated = selected_page if selected and selected.pk == message.pk else None
+        message.analysis = _analysis_panel(
+            message_rows,
+            preview["count"],
+            paginated,
+            params,
+            "analysis_page",
+            anchor,
+            message=str(message.pk),
+        )
+        message.analysis["load_on_open"] = load_on_open and message != selected
+    conversation_analysis = _analysis_panel(
+        [row_by_id[pk] for pk in shared_reasons],
+        shared_page.paginator.count,
+        shared_page,
+        params,
+        "conversation_analysis_page",
+        "#conversation-analysis",
+    )
+    return {
+        "conversation_analysis": conversation_analysis,
+        "conversation_timing_only_count": timing_only_count,
+        "show_timing_only_findings": show_weak,
+        "finding_visibility_url": _context_url(
+            params,
+            "#conversation-finding-visibility",
+            weak="" if show_weak else "1",
+            analysis_page="",
+            conversation_analysis_page=1,
+        ),
+    }
 
-    # Each limited subquery sees all eligible findings for its message, so the
-    # preview and the expanded list pick exactly the same representatives.
+
+def _inline_ranking(case, inline, visible_ids, selected):
     visible_inline = inline.filter(
         sources__case=case,
         sources__kind="text-message",
@@ -142,6 +186,17 @@ def conversation_analysis_context(
         match_digests = {digest for _, _, digest in visible_keys}
     context = ranking.review_context(visible_inline, case, match_digests=match_digests)
 
+    return visible_inline, context, load_panels_on_open
+
+
+def _message_previews(case, messages, visible_messages, inline, selected, page_number):
+    visible_ids = {item.pk for item in visible_messages}
+
+    visible_inline, context, load_on_open = _inline_ranking(
+        case, inline, visible_ids, selected
+    )
+
+    # The preview and expanded page must rank the same set of eligible findings.
     def message_findings(message_id):
         eligible = visible_inline.filter(message_id=message_id)
         return ranking.rank_findings(eligible, case, context=context)
@@ -153,6 +208,8 @@ def conversation_analysis_context(
             :PREVIEW_COUNT
         ]
     )
+    previews = {}
+    reasons = {}
     for message_id, rows in (
         messages.filter(pk__in=visible_ids)
         .annotate(finding_preview=ArraySubquery(preview_rows))
@@ -170,28 +227,31 @@ def conversation_analysis_context(
     if previews.keys() != visible_ids:
         raise Http404("Messages changed. Reopen the conversation and try again.")
     selected_page = None
-    if selected is not None and params.get("analysis_page"):
+    if selected is not None and page_number:
         if selected.pk not in previews:
             raise Http404("Message unavailable. Reopen the conversation and try again.")
         selected_page = Paginator(message_findings(selected.pk), PER_PAGE).get_page(
-            params["analysis_page"]
+            page_number
         )
         expanded = dict(selected_page.object_list.values_list("pk", "review_reason"))
         reasons.update(expanded)
         previews[selected.pk]["finding_ids"] = list(expanded)
-    shared_page_number = params.get("conversation_analysis_page")
+    return previews, reasons, selected_page, load_on_open
+
+
+def _shared_preview(case, shared, page_number):
     shared_page = Paginator(ranking.rank_findings(shared, case), PER_PAGE).get_page(
-        shared_page_number
+        page_number
     )
     shared_selection = shared_page.object_list
-    if not shared_page_number:
+    if not page_number:
         shared_selection = shared_selection[:PREVIEW_COUNT]
     shared_reasons = dict(shared_selection.values_list("pk", "review_reason"))
-    reasons.update(shared_reasons)
-    shared_ids = list(shared_reasons)
-    displayed_ids = set(shared_ids)
-    for item in previews.values():
-        displayed_ids.update(item["finding_ids"])
+    return shared_page, shared_reasons
+
+
+def _displayed_rows(case, messages, findings, displayed_ids, reasons, params):
+    show_weak = params.get("weak") == "1"
     displayed = list(
         findings.filter(pk__in=displayed_ids)
         .annotate(
@@ -216,33 +276,7 @@ def conversation_analysis_context(
     )
     row_by_id = {}
     for finding, row in zip(displayed, rows, strict=True):
-        raw = finding.raw_item
-        if (
-            not isinstance(raw, dict)
-            or not isinstance(raw.get("values", {}), dict)
-            or any(source["archived"] for source in row["sources"])
-        ):
-            row.update(
-                unavailable=True,
-                label="Finding unavailable",
-                preview="",
-                excerpt="",
-                sources=[],
-            )
-        row["ai_suggestion"] = not row["unavailable"] and is_ai_suggestion(
-            finding.operation, raw
-        )
-        row["review_reason"] = "" if row["unavailable"] else reasons[finding.pk]
-        text = raw.get("text", "") if not row["unavailable"] else ""
-        text = text.strip() if isinstance(text, str) else ""
-        if row["ai_suggestion"]:
-            text = participant_text(
-                text,
-                row.get("participant_names", {}),
-                operation=finding.operation,
-            )
-        row["text"] = text[:1000] or row["preview"]
-        row["text_truncated"] = len(text) > 1000
+        _add_finding_text(finding, row, reasons[finding.pk])
         message_sources = [
             {
                 "title": item["title"],
@@ -261,62 +295,51 @@ def conversation_analysis_context(
         row["message_sources"] = message_sources[:PREVIEW_COUNT]
         row["additional_message_sources"] = max(0, len(message_sources) - PREVIEW_COUNT)
         row_by_id[finding.pk] = row
-    for message in visible_messages:
-        preview = previews[message.pk]
-        message_rows = [row_by_id[pk] for pk in preview["finding_ids"]]
-        anchor = f"#message-analysis-{message.pk}"
-        paginated = selected_page if selected and selected.pk == message.pk else None
-        message.analysis = {
-            "load_on_open": load_panels_on_open and message != selected,
-            "count": preview["count"],
-            "rows": message_rows,
-            "page_obj": paginated,
-            "more_url": _context_url(
-                params, anchor, message=str(message.pk), analysis_page=1
-            )
-            if paginated is None and preview["count"] > PREVIEW_COUNT
-            else "",
-            "previous_url": "",
-            "next_url": "",
-        }
-        if paginated is not None:
-            paginated.object_list = message_rows
-            message.analysis.update(
-                _page_links(
-                    paginated,
-                    params,
-                    "analysis_page",
-                    anchor,
-                    message=str(message.pk),
-                )
-            )
-    shared_rows = [row_by_id[pk] for pk in shared_ids]
-    shared_page.object_list = shared_rows
-    conversation_analysis = {
-        "count": shared_page.paginator.count,
-        "rows": shared_rows,
-        "page_obj": shared_page if shared_page_number else None,
-        "more_url": _context_url(
-            params, "#conversation-analysis", conversation_analysis_page=1
+    return row_by_id
+
+
+def _add_finding_text(finding, row, reason):
+    raw = finding.raw_item
+    if (
+        not isinstance(raw, dict)
+        or not isinstance(raw.get("values", {}), dict)
+        or any(source["archived"] for source in row["sources"])
+    ):
+        row.update(
+            unavailable=True,
+            label="Finding unavailable",
+            preview="",
+            excerpt="",
+            sources=[],
         )
-        if not shared_page_number and shared_page.paginator.count > PREVIEW_COUNT
-        else "",
-        **_page_links(
-            shared_page,
-            params,
-            "conversation_analysis_page",
-            "#conversation-analysis",
-        ),
-    }
+    row["ai_suggestion"] = not row["unavailable"] and is_ai_suggestion(
+        finding.operation, raw
+    )
+    row["review_reason"] = "" if row["unavailable"] else reason
+    text = raw.get("text", "") if not row["unavailable"] else ""
+    text = text.strip() if isinstance(text, str) else ""
+    if row["ai_suggestion"]:
+        text = participant_text(
+            text,
+            row.get("participant_names", {}),
+            operation=finding.operation,
+        )
+    row["text"] = text[:1000] or row["preview"]
+    row["text_truncated"] = len(text) > 1000
+
+
+def _analysis_panel(rows, count, page, params, parameter, anchor, **changes):
+    expanded = page is not None and params.get(parameter)
+    links = {"previous_url": "", "next_url": ""}
+    if page is not None:
+        page.object_list = rows
+        links = _page_links(page, params, parameter, anchor, **changes)
     return {
-        "conversation_analysis": conversation_analysis,
-        "conversation_timing_only_count": timing_only_count,
-        "show_timing_only_findings": show_weak,
-        "finding_visibility_url": _context_url(
-            params,
-            "#conversation-finding-visibility",
-            weak="" if show_weak else "1",
-            analysis_page="",
-            conversation_analysis_page=1,
-        ),
+        "count": count,
+        "rows": rows,
+        "page_obj": page if expanded else None,
+        "more_url": _context_url(params, anchor, **changes, **{parameter: 1})
+        if not expanded and count > PREVIEW_COUNT
+        else "",
+        **links,
     }

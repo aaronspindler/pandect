@@ -6,6 +6,7 @@ from core.models import HostedSearchItem, HostedSearchSource
 
 from . import cloudflare, lifecycle, material
 from .cloudflare import HostedSearchError
+from .policy import active_case
 from .receipt_keys import RECEIPT_FILENAME, is_signed_receipt
 
 
@@ -81,7 +82,7 @@ def stage_removal(checkpoint, row, item=None):
 def remove_obsolete(case, index, items, checkpoint):
     remote_id = checkpoint.pending_delete_id
     path = cloudflare.item_path(remote_id)
-    lifecycle.active(index)
+    active_case(index)
     row = cloudflare.request(index, "GET", path, missing_ok=True)
     if row is None:
         return True
@@ -100,9 +101,9 @@ def remove_obsolete(case, index, items, checkpoint):
     elif not (checkpoint.repair_item or is_signed_receipt(index, match)):
         raise HostedSearchError("search_inventory_unmanaged")
     if row.get("next_action") != "DELETE":
-        lifecycle.active(index)
+        active_case(index)
         cloudflare.request(index, "DELETE", path, missing_ok=True)
-    lifecycle.active(index)
+    active_case(index)
     if cloudflare.request(index, "GET", path, missing_ok=True) is not None:
         raise HostedSearchError("search_cleanup_pending")
     return True
@@ -118,7 +119,7 @@ def queue_repair(checkpoint, item):
 
 
 def confirm_repair(case, index, item):
-    lifecycle.active(index)
+    active_case(index)
     row = cloudflare.request(
         index, "GET", cloudflare.item_path(item.remote_id), missing_ok=True
     )
@@ -161,7 +162,7 @@ def compare_page(case, index, checkpoint, items):
                 return False
     elif replacement and replacement.status not in ("delete", "error"):
         confirm_repair(case, index, replacement)
-    lifecycle.active(index)
+    active_case(index)
     rows, total = cloudflare.inventory_page(index, checkpoint.page)
     matches = [receipt_key(row) for row in rows]
     keys = [match[1] for match in matches]
@@ -221,7 +222,7 @@ def compare_page(case, index, checkpoint, items):
         # before restoring anything, and reject a listing that skipped a live
         # item even if the provider's total happens to match our receipt count.
         if item := items.filter(status="check").order_by("pk").first():
-            lifecycle.active(index)
+            active_case(index)
             if (
                 item.remote_id
                 and cloudflare.request(
@@ -230,7 +231,7 @@ def compare_page(case, index, checkpoint, items):
                 is not None
             ):
                 raise HostedSearchError("search_inventory_changed")
-            lifecycle.active(index)
+            active_case(index)
             if lifecycle.remote_item(index, item):
                 raise HostedSearchError("search_inventory_changed")
             if item.pk == repaired:

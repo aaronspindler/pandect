@@ -10,7 +10,10 @@ from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
 
-from cases.transfer_graph import GraphError, capture, insert, validate
+from cases.transfer_graph import capture
+from cases.transfer_publication import insert
+from cases.transfer_records import GraphError
+from cases.transfer_validation import validate
 from core.evidence.deletion import execute_deletion, plan_deletion
 from core.evidence.retention import set_archive_attribution
 from core.task_delivery import execute_delivery

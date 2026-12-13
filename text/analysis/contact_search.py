@@ -267,33 +267,6 @@ def freeze_contact_request(case, parameters, selections, previous, existing):
     )
 
 
-def start_contact_search(
-    actor,
-    case_id,
-    *,
-    contact_id,
-    peer_id=None,
-    message_ids=None,
-    ruled_out_ids=(),
-    submission_id=None,
-):
-    from core.analysis.services import start_run
-
-    return start_run(
-        actor,
-        case_id,
-        OPERATION,
-        [] if message_ids is None else list(message_ids),
-        parameters={
-            "contact_id": str(contact_id),
-            "peer_id": str(peer_id) if peer_id else None,
-            "whole": message_ids is None,
-            "ruled_out_ids": sorted({str(_id(value)) for value in ruled_out_ids}),
-        },
-        submission_id=submission_id,
-    )
-
-
 def analyze_contact_search(
     case, scope, snapshots, update_progress=lambda progress: None
 ):

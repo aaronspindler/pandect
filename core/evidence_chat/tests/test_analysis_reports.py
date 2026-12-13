@@ -12,9 +12,12 @@ from core.analysis.catalogue import project_result
 from core.analysis.sources import Source, source_id
 from core.evidence.deletion import execute_deletion, plan_deletion
 from core.evidence_chat import corpus, services
-from core.evidence_chat.analysis_reports import read_analysis_material
+from core.evidence_chat.analysis_reports import (
+    eligible_results,
+    overlapping_results,
+    read_analysis_material,
+)
 from core.evidence_chat.checkpoints import source_row
-from core.evidence_chat.reports import timing_materials
 from core.models import (
     AnalysisReportIndex,
     AnalysisResult,
@@ -218,7 +221,9 @@ class SavedAnalysisTests(EvidenceTestMixin, TestCase):
         self.assertEqual(len(result.report_index.verified_messages["sample"]), 4)
         cutoff = timezone.now()
         with CaptureQueriesContext(connection) as captured:
-            (report,) = timing_materials(self.case, through=cutoff)
+            report = read_analysis_material(
+                self.case, result.pk, 0, corpus.MAX_WINDOW, through=cutoff
+            )
             self.assertEqual(
                 corpus.read_window(self.case, report.locator)["text"], report.text
             )
@@ -269,8 +274,13 @@ class SavedAnalysisTests(EvidenceTestMixin, TestCase):
             inputs[-1:],
             _pattern_metrics(sources[-1:], [{"sources": sources[-1:]}]),
         )
-        (updated,) = timing_materials(
-            self.case, through=timezone.now(), after=cutoff, sources=[report.locator]
+        matches = overlapping_results(
+            eligible_results(self.case).filter(created_at__gt=cutoff),
+            self.case,
+            [report.locator],
+        )
+        updated = read_analysis_material(
+            self.case, matches.get().pk, 0, corpus.MAX_WINDOW, through=timezone.now()
         )
         self.assertEqual(updated.locator["pk"], str(later.pk))
         row = rows[-1]

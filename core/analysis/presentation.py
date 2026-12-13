@@ -1,52 +1,28 @@
 """Readable measurements and source examples; full technical data stays retained."""
 
-import hashlib
-import json
 import re
 from itertools import groupby
-from urllib.parse import urlencode
 
-from django.core.paginator import Paginator
 from django.utils.dateparse import parse_datetime
 from django.utils.timezone import is_aware
 
-from document.models import DocumentEvidence
-from people.models import Person
-from vehicle.models import Vehicle
-
-UUID = re.compile(
-    r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.I
+from core.analysis.measurement_values import (
+    EXAMPLE_FIELDS,
+    MAX_DEPTH,
+    REFERENCE_FIELDS,
+    REFERENCE_KEYS,
+    REFERENCE_VALUES,
+    UUID,
+    ValuePages,
+    measurement_key,
+    measurement_names,
 )
+
 REPORTED_PARTICIPANT = re.compile(
     r"\b(?P<article>the\s+)?(?P<prefix>reported\s+(?P<role>sender|recipient)\s+)"
     r"\*{0,2}(?P<id>" + UUID.pattern + r")\*{0,2}",
     re.I,
 )
-INTERNAL = {
-    "source_id",
-    "source_ids",
-    "source_document_id",
-    "source_sha256",
-    "source_context",
-    "url",
-    "parser_version",
-    "extraction_ranges",
-    "derived_result_id",
-    "import_message",
-    "contributing_source_ids",
-    "automatic_batch",
-    "automatic_followup",
-    "import_run_id",
-    "batch_id",
-}
-TECHNICAL = {
-    "parser",
-    "method",
-    "input sha-256",
-    "input_sha256",
-    "audio sha-256",
-    "record sha-256",
-}
 
 
 def participant_names(sources):
@@ -135,29 +111,7 @@ def label(value):
 
 def measurement_formatter(data, *, case, sources=(), query=None):
     source_map = {str(source.id): source for source in sources}
-    serialized = json.dumps(data, default=str)
-    ids = list(dict.fromkeys(UUID.findall(serialized)))[:2000]
-    names = {}
-    for person in Person.objects.filter(case=case, pk__in=ids):
-        names[str(person.pk)] = str(person)
-        names[f"person:{person.pk}"] = str(person)
-    for vehicle in Vehicle.objects.filter(case=case, pk__in=ids):
-        names[str(vehicle.pk)] = str(vehicle)
-        names[f"vehicle:{vehicle.pk}"] = str(vehicle)
-    for source in sources:
-        names[str(source.id)] = source.item.title
-        names[str(source.item.pk)] = source.item.title
-    if '"native_thread_references":' in serialized:
-        exports = DocumentEvidence.objects.filter(
-            case=case,
-            pk__in=ids,
-            communication_contexts__case=case,
-            communication_contexts__message_id__in=[
-                source.item.pk for source in sources if source.kind == "text-message"
-            ],
-        ).distinct()
-        for document_id, title in exports.values_list("pk", "title"):
-            names[str(document_id)] = title
+    names, exports = measurement_names(data, case=case, sources=sources, query=query)
 
     def scalar(value, *, reference=False, native_thread=False):
         if value is None:
@@ -167,102 +121,42 @@ def measurement_formatter(data, *, case, sources=(), query=None):
         if native_thread and isinstance(value, str):
             document_id, separator, thread_id = value.partition(":")
             if separator and UUID.fullmatch(document_id):
-                export = names.get(document_id, "Unavailable export")
+                export = exports.get(document_id, "Unavailable export")
                 return f"{export} · Thread {thread_id}"
         return names.get(str(value), str(value)) if reference else str(value)
 
     def render(values, *, duplicate_text=""):
-        root = hashlib.sha256(
-            json.dumps(values, default=str, sort_keys=True).encode()
-        ).hexdigest()[:12]
-
-        def value_page(collection, path):
-            key = (
-                "values_"
-                + root
-                + "_"
-                + hashlib.sha256(str(path).encode()).hexdigest()[:8]
-            )
-            page = Paginator(collection, 200).get_page((query or {}).get(key))
-            links = {"page": page, "anchor": key}
-            for name, number in (
-                (
-                    "previous",
-                    page.previous_page_number() if page.has_previous() else None,
-                ),
-                ("next", page.next_page_number() if page.has_next() else None),
-            ):
-                if number is not None:
-                    params = query.copy() if query is not None else {}
-                    params[key] = number
-                    links[name] = (
-                        "?"
-                        + (
-                            params.urlencode()
-                            if hasattr(params, "urlencode")
-                            else urlencode(params)
-                        )
-                        + "#"
-                        + key
-                    )
-            return page, links
+        pages = ValuePages(values, query)
 
         def rows(
             mapping, depth=0, reference_keys=False, reference_values=False, path=()
         ):
             result = []
-            mapping_page, mapping_links = value_page(list(mapping.items()), path)
+            mapping_page, mapping_links = pages.page(list(mapping.items()), path)
             for key, value in mapping_page:
-                normalized = str(key).lower().replace(" ", "_")
-                if normalized in INTERNAL or str(key).lower() in TECHNICAL:
+                normalized = measurement_key(key)
+                if normalized is None:
                     continue
                 if normalized == "text" and value == duplicate_text:
                     continue
-                reference = reference_values or normalized in {
-                    "sender_id",
-                    "recipient_id",
-                    "person_id",
-                    "vehicle_id",
-                    "subject",
-                    "subject_association",
-                    "claimed_subject",
-                    "claimed_subjects",
-                    "observation_subject",
-                    "subject_a",
-                    "subject_b",
-                    "group_a",
-                    "group_b",
-                    "break_before",
-                    "join_before",
-                    "source_order",
-                    "participant_filter",
-                    "other_participant_filter",
-                }
+                reference = reference_values or normalized in REFERENCE_FIELDS
                 display_key = names.get(str(key), key) if reference_keys else key
                 row = {"label": label(display_key)}
                 row["display_label"] = (
                     row["label"].replace(" (UTC)", "").replace("UTC, ", "")
                 )
-                if depth >= 5:
+                if depth >= MAX_DEPTH:
                     row["text"] = "See the downloaded result for the complete detail."
                 elif isinstance(value, dict):
                     row["children"] = rows(
                         value,
                         depth + 1,
-                        reference_keys=normalized
-                        in {
-                            "counts_by_sender_id",
-                            "apparent_session_initiations_by_sender",
-                            "subjects",
-                            "contexts",
-                            "source_contexts",
-                            "exclusions",
-                        },
-                        reference_values=normalized in {"sender_map", "recipient_map"},
+                        reference_keys=normalized in REFERENCE_KEYS,
+                        reference_values=normalized in REFERENCE_VALUES,
                         path=(*path, key),
                     )
                 elif isinstance(value, list):
-                    entries, links = value_page(value, (*path, key))
+                    entries, links = pages.page(value, (*path, key))
                     if entries.has_other_pages():
                         row["pagination"] = links
                     if not value:
@@ -291,7 +185,7 @@ def measurement_formatter(data, *, case, sources=(), query=None):
                                     {
                                         k: v
                                         for k, v in entry.items()
-                                        if k not in {"excerpt", "text", "start", "end"}
+                                        if k not in EXAMPLE_FIELDS
                                     },
                                     depth + 1,
                                     path=(*path, key, index),

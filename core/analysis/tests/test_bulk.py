@@ -15,7 +15,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import Case, CaseMembership
-from core.analysis.bulk import prepare_case_analysis_batch, start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.reprocessing import start_reprocessing
 from core.analysis.tasks import prepare_case_analysis
 from core.analysis.worker import process_run
@@ -76,6 +77,16 @@ class CaseAnalysisTests(EvidenceViewTestMixin, TestCase):
 
     def url(self, name="rerun_all"):
         return reverse(f"core:analysis:{name}", args=[self.case.pk])
+
+    def test_error_sample_is_bounded_independently_of_failed_attempts(self):
+        batch = CaseAnalysisBatch()
+        for n in range(105):
+            batch.record_preparation_error(
+                "Unavailable", operation="entities", evidence_id=str(n)
+            )
+        self.assertEqual(batch.unavailable_sources, 105)
+        self.assertEqual(len(batch.preparation_errors), 100)
+        self.assertEqual(batch.preparation_errors[-1]["evidence_id"], "99")
 
     def test_all_types_use_deterministic_checks_and_preserve_existing_results(self):
         sources = {kind: self.source(kind) for kind in KINDS}

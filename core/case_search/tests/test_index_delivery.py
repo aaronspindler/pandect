@@ -161,6 +161,22 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         )
         return doc, receipt
 
+    def test_unrecognized_error_is_redacted_independently_of_display_notices(self):
+        from core.case_search.notices import NOTICES
+
+        code = "unreviewed_provider_value"
+        with (
+            patch.dict(NOTICES, {code: "Unavailable."}),
+            patch.object(
+                lifecycle, "step", side_effect=cloudflare.HostedSearchError(code)
+            ),
+            self.assertLogs("core.background.search", "WARNING") as logs,
+        ):
+            self.deliver()
+        output = " ".join(logs.output)
+        self.assertNotIn(code, output)
+        self.assertIn("error_code=search_failed", output)
+
     def test_item_failure_wakes_once_and_preserves_delay_on_later_changes(self):
         self.index.status, self.index.error_code = "failed", "search_item_failed"
         self.index.save()

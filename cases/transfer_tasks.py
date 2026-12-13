@@ -22,7 +22,7 @@ from django.views.decorators.debug import sensitive_variables
 
 from core.task_delivery import task
 
-from . import transfer_graph
+from . import transfer_graph, transfer_publication, transfer_validation
 from .deletion import maintenance_worker_slot
 from .models import Case, CaseTransfer, CaseTransferReceipt
 from .permissions import get_case
@@ -51,6 +51,7 @@ from .transfer_large_archive import (
     write_large_package,
 )
 from .transfer_large_records import DiskRecords
+from .transfer_records import GraphError
 from .transfer_storage import (
     clear_workspace,
     exclusive_writer,
@@ -270,7 +271,7 @@ def _verify_import(job):
                     )
             else:
                 manifest, digest = read_manifest(source)
-            graph = transfer_graph.validate(manifest["graph"])
+            graph = transfer_validation.validate(manifest["graph"])
             files = graph["files"]
             if sum(row["size"] for row in files) > upload_limit():
                 raise TransferError("limit")
@@ -282,7 +283,9 @@ def _verify_import(job):
                 staged[descriptor["id"]] = path
             if source.read(1):
                 raise TransferError("invalid")
-        transfer_graph.validate_files(graph, lambda file_id: staged[file_id].open("rb"))
+        transfer_validation.validate_files(
+            graph, lambda file_id: staged[file_id].open("rb")
+        )
         if not large:
             with write_new(target / "manifest") as output:
                 output.write(_manifest_bytes(manifest))
@@ -444,7 +447,7 @@ def _publish_manifest(job, manifest, verified):
             current = _current(job, lock=True)
             actor = _authorize_job(current, lock=True)
             _require_package_trust(actor.pk, current.package_sha256)
-            case = transfer_graph.insert(graph, actor, job.name, files)
+            case = transfer_publication.insert(graph, actor, job.name, files)
             CaseTransferReceipt.objects.create(
                 case=case,
                 actor=actor,
@@ -528,7 +531,7 @@ def _run_case_transfer(job_id):
                 _failure(job, error.code)
             except Http404, PermissionDenied:
                 _failure(job, "state")
-            except transfer_graph.GraphError, ValidationError, ValueError:
+            except GraphError, ValidationError, ValueError:
                 _failure(job, "invalid")
             except OSError:
                 _failure(

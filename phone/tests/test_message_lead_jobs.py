@@ -13,7 +13,8 @@ from django.utils import timezone
 from cases.analysis_settings import _publish_change
 from config.celery import app as celery_app
 from core.analysis.automatic import start_added_evidence_analysis
-from core.analysis.bulk import prepare_case_analysis_batch, resume_case_analysis
+from core.analysis.batch_submission import resume_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.execution import (
     case_execution_grant,
     snapshot_execution,

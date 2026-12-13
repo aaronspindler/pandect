@@ -147,7 +147,8 @@ def _windows(turn, pairs):
 
 
 def _search(turn, query):
-    from core.case_search.hosted import HostedSearchError, search
+    from core.case_search.cloudflare import HostedSearchError
+    from core.case_search.hosted import search
     from core.case_search.lifecycle import ITEM_FAILURES
 
     try:

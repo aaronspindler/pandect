@@ -229,7 +229,8 @@ def wording_selection(case, batch, choices, anchor_texts):
     terms = sorted(words, key=lambda word: (-words[word], word))[:8]
     if not terms:
         return choices
-    from core.case_search.hosted import HostedSearchError, search
+    from core.case_search.cloudflare import HostedSearchError
+    from core.case_search.hosted import search
 
     try:
         hits = search(

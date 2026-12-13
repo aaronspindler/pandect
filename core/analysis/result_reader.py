@@ -1,5 +1,7 @@
 """Assemble and page saved findings from authorized versions of their sources."""
 
+from dataclasses import dataclass
+
 from django.core.paginator import Paginator
 from django.db.models import F
 from django.urls import reverse
@@ -42,43 +44,82 @@ from phone.analysis import presentation as phone_presentation
 from phone.models import CommunicationContext
 
 
-def retained_result_context(
-    request, case, run, sources, *, result, history, finding_history
-):
-    context = citation_navigation_context(request)
-    indexed_findings = list(enumerate(result.data.get("items", [])))
+@dataclass(frozen=True)
+class _FindingSelection:
+    entries: list
+    explicit: bool
+    focused: bool
+    show_weak: bool
+    reasons: dict
+    context: dict
+
+
+def _visible_entries(operation, items, query):
+    indexed_findings = list(enumerate(items))
     weak_plate_indices = {
         index
         for index, finding in indexed_findings
-        if run.operation == "plate_ocr"
+        if operation == "plate_ocr"
         and finding.get("values", {}).get("Weak plate region") is True
     }
     timing_only_indices = {
         index
         for index, finding in indexed_findings
-        if is_timing_only(run.operation, finding)
+        if is_timing_only(operation, finding)
     }
     weak_indices = weak_plate_indices | timing_only_indices
     has_run_details = any(
-        is_result_detail(run.operation, finding)
-        or is_run_detail(run.operation, finding)
+        is_result_detail(operation, finding) or is_run_detail(operation, finding)
         for index, finding in indexed_findings
         if index not in weak_indices
     )
     try:
-        selected_index = int(request.GET.get("finding", "")) - 1
+        selected_index = int(query.get("finding", "")) - 1
     except ValueError:
         selected_index = -1
     show_weak = bool(weak_indices) and (
-        request.GET.get("weak") == "1" or selected_index in weak_indices
+        query.get("weak") == "1" or selected_index in weak_indices
     )
     visible_findings = [
         (index, finding)
         for index, finding in indexed_findings
         if show_weak or index not in weak_indices
     ]
+    return (
+        visible_findings,
+        selected_index,
+        show_weak,
+        {
+            "has_run_details": has_run_details,
+            "result_pages_label": "Result pages"
+            if has_run_details
+            else "Finding pages",
+            "result_end_pages_label": (
+                "Result pages at end of results"
+                if has_run_details
+                else "Finding pages at end of results"
+            ),
+            "show_weak_regions": show_weak and bool(weak_plate_indices),
+            "show_timing_only": show_weak and bool(timing_only_indices),
+            "timing_only_count": len(timing_only_indices),
+            "weak_region_count": len(
+                {
+                    str(finding.get("values", {}).get("Plate region number", index))
+                    for index, finding in indexed_findings
+                    if index in weak_plate_indices
+                }
+            ),
+        },
+    )
+
+
+def _select_findings(case, result, operation, query):
+    items = result.data.get("items", [])
+    visible_findings, selected_index, show_weak, context = _visible_entries(
+        operation, items, query
+    )
     projected = result.findings.filter(case=case)
-    if weak_indices and not show_weak:
+    if len(visible_findings) < len(items):
         projected = projected.filter(weak=False)
     matches, estimates = review_context(projected, case)
     ranked = rank_findings(projected, case, context=(matches, estimates))
@@ -104,20 +145,14 @@ def retained_result_context(
     finding_page = findings.get_page(
         selected_position // FINDINGS_PER_PAGE + 1
         if selected_position is not None
-        else request.GET.get("page")
+        else query.get("page")
     )
     focused = selected_position is not None or (
-        findings.count == 1 and run.operation != "style_profiles"
+        findings.count == 1 and operation != "style_profiles"
     )
     entries = finding_page.object_list
     if selected_position is not None:
         entries = [entries[selected_position % FINDINGS_PER_PAGE]]
-    if focused and entries and run.operation in {"sessions", "session_summaries"}:
-        from phone.conversation_instances import result_instance_url
-
-        context["instance_url"] = result_instance_url(
-            case, run, entries[0][0], result.data.get("items", []), sources
-        )
     if focused and entries and (priority := priorities.get(entries[0][0])):
         _, reason, pk = priority
         if reason and pk in matches:
@@ -135,148 +170,196 @@ def retained_result_context(
                 "Open analysis that used this estimate",
                 reverse("core:analysis:detail", args=[case.pk, estimates[pk]]),
             )
-    source_map = {str(source.id): source for source in sources}
-    if (
-        focused
-        and run.operation != "sighting_group"
-        and has_available_citations(run.operation, entries[0][1], source_map)
+    return _FindingSelection(
+        entries=entries,
+        explicit=selected_position is not None,
+        focused=focused,
+        show_weak=show_weak,
+        reasons={
+            index: priorities[index][1] for index, _ in entries if index in priorities
+        },
+        context=context | {"finding_page": finding_page},
+    )
+
+
+class ResultReader:
+    """Render one saved result against its already authorized sources."""
+
+    def __init__(
+        self, request, case, run, sources, *, result, history, finding_history
     ):
-        index = entries[0][0]
-        source_url = retained_finding_url(
-            case.pk,
-            run,
-            index,
-            show_weak=show_weak,
-            history=history,
-        )
-        context.update(
-            reader_context(
-                request,
-                case,
-                finding_result=result,
-                item_index=index,
-                source_url=context.get("citation_reader_url") or source_url,
-            )
-        )
-    entries = [
-        (
-            index,
-            {"label": "Source unavailable"}
-            if unavailable_time_claim(run.operation, finding, source_map)
-            else finding,
-        )
-        for index, finding in entries
-    ]
-    formatter = measurement_formatter(
-        [finding.get("values", {}) for _, finding in entries],
-        case=case,
-        sources=sources,
-        query=request.GET,
-    )
-    artifacts = result.artifacts.filter(case=case)
-    previews = (
-        previews_by_result(case, artifacts).get(result.pk, {})
-        if run.operation in {"ocr", "plate_ocr"} or focused
-        else {}
-    )
-    if run.operation == "ocr":
-        context["layout"] = visible_structure(
-            result,
-            source_map,
-            previews,
-            request.GET,
-            finding_history,
-            entries[0][1] if selected_position is not None else None,
-        )
-    snapshots = list(artifacts.filter(kind=AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE))
-    references = {
-        snapshot.metadata.get("reference_key"): snapshot for snapshot in snapshots
-    }
-    prior_runs = {
-        str(pk): run_id
-        for pk, run_id in AnalysisResult.objects.filter(
-            case=case,
-            run__case=case,
-            pk__in=[ref["result_id"] for ref in run.parameters.get("finding_refs", [])],
-        ).values_list("pk", "run_id")
-    }
-    items = [
-        _finding_detail(
-            finding,
-            finding_row(
-                finding,
+        self.request = request
+        self.case = case
+        self.run = run
+        self.sources = sources
+        self.source_map = {str(source.id): source for source in sources}
+        self.result = result
+        self.history = history
+        self.finding_history = finding_history
+        self.selection = _select_findings(case, result, run.operation, request.GET)
+        self._load_references()
+
+    def context(self):
+        context = citation_navigation_context(self.request) | self.selection.context
+        if self.selection.focused:
+            self._add_reader_links(context)
+        entries = [
+            (
                 index,
-                case,
-                run,
-                show_weak=show_weak,
-                history=finding_history,
-                sources=sources,
-                review_reason=priorities.get(index, (0, ""))[1],
-            ),
-            source_map,
-            case,
-            run,
-            formatter,
-            previews,
-            references,
-            prior_runs,
-            result_id=result.pk,
-            focused=focused,
-            history=history,
-        )
-        for index, finding in entries
-    ]
-    if run.operation == "geocode_locations":
-        decisions = (
-            result.reviews.filter(
-                case=case, item_index__in=[item["index"] for item in items]
+                {"label": "Source unavailable"}
+                if unavailable_time_claim(self.run.operation, finding, self.source_map)
+                else finding,
             )
-            .order_by("item_index", "-created_at", "id")
-            .distinct("item_index")
-            .values_list("item_index", "decision")
+            for index, finding in self.selection.entries
+        ]
+        formatter = measurement_formatter(
+            [finding.get("values", {}) for _, finding in entries],
+            case=self.case,
+            sources=self.sources,
+            query=self.request.GET,
         )
-        in_use = {
-            index
-            for index, decision in decisions
-            if decision == AnalysisReview.Decision.ACCEPTED
+        if self.run.operation == "ocr":
+            context["layout"] = visible_structure(
+                self.result,
+                self.source_map,
+                self.previews,
+                self.request.GET,
+                self.finding_history,
+                entries[0][1] if self.selection.explicit else None,
+            )
+        items = [
+            self._finding_detail(index, finding, formatter)
+            for index, finding in entries
+        ]
+        if self.run.operation == "geocode_locations":
+            _add_estimate_decisions(
+                self.case,
+                self.result,
+                items,
+                self.source_map,
+                focused=self.selection.focused,
+            )
+        groups, template = result_view(
+            self.run.operation, items, formatter, query=self.request.GET
+        )
+        result_warnings = [
+            warning
+            for warning in self.result.data.get("warnings") or ()
+            if warning not in METHOD_WARNINGS
+        ]
+        run_query = self.finding_history | (
+            {"weak": 1} if self.selection.show_weak else {}
+        )
+        map_points = (
+            geo_presentation.map_points(self.run.operation, items)
+            if self.run.operation in geo_presentation.PRIMARY_FIELDS
+            else []
+        )
+        if self.selection.focused:
+            self._add_focused_finding(context, items[0], result_warnings, map_points)
+        metrics = self.result.data.get("metrics", {})
+        return context | {
+            "result": self.result,
+            "result_groups": groups,
+            "result_template": template,
+            "run_query": run_query,
+            "run_suffix": query_suffix(run_query),
+            "map_points": map_points,
+            "position_plot": len({(p["latitude"], p["longitude"]) for p in map_points})
+            > 1,
+            "position_map_available": any(point["plottable"] for point in map_points),
+            "data": self.result.data,
+            "result_warnings": result_warnings,
+            "metrics": measurement_formatter(
+                metrics,
+                case=self.case,
+                sources=self.sources,
+                query=self.request.GET,
+            )(metrics),
+            "items": items,
+            "focused_finding": self.selection.focused,
+            "metadata_result": self.run.operation
+            in {"image_metadata", "audio_metadata"},
+            "reference_snapshots": self.snapshots,
         }
-        for item in items:
-            item["can_select_estimate"] = address_estimate(item) is not None
-            item["estimate_in_use"] = item["index"] in in_use
-        if focused:
-            add_candidate_address_checks(case, result, items, source_map)
-    groups, template = result_view(run.operation, items, formatter, query=request.GET)
-    result_warnings = [
-        warning
-        for warning in result.data.get("warnings") or ()
-        if warning not in METHOD_WARNINGS
-    ]
-    if focused:
+
+    def _load_references(self):
+        artifacts = self.result.artifacts.filter(case=self.case)
+        self.previews = (
+            previews_by_result(self.case, artifacts).get(self.result.pk, {})
+            if self.run.operation in {"ocr", "plate_ocr"} or self.selection.focused
+            else {}
+        )
+        self.snapshots = list(
+            artifacts.filter(kind=AnalysisArtifact.Kind.GEOGRAPHIC_REFERENCE)
+        )
+        self.references = {
+            snapshot.metadata.get("reference_key"): snapshot
+            for snapshot in self.snapshots
+        }
+        self.prior_runs = {
+            str(pk): run_id
+            for pk, run_id in AnalysisResult.objects.filter(
+                case=self.case,
+                run__case=self.case,
+                pk__in=[
+                    ref["result_id"]
+                    for ref in self.run.parameters.get("finding_refs", [])
+                ],
+            ).values_list("pk", "run_id")
+        }
+
+    def _add_reader_links(self, context):
+        index, finding = self.selection.entries[0]
+        if self.run.operation in {"sessions", "session_summaries"}:
+            from phone.conversation_instances import result_instance_url
+
+            context["instance_url"] = result_instance_url(
+                self.case,
+                self.run,
+                index,
+                self.result.data.get("items", []),
+                self.sources,
+            )
+        if self.run.operation != "sighting_group" and has_available_citations(
+            self.run.operation, finding, self.source_map
+        ):
+            source_url = retained_finding_url(
+                self.case.pk,
+                self.run,
+                index,
+                show_weak=self.selection.show_weak,
+                history=self.history,
+            )
+            context.update(
+                reader_context(
+                    self.request,
+                    self.case,
+                    finding_result=self.result,
+                    item_index=index,
+                    source_url=context.get("citation_reader_url") or source_url,
+                )
+            )
+
+    def _add_focused_finding(self, context, item, result_warnings, map_points):
         context["finding_citation_origin"] = context.get(
             "citation_reader_url"
         ) or retained_finding_url(
-            case.pk,
-            run,
-            items[0]["index"],
-            show_weak=show_weak,
-            history=finding_history,
+            self.case.pk,
+            self.run,
+            item["index"],
+            show_weak=self.selection.show_weak,
+            history=self.finding_history,
         )
-        _add_import_rows(case, items[0], source_map)
+        _add_import_rows(self.case, item, self.source_map)
         context.update(
             focused_finding_context(
-                run.operation, items[0], result.data, result_warnings
+                self.run.operation, item, self.result.data, result_warnings
             )
         )
-    run_query = finding_history | ({"weak": 1} if show_weak else {})
-    map_points = (
-        geo_presentation.map_points(run.operation, items)
-        if run.operation in geo_presentation.PRIMARY_FIELDS
-        else []
-    )
-    if focused:
         layout = context.get("layout", {})
         context["has_cited_evidence"] = any(
-            items[0].get(key)
+            item.get(key)
             for key in (
                 "display_sources",
                 "messages",
@@ -288,244 +371,232 @@ def retained_result_context(
                 "reference_snapshot",
             )
         ) or bool(map_points or layout.get("first_source") or layout.get("source"))
-    return context | {
-        "result": result,
-        "result_groups": groups,
-        "result_template": template,
-        "run_query": run_query,
-        "run_suffix": query_suffix(run_query),
-        "map_points": map_points,
-        "position_plot": len({(p["latitude"], p["longitude"]) for p in map_points}) > 1,
-        "position_map_available": any(point["plottable"] for point in map_points),
-        "data": result.data,
-        "result_warnings": result_warnings,
-        "metrics": measurement_formatter(
-            result.data.get("metrics", {}),
-            case=case,
-            sources=sources,
-            query=request.GET,
-        )(result.data.get("metrics", {})),
-        "items": items,
-        "focused_finding": focused,
-        "has_run_details": has_run_details,
-        "result_pages_label": "Result pages" if has_run_details else "Finding pages",
-        "result_end_pages_label": (
-            "Result pages at end of results"
-            if has_run_details
-            else "Finding pages at end of results"
-        ),
-        "metadata_result": run.operation in {"image_metadata", "audio_metadata"},
-        "finding_page": finding_page,
-        "show_weak_regions": show_weak and bool(weak_plate_indices),
-        "show_timing_only": show_weak and bool(timing_only_indices),
-        "timing_only_count": len(timing_only_indices),
-        "weak_region_count": len(
-            {
-                str(finding.get("values", {}).get("Plate region number", index))
-                for index, finding in indexed_findings
-                if index in weak_plate_indices
+
+    def _finding_detail(self, index, finding, formatter):
+        row = finding_row(
+            finding,
+            index,
+            self.case,
+            self.run,
+            show_weak=self.selection.show_weak,
+            history=self.finding_history,
+            sources=self.sources,
+            review_reason=self.selection.reasons.get(index, ""),
+        )
+        item = finding | row
+        item["prior_finding_links"] = [
+            citation
+            | {
+                "url": finding_url(
+                    self.case.pk,
+                    self.prior_runs[citation["result_id"]],
+                    citation["item_index"],
+                )
             }
-        ),
-        "reference_snapshots": snapshots,
-    }
-
-
-def _finding_detail(
-    finding,
-    row,
-    source_map,
-    case,
-    run,
-    formatter,
-    previews,
-    references,
-    prior_runs,
-    *,
-    result_id,
-    focused,
-    history,
-):
-    item = finding | row
-    item["prior_finding_links"] = [
-        citation
-        | {
-            "url": finding_url(
-                case.pk, prior_runs[citation["result_id"]], citation["item_index"]
+            for citation in finding.get("finding_citations", [])
+            if citation.get("result_id") in self.prior_runs
+        ]
+        values = item.get("values", {})
+        if (
+            self.run.operation == "image_metadata"
+            and item["label"] == "Decoded image and metadata claims"
+        ):
+            values = display_metadata(values)
+        item["measurements"] = formatter(values, duplicate_text=item.get("text", ""))
+        item["plate_candidate"] = self.run.operation == "plate_ocr"
+        item.update(finding_images(finding, row["index"], self.previews))
+        show_excerpt = self.run.operation in {
+            "entities",
+            "copied_text",
+            "text_topics",
+            "content_events",
+            "message_leads",
+            "session_summaries",
+            "conversation_link",
+        } or (self.selection.focused and self.run.operation == "question_synthesis")
+        links = [
+            self._source_link(item, source_id, values, show_excerpt)
+            for source_id in item.get("source_ids", [])
+            if source_id in self.source_map
+        ]
+        item["sources"] = links
+        if self.selection.focused:
+            context_links = citation_context_links(
+                self.case, [self.source_map[link["id"]] for link in links]
             )
+            for link in links:
+                link["context_link"] = context_links.get(link["id"])
+        if self.run.operation == "journey_claims":
+            from geo.journey_claim_readers import comparison_sources
+
+            item["comparison_links"] = comparison_sources(
+                item, self.run, self.source_map, history=self.history
+            )
+        reference_key = values.get("Reference snapshot")
+        reference = (
+            self.references.get(reference_key)
+            if isinstance(reference_key, str)
+            else None
+        )
+        if reference is not None:
+            item["reference_snapshot"] = reference
+        return item
+
+    def _source_link(self, item, source_id, values, show_excerpt):
+        source = self.source_map[source_id]
+        anchors = [
+            x for x in item.get("anchors", []) if x.get("source_id") == source_id
+        ]
+        url, original_url, display_anchors, interval, audio_passages = (
+            self._source_targets(item, source, anchors)
+        )
+        link = {
+            "id": source_id,
+            "label": source.item.title,
+            "kind_label": KIND_LABELS[source.kind],
+            "attachment_label": phone_presentation.addition_label(
+                source, self.run.operation
+            ),
+            "url": url,
+            "anchors": display_anchors,
+            "excerpt": _source_excerpt(source, anchors) if show_excerpt else "",
+            "reviewed_coordinates": source.derived_coordinates
+            if getattr(source.item, "latitude", None) is not None
+            else None,
+            "derived": bool(source.derived_result_id),
+            "derived_label": "Selected geographic estimate"
+            if source.derived_coordinates is not None
+            else "Exact selected extraction version",
+            "original_url": original_url if source.derived_result_id else None,
+            "audio_passages": audio_passages,
+            "coordinates": source.coordinates,
+            "coordinate_label": (
+                "Address estimate"
+                if getattr(source.item, "latitude", None) is None
+                else "Reported coordinates"
+            ),
+            "observed_at": getattr(source.item, "observed_at", None),
         }
-        for citation in finding.get("finding_citations", [])
-        if citation.get("result_id") in prior_runs
-    ]
-    values = item.get("values", {})
-    if (
-        run.operation == "image_metadata"
-        and item["label"] == "Decoded image and metadata claims"
-    ):
-        values = display_metadata(values)
-    item["measurements"] = formatter(values, duplicate_text=item.get("text", ""))
-    item["plate_candidate"] = run.operation == "plate_ocr"
-    item.update(finding_images(finding, row["index"], previews))
-    show_excerpt = run.operation in {
-        "entities",
-        "copied_text",
-        "text_topics",
-        "content_events",
-        "message_leads",
-        "session_summaries",
-        "conversation_link",
-    } or (focused and run.operation == "question_synthesis")
-    links = []
-    for source_id in item.get("source_ids", []):
-        source = source_map.get(source_id)
-        if source is not None:
-            anchors = [
-                x for x in item.get("anchors", []) if x.get("source_id") == source_id
-            ]
-            url = source.url
-            display_anchors = list(anchors)
-            cited_passages = []
-            for anchor in anchors:
-                if source.derived_run_id and anchor.get("extraction_ranges"):
-                    first = anchor["extraction_ranges"][0]
-                    finding = first["finding_index"]
-                    url = finding_url(case.pk, source.derived_run_id, finding)
-                    display_anchors.extend(
-                        x
-                        for part in anchor["extraction_ranges"]
-                        for x in part.get("original_anchors", [])
-                    )
-                    cited_passages.extend(
-                        (part["finding_index"], original)
-                        for part in anchor["extraction_ranges"]
-                        for original in part.get("original_anchors", [])
-                    )
-            original_url = source.original_url if source.derived_result_id else url
-            audio_passages = []
-            interval = next(
-                (anchor for anchor in display_anchors if "start_seconds" in anchor),
-                None,
+        if (
+            self.selection.focused
+            and self.run.operation == "message_leads"
+            and source.kind == "text-message"
+        ):
+            message = source.item
+            sent_at = message_event_time(message)
+            link.update(
+                reported_sender=str(message.sender),
+                reported_destination=str(message.recipient)
+                if message.recipient_id
+                else f"Group export · {message.group_source.title}",
+                sent_at=sent_at,
+                reported_day=None if sent_at else reported_message_day(message),
             )
-            if source.kind == "document":
-                pages = {
-                    anchor["page"] for anchor in display_anchors if anchor.get("page")
-                }
-                if len(pages) == 1:
-                    original_url += f"?document_page={pages.pop()}#document-preview"
-                    if source.derived_result_id is None:
-                        url = original_url
-            elif focused and source.kind == "text" and source.derived_result_id is None:
-                for anchor in anchors:
-                    start, end = anchor.get("start"), anchor.get("end")
-                    if type(start) is int and type(end) is int and 0 <= start < end:
-                        url = reverse(
-                            "core:evidence:detail",
-                            args=[case.pk, source.kind, source.item.pk],
-                            query={"passage": f"{start}-{end}"},
-                            fragment="cited-passage",
-                        )
-                        break
-            elif (
-                focused
-                and interval
-                and (
-                    source.kind == "audio"
-                    or (source.attachment and source.attachment.file)
-                )
-            ):
-                transcript_id = source.derived_result_id
-                if run.operation == "transcription" and not source.derived_result_id:
-                    transcript_id = result_id
-                audio_passages = _recording_passages(
-                    original_url,
-                    cited_passages or [(item["index"], anchor) for anchor in anchors],
-                    transcript_id,
-                )
-                if audio_passages:
-                    original_url = audio_passages[0]["url"]
-                    if source.derived_result_id is None:
-                        url = original_url
-            links.append(
-                {
-                    "id": source_id,
-                    "label": source.item.title,
-                    "kind_label": KIND_LABELS[source.kind],
-                    "attachment_label": phone_presentation.addition_label(
-                        source, run.operation
-                    ),
-                    "url": url,
-                    "anchors": display_anchors,
-                    "excerpt": _source_excerpt(source, anchors) if show_excerpt else "",
-                    "reviewed_coordinates": source.derived_coordinates
-                    if getattr(source.item, "latitude", None) is not None
-                    else None,
-                    "derived": bool(source.derived_result_id),
-                    "derived_label": "Selected geographic estimate"
-                    if source.derived_coordinates is not None
-                    else "Exact selected extraction version",
-                    "original_url": original_url if source.derived_result_id else None,
-                    "audio_passages": audio_passages,
-                    "coordinates": source.coordinates,
-                    "coordinate_label": (
-                        "Address estimate"
-                        if getattr(source.item, "latitude", None) is None
-                        else "Reported coordinates"
-                    ),
-                    "observed_at": getattr(source.item, "observed_at", None),
-                }
-            )
-            if (
-                focused
-                and run.operation == "message_leads"
-                and source.kind == "text-message"
-            ):
-                message = source.item
-                sent_at = message_event_time(message)
-                links[-1].update(
-                    reported_sender=str(message.sender),
-                    reported_destination=str(message.recipient)
-                    if message.recipient_id
-                    else f"Group export · {message.group_source.title}",
-                    sent_at=sent_at,
-                    reported_day=None if sent_at else reported_message_day(message),
-                )
-            if (
-                source.kind == "audio" or (source.attachment and source.attachment.file)
-            ) and (interval is not None or "Decoded duration (seconds)" in values):
-                item["recording_url"] = reverse(
-                    "core:analysis:audio",
-                    kwargs={
-                        "case_id": case.pk,
-                        "run_id": run.pk,
-                        "source_id": source_id,
-                    },
-                )
-                if interval is not None:
-                    start, end = interval["start_seconds"], interval["end_seconds"]
-                    item.update(
-                        start_seconds=start,
-                        end_seconds=end,
-                        audio_url=f"{item['recording_url']}#t={start},{end}",
-                    )
-    item["sources"] = links
-    if focused:
-        context_links = citation_context_links(
-            case, [source_map[link["id"]] for link in links]
-        )
-        for link in links:
-            link["context_link"] = context_links.get(link["id"])
-    if run.operation == "journey_claims":
-        from geo.journey_claim_readers import comparison_sources
+        self._add_recording(item, source, source_id, interval, values)
+        return link
 
-        item["comparison_links"] = comparison_sources(
-            item, run, source_map, history=history
+    def _source_targets(self, item, source, anchors):
+        url = source.url
+        display_anchors = list(anchors)
+        cited_passages = []
+        for anchor in anchors:
+            if source.derived_run_id and anchor.get("extraction_ranges"):
+                first = anchor["extraction_ranges"][0]
+                url = finding_url(
+                    self.case.pk, source.derived_run_id, first["finding_index"]
+                )
+                for part in anchor["extraction_ranges"]:
+                    for original in part.get("original_anchors", []):
+                        display_anchors.append(original)
+                        cited_passages.append((part["finding_index"], original))
+        original_url = source.original_url if source.derived_result_id else url
+        audio_passages = []
+        interval = next(
+            (anchor for anchor in display_anchors if "start_seconds" in anchor),
+            None,
         )
-    reference_key = values.get("Reference snapshot")
-    reference = (
-        references.get(reference_key) if isinstance(reference_key, str) else None
+        if source.kind == "document":
+            pages = {anchor["page"] for anchor in display_anchors if anchor.get("page")}
+            if len(pages) == 1:
+                original_url += f"?document_page={pages.pop()}#document-preview"
+                if source.derived_result_id is None:
+                    url = original_url
+        elif (
+            self.selection.focused
+            and source.kind == "text"
+            and source.derived_result_id is None
+        ):
+            for anchor in anchors:
+                start, end = anchor.get("start"), anchor.get("end")
+                if type(start) is int and type(end) is int and 0 <= start < end:
+                    url = reverse(
+                        "core:evidence:detail",
+                        args=[self.case.pk, source.kind, source.item.pk],
+                        query={"passage": f"{start}-{end}"},
+                        fragment="cited-passage",
+                    )
+                    break
+        elif (
+            self.selection.focused
+            and interval
+            and (
+                source.kind == "audio" or (source.attachment and source.attachment.file)
+            )
+        ):
+            transcript_id = source.derived_result_id
+            if self.run.operation == "transcription" and not source.derived_result_id:
+                transcript_id = self.result.pk
+            audio_passages = _recording_passages(
+                original_url,
+                cited_passages or [(item["index"], anchor) for anchor in anchors],
+                transcript_id,
+            )
+            if audio_passages:
+                original_url = audio_passages[0]["url"]
+                if source.derived_result_id is None:
+                    url = original_url
+        return url, original_url, display_anchors, interval, audio_passages
+
+    def _add_recording(self, item, source, source_id, interval, values):
+        if (
+            source.kind == "audio" or (source.attachment and source.attachment.file)
+        ) and (interval is not None or "Decoded duration (seconds)" in values):
+            item["recording_url"] = reverse(
+                "core:analysis:audio",
+                kwargs={
+                    "case_id": self.case.pk,
+                    "run_id": self.run.pk,
+                    "source_id": source_id,
+                },
+            )
+            if interval is not None:
+                start, end = interval["start_seconds"], interval["end_seconds"]
+                item.update(
+                    start_seconds=start,
+                    end_seconds=end,
+                    audio_url=f"{item['recording_url']}#t={start},{end}",
+                )
+
+
+def _add_estimate_decisions(case, result, items, source_map, *, focused):
+    decisions = (
+        result.reviews.filter(
+            case=case, item_index__in=[item["index"] for item in items]
+        )
+        .order_by("item_index", "-created_at", "id")
+        .distinct("item_index")
+        .values_list("item_index", "decision")
     )
-    if reference is not None:
-        item["reference_snapshot"] = reference
-    return item
+    in_use = {
+        index
+        for index, decision in decisions
+        if decision == AnalysisReview.Decision.ACCEPTED
+    }
+    for item in items:
+        item["can_select_estimate"] = address_estimate(item) is not None
+        item["estimate_in_use"] = item["index"] in in_use
+    if focused:
+        add_candidate_address_checks(case, result, items, source_map)
 
 
 def _recording_passages(url, cited_passages, transcript_id):

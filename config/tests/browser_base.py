@@ -72,6 +72,11 @@ class DrainableBrowserLiveServerThread(LiveServerThread):
 class BrowserLiveServerTestCase(StaticLiveServerTestCase):
     server_thread_class = DrainableBrowserLiveServerThread
 
+    @staticmethod
+    def use_activity_polling(context):
+        # This fixture runs on WSGI. The Compose probe exercises the ASGI stream.
+        context.add_init_script("window.EventSource = undefined;")
+
     def _fixture_teardown(self):
         with self.server_thread.httpd.drained_connections():
             super()._fixture_teardown()
@@ -163,9 +168,7 @@ class BrowserTestCase(BrowserLiveServerTestCase):
                 **options,
             )
             if not use_event_source:
-                # This WSGI fixture exercises the polling fallback. The real
-                # ASGI stream is covered by the workspace smoke probe.
-                context.add_init_script("window.EventSource = undefined;")
+                self.use_activity_polling(context)
             page = context.new_page()
             page.set_default_timeout(15000)
             script_errors = []

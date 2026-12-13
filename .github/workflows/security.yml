@@ -18,16 +18,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.7"
-          require-checksums: true
-          enable-cache: true
-          save-cache: false
-          cache-dependency-glob: |
-            .python-version
-            pyproject.toml
-            uv.lock
+        uses: ./.github/actions/setup-uv
       - run: make security-check
 
   worker:

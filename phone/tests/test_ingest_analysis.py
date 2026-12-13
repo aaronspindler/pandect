@@ -12,7 +12,7 @@ from django.urls import reverse
 
 from cases.models import CaseMembership
 from core.analysis.bulk import prepare_case_analysis_batch
-from core.analysis.errors import AnalysisError
+from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import snapshot_execution, transfer_scope
 from core.analysis.services import start_run
 from core.analysis.sources import Source
@@ -430,6 +430,29 @@ class ImportedMessageAnalysisTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(
                     run.result.provenance["execution"]["backend"], "gateway"
                 )
+
+    def test_imported_source_over_the_analysis_limit_has_a_size_warning(self):
+        self.publish({"Text": "x" * 8192}, {"Text": "Short original."})
+        batch = CaseAnalysisBatch.objects.get(scope__type="messages")
+        # Each original is its own page. Import allows more than the check.
+        with self.settings(
+            PANDECT_ANALYSIS_MAX_BYTES=4096, PANDECT_ANALYSIS_MAX_SOURCES=1
+        ):
+            self.drain(batch)
+        errors = [
+            e for e in batch.preparation_errors if e.get("operation") == "entities"
+        ]
+        self.assertEqual(
+            [e["message"] for e in errors], [error_message("source_material_limit")]
+        )
+        self.assertEqual(
+            len(TextMessageEvidence.objects.get(pk=errors[0]["evidence_id"]).body),
+            8192,
+        )
+        short = TextMessageEvidence.objects.get(body="Short original.")
+        self.assertEqual(
+            batch.runs.get(operation="entities").inputs[0]["evidence_id"], str(short.pk)
+        )
 
     def test_character_windows_preserve_every_oversized_original(self):
         self.publish(*({"Text": "x" * 130_000} for _ in range(9)))

@@ -13,6 +13,7 @@ from core.models import HostedSearchItem, HostedSearchSource
 
 from . import cloudflare, lifecycle, material, r2
 from .cloudflare import HostedSearchError
+from .policy import active_case
 from .receipt_keys import RECEIPT_FILENAME, is_signed_receipt
 
 PUT_PAGE = 256
@@ -35,9 +36,9 @@ SOURCE_RETRY_ERROR = "vectorize_rate_limited"
 
 
 def authorize_staging(index):
-    cloudflare.assert_r2_route(index, lambda: lifecycle.active(index), pause=True)
+    cloudflare.assert_r2_route(index, lambda: active_case(index), pause=True)
     r2.verify_private(index)
-    lifecycle.active(index)
+    active_case(index)
 
 
 def put_passages(index, case, items):
@@ -49,7 +50,7 @@ def put_passages(index, case, items):
             if file is None:
                 stale.append(item)
                 continue
-            lifecycle.active(index)
+            active_case(index)
             r2.put(index, file, usage_callback=attempts.append)
         except InterfaceError, OperationalError:
             # Preserve earlier writes and retry unsent keys on a fresh connection.
@@ -226,14 +227,14 @@ def verify_small_delta(index, case, items, pending, state):
     waiting = []
     confirmed = []
     for item in pending:
-        lifecycle.active(index)
+        active_case(index)
         row = cloudflare.r2_item(index, item.filename)
         if item.status == "delete":
             if row is not None:
                 waiting.append(item.pk)
                 continue
             if item.remote_id:
-                lifecycle.active(index)
+                active_case(index)
                 remote = cloudflare.request(
                     index, "GET", cloudflare.item_path(item.remote_id), missing_ok=True
                 )
@@ -263,7 +264,7 @@ def verify_page(index, case, items, state, *, running=False):
             state.update(scan_at=timezone.now().isoformat(), page=1, throttled=0)
         scan_at = datetime.fromisoformat(state["scan_at"])
         page = state["page"]
-    lifecycle.active(index)
+    active_case(index)
     rows, total = cloudflare.inventory_page(index, page)
     if not running and state.setdefault("total", total) != total:
         return wait_for_inventory(state)
@@ -536,7 +537,7 @@ def confirm_sync(index, case, items, checkpoint):
         raise HostedSearchError("search_inventory_changed")
 
     def authorize():
-        lifecycle.active(index)
+        active_case(index)
 
     if not state.get("job"):
         if (

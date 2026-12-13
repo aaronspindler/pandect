@@ -45,16 +45,9 @@ jobs:
           CHECK_HEAD: ${{ steps.changes.outputs.head }}
         run: git diff --check "$CHECK_BASE" "$CHECK_HEAD"
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv
         with:
-          version: "0.13.7"
-          require-checksums: true
-          enable-cache: true
           save-cache: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-          cache-dependency-glob: |
-            .python-version
-            pyproject.toml
-            uv.lock
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Validate source, dependency lock, and Compose configuration
@@ -119,15 +112,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        uses: ./.github/actions/setup-uv
         with:
-          version: "0.13.7"
-          require-checksums: true
-          enable-cache: true
-          cache-dependency-glob: |
-            .python-version
-            pyproject.toml
-            uv.lock
           # The static job already seeds the same locked dependencies on amd64.
           save-cache: ${{ matrix.architecture == 'arm64' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - name: Install locked dependencies
@@ -229,16 +215,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.7"
-          require-checksums: true
-          enable-cache: true
-          cache-dependency-glob: |
-            .python-version
-            pyproject.toml
-            uv.lock
-          save-cache: false
+        uses: ./.github/actions/setup-uv
       - name: Install locked dependencies
         run: uv sync --locked
       - name: Install Ubuntu dependencies for browser journeys
@@ -279,16 +256,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install uv and the pinned Python runtime
-        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          version: "0.13.7"
-          require-checksums: true
-          enable-cache: true
-          cache-dependency-glob: |
-            .python-version
-            pyproject.toml
-            uv.lock
-          save-cache: false
+        uses: ./.github/actions/setup-uv
       - name: Audit locked dependencies
         run: make security-check
 

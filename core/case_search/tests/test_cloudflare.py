@@ -225,7 +225,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         }
         exchange.side_effect = [({"result": namespace}, 50), ({"result": instance}, 50)]
         with self.assertRaisesMessage(
-            hosted.HostedSearchError, "search_instance_private"
+            cloudflare.HostedSearchError, "search_instance_private"
         ):
             hosted.search(self.case, self.users["owner"], "synthetic question")
         self.assertEqual(
@@ -377,7 +377,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         )
         with transaction.atomic():
             case.save()
-            hosted.case_setting_changed(case)
+            lifecycle.case_setting_changed(case)
         return HostedSearchIndex.objects.filter(case_key=case.pk, retired=False).first()
 
     def setup_item(self):
@@ -654,7 +654,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.reset_mock()
         with (
             self.settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG | {"namespace": "changed"}),
-            self.assertRaisesMessage(hosted.HostedSearchError, "search_preparing"),
+            self.assertRaisesMessage(cloudflare.HostedSearchError, "search_preparing"),
         ):
             hosted.search(self.case, self.users["owner"], "file")
         self.index.refresh_from_db()
@@ -684,14 +684,14 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(empty.status_code, 200)
         self.assertEqual(empty.json(), {"results": []})
 
-        request.side_effect = hosted.HostedSearchError("search_unavailable")
+        request.side_effect = cloudflare.HostedSearchError("search_unavailable")
         failed = self.client.get(url, {"q": "file"})
         self.assertEqual(failed.status_code, 503)
         self.assertEqual(failed.json(), {"results": []})
 
         with patch(
             "core.case_search.views.result_rows",
-            side_effect=hosted.HostedSearchError("search_view_budget"),
+            side_effect=cloudflare.HostedSearchError("search_view_budget"),
         ):
             limited = self.client.get(url, {"q": "file"})
         self.assertEqual(limited.status_code, 429)
@@ -706,7 +706,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             return self.response
 
         request.side_effect = revoke
-        with self.assertRaisesMessage(hosted.HostedSearchError, "search_disabled"):
+        with self.assertRaisesMessage(cloudflare.HostedSearchError, "search_disabled"):
             hosted.search(self.case, self.users["editor"], "file")
 
     @patch("core.case_search.cloudflare.request")
@@ -816,7 +816,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                 }
             self.fail((method, path))
 
-        request.side_effect = hosted.HostedSearchError("search_unavailable")
+        request.side_effect = cloudflare.HostedSearchError("search_unavailable")
         for _ in range(4):
             lifecycle.sync_index.call(str(index.pk), str(index.token))
             index.refresh_from_db()
@@ -1042,7 +1042,9 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
 
         exchange.side_effect = privacy_response
         with patch.object(cloudflare, "monotonic", return_value=10) as clock:
-            with self.assertRaisesMessage(hosted.HostedSearchError, "search_deadline"):
+            with self.assertRaisesMessage(
+                cloudflare.HostedSearchError, "search_deadline"
+            ):
                 hosted.hits(self.case, self.users["viewer"], "notes", deadline=20)
         self.assertEqual(exchange.call_count, 2)
 
@@ -1127,6 +1129,6 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(hosted.search(self.case, self.users["owner"], "notes"))
         self.item.status = "poll"
         self.item.save()
-        with self.assertRaisesMessage(hosted.HostedSearchError, "search_preparing"):
+        with self.assertRaisesMessage(cloudflare.HostedSearchError, "search_preparing"):
             hosted.search(self.case, self.users["owner"], "notes")
         self.assertEqual(request.call_count, 1)

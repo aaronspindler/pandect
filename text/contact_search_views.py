@@ -30,8 +30,8 @@ from text.analysis.attributed_sources import (
 )
 from text.analysis.contact_search import OPERATION as LEGACY_CONTACT_SEARCH
 from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
-from text.analysis.full_writing_search import start_full_writing_search
 from text.analysis.shared import spread_indices
+from text.writing_requests import start_full_writing_search
 from ui.navigation import list_params
 
 PAGE_SIZE = 25

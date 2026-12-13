@@ -4,7 +4,6 @@ from contextlib import nullcontext
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
@@ -22,26 +21,10 @@ from core.analysis.presentation import (
 from core.analysis.reports import REPORT_NAMES, report
 from core.evidence.citation_navigation import citation_link
 from core.evidence_chat.search_budget import timed_query
-from core.usage_budget import reserve
+from core.usage_budget import reserve_request
 from geo.analysis import presentation as geo_presentation
 from geo.map_navigation import map_query
 from phone.analysis import presentation as phone_presentation
-
-
-@transaction.atomic
-def _reserve_report(actor_id, case_id):
-    for dimension, subject, limit in (
-        ("installation", "all", 24),
-        ("account", actor_id, 6),
-        ("case", case_id, 12),
-    ):
-        if not reserve(
-            f"vehicle-report-{dimension}",
-            subject,
-            limit=limit,
-            window=timedelta(minutes=1),
-        ):
-            raise AnalysisError("report_request_limit")
 
 
 @product_login_required
@@ -74,8 +57,16 @@ def current_report(request, case_id, name):
     if form.is_valid():
         values = form.cleaned_data
         try:
-            if vehicle_report:
-                _reserve_report(request.user.pk, case.pk)
+            if vehicle_report and not reserve_request(
+                "vehicle-report",
+                request.user.pk,
+                case.pk,
+                installation_limit=24,
+                account_limit=6,
+                case_limit=12,
+                window=timedelta(minutes=1),
+            ):
+                raise AnalysisError("report_request_limit")
             report_budget = (
                 timed_query(error_code="report_budget_exhausted")
                 if vehicle_report
@@ -105,7 +96,14 @@ def current_report(request, case_id, name):
                 for field in ("vehicle_id", "participant_id", "other_participant_id")
                 if form.cleaned_data.get(field)
             ]
-        formatter = measurement_formatter(data, case=case, query=request.GET)
+        formatter = measurement_formatter(
+            [
+                data.get("metrics", {}),
+                *(item.get("values", {}) for item in data["items"]),
+            ],
+            case=case,
+            query=request.GET,
+        )
         data["measurements"] = formatter(data.get("metrics", {}))
         summary_fields = {
             "calls": (

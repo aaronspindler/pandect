@@ -44,16 +44,13 @@
       document.dispatchEvent(new Event("pandect:refresh-collection"));
       return true;
     }
-    const response = await fetch(origin, {
-      headers: {"X-Pandect-Form": "record"}, credentials: "same-origin",
-      cache: "no-store", redirect: "manual", signal: AbortSignal.timeout(15000),
+    const response = await window.PandectPrivateSession.fetchHTML(origin, {
+      headers: {"X-Pandect-Form": "record"}, signal: AbortSignal.timeout(15000),
+      stale: () => location.href !== origin || !trigger.isConnected || dialog.open,
     });
-    if (accessLost) return null;
-    if (location.href !== origin || !trigger.isConnected || dialog.open) return false;
-    if (window.PandectPrivateSession.clearIfAccessDenied(response)) return null;
-    if (!response.ok || response.headers.get("X-Pandect-Form") !== "record") return false;
-    if (!window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) return null;
-    const fragment = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (!response) return null;
+    if (response.headers.get("X-Pandect-Form") !== "record") return false;
+    const fragment = response.page;
     const parts = [...fragment.querySelectorAll("[data-record-part][id]")];
     if (accessLost) return null;
     if (location.href !== origin || !trigger.isConnected || dialog.open || !parts.length ||

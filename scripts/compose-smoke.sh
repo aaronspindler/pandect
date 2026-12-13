@@ -169,11 +169,13 @@ PY
 cat "$smoke_root/audio/tests/testing.py" - <<'PY' | compose exec -T web python manage.py shell
 import base64
 import io
+import wave
 
 from PIL import Image
 from pypdf import PdfWriter
 
-from audio.analysis.ai import _wav_chunk
+from audio.analysis.ai import transcription_payload
+from audio.pcm import wav_file
 from core.parsers import run_parser
 
 writer = PdfWriter()
@@ -194,8 +196,12 @@ metadata, pcm = run_parser("audio_transcription", recording)
 assert metadata["status"] == "complete" and metadata["sample_width_bytes"] == 2
 assert metadata["channels"] == 2 and metadata["sample_rate"] == 44100
 assert len(pcm) == 44100 * 2 * 2 and any(pcm)
-chunk = _wav_chunk(pcm, metadata["sample_rate"], metadata["channels"])
-assert base64.b64decode(chunk)[:4] == b"RIFF"
+wav = wav_file(pcm, metadata["sample_rate"], metadata["channels"])
+payload = transcription_payload(wav.getbuffer(), "en")
+with wave.open(io.BytesIO(base64.b64decode(payload["audio"], validate=True))) as chunk:
+    assert chunk.getnchannels() == 2 and chunk.getframerate() == 44100
+    assert chunk.getsampwidth() == 2 and chunk.getnframes() == 44100
+    assert chunk.readframes(chunk.getnframes()) == pcm
 print("Bounded AAC M4A decoding and WAV chunks in the production container: OK")
 PY
 # Send the HTTP fixtures to the container that is about to be replaced.

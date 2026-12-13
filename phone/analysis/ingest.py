@@ -9,7 +9,8 @@ from django.core.exceptions import ValidationError
 from django.db.models import F, Q
 from django.http import Http404
 
-from core.analysis.bulk import retained_cursor_time, start_case_analysis
+from core.analysis.batch_progress import preparation_error_code, retained_cursor_time
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
     batch_grant_revision,
@@ -25,6 +26,7 @@ from core.analysis.history import (
 from core.analysis.import_checks import imported_sources
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS
 from core.analysis.services import start_run
+from core.analysis.source_limits import MODEL_WINDOW, WORDING_WINDOW, text_groups
 from core.analysis.sources import source_id
 from core.evidence.queries import scoped_evidence
 from phone.conversations import reported_pair
@@ -127,19 +129,6 @@ def next_messages(batch, case):
     return selected
 
 
-def _groups(messages, *, count, characters):
-    """Cover every message, keeping oversized originals intact for visible failure."""
-    group, size = [], 0
-    for message in messages:
-        if group and (len(group) >= count or size + len(message.body) > characters):
-            yield group
-            group, size = [], 0
-        group.append(message)
-        size += len(message.body)
-    if group:
-        yield group
-
-
 def prepare_import_analysis(batch, case, messages):
     """Queue independent operations; model/provider failures cannot undo ingestion."""
     from core.analysis.reprocessing import ANALYSIS_VERSION
@@ -158,6 +147,7 @@ def prepare_import_analysis(batch, case, messages):
         total = imported.count()
     limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
     compared = {}
+    entries = [(item, len(item.body)) for item in messages]
 
     def queue(operation, selected, parameters=None, *, additions=(), matching_calls=0):
         if not selected:
@@ -187,8 +177,7 @@ def prepare_import_analysis(batch, case, messages):
                     minutes=10 if exchange else 60,
                     include_calls=exchange,
                     session_replies=not exchange,
-                    count=20 if model else None,
-                    characters=16_000 if model else 1_000_000,
+                    **(MODEL_WINDOW if model else {}),
                     anchor_chars=sum(len(item.body) for item in selected),
                 )
             peers = compared[key]
@@ -227,21 +216,12 @@ def prepare_import_analysis(batch, case, messages):
         except (AnalysisError, ValidationError, Http404) as failure:
             if not versioned and not (route and route["location"] == "external"):
                 raise
-            batch.unavailable_sources += 1
-            if len(batch.preparation_errors) < 100:
-                code = (
-                    failure.code
-                    if isinstance(failure, AnalysisError)
-                    else "source_unavailable"
-                )
-                batch.preparation_errors.append(
-                    {
-                        "kind": "text-message",
-                        "evidence_id": str(selected[0].pk),
-                        "operation": operation,
-                        "message": error_message(code),
-                    }
-                )
+            batch.record_preparation_error(
+                error_message(preparation_error_code(failure)),
+                kind="text-message",
+                evidence_id=str(selected[0].pk),
+                operation=operation,
+            )
         else:
             batch.queued_runs += created
 
@@ -315,10 +295,10 @@ def prepare_import_analysis(batch, case, messages):
                     },
                 )
 
-        for group in _groups(messages, count=min(50, limit), characters=100_000):
+        for group in text_groups(entries, **WORDING_WINDOW):
             queue("copied_text", group)
     if backend or versioned:
-        for group in _groups(messages, count=min(20, limit), characters=16_000):
+        for group in text_groups(entries, **MODEL_WINDOW):
             direct = [message for message in group if message.recipient_id is not None]
             for operation, parameters in MODEL_PARAMETERS.items():
                 if f"{operation}:gateway" in executions:

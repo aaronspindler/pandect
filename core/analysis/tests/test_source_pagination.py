@@ -1,20 +1,90 @@
 """Source browsing seeks database cursors rather than counting the whole case."""
 
+from hashlib import sha256
+from uuid import uuid4
+
+from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.db import connection
+from django.http import Http404
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 
-from core.analysis.form_base import source_choices
 from core.analysis.forms import analysis_form
+from core.analysis.source_picker import source_choices
+from core.analysis.source_selection import snapshot_source_references
+from core.analysis.sources import selection
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from geo.models import LocationEvidence
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
+from text.models import TextEvidence
 
 
 class SourceCursorTests(EvidenceViewTestMixin, TestCase):
+    def test_retaining_and_freezing_500_originals_is_bounded_by_kind(self):
+        body = "Synthetic original"
+        TextEvidence.objects.bulk_create(
+            [
+                TextEvidence(
+                    case=self.case,
+                    uploaded_by=self.users["owner"],
+                    title=f"Source {i}",
+                    body=body,
+                    sha256=sha256(body.encode()).hexdigest(),
+                )
+                for i in range(525)
+            ]
+        )
+        rows = list(
+            TextEvidence.objects.filter(case=self.case).order_by("created_at", "-pk")[
+                :500
+            ]
+        )
+        selected = [f"text:{row.pk}" for row in rows]
+        with self.assertNumQueries(2) as queries:
+            page = source_choices(self.case, "entities", selected=selected)
+        self.assertFalse(set(dict(page)).intersection(selected))
+        self.assertEqual([token for token, _ in page.retained], selected)
+        for (_, caption), row in zip(page.retained, rows, strict=True):
+            self.assertTrue(caption.endswith(f" · {row.title}"))
+        self.assertFalse(any('"body"' in q["sql"] for q in queries))
+
+        with self.assertNumQueries(1) as queries:
+            snapshots = snapshot_source_references(
+                self.case, [selection(token) for token in selected]
+            )
+        self.assertEqual(
+            [entry["evidence_id"] for entry in snapshots], [str(row.pk) for row in rows]
+        )
+        self.assertFalse(any('"body"' in q["sql"] for q in queries))
+
+    def test_selection_lookup_rechecks_scope_and_preserves_first_seen_order(self):
+        first, second = self.text(), self.text()
+        foreign = TextEvidence.objects.create(
+            case=self.other_case,
+            uploaded_by=self.users["outsider"],
+            title="Foreign",
+            body="Outside",
+        )
+        chosen = [f"text:{row.pk}" for row in (first, foreign, first, second)]
+        chosen.extend(
+            ["text:bad", f"text:{uuid4()}", f"text:{first.pk}:-", "unknown:value"]
+        )
+        page = source_choices(
+            self.case, "entities", query="no matches", selected=chosen
+        )
+        self.assertEqual([value for value, _ in page.retained], [chosen[0], chosen[3]])
+        focused = source_choices(
+            self.case, "entities", selected=chosen, evidence=("text", first)
+        )
+        self.assertEqual([value for value, _ in focused.retained], [chosen[0]])
+        with self.assertRaises(Http404):
+            snapshot_source_references(self.case, [selection(t) for t in chosen[:2]])
+        with self.assertRaises(ValidationError):
+            snapshot_source_references(self.case, [selection(chosen[0])] * 2)
+
     def test_large_location_case_loads_only_one_page_and_lookahead(self):
         LocationEvidence.objects.bulk_create(
             [

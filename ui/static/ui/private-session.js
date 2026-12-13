@@ -12,9 +12,7 @@
     for (const media of document.querySelectorAll("audio, video")) media.pause();
     const main = document.createElement("main");
     main.id = "main-content";
-    main.className = "main-content";
-    const recovery = document.createElement("section");
-    recovery.className = "empty-state";
+    main.className = "main-content empty-state";
     const heading = document.createElement("h1");
     heading.textContent = "Your session or access changed";
     heading.tabIndex = -1;
@@ -22,8 +20,7 @@
     link.href = casesUrl;
     link.textContent = "All cases";
     link.className = "button button-primary";
-    recovery.append(heading, link);
-    main.append(recovery);
+    main.append(heading, link);
     document.title = "Session or access changed · Pandect";
     document.body.classList.remove("app-page", "case-page");
     document.body.removeAttribute("data-workspace-case");
@@ -44,6 +41,28 @@
     const denied = response.type === "opaqueredirect" || [401, 403, 404].includes(response.status);
     if (denied) clearPrivatePage();
     return denied;
+  }
+
+  async function fetchHTML(url, {signal, headers = {}, stale, recheckMissing = false}) {
+    const response = await fetch(url, {
+      mode: "same-origin", credentials: "same-origin", cache: "no-store", redirect: "manual",
+      referrerPolicy: "no-referrer", signal, headers: {Accept: "text/html", ...headers},
+    });
+    signal.throwIfAborted();
+    if (accessLost || stale?.()) return null;
+    const marker = response.headers.get("X-Pandect-Session");
+    if (recheckMissing && response.status === 404) {
+      // A paged resource can disappear without the reader losing case access.
+      if (marker && !matches(marker)) return null;
+      document.dispatchEvent(new Event("pandect:refresh"));
+    } else if (clearIfAccessDenied(response)) return null;
+    if (!response.ok) throw Object.assign(Error("Page unavailable"), {status: response.status});
+    if (!matches(marker)) return null;
+    if (!response.headers.get("Content-Type")?.toLowerCase().startsWith("text/html")) throw Error("Expected HTML");
+    const html = await response.text();
+    signal.throwIfAborted();
+    if (accessLost || stale?.()) return null;
+    return {page: new DOMParser().parseFromString(html, "text/html"), headers: response.headers};
   }
 
   function reload() {
@@ -103,5 +122,5 @@
     }
     reload();
   });
-  window.PandectPrivateSession = {matches, checkRole, clearPrivatePage, clearIfAccessDenied};
+  window.PandectPrivateSession = {matches, checkRole, clearPrivatePage, clearIfAccessDenied, fetchHTML};
 })();

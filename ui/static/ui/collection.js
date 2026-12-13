@@ -86,15 +86,13 @@ window.PandectPage((signal) => {
     }, 300);
     results.setAttribute("aria-busy", "true");
     try {
-      const response = await fetch(url, {
-        headers: {"X-Pandect-Live": "collection", Accept: "text/html"},
-        signal: controller.signal, credentials: "same-origin", cache: "no-store", redirect: "manual",
+      const response = await window.PandectPrivateSession.fetchHTML(url, {
+        headers: {"X-Pandect-Live": "collection"}, signal: controller.signal,
+        stale: () => revision !== generation || stale(),
       });
-      if (revision !== generation || stale() || controller.signal.aborted) return;
-      if (window.PandectPrivateSession.clearIfAccessDenied(response)) return;
-      if (!response.ok || response.headers.get("X-Pandect-Live") !== "collection") throw Error("unavailable");
-      if (!window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) return;
-      const fragment = new DOMParser().parseFromString(await response.text(), "text/html");
+      if (!response) return;
+      if (response.headers.get("X-Pandect-Live") !== "collection") throw Error("unavailable");
+      const fragment = response.page;
       const fresh = fragment.querySelector("[data-collection-kind]");
       const freshSummary = fragment.querySelector("[data-collection-summary]");
       const pagination = document.querySelector("[data-collection-pagination]");
@@ -103,7 +101,6 @@ window.PandectPage((signal) => {
           (summary && !freshSummary) || (pagination && !freshPagination)) {
         throw Error("unavailable");
       }
-      if (revision !== generation || stale() || controller.signal.aborted) return;
       const versions = JSON.parse(response.headers.get("X-Pandect-Activity-Versions") || "{}");
       if (destination) window.PandectWorkspace.pushLocal(url, trigger);
       else if (fromTyping) {

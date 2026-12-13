@@ -39,15 +39,11 @@ window.PandectPage((signal) => {
   }
 
   async function fetchDocument(url, requestSignal) {
-    const response = await fetch(url, {
-      cache: "no-store", credentials: "same-origin", redirect: "manual",
+    const result = await window.PandectPrivateSession.fetchHTML(url, {
       signal: AbortSignal.any([signal, requestSignal, AbortSignal.timeout(15000)]),
     });
-    if (requestSignal.aborted || signal.aborted) throw Error();
-    if (window.PandectPrivateSession.clearIfAccessDenied(response)) throw Error();
-    if (response.status === 409) throw Error("revision");
-    if (!response.ok || !window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) throw Error();
-    return new DOMParser().parseFromString(await response.text(), "text/html");
+    if (!result) throw Error("Access changed");
+    return result.page;
   }
 
   let listRequest;
@@ -182,7 +178,7 @@ window.PandectPage((signal) => {
       apply(page);
     } catch (error) {
       if (signal.aborted || request.signal.aborted) return;
-      const changed = error.message === "revision";
+      const changed = error.status === 409 || error.message === "revision";
       if (!changed && obsolete?.()) {
         retry();
         return;

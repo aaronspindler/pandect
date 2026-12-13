@@ -9,7 +9,7 @@ from config.access import product_login_required
 from core.analysis.catalogue import finding_queryset
 from core.analysis.findings import case_highlights
 from core.analysis.operations import CASE_OPERATIONS
-from core.analysis.processing import has_failed_work, has_pending_reviews
+from core.analysis.processing_status import has_failed_work, has_pending_reviews
 from core.analysis.submission_views import operation_groups
 from core.evidence.collection import latest_evidence
 from core.important.views import recent_marks

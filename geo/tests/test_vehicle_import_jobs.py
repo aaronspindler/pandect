@@ -13,7 +13,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.deletion import CaseDeletionBlocked, delete_case_record
-from cases.transfer_graph import capture, insert
+from cases.transfer_graph import capture
+from cases.transfer_publication import insert
 from core.attempts import worker_attempt
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence

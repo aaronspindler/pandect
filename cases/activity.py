@@ -2,7 +2,7 @@
 
 from uuid import UUID
 
-from django.db.models import Count, Exists
+from django.db.models import Exists
 from django.db.models.fields.json import KT
 from django.http import HttpResponse, JsonResponse
 from django.views.decorators.http import require_safe
@@ -11,24 +11,15 @@ from cases.external import external_services_allowed
 from cases.models import Case
 from cases.permissions import get_case, get_case_with_role
 from config.access import product_login_required
-from core.analysis.processing_sections import ACTIVE_RUNS
-from core.models import AnalysisRun, CaseAnalysisBatch, ChatTurn, HostedSearchIndex
-from geo.processing import (
-    ACTIVE_IMPORTS,
-    ACTIVE_TRIPS,
-    case_imports,
-    case_trip_generations,
-)
-from phone.daily_conversations import (
-    case_daily_reports,
-    daily_configuration,
-    daily_enabled,
-)
+from core.analysis.processing_sections import ACTIVE_RUNS, status_counts
+from core.evidence_chat.processing import case_turns
+from core.models import AnalysisRun, CaseAnalysisBatch, HostedSearchIndex
+from geo.processing import ACTIVE_TRIPS, case_imports, case_trip_generations
 from phone.instagram_imports import interrupted_publications
 from phone.models import InstagramReview
-from phone.processing import ACTIVE_CALL_IMPORTS, case_call_imports
-from socialmedia.models import SherlockScan
-from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES, expired_scans
+from phone.processing import ACTIVE_CALL_IMPORTS, active_daily, case_call_imports
+from socialmedia.processing import case_scans
+from socialmedia.sherlock_jobs import ACTIVE_SCAN_STATUSES
 
 
 @product_login_required
@@ -43,32 +34,19 @@ def stream_unavailable(request, case_id):
 @require_safe
 def status(request, case_id):
     case, role = get_case_with_role(request.user, case_id)
-    runs = (
+    counts = status_counts(
         AnalysisRun.objects.filter(case=case, status__in=ACTIVE_RUNS)
-        .values("status")
-        .annotate(count=Count("*"))
-        .order_by()
     )
-    counts = {row["status"]: row["count"] for row in runs}
     active = bool(counts)
     if not active:
         pending = (
             Exists(CaseAnalysisBatch.objects.filter(case=case, status="queued"))
-            | Exists(
-                ChatTurn.objects.filter(
-                    case=case, chat__case=case, status__in=ACTIVE_RUNS
-                )
-            )
-            | Exists(case_imports(case).filter(status__in=ACTIVE_IMPORTS))
+            | Exists(case_turns(case).filter(status__in=ACTIVE_RUNS))
+            | Exists(case_imports(case).filter(status__in=ACTIVE_RUNS))
             | Exists(case_call_imports(case).filter(status__in=ACTIVE_CALL_IMPORTS))
             | Exists(case_trip_generations(case).filter(ACTIVE_TRIPS))
-            | Exists(
-                SherlockScan.objects.filter(
-                    ~expired_scans(),
-                    person__case=case,
-                    status__in=ACTIVE_SCAN_STATUSES,
-                )
-            )
+            | Exists(case_scans(case).filter(effective_status__in=ACTIVE_SCAN_STATUSES))
+            | Exists(active_daily(case))
         )
         if role in ("owner", "editor"):
             pending |= Exists(
@@ -77,14 +55,6 @@ def status(request, case_id):
                     case=case,
                     requested_by=request.user,
                     state=InstagramReview.State.QUEUED,
-                )
-            )
-        if daily_enabled(case):
-            pending |= Exists(
-                case_daily_reports(case).filter(
-                    current=True,
-                    configuration=daily_configuration(case),
-                    status__in=("pending", *ACTIVE_RUNS),
                 )
             )
         if external_services_allowed(case):
@@ -110,7 +80,8 @@ def status(request, case_id):
         except ValueError:
             chat_id = None
         progress = (
-            ChatTurn.objects.filter(case=case, chat__case=case, chat_id=chat_id)
+            case_turns(case)
+            .filter(chat_id=chat_id)
             .order_by("-ordinal")
             .values_list(
                 "pk",

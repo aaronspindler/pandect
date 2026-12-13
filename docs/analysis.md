@@ -233,7 +233,9 @@ per account, 24 per case, and 128 per installation, with 100 starts per account
 per UTC day.
 Retained processing prepares bounded pages and defers the next page while the
 queue is at capacity. Evidence intake can retain originals while preparation
-waits.
+waits. A batch counts unavailable sources and keeps up to 100 preparation
+errors for review. Material over the input limit is reported separately from
+an unavailable original.
 
 **Processing** separates **Needs review**, **Waiting**, **Processing**, **Finished**
 and **Failed**. Finished work includes partial checks, unsupported inputs and
@@ -560,9 +562,11 @@ credentials.
 [Architecture](architecture.md#dependency-boundaries) owns app and parser
 boundaries. In `core.analysis`, `services` manages runs, `source_selection` pins
 exact versions, and `source_resolution` checks current integrity and
-dependencies. The worker uses the `operations` registry and `result_validation`
-before atomic publication. Saved results and the relational findings catalogue
-publish together. Migrations can backfill projections from saved JSON without
+dependencies. `result_reader` selects and ranks the saved findings before
+building citations. `measurement_values` resolves record names for the
+visible pages of retained fields. The worker uses the `operations` registry
+and `result_validation` before publishing saved results and the relational
+findings catalogue together. Migrations can backfill projections from saved JSON without
 reading originals or rerunning analysis. Startup never rebuilds projections.
 
 ## Deleting an imported source

@@ -8,6 +8,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 
 from cases.permissions import get_case, get_case_for_verified_user
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.services import start_run
 from core.evidence.queries import get_evidence
@@ -84,7 +85,6 @@ def start_added_evidence_analysis(
     actor, case_id, kind, evidence_id, *, attachment_id=None, new_call=False
 ):
     """Give newly added evidence an analysis identity independent of HTTP retries."""
-    from core.analysis.bulk import start_case_analysis
     from core.analysis.reprocessing import analysis_scope
 
     case = get_case(actor, case_id, edit=True, lock=True)
@@ -116,7 +116,6 @@ def start_added_evidence_analysis(
 
 def start_call_history_analysis(actor, batch):
     """Queue bounded checks for the newly published calls with confirmed people."""
-    from core.analysis.bulk import start_case_analysis
     from core.analysis.reprocessing import analysis_scope
 
     kinds = sorted(CALL_KINDS)
@@ -136,7 +135,6 @@ def start_evidence_reprocessing(
 ):
     """Queue the broad analysis suite for one explicitly selected original."""
     from core.analysis.approval import require_transfer_review
-    from core.analysis.bulk import start_case_analysis
     from core.analysis.reprocessing import analysis_scope, reprocessing_confirmation
 
     case = get_case(actor, case_id, edit=True, lock=True)

@@ -11,6 +11,7 @@ from core.analysis.processing_sections import (
     COMPLETED_PREVIEW_LIMIT,
     NEEDS_ATTENTION_LIMIT,
     WorkSection,
+    active_by_status,
     failure_preview,
     status_counts,
 )
@@ -18,12 +19,23 @@ from geo.address_assessments import current_address_assessments
 from geo.models import VehicleLocationImport, VehicleTripGeneration
 from geo.trip_processing import latest_generations
 
-ACTIVE_IMPORTS = ("queued", "running")
-IMPORTS_AWAITING_ACTION = ("pending", "review")
-ACTIVE_TRIPS = Q(status__in=ACTIVE_RUNS) | Q(
-    status="complete", geocode_status__in=ACTIVE_RUNS
-)
-FAILED_TRIPS = Q(status="failed") | Q(status="complete", geocode_status="failed")
+VEHICLE_REVIEW = Q(status__in=("pending", "review"), document__is_archived=False)
+VEHICLE_FAILURE = Q(status="failed", document__is_archived=False)
+ADDRESS_REVIEW = Q(outcome__in=("flagged", "unmapped"), reviewed_at__isnull=True)
+ADDRESS_FAILURE = Q(outcome="failed")
+ADDRESS_PENDING = Q(outcome="queued")
+
+
+def trip_stage(*statuses):
+    return Q(status__in=statuses) | Q(status="complete", geocode_status__in=statuses)
+
+
+ACTIVE_TRIPS = trip_stage(*ACTIVE_RUNS)
+FAILED_TRIPS = trip_stage("failed")
+
+
+def current_trip(case):
+    return Q(pk__in=latest_generations(case).values("pk"))
 
 
 def case_imports(case):
@@ -65,49 +77,43 @@ def vehicle_import_work(request, case, history_page):
         "processed_rows",
         "row_count",
     )
-    imports_in_progress = imports.filter(status__in=ACTIVE_IMPORTS)
-    actionable_import = Q(
-        status__in=IMPORTS_AWAITING_ACTION, document__is_archived=False
-    )
-    imports_awaiting_action = imports.filter(actionable_import)
+    imports_awaiting_action = imports.filter(VEHICLE_REVIEW)
     import_reviews = list(imports_awaiting_action[:6])
-    failed_imports = failure_preview(
-        imports.filter(status="failed", document__is_archived=False)
-    )
+    failed_imports, failure_count = failure_preview(imports.filter(VEHICLE_FAILURE))
     showing_import_reviews = request.GET.get("imports") == "review"
     history_imports = (
         imports_awaiting_action
         if showing_import_reviews
-        else imports.exclude(Q(status__in=ACTIVE_IMPORTS) | actionable_import)
+        else imports.exclude(Q(status__in=ACTIVE_RUNS) | VEHICLE_REVIEW)
     )
     completed_imports = imports.filter(status="complete")
     import_history = history_page(
         history_imports, ProcessingPage.IMPORTS, 25, completed=completed_imports
     )
     return WorkSection(
-        imports_in_progress,
+        active_by_status(imports),
         status_counts(imports),
-        failed_imports,
+        failure_count,
         {
             "vehicle_review_count": imports_awaiting_action.count(),
             "completed_imports": completed_imports[:COMPLETED_PREVIEW_LIMIT],
             "import_reviews": import_reviews[:5],
             "more_import_reviews": len(import_reviews) > 5,
             "showing_import_reviews": showing_import_reviews,
-            "failed_imports": failed_imports[:NEEDS_ATTENTION_LIMIT],
-            "more_failed_imports": len(failed_imports) > NEEDS_ATTENTION_LIMIT,
+            "failed_imports": failed_imports,
+            "more_failed_imports": failure_count > NEEDS_ATTENTION_LIMIT,
             "import_history": import_history,
         },
     )
 
 
 def trip_work(case, history_page):
-    current_trip = Q(pk__in=latest_generations(case).values("pk"))
+    latest = current_trip(case)
     trip_generations = (
         case_trip_generations(case)
         .select_related("vehicle")
         .defer("cursor", "carry", "metrics")
-        .annotate(is_latest=current_trip)
+        .annotate(is_latest=latest)
     )
     history_trips = trip_generations.exclude(ACTIVE_TRIPS)
     completed_trips = history_trips.filter(status="complete").exclude(FAILED_TRIPS)
@@ -117,15 +123,17 @@ def trip_work(case, history_page):
         completed=completed_trips,
         failed=FAILED_TRIPS,
     )
-    failed_trips = failure_preview(trip_generations.filter(FAILED_TRIPS, current_trip))
+    failed_trips, failure_count = failure_preview(
+        trip_generations.filter(FAILED_TRIPS, latest)
+    )
     return WorkSection(
-        trip_generations,
+        {status: trip_generations.filter(trip_stage(status)) for status in ACTIVE_RUNS},
         _trip_counts(trip_generations),
-        failed_trips,
+        failure_count,
         {
             "completed_trips": completed_trips[:COMPLETED_PREVIEW_LIMIT],
-            "failed_trips": failed_trips[:NEEDS_ATTENTION_LIMIT],
-            "more_failed_trips": len(failed_trips) > NEEDS_ATTENTION_LIMIT,
+            "failed_trips": failed_trips,
+            "more_failed_trips": failure_count > NEEDS_ATTENTION_LIMIT,
             "trip_history": trip_history,
         },
     )
@@ -135,18 +143,15 @@ def address_work(request, case):
     address_assessments = current_address_assessments(case).order_by(
         "-updated_at", "pk"
     )
-    needs_review = Q(outcome__in=("flagged", "unmapped"), reviewed_at__isnull=True)
-    failed_address = Q(outcome="failed")
-    queued_address = Q(outcome="queued")
     address_counts = address_assessments.filter(
-        needs_review | failed_address | queued_address
+        ADDRESS_REVIEW | ADDRESS_FAILURE | ADDRESS_PENDING
     ).aggregate(
-        review=Count("pk", filter=needs_review),
-        failed=Count("pk", filter=failed_address),
-        queued=Count("pk", filter=queued_address),
+        review=Count("pk", filter=ADDRESS_REVIEW),
+        failed=Count("pk", filter=ADDRESS_FAILURE),
+        queued=Count("pk", filter=ADDRESS_PENDING),
     )
-    review_pages = Paginator(address_assessments.filter(needs_review), 5)
-    failure_pages = Paginator(address_assessments.filter(failed_address), 5)
+    review_pages = Paginator(address_assessments.filter(ADDRESS_REVIEW), 5)
+    failure_pages = Paginator(address_assessments.filter(ADDRESS_FAILURE), 5)
     # Reuse the grouped totals for both page bounds and the overview.
     review_pages.count = address_counts["review"]
     failure_pages.count = address_counts["failed"]

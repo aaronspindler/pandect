@@ -30,13 +30,13 @@ from phone.models import CallEvidenceAttachment, ConversationSessionMember
 
 from . import cloudflare, material
 from .lifecycle import (
-    active,
     due_deletions,
     enqueue,
     insert_sources,
     needs_wakeup,
     sources_with_receipts,
 )
+from .policy import active_case
 
 REFRESH_LIMIT = 128
 
@@ -276,7 +276,7 @@ def plan_refresh(index_id, token):
         ).exists()
     ) or sources_with_receipts(index).filter(dirty=True).exists():
         return None
-    return _refresh_page(refresh, active(index))
+    return _refresh_page(refresh, active_case(index))
 
 
 def _refresh_page(refresh, case):

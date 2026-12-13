@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from django.http import Http404
 
+from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, SCREENSHOT_MESSAGES
@@ -187,11 +188,7 @@ def resolve_inputs(
         except ValidationError as error:
             if run._state.adding:
                 raise
-            raise AnalysisError(
-                "source_material_limit"
-                if getattr(error, "code", "") == "source_material_limit"
-                else "source_unavailable"
-            ) from error
+            raise AnalysisError(preparation_error_code(error)) from error
     sources = resolve_snapshots(
         run.inputs,
         case,

@@ -5,6 +5,7 @@ from django.test import TestCase
 from django.urls import reverse
 
 from cases.models import CaseMembership
+from core.analysis.services import start_run
 from core.analysis.sources import source_id
 from core.analysis.worker import process_run
 from core.evidence.retention import set_evidence_archive
@@ -13,7 +14,7 @@ from core.tests.testing import EvidenceViewTestMixin
 from people.models import Person
 from phone.models import TextMessageEvidence
 from text.analysis.contact_reader import contact_search_report
-from text.analysis.contact_search import start_contact_search
+from text.analysis.contact_search import OPERATION
 from text.tests.test_writing_match import message
 
 
@@ -43,11 +44,17 @@ class ContactWritingWorkflowTests(EvidenceViewTestMixin, TestCase):
             )
 
     def start(self):
-        run, created = start_contact_search(
+        run, created = start_run(
             self.users["editor"],
             self.case.pk,
-            contact_id=self.person.pk,
-            peer_id=self.peer.pk,
+            OPERATION,
+            [],
+            parameters={
+                "contact_id": str(self.person.pk),
+                "peer_id": str(self.peer.pk),
+                "whole": True,
+                "ruled_out_ids": [],
+            },
             submission_id=uuid4(),
         )
         self.assertTrue(created)

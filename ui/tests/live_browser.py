@@ -559,14 +559,15 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 expect(page.locator("[data-live-message]")).to_contain_text(
                     "Automatic updates paused"
                 )
-                count = len(requests)
-                with page.expect_response(activity_url) as recheck:
-                    page.evaluate(
-                        "document.dispatchEvent(new Event('visibilitychange'))"
-                    )
-                recheck.value.finished()
-                page.clock.run_for(30000)
-                self.assertEqual(len(requests), count + 1)
+                for event in ("visibilitychange", "pandect:refresh"):
+                    count = len(requests)
+                    with page.expect_response(activity_url) as recheck:
+                        page.evaluate(
+                            "event => document.dispatchEvent(new Event(event))", event
+                        )
+                    recheck.value.finished()
+                    page.clock.run_for(30000)
+                    self.assertEqual(len(requests), count + 1)
                 expect(page.locator("[data-live-message]")).to_contain_text(
                     "Automatic updates paused"
                 )

@@ -19,7 +19,7 @@ from django.utils import timezone
 from cases.external import external_services_allowed
 from cases.permissions import get_case_for_verified_user
 from core.evidence.queries import scoped_evidence
-from core.usage_budget import CapacityLock, lock_capacity, reserve
+from core.usage_budget import CapacityLock, lock_capacity, reserve_request
 from people.models import Person
 from socialmedia.models import (
     SherlockCandidate,
@@ -108,15 +108,16 @@ def _new_scan(person, actor, username, now):
         )
     if active.exists():
         raise ValidationError("Sherlock is busy. Try again when a scan finishes.")
-    for dimension, subject, limit in (
-        ("installation", "all", 12),
-        ("account", actor.pk, 4),
-        ("case", person.case_id, 4),
+    if not reserve_request(
+        "sherlock",
+        actor.pk,
+        person.case_id,
+        installation_limit=12,
+        account_limit=4,
+        case_limit=4,
+        window=timedelta(hours=1),
     ):
-        if not reserve(
-            f"sherlock-{dimension}", subject, limit=limit, window=timedelta(hours=1)
-        ):
-            raise ValidationError("Sherlock reached its hourly limit. Try again later.")
+        raise ValidationError("Sherlock reached its hourly limit. Try again later.")
     scan = person.sherlock_scans.create(
         requested_by=actor, username=username, expires_at=now + QUEUE_LIFETIME
     )

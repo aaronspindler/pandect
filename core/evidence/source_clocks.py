@@ -180,6 +180,18 @@ def reported_message_day(message):
         return None
 
 
+def reported_record_clock(source):
+    """Return an explicit instant or a source calendar date, never a guessed time."""
+    if source.kind == "text-message":
+        instant = message_event_time(source.item)
+        if not instant:
+            day = reported_message_day(source.item)
+            return None, day.isoformat() if day else None
+    else:
+        instant = getattr(source.item, "occurred_at", None)
+    return instant.isoformat() if instant else None, None
+
+
 def messages_on_recorded_day(queryset, case, day, *, tzinfo=None):
     # Imported date-only messages follow the source calendar day. Other
     # messages follow their reported time in the reader's selected timezone.

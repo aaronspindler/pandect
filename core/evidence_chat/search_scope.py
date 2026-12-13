@@ -63,10 +63,6 @@ def review_prompt(question):
     return population, question
 
 
-def normalize_date_filters(question):
-    return re.sub(r"\b(on|from|through)\s+(?=\d{4}-\d)", r"\1:", question, flags=re.I)
-
-
 def _scope(question, timezone_name):
     """Parse only explicit, unquoted filters. Never apply a partial scope."""
     selected = {}

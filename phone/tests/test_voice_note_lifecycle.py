@@ -6,12 +6,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from audio.models import AudioEvidence
-from core.evidence.deletion import (
-    CASE_CONFLICT,
-    execute_deletion,
-    plan_deletion,
-    plan_deletions,
-)
+from core.evidence.deletion import execute_deletion, plan_deletion, plan_deletions
+from core.evidence.deletion_plan import CASE_CONFLICT
 from core.evidence.queries import scoped_direct_messages, scoped_evidence
 from core.tests.testing import EvidenceTestMixin
 from document.models import DocumentEvidence

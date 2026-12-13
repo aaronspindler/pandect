@@ -20,7 +20,6 @@ from core.task_delivery import TaskDelivery, TaskStatus
 
 from . import r2
 from .cloudflare import configured_destination
-from .hosted import NOTICES, authorize
 from .lifecycle import (
     case_setting_changed,
     changed,
@@ -33,6 +32,8 @@ from .lifecycle import (
     sync_index,
 )
 from .material import rows, source_count, surfaces
+from .notices import NOTICES
+from .policy import authorize
 
 CLAIM_GRACE = timedelta(minutes=5)
 

@@ -3,76 +3,32 @@
 from datetime import timedelta
 from uuid import UUID
 
-from django.db import transaction
 from django.utils import timezone
 
 from cases.external import external_services_allowed
 from cases.permissions import get_case_for_verified_user
 from core.models import HostedSearchIndex, HostedSearchItem
-from core.usage_budget import reserve
+from core.usage_budget import reserve_request
 
-from . import cloudflare, material
+from . import cloudflare, lifecycle, material
 from .cloudflare import HostedSearchError
-from .lifecycle import case_setting_changed  # noqa: F401
+from .policy import authorize
 from .receipt_keys import RECEIPT_FILENAME
 
-NOTICES = {
-    "search_disabled": "External services are off for this case or installation.",
-    "search_configuration": "Cloudflare AI Search needs an operator configuration.",
-    "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
-    "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
-    "search_storage_unavailable": (
-        "Search coverage is incomplete. Check access to original files and retry."
-    ),
-    "search_rate_limit": "Cloudflare AI Search is busy. Try again shortly.",
-    "search_view_budget": "Search has reached its request limit. Try again shortly.",
-    "search_refresh_timeout": "Search refresh took too long. Review Processing.",
-    "search_instance_private": "The private search instance settings need review.",
-    "search_response_invalid": "Cloudflare returned an unreadable search response.",
-    "search_inventory_limit": "This index exceeds Cloudflare’s inventory page limit.",
-    "search_inventory_changed": (
-        "Cloudflare’s inventory changed during verification. "
-        "Resume indexing to verify it again."
-    ),
-    "search_inventory_unmanaged": (
-        "Pandect could not verify ownership of a file or data source in the private "
-        "index. Review it in Cloudflare before resuming."
-    ),
-    "search_cleanup_pending": "Cloudflare has yet to confirm passage removal.",
-    "search_item_failed": "Cloudflare could not index some passages. See Processing.",
-    "search_delete_failed": "Cloudflare could not remove all passages.",
-}
 
-
-@transaction.atomic
 def reserve_interactive_search(actor_id, case_id):
     # Each case search uses three upstream requests. Preserve most of the
     # provider account's sustained capacity for indexing and retained work.
-    for dimension, subject, limit in (
-        ("installation", "all", 36),
-        ("account", actor_id, 16),
-        ("case", case_id, 24),
+    if not reserve_request(
+        "interactive-search",
+        actor_id,
+        case_id,
+        installation_limit=36,
+        account_limit=16,
+        case_limit=24,
+        window=timedelta(minutes=1),
     ):
-        if not reserve(
-            f"interactive-search-{dimension}",
-            subject,
-            limit=limit,
-            window=timedelta(minutes=1),
-        ):
-            raise HostedSearchError("search_view_budget")
-
-
-def authorize(case, index):
-    if not external_services_allowed(case):
-        raise HostedSearchError("search_disabled")
-    if (
-        case.external_ai_revision != index.revision
-        or index.retired
-        or case.pk != index.case_key
-        or cloudflare.configured_destination()
-        != {"account": index.account, "namespace": index.namespace}
-    ):
-        raise HostedSearchError("search_configuration")
+        raise HostedSearchError("search_view_budget")
 
 
 def hits(
@@ -109,7 +65,7 @@ def hits(
         **destination,
     ).first()
     if index is None or index.error_code == "search_disabled":
-        if case_setting_changed(case) is None:
+        if lifecycle.case_setting_changed(case) is None:
             raise HostedSearchError("search_configuration")
         raise HostedSearchError("search_preparing")
     authorize(case, index)

@@ -10,8 +10,11 @@ from django.utils import timezone
 
 from cases.deletion import CaseDeletionBlocked, delete_case_record
 from cases.models import Case, CaseMembership
-from cases.transfer_graph import GraphError, capture, insert, validate
+from cases.transfer_graph import capture
 from cases.transfer_large_records import DiskRecords
+from cases.transfer_publication import insert
+from cases.transfer_records import GraphError
+from cases.transfer_validation import validate
 from core.evidence.deletion import plan_deletion
 from core.models import CaseAnalysisBatch
 from people.models import Person

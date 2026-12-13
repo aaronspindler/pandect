@@ -11,6 +11,7 @@ from django.test import SimpleTestCase, TestCase
 from core.analysis.diagnostics import log_analysis_failure
 from core.analysis.errors import AnalysisError
 from core.analysis.services import start_run
+from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
 from core.models import AnalysisResult
 from core.tests.testing import EvidenceViewTestMixin
@@ -111,12 +112,7 @@ class ProcessingFailureLoggingTests(EvidenceViewTestMixin, TestCase):
             raise ValidationError(PRIVATE_TEXT, code="model_citation_source")
 
         with (
-            patch(
-                "core.analysis.worker.get_operation",
-                return_value=SimpleNamespace(
-                    function=operation, version=run.method_version
-                ),
-            ),
+            mock_worker_operation(run, operation),
             self.assertLogs("core.analysis.failures", level="ERROR") as logs,
         ):
             self.assertEqual(process_run(str(run.pk)), "model_citation_source")

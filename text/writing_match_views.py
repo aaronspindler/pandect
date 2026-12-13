@@ -1,12 +1,10 @@
 """Compare a transient writing sample with active attributed messages in one case."""
 
-from hashlib import sha256
 from uuid import UUID
 
 from django import forms
 from django.core.exceptions import ValidationError
-from django.db.models import Exists, F, OuterRef, Q, Value
-from django.db.models.functions import Concat, Substr
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.debug import sensitive_post_parameters
@@ -16,17 +14,9 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from people.choices import record_labels
 from people.models import Person
-from text.analysis.attributed_sources import (
-    check_writing_case_revision,
-    writing_originals,
-)
+from text.analysis import writing_samples as samples
+from text.analysis.attributed_sources import writing_originals
 from text.analysis.writing_match import compare_writing
-
-MAX_PEOPLE = 12
-MAX_CHOICES = 120
-MAX_MESSAGES = 72
-MAX_MESSAGE_CHARS = 2048
-MAX_PERSON_CHARS = 24_000
 
 
 class WritingMatchForm(forms.Form):
@@ -45,7 +35,7 @@ class WritingMatchForm(forms.Form):
         coerce=UUID,
         widget=forms.SelectMultiple(attrs={"size": 6}),
         help_text=(
-            f"Choose up to {MAX_PEOPLE} people. "
+            f"Choose up to {samples.MAX_PEOPLE} people. "
             "Use Control or Command to select more than one."
         ),
         error_messages={"invalid_choice": "Choose people from the current case list."},
@@ -64,8 +54,10 @@ class WritingMatchForm(forms.Form):
 
     def clean_people(self):
         selected = list(dict.fromkeys(self.cleaned_data["people"]))
-        if len(selected) > MAX_PEOPLE:
-            raise ValidationError(f"Choose up to {MAX_PEOPLE} people per comparison.")
+        if len(selected) > samples.MAX_PEOPLE:
+            raise ValidationError(
+                f"Choose up to {samples.MAX_PEOPLE} people per comparison."
+            )
         if self.filtering:
             return selected
         if self.fields["people"].required and len(selected) < 2:
@@ -75,61 +67,6 @@ class WritingMatchForm(forms.Form):
         return selected
 
 
-def _name_choices(senders, query, selected, focus):
-    # Keep previous selections in view across name filters. The case-scoped
-    # sender queryset validates every ID, including carried selections.
-    pinned = {focus.pk} if focus else set()
-    for value in selected[:MAX_PEOPLE]:
-        if len(pinned) >= MAX_CHOICES:
-            break
-        try:
-            pinned.add(UUID(value))
-        except ValueError:
-            continue
-    if query:
-        # Permit people with different names to appear together in a long roster.
-        senders = senders.alias(full_name=Concat("first_name", Value(" "), "last_name"))
-        matches = Q(pk__in=pinned)
-        for part in query.split(",")[:MAX_PEOPLE]:
-            if term := part.strip():
-                matches |= (
-                    Q(full_name__icontains=term)
-                    | Q(email__icontains=term)
-                    | Q(phone_number__icontains=term)
-                )
-        senders = senders.filter(matches)
-    # Only the identity fields used by Person.__str__ belong in this selector.
-    fields = ("first_name", "last_name", "email", "phone_number")
-    if pinned:
-        senders = senders.alias(is_selected=Q(pk__in=pinned)).order_by(
-            "-is_selected", *Person._meta.ordering
-        )
-    return list(senders.only(*fields)[: MAX_CHOICES + 1])
-
-
-def writing_conversation(message):
-    if message.recipient_id:
-        return ("pair", *sorted((message.sender_id, message.recipient_id)))
-    # An export may contain multiple groups. Only an identified thread can
-    # be compared as one conversation.
-    thread = (message.native_thread or "").strip()
-    return ("group", thread) if thread else None
-
-
-def verify_writing_original(message, body):
-    message.body = body
-    if sha256(message.original_bytes()).hexdigest() != message.sha256:
-        raise ValidationError(
-            "A selected message could not be verified. "
-            "Review the original evidence before comparing this sample."
-        )
-
-
-def require_current_writing_case(actor, case):
-    current = get_case(actor, case.pk, edit=True)
-    check_writing_case_revision(case, current)
-
-
 def _references(originals, people):
     writing, sources = {}, {}
     coverage = {"sampled_messages": 0, "limited_people": 0, "long_messages": 0}
@@ -137,37 +74,24 @@ def _references(originals, people):
         # Only a bounded prefix travels from the database. It is either the
         # complete original or a sentinel proving the message is too long.
         recent = list(
-            originals.filter(sender=person)
-            .only(
-                "pk",
-                "title",
-                "sha256",
-                "sender_id",
-                "recipient_id",
-                "occurred_at",
-                "group_source_id",
-                "image_source_anchor",
-            )
-            .annotate(
-                sample_body=Substr("body", 1, MAX_MESSAGE_CHARS + 1),
-                native_thread=F("communication_context__native_thread_id"),
-            )
-            .order_by("-created_at", "-pk")[: MAX_MESSAGES + 1]
+            samples.sample_messages(
+                originals.filter(sender=person), samples.MAX_MESSAGE_CHARS + 1
+            ).order_by("-created_at", "-pk")[: samples.MAX_MESSAGES + 1]
         )
         texts, links = [], []
         characters = 0
-        limited = len(recent) > MAX_MESSAGES
-        for message in recent[:MAX_MESSAGES]:
-            body = message.sample_body
-            if len(body) > MAX_MESSAGE_CHARS:
+        limited = len(recent) > samples.MAX_MESSAGES
+        for message in recent[: samples.MAX_MESSAGES]:
+            body = message.excerpt
+            if len(body) > samples.MAX_MESSAGE_CHARS:
                 coverage["long_messages"] += 1
                 continue
-            if characters + len(body) > MAX_PERSON_CHARS:
+            if characters + len(body) > samples.MAX_PERSON_CHARS:
                 limited = True
                 continue
-            verify_writing_original(message, body)
+            samples.verify_writing_original(message, body)
             characters += len(body)
-            texts.append((writing_conversation(message), body))
+            texts.append((samples.writing_conversation(message), body))
             links.append({"id": message.pk, "title": message.title})
         writing[person.pk] = texts
         sources[person.pk] = links
@@ -179,7 +103,7 @@ def _references(originals, people):
 def _compare(actor, case, originals, people, sample):
     writing, sources, coverage = _references(originals, people.values())
     result = compare_writing(sample, writing)
-    require_current_writing_case(actor, case)
+    samples.require_current_writing_case(actor, case)
     for position, row in enumerate(result["rows"], start=1):
         row["rank"] = position
     by_person = {}
@@ -215,10 +139,16 @@ def writing_match(request, case_id):
     sender_count = senders.count()
     submitted = request.method == "POST"
     filtering = submitted and request.POST.get("action") == "filter"
-    names = request.POST.get("names", "")[:250] if sender_count > MAX_CHOICES else ""
-    choices = _name_choices(senders, names, request.POST.getlist("people"), focus)
-    available = {p.pk: p for p in choices[:MAX_CHOICES]}
-    selection_required = sender_count > MAX_PEOPLE
+    names = (
+        request.POST.get("names", "")[:250]
+        if sender_count > samples.MAX_CHOICES
+        else ""
+    )
+    choices = samples.name_choices(
+        senders, names, request.POST.getlist("people"), focus
+    )
+    available = {p.pk: p for p in choices[: samples.MAX_CHOICES]}
+    selection_required = sender_count > samples.MAX_PEOPLE
     form = WritingMatchForm(
         request.POST if submitted else None,
         choices=available.values(),
@@ -260,15 +190,15 @@ def writing_match(request, case_id):
             "focus_row": focus_row,
             "focus_has_references": focus is not None and focus.pk in available,
             "result": result,
-            "roster_filter_needed": sender_count > MAX_CHOICES,
+            "roster_filter_needed": sender_count > samples.MAX_CHOICES,
             "names_query": names,
-            "choices_limited": len(choices) > MAX_CHOICES,
-            "choice_limit": MAX_CHOICES,
+            "choices_limited": len(choices) > samples.MAX_CHOICES,
+            "choice_limit": samples.MAX_CHOICES,
             "selection_required": selection_required,
-            "person_limit": MAX_PEOPLE,
-            "message_limit": MAX_MESSAGES,
-            "message_char_limit": MAX_MESSAGE_CHARS,
-            "person_char_limit": MAX_PERSON_CHARS,
+            "person_limit": samples.MAX_PEOPLE,
+            "message_limit": samples.MAX_MESSAGES,
+            "message_char_limit": samples.MAX_MESSAGE_CHARS,
+            "person_char_limit": samples.MAX_PERSON_CHARS,
         },
         status=400 if submitted and form.errors else 200,
     )

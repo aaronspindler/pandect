@@ -1,6 +1,5 @@
 """Sighting groups publish and review only exact, currently authorized inputs."""
 
-from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -14,6 +13,7 @@ from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.sightings import candidate_links
 from core.analysis.source_selection import snapshot_sources
+from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
 from core.evidence.deletion import plan_deletion
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, ImportantItem
@@ -259,10 +259,7 @@ class SightingWorkflowTests(EvidenceViewTestMixin, TestCase):
             ).delete()
             return data
 
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=replace(operation, function=revoke_before_publication),
-        ):
+        with mock_worker_operation(run, revoke_before_publication):
             self.assertEqual(process_run(run.pk), "access_removed")
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
 

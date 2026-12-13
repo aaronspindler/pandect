@@ -928,6 +928,64 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 expect(page).to_have_url(re.compile(f"day={re.escape(edited_date)}"))
                 expect(date).to_be_focused()
 
+    def test_missing_timeline_page_rechecks_case_before_discarding_the_reader(self):
+        url = self.url("core:evidence:chronology", case_id=self.case.pk)
+        activity = self.url("cases:activity", case_id=self.case.pk)
+        for engine in self.engines:
+            with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
+                self.sign_in(page, self.viewer)
+                missing = []
+
+                def missing_page(route, request, seen=missing):
+                    if request.resource_type != "fetch":
+                        route.continue_()
+                    else:
+                        seen.append(request.url)
+                        route.fulfill(status=404)
+
+                page.route(f"{url}?**", missing_page)
+                with page.expect_request(
+                    lambda req, seen=missing: bool(seen) and req.url == activity
+                ) as recheck:
+                    page.goto(f"{url}?view=day&day=2026-11-16")
+                    edge = page.locator('[data-timeline-edge="older"]')
+                    edge.scroll_into_view_if_needed()
+                    expect(
+                        edge.get_by_role("link", name="Older dates", exact=True)
+                    ).to_be_visible()
+                self.assertEqual(recheck.value.response().status, 200)
+                expect(page.locator("[data-timeline-day]")).to_have_count(1)
+
+    def test_denied_timeline_fetch_clears_the_private_page(self):
+        url = self.url("core:evidence:chronology", case_id=self.case.pk)
+        for engine in self.engines:
+            for status in (403, 302, 404):
+                with (
+                    self.subTest(engine=engine, status=status),
+                    self.browser_page(engine) as (_, page),
+                ):
+                    self.sign_in(page, self.viewer)
+
+                    def deny(route, request, status=status):
+                        if request.resource_type != "fetch":
+                            route.continue_()
+                        elif status == 302:
+                            # Django redirects requests for the default day.
+                            route.continue_(url=f"{url}?view=day")
+                        else:
+                            route.fulfill(
+                                status=status, headers={"X-Pandect-Session": "changed"}
+                            )
+
+                    page.route(f"{url}?**", deny)
+                    page.goto(f"{url}?view=day&day=2026-11-16")
+                    expect(
+                        page.get_by_role(
+                            "heading", name="Your session or access changed"
+                        )
+                    ).to_be_focused()
+                    expect(page.locator("[data-timeline-day]")).to_have_count(0)
+
     def test_failed_daily_timeline_scroll_recovers_with_full_page_navigation(self):
         for engine in self.engines:
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):

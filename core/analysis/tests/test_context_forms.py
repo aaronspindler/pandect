@@ -8,9 +8,9 @@ from django.core.files.base import ContentFile
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from core.analysis.form_base import source_choices
 from core.analysis.forms import analysis_form
 from core.analysis.services import start_run
+from core.analysis.source_picker import source_choices
 from core.analysis.sources import output
 from core.analysis.tests.testing import preview_image_bytes as image_bytes
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun

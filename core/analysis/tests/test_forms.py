@@ -8,10 +8,11 @@ from django.db import connection
 from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 
-from core.analysis.form_base import source_choices
 from core.analysis.forms import analysis_form, report_form
 from core.analysis.services import start_run
-from core.analysis.sources import source_id
+from core.analysis.source_picker import _accepted_candidates, source_choices
+from core.analysis.source_selection import snapshot_source_references
+from core.analysis.sources import selection, source_id
 from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
@@ -24,7 +25,7 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
     def test_source_picker_continues_without_loading_original_bodies(self):
         records = [self.text() for _ in range(4)]
         with (
-            patch("core.analysis.form_base.SOURCE_PAGE_SIZE", 3),
+            patch("core.analysis.source_picker.SOURCE_PAGE_SIZE", 3),
             CaptureQueriesContext(connection) as queries,
         ):
             choices = source_choices(self.case, "entities")
@@ -33,7 +34,7 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
             [f"text:{x.pk}" for x in reversed(records[1:])],
         )
         self.assertTrue(choices.has_next())
-        with patch("core.analysis.form_base.SOURCE_PAGE_SIZE", 3):
+        with patch("core.analysis.source_picker.SOURCE_PAGE_SIZE", 3):
             second = source_choices(self.case, "entities", page=2, cursor=choices.after)
         self.assertEqual(second[0][0], f"text:{records[0].pk}")
         extraction_queries = [
@@ -59,7 +60,7 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         process_run(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.status, "complete", run.error_code)
-        with patch("core.analysis.form_base.SOURCE_PAGE_SIZE", 3):
+        with patch("core.analysis.source_picker.SOURCE_PAGE_SIZE", 3):
             choices = source_choices(self.case, "entities")
         self.assertEqual(len(choices), 3)
         self.assertEqual(choices[1][0], f"document:{document.pk}")
@@ -90,10 +91,10 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
                 "items": [
                     {
                         "label": f"Candidate {index}",
-                        "source_ids": [run.inputs[index // 2]["id"]],
+                        "source_ids": [run.inputs[i]["id"] for i in sources],
                         "values": {"latitude": 1, "longitude": 2},
                     }
-                    for index in range(4)
+                    for index, sources in enumerate(((0,), (0,), (1,), (1,), (0, 1)))
                 ]
             },
         )
@@ -103,6 +104,7 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
             (2, "accepted"),
             (1, "rejected"),
             (3, "unresolved"),
+            (4, "accepted"),
         ):
             AnalysisReview.objects.create(
                 case=self.case,
@@ -117,8 +119,8 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         self.assertCountEqual(
             derived,
             [
-                f"location:{item.pk}:-:{result.pk}:{index}"
-                for item, index in zip(originals, (0, 2), strict=True)
+                f"location:{originals[i].pk}:-:{result.pk}:{index}"
+                for i, index in ((0, 0), (0, 4), (1, 2), (1, 4))
             ],
         )
         self.assertEqual(
@@ -131,6 +133,32 @@ class AnalysisSelectionFormTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             sum('"core_analysisresult"."data"' in query["sql"] for query in queries),
             1,
+        )
+
+        with self.assertNumQueries(3) as queries:
+            snapshots = snapshot_source_references(
+                self.case, [selection(token) for token in derived]
+            )
+        self.assertTrue(all(item["review_id"] for item in snapshots))
+        self.assertFalse(
+            any('"core_analysisresult"."data"' in q["sql"] for q in queries)
+        )
+
+        rejected = f"location:{originals[0].pk}:-:{result.pk}:1"
+        wrong_parent = f"location:{originals[1].pk}:-:{result.pk}:0"
+        with patch(
+            "core.analysis.source_picker._accepted_candidates",
+            wraps=_accepted_candidates,
+        ) as candidates:
+            retained = source_choices(
+                self.case,
+                "location_quality",
+                query="absent",
+                selected=[*reversed(derived), rejected, wrong_parent],
+            )
+        candidates.assert_called_once()
+        self.assertEqual(
+            retained.retained, [(key, dict(choices)[key]) for key in reversed(derived)]
         )
 
     def setUp(self):

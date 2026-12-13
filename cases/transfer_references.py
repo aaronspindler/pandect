@@ -1,0 +1,255 @@
+"""Identify typed references to missing originals without crossing case boundaries."""
+
+from collections import defaultdict
+from itertools import batched
+
+from core.evidence.types import KINDS
+
+from .transfer_archive import MAX_MANIFEST, TransferError
+from .transfer_large_records import DiskRecords
+from .transfer_records import (
+    BATCH,
+    PAIR,
+    WRITTEN_ATTRIBUTION,
+    GraphError,
+    case_records,
+    record_ids,
+    record_model,
+    record_uuid,
+)
+
+
+def typed_kind(kind):
+    if type(kind) is not str or kind not in KINDS:
+        raise GraphError("A case package contains an unsupported evidence reference.")
+    return KINDS[kind]._meta.label_lower
+
+
+def _written_references(source):
+    writing = source["written"]
+    if type(writing) is not dict or type(writing.get("explicit")) is not bool:
+        raise GraphError("A saved written comparison has an invalid attribution.")
+    kind = writing.get("kind")
+    identifier = writing.get("source_id")
+    record_uuid(identifier)
+    if kind == "text" and source["kind"] == "text":
+        if identifier != source.get("evidence_id"):
+            raise GraphError("A saved writing span points to a different original.")
+    elif kind == "passage" and source["kind"] in {"document", "image"}:
+        yield "core.extractedpassage", identifier
+    else:
+        raise GraphError("A saved written comparison has an unsupported source.")
+    if writing.get("person_id") is not None:
+        yield "people.person", writing["person_id"]
+    if writing["explicit"]:
+        yield WRITTEN_ATTRIBUTION, writing.get("attribution_id")
+
+
+def _typed_references(rows):
+    for label, kind_field, id_field in (
+        ("core.analysisfindingsource", "kind", "evidence_id"),
+        ("core.extractedpassage", "kind", "evidence_id"),
+        ("core.chatselectionmember", "kind", "evidence_id"),
+        ("core.importantitem", "evidence_kind", "evidence_id"),
+        ("phone.screenshotmessagecontext", "time_source_kind", "time_source_id"),
+        ("socialmedia.sherlockreview", "evidence_kind", "evidence_id"),
+    ):
+        for row in rows.get(label, ()):
+            if row[id_field] is not None:
+                yield typed_kind(row[kind_field]), row[id_field]
+    for label in ("core.analysisfindingsource", "core.extractedpassage"):
+        for row in rows.get(label, ()):
+            if row["attachment_id"]:
+                yield "phone.callevidenceattachment", row["attachment_id"]
+    for row in rows.get("core.chatsource", ()):
+        locator = row["locator"]
+        if type(locator) is dict and locator.get("surface") == "trip":
+            if (
+                row["evidence_kind"] != "possible-trip"
+                or row["evidence_kind"] != locator.get("kind")
+                or row["evidence_id"] != locator.get("pk")
+            ):
+                raise GraphError("A saved chat source does not match its trip locator.")
+        elif row["evidence_id"] is not None:
+            yield typed_kind(row["evidence_kind"]), row["evidence_id"]
+        if row["result_id"]:
+            yield "core.analysisresult", row["result_id"]
+        yield from _locator_references(locator)
+    for row in rows.get("core.narrativerelationship", ()):
+        yield from _locator_references(row["locator"])
+
+    for row in rows.get("core.analysisrun", ()):
+        parameters = row["parameters"]
+        if preview := parameters.get("preview_run_id"):
+            yield "core.analysisrun", preview
+        if (
+            row["operation"] == "imessage_import"
+            and parameters.get("phase") == "import"
+        ):
+            people = parameters.get("people", {})
+            if type(people) is not dict:
+                raise GraphError("A saved import has invalid participant links.")
+            for selection in people.values():
+                if type(selection) is dict:
+                    if set(selection) != {"id", "create"}:
+                        raise GraphError(
+                            "A saved import has invalid participant links."
+                        )
+                    selection = selection["id"]
+                yield "people.person", selection
+        source_keys = set()
+        for source in row["inputs"]:
+            if type(source) is not dict or not {"kind", "id"} <= source.keys():
+                raise GraphError("A saved analysis has an invalid source.")
+            key = source["id"]
+            if type(key) is not str or not key or key in source_keys:
+                raise GraphError("A saved analysis has an invalid source identity.")
+            source_keys.add(key)
+            yield typed_kind(source["kind"]), source.get("evidence_id", key)
+            for field, model in (
+                ("attachment_id", "phone.callevidenceattachment"),
+                ("result_id", "core.analysisresult"),
+                ("review_id", "core.analysisreview"),
+            ):
+                if source.get(field):
+                    yield model, source[field]
+            if "written" in source:
+                yield from _written_references(source)
+            if "call_person_ids" in source:
+                parties = source["call_person_ids"]
+                if type(parties) is not list or len(parties) != 2:
+                    raise GraphError("A saved analysis has invalid call participants.")
+                for person in parties:
+                    if person is not None:
+                        yield "people.person", person
+
+    for row in rows.get("core.savedselection", ()):
+        for member in row["members"]:
+            if type(member) is not dict or not member.get("kind"):
+                raise GraphError("A saved selection has an invalid source.")
+            yield (
+                typed_kind(member["kind"]),
+                member.get("evidence_id", member.get("id")),
+            )
+            if member.get("attachment_id"):
+                yield "phone.callevidenceattachment", member["attachment_id"]
+    for row in rows.get("phone.dailyconversationreport", ()):
+        for source in row["source_ids"]:
+            yield "phone.textmessageevidence", source
+    for row in rows.get("phone.conversationsessionmember", ()):
+        if row["context_id_snapshot"]:
+            yield "phone.communicationcontext", row["context_id_snapshot"]
+        if row["parent_message_id"]:
+            yield "phone.textmessageevidence", row["parent_message_id"]
+    for row in rows.get("phone.screenshotmessagecontext", ()):
+        # This UUID is the saved analysis run, independent of any queued task.
+        yield "core.analysisrun", row["import_id"]
+    for row in rows.get(PAIR, ()):
+        yield "people.person", row["first_person_id"]
+        yield "people.person", row["second_person_id"]
+    for row in rows.get("core.chatturn", ()):
+        for key, model in (
+            ("saved_extraction", "core.analysisrun"),
+            ("updated_from", "core.chatturn"),
+            ("recalled_turn", "core.chatturn"),
+            ("scoped_clarification", "core.chatturn"),
+        ):
+            if row["plan"].get(key):
+                yield model, row["plan"][key]
+        for key, model in (
+            ("recalled_sources", "core.chatsource"),
+            ("history_turns", "core.chatturn"),
+        ):
+            items = row["plan"].get(key, [])
+            if type(items) is not list:
+                raise GraphError("A saved reply has invalid history references.")
+            for identifier in items:
+                yield model, identifier
+
+
+def _locator_references(locator):
+    if type(locator) is not dict:
+        raise GraphError("A saved source locator is invalid.")
+    # A historical context row with no material can have no locator.
+    if not locator:
+        return
+    surface = locator.get("surface")
+    label = (
+        {
+            "attachment": "phone.callevidenceattachment",
+            "report": "core.analysisresult",
+            "finding": "core.analysisfinding",
+            "passage": "core.extractedpassage",
+            "trip": "geo.vehicletrip",
+            "social": "socialmedia.socialaccount",
+        }.get(surface)
+        if type(surface) is str
+        else None
+    )
+    if surface == "original":
+        label = typed_kind(locator.get("kind"))
+    if surface == "record":
+        kind = locator.get("kind")
+        label = (
+            {
+                "person": "people.person",
+                "vehicle": "vehicle.vehicle",
+                "poi": "geo.pointofinterest",
+            }.get(kind)
+            if type(kind) is str
+            else None
+        )
+    if not label or not locator.get("pk"):
+        raise GraphError("A saved source locator has an unknown target.")
+    yield label, locator["pk"]
+    if locator.get("result_id"):
+        yield "core.analysisresult", locator["result_id"]
+    deps = locator.get("dependencies", [])
+    if type(deps) is not list:
+        raise GraphError("A saved source locator has invalid dependencies.")
+    for dep in deps:
+        if type(dep) is not dict or not {"id", "kind"} <= dep.keys():
+            raise GraphError("A saved source locator has invalid dependencies.")
+        yield typed_kind(dep["kind"]), dep["id"]
+
+
+def missing_references(graph):
+    rows = graph["records"]
+    known = record_ids(rows)
+    missing = defaultdict(set)
+    disk = isinstance(rows, DiskRecords)
+    remaining_header = min(MAX_MANIFEST, rows.metadata_limit) if disk else None
+    for label, identifier in _typed_references(rows):
+        present = type(identifier) is str and identifier in known.get(label, ())
+        if not disk or not present:
+            record_uuid(identifier)
+        if present or identifier in missing[label]:
+            continue
+        if remaining_header is not None:
+            # Each missing reference must fit in the bounded metadata header.
+            remaining_header -= (
+                len(label) + len(identifier) + len('{"id":"","model":""},')
+            )
+            if remaining_header < 0:
+                raise TransferError("metadata_limit")
+        missing[label].add(identifier)
+    return missing
+
+
+def reference_list(missing):
+    return [
+        {"model": label, "id": identifier}
+        for label in sorted(missing)
+        for identifier in sorted(missing[label])
+    ]
+
+
+def source_unavailable(graph):
+    missing = missing_references(graph)
+    for label, pks in missing.items():
+        for batch in batched(pks, BATCH, strict=False):
+            query = record_model(label)._base_manager.filter(pk__in=batch)
+            local = case_records(label, graph["case_id"]).filter(pk__in=batch)
+            if query.exclude(pk__in=local.values("pk")).exists():
+                raise GraphError("A saved source points outside the source case.")
+    return reference_list(missing)

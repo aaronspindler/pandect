@@ -4,9 +4,11 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from core.evidence_chat import corpus
-from core.evidence_chat.trips import trip_materials
+from core.evidence_chat.corpus_navigation import linked_materials
+from core.evidence_chat.trips import read_trip_material
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import VehicleLocationEvidence
+from geo.trip_citations import citation_trips
 from geo.trip_jobs import process_trips
 from geo.trip_models import VehicleTripSource
 from geo.trip_processing import prepare_case_trips
@@ -54,12 +56,6 @@ class SavedTripChatTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(generation.status, "complete", generation.error_code)
         return generation
 
-    def material(self):
-        (trip,) = trip_materials(
-            self.case, "recent", through=timezone.now(), source=None, filters={}
-        )
-        return trip
-
     def test_outside_interval_and_mismatched_membership_are_excluded(self):
         late = TextMessageEvidence.objects.create(
             case=self.case,
@@ -70,21 +66,27 @@ class SavedTripChatTests(EvidenceViewTestMixin, TestCase):
             body="Dinner confirmed.",
             occurred_at=START + timedelta(days=1),
         )
-        self.assertEqual(
-            trip_materials(
-                self.case,
-                "recent",
-                through=timezone.now(),
-                source={
-                    "surface": "original",
-                    "kind": "text-message",
-                    "pk": str(late.pk),
-                },
-                filters={},
-            ),
-            [],
+        material = read_trip_material(
+            self.case,
+            citation_trips(self.case).get().pk,
+            0,
+            corpus.MAX_WINDOW,
+            through=timezone.now(),
         )
-        material = self.material()
+        linked = linked_materials(
+            self.case,
+            material.locator,
+            "What messages were nearby?",
+            through=timezone.now(),
+            filters={},
+        )
+        ids = {
+            link.locator["pk"]
+            for link in linked
+            if link.locator["kind"] == "text-message"
+        }
+        self.assertIn(str(self.message.pk), ids)
+        self.assertNotIn(str(late.pk), ids)
         self.assertIsNone(corpus.read_window(self.other_case, material.locator))
         self.assertIsNone(
             corpus.read_window(self.case, material.locator | {"start_at": "altered"})

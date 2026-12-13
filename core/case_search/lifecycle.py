@@ -20,7 +20,6 @@ from django.utils import timezone
 
 from cases.external import external_services_allowed
 from cases.models import Case, CaseActivity
-from cases.permissions import get_case_for_verified_user
 from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
@@ -32,6 +31,7 @@ from core.task_delivery import task
 
 from . import cloudflare, material, r2
 from .cloudflare import HostedSearchError
+from .policy import active_case
 from .receipt_keys import receipt_signature
 
 PREPARE_LIMIT = 16
@@ -46,6 +46,27 @@ RETRY_DELAYS = (15, 60, 240)
 ITEM_FAILURES = {"search_item_failed", "search_delete_failed"}
 DELIVERY_ERRORS = (HostedSearchError, PermissionDenied, Http404)
 logger = logging.getLogger("core.background.search")
+
+# A new UI notice or provider message must not expand what we log.
+LOGGABLE_ERRORS = {
+    "search_cleanup_pending",
+    "search_configuration",
+    "search_deadline",
+    "search_delete_failed",
+    "search_disabled",
+    "search_instance_private",
+    "search_inventory_changed",
+    "search_inventory_limit",
+    "search_inventory_unmanaged",
+    "search_item_failed",
+    "search_preparing",
+    "search_rate_limit",
+    "search_refresh_timeout",
+    "search_response_invalid",
+    "search_storage_unavailable",
+    "search_unavailable",
+    "search_view_budget",
+}
 
 
 def activity_changed(index):
@@ -154,21 +175,6 @@ def case_setting_changed(case):
     )
     enqueue(index)
     return index
-
-
-def active(index):
-    from .hosted import authorize
-
-    owner_id = (
-        Case.objects.filter(pk=index.case_key)
-        .values_list("owner_id", flat=True)
-        .first()
-    )
-    if owner_id is None:
-        raise HostedSearchError("search_disabled")
-    case = get_case_for_verified_user(owner_id, index.case_key, edit=True)
-    authorize(case, index)
-    return case
 
 
 def insert_sources(index, surface, kind, ids, *, refresh):
@@ -361,7 +367,7 @@ def reset_delete_retries(items):
 
 
 def read_deletion_target(index, item, remote_id):
-    active(index)
+    active_case(index)
     current = cloudflare.request(
         index, "GET", cloudflare.item_path(remote_id), missing_ok=True
     )
@@ -379,7 +385,7 @@ def delete_remote_passage(index, item):
     remote_id = item.remote_id
     if not remote_id:
         # A timed-out upload may have succeeded with a lost receipt.
-        active(index)
+        active_case(index)
         row = remote_item(index, item)
         if row is None:
             return None
@@ -392,7 +398,7 @@ def delete_remote_passage(index, item):
             return None
         if current.get("next_action") == "DELETE":
             return remote_id
-    active(index)
+    active_case(index)
     try:
         cloudflare.request(
             index, "DELETE", cloudflare.item_path(remote_id), missing_ok=True
@@ -431,7 +437,7 @@ def delete_passage(index, item):
 
 
 def upload_file(index, item):
-    case = active(index)
+    case = active_case(index)
     if item.status == "recover" or (index.failures and item.status == "queued"):
         row = remote_item(index, item)
         if row:
@@ -452,7 +458,7 @@ def send_file(index, file, **kwargs):
         "POST",
         "/items",
         file=file,
-        authorize_transfer=lambda: active(index),
+        authorize_transfer=lambda: active_case(index),
         **kwargs,
     )
 
@@ -551,7 +557,7 @@ def list_passage_statuses(index, targets=()):
         )
     else:
         params["sort_by"] = "modified_at"
-    active(index)
+    active_case(index)
     listing = cloudflare.request(index, "GET", "/items?" + urlencode(params))
     if not isinstance(listing, list) or any(
         not isinstance(row, dict) or not isinstance(row.get("id"), str)
@@ -588,7 +594,7 @@ def check_passages(index, due, neighbors):
             )
     # A list response cannot establish absence. Confirm due misses by ID.
     for item in missing[:STATUS_FALLBACK_LIMIT]:
-        active(index)
+        active_case(index)
         value = cloudflare.request(
             index, "GET", cloudflare.item_path(item.remote_id), missing_ok=True
         )
@@ -723,7 +729,7 @@ def step(index, *, refresh_page=None):
             return False
         index.delete()
         return False
-    case = active(index)
+    case = active_case(index)
     checkpoint = getattr(index, "recheck", None)
     rechecking = checkpoint is not None and checkpoint.page is not None
     delay = 0
@@ -735,7 +741,7 @@ def step(index, *, refresh_page=None):
     ):
         restart(index, checkpoint)
     elif not index.provisioned:
-        cloudflare.ensure_instance(index, lambda: active(index))
+        cloudflare.ensure_instance(index, lambda: active_case(index))
         index.provisioned = True
     elif index.r2_bucket:
         from .r2_reconciliation import advance
@@ -773,7 +779,6 @@ def step(index, *, refresh_page=None):
 @task(log_target=("HostedSearchIndex", "index_id"))
 def sync_index(index_id, token):
     from .archive import plan_refresh
-    from .hosted import NOTICES
 
     # Graph discovery can touch older run manifests. Do that read before taking
     # the index lock, then confirm the index and refresh rows before writing.
@@ -837,11 +842,7 @@ def sync_index(index_id, token):
     else:
         return index.status
     code = index.error_code
-    if code not in NOTICES and code not in (
-        "",
-        "search_cleanup_pending",
-        "search_deadline",
-    ):
+    if code and code not in LOGGABLE_ERRORS:
         code = "search_failed"
     logger.log(
         logging.WARNING if event in ("failed", "retry_scheduled") else logging.INFO,

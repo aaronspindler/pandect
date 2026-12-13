@@ -19,7 +19,8 @@ from core.analysis.automatic import (
     start_added_evidence_analysis,
     start_evidence_analysis,
 )
-from core.analysis.bulk import prepare_case_analysis_batch, resume_case_analysis
+from core.analysis.batch_submission import resume_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import error_message
 from core.analysis.operations import OPERATIONS
 from core.analysis.reprocessing import prepare_added_evidence

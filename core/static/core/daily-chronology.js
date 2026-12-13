@@ -46,14 +46,12 @@ window.PandectPage((signal) => {
   }
 
   async function loadDay(url, lifecycle, timezone) {
-    const response = await fetch(url, {
-      credentials: "same-origin",
-      cache: "no-store",
+    const result = await window.PandectPrivateSession.fetchHTML(url, {
       signal: AbortSignal.any([lifecycle, AbortSignal.timeout(15000)]),
+      recheckMissing: true,
     });
-    if (!response.ok || response.redirected) throw new Error("Day unavailable");
-    if (!window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) throw new Error("Access changed");
-    const page = new DOMParser().parseFromString(await response.text(), "text/html");
+    if (!result) return null;
+    const page = result.page;
     const panel = page.querySelector("[data-timeline]");
     const day = panel?.querySelector("[data-timeline-day]");
     const params = url.searchParams;
@@ -97,7 +95,7 @@ window.PandectPage((signal) => {
         feedback.textContent = "Loading dates…";
         try {
           const incoming = await loadDay(new URL(link.href), lifecycle.signal, panel.dataset.timezone);
-          if (lifecycle.signal.aborted || waitForReading()) return;
+          if (!incoming || lifecycle.signal.aborted || waitForReading()) return;
           const boundary = prepend ? days.firstElementChild : days.lastElementChild;
           // The server can change while someone is browsing. Only extend the list.
           if (prepend ? incoming.day.dataset.timelineDay <= boundary.dataset.timelineDay
@@ -172,7 +170,7 @@ window.PandectPage((signal) => {
     status.textContent = "Opening date…";
     try {
       const incoming = await loadDay(url, request.controller.signal, timeline.dataset.timezone);
-      if (jump !== request || !isCurrent()) return;
+      if (!incoming || jump !== request || !isCurrent()) return;
       scroll.abort();
       timeline.replaceWith(incoming.panel);
       timeline = incoming.panel;

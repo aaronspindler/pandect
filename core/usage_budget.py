@@ -4,7 +4,7 @@ from datetime import timedelta
 from enum import IntEnum, unique
 from uuid import uuid4
 
-from django.db import DEFAULT_DB_ALIAS, connection, connections
+from django.db import DEFAULT_DB_ALIAS, connection, connections, transaction
 
 from core.models.usage_budget import UsageBudget
 
@@ -69,3 +69,19 @@ def reserve(scope, subject, *, amount=1, limit, window):
                 [scope],
             )
         return allowed
+
+
+@transaction.atomic
+def reserve_request(
+    scope, actor_id, case_id, *, installation_limit, account_limit, case_limit, window
+):
+    """Charge one request in every scope or leave all three counters unchanged."""
+    for dimension, subject, limit in (
+        ("installation", "all", installation_limit),
+        ("account", actor_id, account_limit),
+        ("case", case_id, case_limit),
+    ):
+        if not reserve(f"{scope}-{dimension}", subject, limit=limit, window=window):
+            transaction.set_rollback(True)
+            return False
+    return True

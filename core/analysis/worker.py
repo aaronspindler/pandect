@@ -38,13 +38,8 @@ from core.analysis.source_resolution import resolve_processing_inputs
 from core.analysis.transcripts import follow_up_transcription, transcript_group
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisRun, ExtractedPassage
 from geo.analysis.external.geocoding import GeocodingError
-from text.analysis.attributed_sources import (
-    result_batches,
-    verify_membership,
-    writing_scope,
-)
-from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
-from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
+from text.analysis.attributed_sources import verify_membership, writing_scope
+from text.analysis.writing_runs import WRITING_SEARCHES, analyze_writing
 
 logger = logging.getLogger("core.background.analysis")
 
@@ -141,43 +136,18 @@ def _prepare_operation(run, case, writing):
     purpose = requires_inference(run.operation, run.parameters)
     client = GatewayClient(run, authorize)
     kwargs = {}
-    specification = OPERATIONS[run.operation]
-    if specification.inference in {"transcription", "vision"}:
+    if operation.inference in {"transcription", "vision"}:
         kwargs["client"] = client
-    if specification.authorize_worker or specification.geographic:
+    if operation.authorize_worker or operation.geographic:
         kwargs["authorize"] = authorize
     if purpose == "text":
         kwargs["infer"] = client.infer
     if run.operation == "style_change" and not writing:
         kwargs["case"] = case
     parameters = dict(run.parameters)
-    if specification.geographic:
+    if operation.geographic:
         parameters["external_processing"] = run.external_processing
     return operation, execution, parameters, kwargs
-
-
-def _analyze_writing(run, case, writing, operation, report_progress):
-    if not writing:
-        raise AnalysisError("source_changed")
-    source_lengths = None
-    if run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
-        data = operation.function(case, writing, run.inputs, report_progress)
-    elif run.operation == "pair_authorship":
-        from text.analysis.ranked_pair import analyze_ranked_pair
-
-        data = analyze_ranked_pair(case, writing, run.inputs, report_progress)
-    else:
-        from text.analysis.attributed_writing import analyze_attributed_writing
-
-        data = analyze_attributed_writing(case, run, writing, report_progress)
-        source_lengths = {
-            source.id: len(source.text)
-            for batch in result_batches(
-                case, writing, run.inputs, data, with_content=True
-            )
-            for source in batch
-        }
-    return data, source_lengths
 
 
 def _validated_output(run, parameters, data, sources, source_lengths):
@@ -417,8 +387,8 @@ def process_run(run_id):
                 run.progress = progress
 
         source_lengths = None
-        if writing or run.operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}:
-            data, source_lengths = _analyze_writing(
+        if writing or run.operation in WRITING_SEARCHES:
+            data, source_lengths = analyze_writing(
                 run, case, writing, operation, report_progress
             )
         elif run.operation == "imessage_import" and parameters.get("phase") == "import":
