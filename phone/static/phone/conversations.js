@@ -221,18 +221,12 @@ window.PandectPage((signal) => {
         link.setAttribute("aria-busy", "true");
         status.textContent = `Loading ${label}…`;
         try {
-          const response = await fetch(link.href, {
+          const response = await window.PandectPrivateSession.fetchHTML(link.href, {
             headers: workspace ? {"X-Pandect-Conversation-Page": "1"} : {},
-            credentials: "same-origin",
-            cache: "no-store",
-            redirect: "manual",
             signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
           });
-          if (window.PandectPrivateSession.clearIfAccessDenied(response)) return;
-          if (!response.ok) throw new Error("Page unavailable");
-          if (!window.PandectPrivateSession.matches(response.headers.get("X-Pandect-Session"))) return;
-          const page = new DOMParser().parseFromString(await response.text(), "text/html");
-          if (signal.aborted || needsReload) return;
+          if (!response || signal.aborted || needsReload) return;
+          const page = response.page;
           const incomingReader = reader.id ? page.getElementById(reader.id) : page.querySelector("[data-conversation-scroll]");
           if (revision !== undefined && (!revision || incomingReader?.dataset.conversationRevision !== revision)) {
             markChanged();

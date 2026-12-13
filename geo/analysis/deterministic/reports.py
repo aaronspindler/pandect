@@ -1,6 +1,7 @@
 """Complete vehicle reports streamed in bounded batches, with paginated sources."""
 
-from collections import Counter, defaultdict
+from collections import Counter
+from dataclasses import dataclass, field
 from urllib.parse import urlencode
 
 from django.core.exceptions import ValidationError
@@ -25,7 +26,17 @@ MAX_REPORT_ROWS = 10_000
 HEADINGS = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"}
 
 
-def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=None):
+@dataclass
+class _ObservationDetails:
+    """Only the visible records retain flags and links to other observations."""
+
+    flags: list = field(default_factory=list)
+    related: dict = field(default_factory=dict)
+    interval: float | None = None
+    duplicate_count: int = 0
+
+
+def _selection(case, vehicle_id, start, end, duplicate_row):
     queryset = (
         scoped_evidence(case, "vehicle-location")
         .filter(is_archived=False)
@@ -59,21 +70,10 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
             "Reports support up to 10,000 observations. Choose a vehicle or a "
             "shorter date range."
         )
-    page_obj, rows = _record_page(
-        [("vehicle-location", queryset)], page, page_size, time_field="observed_at"
-    )
-    total = page_obj.paginator.count
-    records = [item for _, item in rows]
-    page_ids = {item.pk for item in records}
-    flags = defaultdict(list)
-    related = defaultdict(dict)
-    intervals = {}
-    duplicate_counts = {}
-    headings = Counter()
-    direction_changes = gap_count = equal_count = out_of_order = duplicate_groups = 0
-    known_speeds = zero_speeds = known_delays = negative_delays = missing = vehicles = 0
-    speed_min = speed_max = delay_min = delay_max = window_start = window_end = None
-    previous = previous_heading = current_vehicle = None
+    return queryset, missing_times
+
+
+def _observations(queryset):
     annotated = queryset.annotate(
         raw_count=Window(Count("pk"), partition_by=[F("vehicle_id"), F("raw_row")]),
         raw_rank=Window(
@@ -93,12 +93,38 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
         "raw_count",
         "raw_rank",
     )
-    for row in (
+    return (
         annotated.order_by("vehicle_id", "observed_at", "pk")
         .values(*fields)
         .iterator(chunk_size=BATCH_SIZE)
-    ):
-        pk = row["pk"]
+    )
+
+
+def _record_interval(previous, row, details):
+    seconds = (row["observed_at"] - previous["observed_at"]).total_seconds()
+    if details is not None:
+        details.interval = seconds
+        details.related[previous["pk"]] = previous["title"]
+        if seconds == 0:
+            details.flags.append(
+                "Same event timestamp as another selected observation."
+            )
+        elif seconds >= GAP_SECONDS:
+            details.flags.append(
+                "At least 30 minutes between selected observations; "
+                "movement is unknown in between."
+            )
+    return seconds
+
+
+def _measurements(queryset, page, total, missing_times):
+    headings = Counter()
+    direction_changes = gap_count = equal_count = duplicate_groups = 0
+    known_speeds = zero_speeds = known_delays = negative_delays = missing = vehicles = 0
+    speed_min = speed_max = delay_min = delay_max = window_start = window_end = None
+    previous = previous_heading = current_vehicle = None
+    for row in _observations(queryset):
+        details = page.get(row["pk"])
         if row["vehicle_id"] != current_vehicle:
             vehicles += 1
             current_vehicle = row["vehicle_id"]
@@ -122,16 +148,16 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
             delay_max = delay if delay_max is None else max(delay_max, delay)
             if delay < 0:
                 negative_delays += 1
-                if pk in page_ids:
-                    flags[pk].append(
+                if details is not None:
+                    details.flags.append(
                         "Negative receipt-minus-event delay; "
                         "check clock and source semantics."
                     )
         if raw and row["raw_count"] > 1:
             duplicate_groups += row["raw_rank"] == 1
-            if pk in page_ids:
-                duplicate_counts[pk] = row["raw_count"]
-                flags[pk].append(
+            if details is not None:
+                details.duplicate_count = row["raw_count"]
+                details.flags.append(
                     "Identical retained CSV row appears more than once "
                     "for this vehicle."
                 )
@@ -143,28 +169,59 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
         if heading in HEADINGS:
             if previous_heading is not None and heading != previous_heading:
                 direction_changes += 1
-                if pk in page_ids:
-                    flags[pk].append(
+                if details is not None:
+                    details.flags.append(
                         "Reported heading differs from the preceding known heading."
                     )
             previous_heading = heading
         if previous is not None:
-            seconds = (at - previous["observed_at"]).total_seconds()
+            seconds = _record_interval(previous, row, details)
             equal_count += seconds == 0
             gap_count += seconds >= GAP_SECONDS
-            if pk in page_ids:
-                intervals[pk] = seconds
-                related[pk][previous["pk"]] = previous["title"]
-                if seconds == 0:
-                    flags[pk].append(
-                        "Same event timestamp as another selected observation."
-                    )
-                elif seconds >= GAP_SECONDS:
-                    flags[pk].append(
-                        "At least 30 minutes between selected observations; "
-                        "movement is unknown in between."
-                    )
         previous = row
+    out_of_order = _check_csv_order(queryset, page)
+    median_speed = _median([queryset], "speed_kmh")
+    return {
+        "Vehicles in selection": vehicles,
+        "Observed window start (UTC)": _instant(window_start),
+        "Observed window end (UTC)": _instant(window_end),
+        "Missing observation time in selection": missing,
+        "Missing observation time before period filter": missing_times,
+        "Intervals of at least 30 minutes": gap_count,
+        "Equal-time pairs": equal_count,
+        "Out-of-order CSV rows": out_of_order,
+        "Duplicate raw-row groups": duplicate_groups,
+        "Known receipt delays": known_delays,
+        "Unknown receipt delays": total - known_delays,
+        "Negative receipt delays": negative_delays,
+        "Receipt delay minimum (seconds)": delay_min
+        if delay_min is not None
+        else "Unknown",
+        "Receipt delay maximum (seconds)": delay_max
+        if delay_max is not None
+        else "Unknown",
+        "Known reported speeds": known_speeds,
+        "Unknown reported speeds": total - known_speeds,
+        "Zero reported speeds": zero_speeds,
+        "Reported speed minimum (km/h)": float(speed_min)
+        if speed_min is not None
+        else "Unknown",
+        "Reported speed maximum (km/h)": float(speed_max)
+        if speed_max is not None
+        else "Unknown",
+        "Reported speed median (km/h)": float(median_speed)
+        if median_speed is not None
+        else "Unknown",
+        "Reported heading counts": "; ".join(
+            f"{heading}: {count}" for heading, count in sorted(headings.items())
+        )
+        or "No observations",
+        "Changes between known reported headings": direction_changes,
+    }
+
+
+def _check_csv_order(queryset, page):
+    out_of_order = 0
     previous = current_group = None
     ordered = queryset.filter(
         import_batch__isnull=False, observed_at__isnull=False
@@ -177,138 +234,114 @@ def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=
             current_group, previous = group, None
         if previous is not None and row["observed_at"] < previous["observed_at"]:
             out_of_order += 1
-            if row["pk"] in page_ids:
-                flags[row["pk"]].append(
-                    "Event time precedes the preceding timed CSV row."
-                )
-                related[row["pk"]][previous["pk"]] = previous["title"]
+            if (details := page.get(row["pk"])) is not None:
+                details.flags.append("Event time precedes the preceding timed CSV row.")
+                details.related[previous["pk"]] = previous["title"]
         previous = row
-    items = []
-    for item in records:
-        delay = (
-            (item.received_at - item.observed_at).total_seconds()
-            if item.received_at is not None and item.observed_at is not None
-            else "Unknown"
-        )
-        entry = _source(
-            case,
-            "vehicle-location",
-            item,
-            {
-                "Vehicle": str(item.vehicle),
-                "Vehicle ID": str(item.vehicle_id),
-                "Address": item.address or "Not supplied",
-                "Observed at (UTC)": _instant(item.observed_at),
-                "Received at (UTC)": _instant(item.received_at),
-                "Receipt minus event (seconds)": delay,
-                "Reported speed (km/h)": float(item.speed_kmh)
-                if item.speed_kmh is not None
-                else "Unknown",
-                "Raw heading": item.raw_row.get("Heading", "") or "Not supplied",
-                "Raw trigger": item.raw_row.get("Trigger", "") or "Not supplied",
-                "Raw time summary": item.raw_row.get("Time Summary", "")
-                or "Not supplied",
-                "Interval since preceding timed observation (seconds)": intervals.get(
-                    item.pk, "Unknown"
-                ),
-                "CSV row": item.source_row
-                if item.source_row is not None
-                else "Not imported",
-            },
-            text=" ".join(flags[item.pk]),
-            kind_label="Vehicle location",
-        )
-        entry["related"] = [
-            {
-                "label": title,
-                "url": reverse(
-                    "core:evidence:detail", args=(case.pk, "vehicle-location", pk)
-                ),
-            }
-            for pk, title in related[item.pk].items()
-        ]
-        if item.pk in duplicate_counts:
-            filters = {"duplicate_row": item.pk}
-            filters.update(
-                {
-                    key: value.isoformat()
-                    for key, value in (("start", start), ("end", end))
-                    if value is not None
-                }
-            )
-            entry["related"].append(
-                {
-                    "label": (
-                        f"Inspect all {duplicate_counts[item.pk]} matching CSV rows"
-                    ),
-                    "url": reverse(
-                        "core:analysis:report", args=(case.pk, "vehicle-coverage")
-                    )
-                    + "?"
-                    + urlencode(filters),
-                }
-            )
-        if item.import_batch_id:
-            entry["related"].extend(
-                [
-                    {
-                        "label": "Retained source CSV",
-                        "url": _url(case, "document", item.import_batch.document),
-                    },
-                    {
-                        "label": f"Import interpretation · row {item.source_row}",
-                        "url": reverse(
-                            "geo:vehicle_import_review",
-                            kwargs={
-                                "case_id": case.pk,
-                                "import_id": item.import_batch_id,
-                            },
-                        ),
-                    },
-                ]
-            )
-        items.append(entry)
-    median_speed = _median([queryset], "speed_kmh")
-    metrics = _base_metrics(total, start, end, "Reported observation time")
-    metrics.update(
-        {
-            "Vehicles in selection": vehicles,
-            "Observed window start (UTC)": _instant(window_start),
-            "Observed window end (UTC)": _instant(window_end),
-            "Missing observation time in selection": missing,
-            "Missing observation time before period filter": missing_times,
-            "Intervals of at least 30 minutes": gap_count,
-            "Equal-time pairs": equal_count,
-            "Out-of-order CSV rows": out_of_order,
-            "Duplicate raw-row groups": duplicate_groups,
-            "Known receipt delays": known_delays,
-            "Unknown receipt delays": total - known_delays,
-            "Negative receipt delays": negative_delays,
-            "Receipt delay minimum (seconds)": delay_min
-            if delay_min is not None
-            else "Unknown",
-            "Receipt delay maximum (seconds)": delay_max
-            if delay_max is not None
-            else "Unknown",
-            "Known reported speeds": known_speeds,
-            "Unknown reported speeds": total - known_speeds,
-            "Zero reported speeds": zero_speeds,
-            "Reported speed minimum (km/h)": float(speed_min)
-            if speed_min is not None
-            else "Unknown",
-            "Reported speed maximum (km/h)": float(speed_max)
-            if speed_max is not None
-            else "Unknown",
-            "Reported speed median (km/h)": float(median_speed)
-            if median_speed is not None
-            else "Unknown",
-            "Reported heading counts": "; ".join(
-                f"{heading}: {count}" for heading, count in sorted(headings.items())
-            )
-            or "No observations",
-            "Changes between known reported headings": direction_changes,
-        }
+    return out_of_order
+
+
+def _observation_entry(case, item, details, start, end):
+    delay = (
+        (item.received_at - item.observed_at).total_seconds()
+        if item.received_at is not None and item.observed_at is not None
+        else "Unknown"
     )
+    entry = _source(
+        case,
+        "vehicle-location",
+        item,
+        {
+            "Vehicle": str(item.vehicle),
+            "Vehicle ID": str(item.vehicle_id),
+            "Address": item.address or "Not supplied",
+            "Observed at (UTC)": _instant(item.observed_at),
+            "Received at (UTC)": _instant(item.received_at),
+            "Receipt minus event (seconds)": delay,
+            "Reported speed (km/h)": float(item.speed_kmh)
+            if item.speed_kmh is not None
+            else "Unknown",
+            "Raw heading": item.raw_row.get("Heading", "") or "Not supplied",
+            "Raw trigger": item.raw_row.get("Trigger", "") or "Not supplied",
+            "Raw time summary": item.raw_row.get("Time Summary", "") or "Not supplied",
+            "Interval since preceding timed observation (seconds)": details.interval
+            if details.interval is not None
+            else "Unknown",
+            "CSV row": item.source_row
+            if item.source_row is not None
+            else "Not imported",
+        },
+        text=" ".join(details.flags),
+        kind_label="Vehicle location",
+    )
+    entry["related"] = _related_sources(case, item, details, start, end)
+    return entry
+
+
+def _related_sources(case, item, details, start, end):
+    links = [
+        {
+            "label": title,
+            "url": reverse(
+                "core:evidence:detail", args=(case.pk, "vehicle-location", pk)
+            ),
+        }
+        for pk, title in details.related.items()
+    ]
+    if details.duplicate_count:
+        filters = {"duplicate_row": item.pk}
+        filters.update(
+            {
+                key: value.isoformat()
+                for key, value in (("start", start), ("end", end))
+                if value is not None
+            }
+        )
+        links.append(
+            {
+                "label": (f"Inspect all {details.duplicate_count} matching CSV rows"),
+                "url": reverse(
+                    "core:analysis:report", args=(case.pk, "vehicle-coverage")
+                )
+                + "?"
+                + urlencode(filters),
+            }
+        )
+    if item.import_batch_id:
+        links.extend(
+            [
+                {
+                    "label": "Retained source CSV",
+                    "url": _url(case, "document", item.import_batch.document),
+                },
+                {
+                    "label": f"Import interpretation · row {item.source_row}",
+                    "url": reverse(
+                        "geo:vehicle_import_review",
+                        kwargs={
+                            "case_id": case.pk,
+                            "import_id": item.import_batch_id,
+                        },
+                    ),
+                },
+            ]
+        )
+    return links
+
+
+def vehicle_report(case, vehicle_id, start, end, page, page_size, duplicate_row=None):
+    queryset, missing_times = _selection(case, vehicle_id, start, end, duplicate_row)
+    page_obj, rows = _record_page(
+        [("vehicle-location", queryset)], page, page_size, time_field="observed_at"
+    )
+    total = page_obj.paginator.count
+    records = [item for _, item in rows]
+    details = {item.pk: _ObservationDetails() for item in records}
+    metrics = _base_metrics(total, start, end, "Reported observation time")
+    metrics.update(_measurements(queryset, details, total, missing_times))
+    items = [
+        _observation_entry(case, item, details[item.pk], start, end) for item in records
+    ]
     warnings = []
     if (start is not None or end is not None) and missing_times:
         warnings.append(

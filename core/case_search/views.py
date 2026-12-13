@@ -18,8 +18,8 @@ from cases.permissions import case_context, get_case, searchable_cases
 from config.access import product_login_required
 from core.evidence.citation_navigation import citation_link
 
-from .cloudflare import check_deadline
-from .hosted import NOTICES, HostedSearchError, hits
+from .cloudflare import HostedSearchError, check_deadline
+from .hosted import hits
 from .indexing import (
     nudge_case_search,
     recheck_case_search,
@@ -27,6 +27,7 @@ from .indexing import (
     search_index_status,
 )
 from .material import kind_label
+from .notices import NOTICES, search_notice
 from .sources import TYPE_CHOICES
 
 SEARCH_FILTER_FIELDS = ("type", "start", "end")
@@ -176,7 +177,7 @@ def results(request, case_id):
                 case, rows, {"q": query, **params}
             )
         except HostedSearchError as exc:
-            context["notice"] = NOTICES.get(exc.code, NOTICES["search_unavailable"])
+            context["notice"] = search_notice(exc.code)
             limited = exc.code == "search_view_budget"
     response = render(
         request,
@@ -248,7 +249,7 @@ def all_cases(request):
                         "case": case,
                         "notice": CROSS_CASE_TIMEOUT_NOTICE
                         if exc.code == "search_deadline"
-                        else NOTICES.get(exc.code, NOTICES["search_unavailable"]),
+                        else search_notice(exc.code),
                     }
                 )
         # Membership might have changed during another case's request.
@@ -289,7 +290,7 @@ def nudge(request, case_id):
     try:
         queued = nudge_case_search(case, request.user, token)
     except HostedSearchError as exc:
-        messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
+        messages.error(request, search_notice(exc.code))
     else:
         messages.info(
             request,
@@ -311,7 +312,7 @@ def recheck(request, case_id):
     try:
         queued = recheck_case_search(case, request.user, index_id)
     except HostedSearchError as exc:
-        messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
+        messages.error(request, search_notice(exc.code))
     else:
         messages.info(
             request,
@@ -333,7 +334,7 @@ def retry(request, case_id):
     try:
         queued = resume_case_search(case, request.user)
     except HostedSearchError as exc:
-        messages.error(request, NOTICES.get(exc.code, NOTICES["search_unavailable"]))
+        messages.error(request, search_notice(exc.code))
     else:
         messages.info(
             request,

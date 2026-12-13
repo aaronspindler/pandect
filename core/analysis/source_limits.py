@@ -12,6 +12,25 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import COMMUNICATION_KINDS, KINDS, LOCATION_KINDS
 from core.models import AnalysisResult
 from phone.models import CallEvidenceAttachment
+from text.analysis import passages
+
+MODEL_WINDOW = {"count": 20, "characters": 16_000}
+WORDING_WINDOW = {"count": passages.MAX_SOURCES, "characters": passages.MAX_CHARACTERS}
+
+
+def text_groups(entries, *, count=None, characters=1_000_000):
+    """Group whole originals by length, leaving an oversized one intact for review."""
+    limit = settings.PANDECT_ANALYSIS_MAX_SOURCES
+    count = min(count, limit) if count is not None else limit
+    group, size = [], 0
+    for choice, length in entries:
+        if group and (len(group) >= count or size + length > characters):
+            yield group
+            group, size = [], 0
+        group.append(choice)
+        size += length
+    if group:
+        yield group
 
 
 def payload_bytes(rows, *fields):

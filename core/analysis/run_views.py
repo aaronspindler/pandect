@@ -41,7 +41,7 @@ from core.analysis.navigation import (
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import measurement_formatter
 from core.analysis.published import earlier_identifier_rules
-from core.analysis.result_reader import retained_result_context
+from core.analysis.result_reader import ResultReader
 from core.analysis.retries import (
     acknowledge_failure,
     retry_analysis,
@@ -330,7 +330,7 @@ def _add_result(request, context, inputs, writing, history, finding_history):
     case, run = context["case"], context["run"]
     sources, result = inputs.sources, inputs.result
     context.update(
-        retained_result_context(
+        ResultReader(
             request,
             case,
             run,
@@ -338,7 +338,7 @@ def _add_result(request, context, inputs, writing, history, finding_history):
             result=result,
             history=history,
             finding_history=finding_history,
-        )
+        ).context()
     )
     if run.operation == "transcription":
         add_word_playback(

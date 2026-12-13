@@ -53,6 +53,12 @@ class CaseAnalysisBatch(models.Model):
     def __str__(self):
         return f"Case analysis {self.pk}"
 
+    def record_preparation_error(self, message, **context):
+        """Count every failed attempt and retain a bounded sample for review."""
+        self.unavailable_sources += 1
+        if len(self.preparation_errors) < 100:
+            self.preparation_errors.append({**context, "message": message})
+
 
 class AnalysisRun(models.Model):
     class Stage(models.TextChoices):

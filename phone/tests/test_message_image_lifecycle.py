@@ -8,7 +8,8 @@ from django.test import TestCase
 
 from audio.models import AudioEvidence
 from cases.models import CaseMembership
-from cases.transfer_graph import capture, validate
+from cases.transfer_graph import capture
+from cases.transfer_validation import validate
 from core.evidence.deletion import execute_deletion, plan_deletion
 from core.evidence.retention import set_evidence_archive
 from core.tests.testing import EvidenceViewTestMixin

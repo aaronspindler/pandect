@@ -1,17 +1,18 @@
 """Prepare local checks for all active evidence in bounded background steps."""
 
-from datetime import datetime, timedelta
+from datetime import timedelta
 from uuid import uuid5
 
 from django.conf import settings
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.http import Http404
 from django.utils import timezone
 
 from cases.permissions import get_case, require_verified_email
 from core.analysis.automatic import start_evidence_analysis
-from core.analysis.capacity import check_batch_submissions, queue_has_capacity
+from core.analysis.batch_progress import preparation_error_code, save_source_cursor
+from core.analysis.capacity import queue_has_capacity
 from core.analysis.errors import AnalysisError, error_message
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, KINDS
@@ -19,97 +20,6 @@ from core.models import CaseAnalysisBatch
 from phone.models import CallEvidenceAttachment
 
 SOURCES_PER_STEP = 25
-
-
-def save_source_cursor(batch, row, time_field, **ordering):
-    """Keep the ordering keys after a row disappears from a later page."""
-    batch.source_cursor = row.pk
-    if batch.scope.get("analysis_version"):
-        moment = getattr(row, time_field)
-        batch.source_checkpoint = {
-            "time": moment.isoformat() if moment else None
-        } | ordering
-
-
-def retained_cursor_time(batch):
-    value = batch.source_checkpoint["time"]
-    return datetime.fromisoformat(value) if value else None
-
-
-@transaction.atomic
-def resume_case_analysis(actor, case_id, batch_id):
-    """Resume a stopped preparation after its last committed page."""
-    case = get_case(actor, case_id, edit=True, lock=True)
-    batch = (
-        CaseAnalysisBatch.objects.select_for_update()
-        .filter(
-            pk=batch_id,
-            case=case,
-            requested_by=actor,
-            scope__analysis_version=2,
-        )
-        .first()
-    )
-    if batch is None:
-        raise Http404("Analysis batch unavailable.")
-    require_verified_email(actor)
-    if batch.status != CaseAnalysisBatch.Status.FAILED:
-        return batch, False
-    batch.status = CaseAnalysisBatch.Status.QUEUED
-    batch.error_code = ""
-    batch.save(update_fields=("status", "error_code"))
-    from core.analysis.tasks import prepare_case_analysis
-
-    prepare_case_analysis.enqueue(str(batch.pk))
-    if batch.scope.get("type") == "message_leads":
-        from phone.message_lead_jobs import monitor_message_lead_batch
-
-        monitor_message_lead_batch(batch.pk)
-    return batch, True
-
-
-@transaction.atomic
-def start_case_analysis(actor, case_id, *, submission_id, scope, automatic=False):
-    case = get_case(actor, case_id, edit=True, lock=True)
-    if not scope:
-        raise ValidationError("Choose an analysis scope.")
-    if scope.get("type") not in {
-        "added",
-        "call-history",
-        "reprocess",
-        "instance_summaries",
-        "search_generation",
-        "failed_retries",
-        "conversation_grouping",
-    }:
-        from core.analysis.import_checks import imported_sources
-
-        if not imported_sources(case, scope)[1].exists():
-            raise ValidationError("This import has no newly added evidence to check.")
-    existing = CaseAnalysisBatch.objects.filter(
-        case=case, requested_by=actor, submission_id=submission_id
-    ).first()
-    if existing:
-        if existing.scope != scope:
-            raise ValidationError(
-                "This submission was already used for another analysis."
-            )
-        return existing, False
-    try:
-        with transaction.atomic():
-            if not automatic:
-                check_batch_submissions(actor, case)
-            batch = CaseAnalysisBatch.objects.create(
-                submission_id=submission_id, case=case, requested_by=actor, scope=scope
-            )
-    except IntegrityError:
-        raise ValidationError(
-            "This submission was already used for another analysis."
-        ) from None
-    from core.analysis.tasks import prepare_case_analysis
-
-    prepare_case_analysis.enqueue(str(batch.pk))
-    return batch, True
 
 
 def _next_sources(batch, case):
@@ -188,19 +98,11 @@ def _prepare_evidence_step(batch, case):
                 batch=batch,
             )
         except (AnalysisError, ValidationError, Http404) as error:
-            batch.unavailable_sources += 1
-            if len(batch.preparation_errors) < 100:
-                batch.preparation_errors.append(
-                    {
-                        "kind": batch.source_kind,
-                        "evidence_id": str(evidence_id),
-                        "message": error_message(
-                            error.code
-                            if isinstance(error, AnalysisError)
-                            else "source_unavailable"
-                        ),
-                    }
-                )
+            batch.record_preparation_error(
+                error_message(preparation_error_code(error)),
+                kind=batch.source_kind,
+                evidence_id=str(evidence_id),
+            )
         else:
             batch.queued_runs += len(runs)
         batch.processed_sources += 1

@@ -29,13 +29,9 @@ window.PandectPage(lifecycle => {
     status.classList.remove("sr-only");
     status.textContent = "Loading day…";
     try {
-      const response = await fetch(url, {mode: "same-origin", credentials: "same-origin",
-        redirect: "manual", cache: "no-store", signal});
-      if (request.signal.aborted || lifecycle.aborted || session.clearIfAccessDenied(response)) return;
-      if (!response.ok) throw Error("Day unavailable");
-      if (!session.matches(response.headers.get("X-Pandect-Session"))) return;
-      const next = new DOMParser().parseFromString(await response.text(), "text/html");
-      if (request.signal.aborted || lifecycle.aborted) return;
+      const result = await session.fetchHTML(url, {signal});
+      if (!result || request.signal.aborted || lifecycle.aborted) return;
+      const next = result.page;
       if (!session.checkRole(next.querySelector("script[data-case-role]")?.dataset.caseRole)) return;
       const nextMap = next.querySelector("[data-day-map]");
       // A new provider approval or session needs its own document security policy.

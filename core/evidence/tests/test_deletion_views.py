@@ -15,7 +15,7 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
-from core.evidence import deletion
+from core.evidence import deletion, deletion_review
 from core.evidence.types import CALL_KINDS, KINDS
 from core.models import (
     AnalysisArtifact,
@@ -757,7 +757,7 @@ class EvidenceDeletionViewTests(EvidenceTestMixin, TestCase):
                 method_version="1",
                 inputs=[{"kind": "text", "evidence_id": str(source.pk)}],
             )
-            return deletion.load_deletion_review(*args)
+            return deletion_review.load_deletion_review(*args)
 
         with patch(
             "core.evidence.record_views.load_deletion_review",

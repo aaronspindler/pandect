@@ -26,7 +26,7 @@ from core.analysis.services import cancel_run, start_run
 from core.analysis.source_resolution import resolve_inputs, resolve_snapshots
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import Source, output
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, mock_worker_operation
 from core.analysis.worker import process_run
 from core.models import (
     AnalysisResult,
@@ -366,12 +366,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
                 "core.analysis.source_resolution.resolve_inputs",
                 side_effect=observe_sources,
             ),
-            patch(
-                "core.analysis.worker.get_operation",
-                return_value=SimpleNamespace(
-                    function=observe_analysis, version=run.method_version
-                ),
-            ),
+            mock_worker_operation(run, observe_analysis),
         ):
             process_run(run.pk)
         self.assertEqual(
@@ -399,12 +394,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
             cancel_run(self.users["editor"], self.case.pk, second.pk)
             return extract_entities(sources, parameters)
 
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=SimpleNamespace(
-                function=cancelled_operation, version=second.method_version
-            ),
-        ):
+        with mock_worker_operation(second, cancelled_operation):
             self.assertEqual(process_run(str(second.pk)), "processing_cancelled")
         second.refresh_from_db()
         self.assertEqual(second.status, "cancelled")
@@ -421,10 +411,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
             ).delete()
             return extract_entities(sources, parameters)
 
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=SimpleNamespace(function=revoke, version=run.method_version),
-        ):
+        with mock_worker_operation(run, revoke):
             self.assertEqual(process_run(str(run.pk)), "access_removed")
         self.assertFalse(AnalysisResult.objects.filter(run=run).exists())
 
@@ -1030,12 +1017,7 @@ class ProcessingTests(EvidenceViewTestMixin, TestCase):
         def failed_operation(sources, parameters):
             raise RuntimeError("Synthetic sensitive source text and credentials")
 
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=SimpleNamespace(
-                function=failed_operation, version=run.method_version
-            ),
-        ):
+        with mock_worker_operation(run, failed_operation):
             self.assertEqual(process_run(str(run.pk)), "processing_failed")
         run.refresh_from_db()
         self.assertEqual(run.error_code, "processing_failed")

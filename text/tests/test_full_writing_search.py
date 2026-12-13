@@ -17,14 +17,11 @@ from document.models import DocumentEvidence
 from people.models import Person
 from phone.models import TextMessageEvidence
 from text.analysis.attributed_sources import verify_membership
-from text.analysis.full_writing_search import (
-    OPERATION,
-    freeze_full_writing_request,
-    start_full_writing_search,
-)
+from text.analysis.full_writing_search import OPERATION, freeze_full_writing_request
 from text.analysis.written_communication import assign_writing
 from text.models import TextEvidence
 from text.tests.test_writing_match import message
+from text.writing_requests import start_full_writing_search
 
 
 class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
@@ -53,7 +50,7 @@ class FullWritingSearchTests(EvidenceViewTestMixin, TestCase):
 
         with (
             patch(
-                "core.analysis.services.freeze_full_writing_request",
+                "text.analysis.writing_runs.freeze_full_writing_request",
                 side_effect=change_roster,
             ),
             self.assertRaisesMessage(ValidationError, "case changed"),

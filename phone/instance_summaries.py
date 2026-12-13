@@ -9,7 +9,7 @@ from django.db.models import Q
 from django.db.models.functions import Length
 from django.http import Http404
 
-from core.analysis.bulk import start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import (
     available_executions,

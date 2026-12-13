@@ -12,7 +12,8 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import CaseMembership
-from core.analysis.bulk import prepare_case_analysis_batch, start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.forms import analysis_form
 from core.analysis.import_checks import imported_sources
 from core.analysis.operations import OPERATIONS
@@ -412,6 +413,49 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         self.vehicle_import(status="failed")
         home = self.client.get(reverse("core:analysis:index", args=[self.case.pk]))
         self.assertContains(home, self.processing_url() + "#needs-attention-heading")
+
+    def test_archived_imports_stay_in_history_without_action_links(self):
+        self.login("editor")
+        imports = [self.vehicle_import(status=state) for state in ("failed", "review")]
+        DocumentEvidence.objects.filter(
+            pk__in=[row.document_id for row in imports]
+        ).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.case.owner,
+        )
+        home = self.client.get(reverse("core:analysis:index", args=[self.case.pk]))
+        self.assertFalse(home.context["needs_review"])
+        self.assertFalse(home.context["needs_recovery"])
+        response = self.client.get(self.processing_url(), {"history": "1"})
+        self.assertEqual(response.context["pending_reviews"], 0)
+        self.assertEqual(response.context["failed_count"], 0)
+        self.assertTrue(response.context["failure_history"])
+        self.assertCountEqual(response.context["import_history"], imports)
+
+    def test_live_refresh_follows_both_queues_independently_of_history(self):
+        self.login("viewer")
+        batch = self.vehicle_import(status="queued")
+        for status, waiting, running in (
+            ("queued", 1, 0),
+            ("running", 0, 1),
+            ("complete", 0, 0),
+        ):
+            with self.subTest(status=status):
+                VehicleLocationImport.objects.filter(pk=batch.pk).update(status=status)
+                response = self.client.get(self.processing_url(), {"outcome": "failed"})
+                self.assertEqual(response.context["waiting_count"], waiting)
+                self.assertEqual(response.context["running_count"], running)
+                self.assertEqual(
+                    response.context["live_pending"], bool(waiting or running)
+                )
+                for key, count in (
+                    ("pending_work", waiting),
+                    ("running_work", running),
+                ):
+                    self.assertEqual(
+                        len(response.context[key]["imports"]["page"]), count
+                    )
 
     def test_case_tools_omits_superseded_preparation_failures(self):
         self.login("editor")

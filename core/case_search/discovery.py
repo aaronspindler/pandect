@@ -5,6 +5,9 @@ from dataclasses import dataclass, field
 
 from cases.external import external_services_allowed
 
+from .cloudflare import HostedSearchError
+from .notices import NOTICES, search_notice
+
 
 @dataclass
 class Discovery:
@@ -16,7 +19,9 @@ class Discovery:
 
 
 def discover(case, actor, query, *, kind="", records=False):
-    from .hosted import NOTICES, HostedSearchError, hits
+
+    # Search material also reads the catalogue that calls this filter.
+    from .hosted import hits
 
     result = Discovery()
     if not query:
@@ -35,7 +40,7 @@ def discover(case, actor, query, *, kind="", records=False):
             interactive=True,
         )
     except HostedSearchError as exc:
-        result.notice = NOTICES.get(exc.code, NOTICES["search_unavailable"])
+        result.notice = search_notice(exc.code)
         return result
     for material, _, text in passages:
         locator = material.locator

@@ -15,7 +15,11 @@ from django.utils import timezone
 
 from cases.models import Case
 from cases.permissions import require_verified_email
-from core.analysis.bulk import retained_cursor_time, save_source_cursor
+from core.analysis.batch_progress import (
+    preparation_error_code,
+    retained_cursor_time,
+    save_source_cursor,
+)
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import case_grant_revision, selected_ai_executions
 from core.analysis.operations import get_operation
@@ -339,16 +343,12 @@ def active_message_lead_focus(case, run):
 
 
 def _record_unavailable(batch, message, reason):
-    batch.unavailable_sources += 1
-    if len(batch.preparation_errors) < 100:
-        batch.preparation_errors.append(
-            {
-                "kind": "text-message",
-                "evidence_id": str(message.pk),
-                "operation": OPERATION,
-                "message": reason,
-            }
-        )
+    batch.record_preparation_error(
+        reason,
+        kind="text-message",
+        evidence_id=str(message.pk),
+        operation=OPERATION,
+    )
 
 
 def _queue_focus(batch, case, message):
@@ -393,9 +393,7 @@ def _queue_focus(batch, case, message):
         _record_unavailable(
             batch,
             message,
-            error_message(
-                error.code if isinstance(error, AnalysisError) else "source_unavailable"
-            ),
+            error_message(preparation_error_code(error)),
         )
     else:
         batch.queued_runs += created

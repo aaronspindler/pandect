@@ -18,22 +18,6 @@ from text.analysis.attributed_sources import verify_saved_membership, writing_sc
 from . import corpus
 from .reports import read_timing_material
 
-REPORT_TERMS = {
-    "analysis",
-    "analyses",
-    "check",
-    "checks",
-    "measurement",
-    "measurements",
-    "method",
-    "methods",
-    "report",
-    "reports",
-    "result",
-    "results",
-    "saved",
-}
-
 
 def eligible_results(case):
     return (

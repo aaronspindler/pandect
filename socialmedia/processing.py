@@ -8,6 +8,8 @@ from core.analysis.processing_sections import (
     ACTIVE_RUNS,
     COMPLETED_PREVIEW_LIMIT,
     NEEDS_ATTENTION_LIMIT,
+    WorkSection,
+    active_by_status,
     status_counts,
 )
 from socialmedia.models import SherlockScan
@@ -18,19 +20,18 @@ from socialmedia.sherlock_jobs import (
 )
 
 
-def scan_work(case, history_page):
-    scan_as_of = timezone.now()
-    scans = (
-        SherlockScan.objects.filter(person__case=case)
-        .select_related("person")
-        .annotate(
-            effective_status=Case(
-                When(expired_scans(scan_as_of), then=Value("failed")),
-                default="status",
-                output_field=CharField(),
-            )
+def case_scans(case):
+    return SherlockScan.objects.filter(person__case=case).annotate(
+        effective_status=Case(
+            When(expired_scans(timezone.now()), then=Value("failed")),
+            default="status",
+            output_field=CharField(),
         )
     )
+
+
+def scan_work(case, history_page):
+    scans = case_scans(case).select_related("person")
     scan_counts = status_counts(scans, "effective_status")
     scan_deadline = None
     if any(scan_counts.get(status) for status in ACTIVE_SCAN_STATUSES):
@@ -50,13 +51,13 @@ def scan_work(case, history_page):
         completed=completed_scans,
         failed=Q(effective_status="failed"),
     )
-    return (
-        scans,
+    return WorkSection(
+        active_by_status(scans, "effective_status"),
         scan_counts,
-        refresh_ms,
+        scan_counts["failed"],
         {
             "completed_scans": completed_scans[:COMPLETED_PREVIEW_LIMIT],
             "failed_scans": failed_scans[:NEEDS_ATTENTION_LIMIT],
             "scan_history": page,
         },
-    )
+    ), refresh_ms

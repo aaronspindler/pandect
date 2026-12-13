@@ -13,7 +13,7 @@ from cases.models import Case
 from core.case_search import cloudflare, rate_limit
 from core.case_search.hosted import reserve_interactive_search
 from core.case_search.tests.fixtures import CONFIG
-from core.models import HostedSearchIndex
+from core.models import HostedSearchIndex, UsageBudget
 from core.usage_budget import reserve
 
 
@@ -45,6 +45,9 @@ class SharedSearchRateLimitTests(TransactionTestCase):
             cloudflare.HostedSearchError, "search_view_budget"
         ):
             reserve_interactive_search(first, case)
+        self.assertFalse(
+            UsageBudget.objects.filter(scope="interactive-search-installation").exists()
+        )
         reserve_interactive_search(second, case)
         with rate_limit.budget(CONFIG["account"]) as budget:
             self.assertIsNone(budget.reserve(rate_limit.BURST))

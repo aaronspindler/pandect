@@ -564,7 +564,7 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
 
         from django.core.files.uploadedfile import SimpleUploadedFile
 
-        from core.analysis.form_base import source_choices
+        from core.analysis.source_picker import source_choices
         from core.analysis.source_selection import snapshot_sources
         from core.models import AnalysisResult, ExtractedPassage
         from image.models import ImageEvidence
@@ -614,7 +614,7 @@ class JourneyClaimViewTests(EvidenceViewTestMixin, TestCase):
             tokens["plate_ocr"], dict(source_choices(self.case, "content_events"))
         )
         self.enterContext(indexed(self.case, [("original", "image", source.pk)]))
-        with patch("core.analysis.form_base.SOURCE_PAGE_SIZE", 1):
+        with patch("core.analysis.source_picker.SOURCE_PAGE_SIZE", 1):
             first = self.post(browse="claim-search", claim_query=source.title)
             page = first.context["pickers"][0]["page"]
             self.assertTrue(page.has_next())

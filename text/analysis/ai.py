@@ -8,8 +8,9 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.sources import output
+from core.evidence.source_clocks import reported_record_clock
 from text.analysis.deterministic import keywords
-from text.analysis.shared import STOPWORDS, WORD, bounded_sources, reported_record_clock
+from text.analysis.shared import STOPWORDS, WORD, bounded_sources
 
 CITED_SUGGESTION_BASIS = (
     "Model suggestion with verified quotation anchors; "

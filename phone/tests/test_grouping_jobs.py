@@ -12,7 +12,8 @@ from django.urls import reverse
 
 from cases.models import CaseMembership
 from core.analysis.automatic import start_added_evidence_analysis
-from core.analysis.bulk import prepare_case_analysis_batch, resume_case_analysis
+from core.analysis.batch_submission import resume_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.reprocessing import start_reprocessing
 from core.evidence.deletion import plan_deletion
 from core.tests.testing import EvidenceViewTestMixin

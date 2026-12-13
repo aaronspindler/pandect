@@ -504,7 +504,8 @@ class CaseTransferLifecycleTests(TransactionTestCase):
         transfer.confirm_import(self.importer, job.pk, job.digest, "Recovered")
         with (
             patch(
-                "cases.transfer_tasks.transfer_graph.insert", side_effect=RuntimeError
+                "cases.transfer_tasks.transfer_publication.insert",
+                side_effect=RuntimeError,
             ),
             self.assertLogs("core.background.transfer", "ERROR"),
             self.assertRaises(TransferError),

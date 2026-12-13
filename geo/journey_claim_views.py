@@ -13,9 +13,9 @@ from django.urls import reverse
 
 from cases.permissions import case_context
 from core.analysis.errors import AnalysisError, error_message
-from core.analysis.form_base import _source_choice_page
 from core.analysis.navigation import current_comparison_origin, evidence_return_url
 from core.analysis.readiness import source_readiness
+from core.analysis.source_picker import source_choices
 from core.evidence.types import LOCATION_KINDS
 from geo.analysis.deterministic.journey_claims import (
     claimed_subjects,
@@ -67,15 +67,15 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
     }
     reset = False
     try:
-        page, retained = _source_choice_page(
+        page = source_choices(
             case, PICKERS[role], query, cursor=cursor, reverse=backwards, **page_options
         )
     except Http404:
         if not cursor:
             raise
         cursor, backwards, reset = "", False, True
-        page, retained = _source_choice_page(case, PICKERS[role], query, **page_options)
-    choices = dict(retained) | dict(page)
+        page = source_choices(case, PICKERS[role], query, **page_options)
+    choices = dict(page.retained) | dict(page)
     readiness = (
         source_readiness(case, PICKERS[role], choices.items()) if choices else {}
     )

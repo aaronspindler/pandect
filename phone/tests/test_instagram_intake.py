@@ -29,7 +29,8 @@ from core.analysis.errors import AnalysisError
 from core.analysis.findings import evidence_findings_context
 from core.analysis.tests.test_gateway import CONFIG
 from core.evidence.capacity import MEDIA_MODELS
-from core.evidence.deletion import CASE_CONFLICT, execute_deletion, plan_deletion
+from core.evidence.deletion import execute_deletion, plan_deletion
+from core.evidence.deletion_plan import CASE_CONFLICT
 from core.models import CaseAnalysisBatch, TaskDelivery
 from core.storage import open_private_file
 from core.task_delivery import TaskStatus, execute_delivery

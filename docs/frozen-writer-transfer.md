@@ -118,6 +118,11 @@ Use the pinned Persuasion for Good archive from the [study preparation
 guide](pair-authorship-study.md). The model parameters are included in
 [photobook-writer-style-v1.json](../scripts/photobook-writer-style-v1.json).
 
+Both preparation commands check the archive and PhotoBook manifest before
+writing any rosters. Supply regular files directly. File symlinks are rejected.
+Relative paths must resolve inside the working directory. Use absolute paths
+for study files stored elsewhere. The commands verify both input checksums.
+
 ```sh
 out=data/conversation-writer-ranking
 study=data/pair-authorship-benchmark

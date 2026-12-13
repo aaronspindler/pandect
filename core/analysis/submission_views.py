@@ -14,10 +14,6 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.findings import additional_operations
-from core.analysis.form_base import (
-    CALL_RECORDING_OPERATIONS,
-    EXTRACTIONS_BY_KIND,
-)
 from core.analysis.forms import analysis_form
 from core.analysis.manual import selected_analysis_variants, start_selected_analysis
 from core.analysis.navigation import query_suffix, run_url
@@ -34,6 +30,7 @@ from core.analysis.readiness import (
     configuration_readiness,
     source_readiness,
 )
+from core.analysis.source_picker import CALL_RECORDING_OPERATIONS, EXTRACTIONS_BY_KIND
 from core.analysis.sources import selection
 from core.evidence.navigation import collection_return_params
 from core.evidence.queries import get_evidence

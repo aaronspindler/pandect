@@ -23,21 +23,21 @@ OPERATION = "full_writing_search"
 SCOPE_VERSION = 2
 
 
-def _identifier(value):
+def writing_id(value):
     try:
         return str(UUID(str(value)))
     except TypeError, ValueError:
         raise ValidationError("Choose writing and people from this case.") from None
 
 
-def _optional_id(value):
-    return _identifier(value) if value is not None else None
+def optional_writing_id(value):
+    return writing_id(value) if value is not None else None
 
 
 def _selections(values):
     if not isinstance(values, (list, tuple)) or len(values) > MAX_WRITING_MESSAGES:
         raise ValidationError(f"Choose up to {MAX_WRITING_MESSAGES:,} selections.")
-    ids = [_identifier(value) for value in values]
+    ids = [writing_id(value) for value in values]
     if len(set(ids)) != len(ids):
         raise ValidationError("Choose each source only once.")
     return ids
@@ -55,11 +55,11 @@ def _request(parameters, selections):
         "ruled_out_ids",
     }:
         raise ValidationError("Choose writing through Find similar writers.")
-    contact = _optional_id(parameters["contact_id"])
-    peer = _optional_id(parameters["peer_id"])
+    contact = optional_writing_id(parameters["contact_id"])
+    peer = optional_writing_id(parameters["peer_id"])
     whole = parameters["whole"]
     paste = parameters["pasted_text"]
-    origin_message = _optional_id(parameters["origin_message_id"])
+    origin_message = optional_writing_id(parameters["origin_message_id"])
     origin_source = parameters["origin_source"]
     ids = _selections(selections)
     passages = _selections(parameters["passage_ids"])
@@ -87,7 +87,7 @@ def _request(parameters, selections):
             or origin_source[0] not in {"text", "passage"}
         ):
             raise ValidationError("Choose an original source from this case.")
-        origin_source = [origin_source[0], _identifier(origin_source[1])]
+        origin_source = [origin_source[0], writing_id(origin_source[1])]
     return {
         "contact_id": contact,
         "peer_id": peer,
@@ -307,45 +307,6 @@ def freeze_full_writing_request(case, parameters, selections, previous, existing
             )
         return scope, existing.inputs
     return _manifest(case, request, ids)
-
-
-def start_full_writing_search(
-    actor,
-    case_id,
-    *,
-    contact_id=None,
-    peer_id=None,
-    message_ids=None,
-    passage_ids=(),
-    pasted_text="",
-    origin_message_id=None,
-    origin_source=None,
-    ruled_out_ids=(),
-    submission_id=None,
-):
-    from core.analysis.services import start_run
-
-    return start_run(
-        actor,
-        case_id,
-        OPERATION,
-        [_identifier(pk) for pk in message_ids or ()],
-        parameters={
-            "contact_id": _optional_id(contact_id),
-            "peer_id": _optional_id(peer_id),
-            "whole": bool(contact_id and message_ids is None and not passage_ids),
-            "pasted_text": pasted_text,
-            "passage_ids": [_identifier(pk) for pk in passage_ids],
-            "origin_message_id": _optional_id(origin_message_id),
-            "origin_source": (
-                [origin_source[0], _identifier(origin_source[1])]
-                if origin_source
-                else None
-            ),
-            "ruled_out_ids": [_identifier(pk) for pk in ruled_out_ids],
-        },
-        submission_id=submission_id,
-    )
 
 
 def verify_full_membership(case, inputs, *, saved=False):

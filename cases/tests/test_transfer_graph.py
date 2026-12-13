@@ -19,9 +19,13 @@ from django.utils import timezone
 from audio.models import AudioEvidence
 from cases.deletion import outside_case
 from cases.models import Case, CaseMembership
-from cases.transfer_graph import GraphError, capture, insert, inventory, validate
+from cases.record_scope import case_paths
+from cases.transfer_graph import capture, inventory
 from cases.transfer_graph_schema import FIELDS, OMIT, RESET_FIELDS
 from cases.transfer_large_records import DiskRecords
+from cases.transfer_publication import insert
+from cases.transfer_records import GraphError
+from cases.transfer_validation import validate
 from core.analysis.catalogue import project_result
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
@@ -29,7 +33,7 @@ from core.evidence.deletion import plan_deletion
 from core.evidence.retention import set_archive_attribution
 from core.evidence_chat import corpus, services
 from core.evidence_chat.checkpoints import source_row
-from core.evidence_chat.trips import trip_materials
+from core.evidence_chat.trips import read_trip_material
 from core.models import (
     AnalysisFinding,
     AnalysisResult,
@@ -49,6 +53,7 @@ from geo.models import (
     VehicleLocationImport,
     active_mitrail_gps_links,
 )
+from geo.trip_citations import citation_trips
 from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from people.models import Person
@@ -99,6 +104,9 @@ class TransferSchemaTests(SimpleTestCase):
         self.assertLessEqual(RESET_FIELDS.keys(), FIELDS.keys())
         for label, names in FIELDS.items():
             with self.subTest(label=label):
+                model = apps.get_model(label)
+                # Compile the ownership path for every model, including empty tables.
+                model.objects.filter(**{case_paths(model)[0]: uuid4()})
                 restored = set(names.split())
                 reset = set(RESET_FIELDS.get(label, "").split())
                 self.assertFalse(restored & reset)
@@ -464,8 +472,12 @@ class TransferGraphTests(TestCase):
         self.assertEqual(
             process_trips(str(generation.pk), str(generation.token)), "complete"
         )
-        (material,) = trip_materials(
-            self.case, "recent", through=timezone.now(), source=None, filters={}
+        material = read_trip_material(
+            self.case,
+            citation_trips(self.case).get().pk,
+            0,
+            corpus.MAX_WINDOW,
+            through=timezone.now(),
         )
         thread = EvidenceChat.objects.create(
             case=self.case, title="Trip question", created_by=self.owner

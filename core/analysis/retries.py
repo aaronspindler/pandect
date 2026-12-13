@@ -17,7 +17,8 @@ from core.analysis.approval import (
     transfer_confirmation,
     transfer_details,
 )
-from core.analysis.bulk import start_case_analysis
+from core.analysis.batch_progress import preparation_error_code
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.execution import (
     available_executions,
@@ -393,23 +394,14 @@ def prepare_failed_retries(batch, case):
                 reviewed_scope=batch.scope,
             )
         except (AnalysisError, Http404, ValidationError) as error:
-            code = (
-                error.code if isinstance(error, AnalysisError) else "source_unavailable"
+            code = preparation_error_code(error)
+            if code == "original_route_unavailable" and prior.external_processing:
+                code = "retry_external_route_unavailable"
+            batch.record_preparation_error(
+                error_message(code),
+                run_id=str(prior.pk),
+                operation=prior.operation,
             )
-            batch.unavailable_sources += 1
-            if len(batch.preparation_errors) < 100:
-                batch.preparation_errors.append(
-                    {
-                        "run_id": str(prior.pk),
-                        "operation": prior.operation,
-                        "message": error_message(
-                            "retry_external_route_unavailable"
-                            if code == "original_route_unavailable"
-                            and prior.external_processing
-                            else code
-                        ),
-                    }
-                )
         else:
             batch.queued_runs += created
         batch.processed_sources += 1

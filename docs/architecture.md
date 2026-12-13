@@ -135,11 +135,14 @@ stay with its entry point.
 | Workflow | Service owner |
 | --- | --- |
 | Case invitation issuance, delivery, and acceptance | `cases.invitations` |
-| Case transfer authorization, worker recovery, and portable records | `cases.transfer`, `cases.transfer_tasks`, `cases.transfer_graph` |
+| Case transfer authorization and worker recovery | `cases.transfer`, `cases.transfer_tasks` |
+| Portable record capture, validation and publication | `cases.transfer_graph`, `cases.transfer_validation`, `cases.transfer_publication` |
 | Case external services and hosted index lifecycle | `cases.external`, `cases.analysis_settings`, `core.case_search.lifecycle` |
 | Product evidence intake, duplicate review, and shared archive transitions | `core.evidence.retention` |
+| Evidence deletion planning and execution | `core.evidence.deletion`, with `deletion_sources`, `deletion_inventory` and `deletion_review` |
 | Important marks and dated notes | `core.important.services` |
 | Analysis submission, worker execution, and retry | `core.analysis.services`, `core.analysis.worker`, `core.analysis.retries` |
+| Batch submission, preparation and checkpoints | `core.analysis.batch_submission`, `core.analysis.bulk`, `core.analysis.batch_progress` |
 | Analysis input snapshots, source resolution, and result validation | `core.analysis.source_selection`, `core.analysis.source_resolution`, `core.analysis.result_validation` |
 | Sighting review and address estimate selection | `core.analysis.sightings`, `core.analysis.address_estimates` |
 | Evidence Chat submission, retry, and recovery | `core.evidence_chat.services` |
@@ -148,6 +151,7 @@ stay with its entry point.
 | Plan comparison source review and submission | `geo.journey_claim_requests` |
 | Call additions and conversation summary requests | `phone.call_attachments`, `phone.instance_summaries` |
 | Message export intake and atomic publication | `phone.imessage_imports`, `phone.message_import_publication` |
+| Writing samples, full-search requests and retained analysis | `text.analysis.writing_samples`, `text.writing_requests`, `text.analysis.writing_runs` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
 
 Case routes are owned by the investigation list and lifecycle, settings,
@@ -156,15 +160,18 @@ live in `core.evidence.intake_views`, `workspace_views`, and `record_views`.
 The analysis URL configuration points to the adapters for submission,
 reprocessing, saved runs, reports, and private outputs.
 `core.analysis.submission_views` carries source selections and unfinished
-field values as a draft during paging. Only a submission binds and validates
-the analysis form. `core.analysis.run_views` verifies the retained inputs
-before opening a specialized reader or building the saved result with
+field values as a draft during paging. `core.analysis.source_picker` loads the
+visible page and resolves retained selections in groups. Only a submission
+binds and validates the analysis form. `core.analysis.run_views` verifies the
+retained inputs before opening a specialized reader or building the result with
 `core.analysis.result_reader`. `ui.forms.SignedRevisionForm`
 handles revision validation and retry tokens for records edited from a
 saved version. People and vehicles share lists and signed edit handling in
 `cases.records` and keep identity validation and deletion rules in each app.
 
 The Processing view assembles the page and applies its history filters.
+`core.analysis.processing_status` shares the current failure and review
+criteria with Case Tools. Case activity uses the same workload selectors.
 The `processing` modules in `geo`, `phone`, `socialmedia`, and
 `core.evidence_chat` select each workload and its previews. They share the
 counting and preview helpers in `core.analysis.processing_sections`.
@@ -177,6 +184,8 @@ for schema compatibility.
 
 ### Search and processing
 
+`core.case_search.policy` checks access to the current index before interactive
+and background searches. `core.case_search.notices` owns the messages readers see.
 Cloudflare AI Search owns passage retrieval, matching and indexing. PostgreSQL
 stores the per-case private instance identity, versioned sync inventory and
 durable cleanup work. Each hit must match the current case, retained source
@@ -229,9 +238,10 @@ navigation and paging. Private HTML is fetched again on history navigation.
 The workspace script cancels pending visits on every history traversal, even
 when Forward returns to the page already on screen. While Back loads a page,
 scroll and focus events from the old view cannot rewrite the destination.
-The analysis source
-picker and writing message count register their own page handlers, which are
-removed when the investigator leaves the page.
+Private HTML refreshes use `PandectPrivateSession.fetchHTML` to check the
+response and session before parsing. Each reader owns its own cancellation,
+stale-response checks and replacement target. The analysis source picker and
+writing message count remove their handlers when the investigator leaves the page.
 Case switches, entry to Processing, and transitions across map tile security
 policies use document navigation. Ordinary links and form submissions work
 without JavaScript.

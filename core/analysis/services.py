@@ -32,14 +32,8 @@ from core.analysis.source_selection import selection_uuid, snapshot_source_refer
 from core.analysis.transcripts import follow_up_transcription
 from core.models import AnalysisRun
 from core.tasks import ANALYSIS_QUEUE
-from text.analysis.attributed_sources import (
-    snapshot_messages,
-    writing_scope,
-)
-from text.analysis.contact_search import OPERATION as CONTACT_SEARCH
-from text.analysis.contact_search import freeze_contact_request
 from text.analysis.full_writing_search import OPERATION as FULL_WRITING_SEARCH
-from text.analysis.full_writing_search import freeze_full_writing_request
+from text.analysis.writing_runs import freeze_writing_request, uses_writing_inventory
 
 INHERIT_BATCH = object()
 FINISHED = set(AnalysisRun.Status.values) - {"queued", "running"}
@@ -54,6 +48,89 @@ def case_run(case, run_id):
         )
     except AnalysisRun.DoesNotExist:
         raise Http404("Processing not found.") from None
+
+
+def _parameter_limit(operation, parameters):
+    if uses_writing_inventory(operation, parameters):
+        return 1_048_576
+    return 65_536 if operation == "question_synthesis" else 32_768
+
+
+def _validate_settings(parameters, limit):
+    try:
+        if (
+            isinstance(parameters, dict)
+            and len(json.dumps(parameters, allow_nan=False).encode()) <= limit
+        ):
+            return
+    except ValueError, TypeError:
+        pass
+    raise ValidationError("Analysis settings exceed the supported limit.")
+
+
+def _requested_settings(parameters):
+    """Execution and approval are always derived from trusted case settings."""
+    return {
+        k: v
+        for k, v in parameters.items()
+        if k not in {"_execution", "_external_approval"}
+    }
+
+
+def _approved_execution(
+    case, operation, parameters, approved_execution, external_grant_revision
+):
+    execution = snapshot_execution(operation, parameters, case=case)
+    external = bool(execution and execution["location"] == "external")
+    if approved_execution is not None and approved_execution != execution:
+        raise AnalysisError("execution_changed")
+    if external:
+        if not external_services_allowed(case):
+            raise AnalysisError("external_processing_disabled")
+        if requires_inference(operation, parameters) and not inference_configured(
+            execution
+        ):
+            code = (
+                "gateway_transcription_not_configured"
+                if operation == "transcription"
+                else "gateway_not_configured"
+            )
+            raise AnalysisError(code)
+        if external_grant_revision is None:
+            external_grant_revision = case_grant_revision(case, operation, execution)
+        validate_case_execution_grant(
+            case, operation, execution, external_grant_revision
+        )
+    return execution, external_grant_revision
+
+
+def _lock_after_inventory(actor, case_id, revision):
+    case = get_case_for_verified_user(actor.pk, case_id, edit=True, lock=True)
+    current = (
+        CaseActivity.objects.select_for_update()
+        .values_list("evidence", "people")
+        .get(case=case)
+    )
+    if current != revision:
+        raise ValidationError("The case changed while selecting writing. Try again.")
+    return case
+
+
+def _validate_resubmission(existing, requested):
+    def comparable(values):
+        return [{k: v for k, v in x.items() if k != "id"} for x in values]
+
+    if (
+        existing.operation != requested.operation
+        or _requested_settings(existing.parameters) != requested.parameters
+        or comparable(existing.inputs) != comparable(requested.inputs)
+        or existing.external_processing != requested.external_processing
+        or existing.previous_run_id != requested.previous_run_id
+        or existing.batch_id != requested.batch_id
+    ):
+        raise ValidationError(
+            "This submission was already used for different analysis settings."
+        )
 
 
 @transaction.atomic
@@ -94,51 +171,13 @@ def start_run(
     cache = source_cache.for_prepared_run() if source_cache is not None else None
     specification = get_operation(operation)
     parameters = {} if parameters is None else parameters
-    ranked_pair = (
-        operation == "pair_authorship"
-        and isinstance(parameters, dict)
-        and ("ranking_run_id" in parameters or "writing_scope" in parameters)
+    parameter_limit = _parameter_limit(operation, parameters)
+    _validate_settings(parameters, parameter_limit)
+    parameters = _requested_settings(parameters)
+    execution, external_grant_revision = _approved_execution(
+        case, operation, parameters, approved_execution, external_grant_revision
     )
-    try:
-        parameter_limit = (
-            1_048_576
-            if ranked_pair or operation in {CONTACT_SEARCH, FULL_WRITING_SEARCH}
-            else (65_536 if operation == "question_synthesis" else 32_768)
-        )
-        valid_parameters = (
-            isinstance(parameters, dict)
-            and len(json.dumps(parameters, allow_nan=False).encode()) <= parameter_limit
-        )
-    except ValueError, TypeError:
-        valid_parameters = False
-    if not valid_parameters:
-        raise ValidationError("Analysis settings exceed the supported limit.")
-    # Resolve trusted execution settings independently of form or rerun data.
-    retained_keys = {"_execution", "_external_approval"}
-    parameters = {
-        key: value for key, value in parameters.items() if key not in retained_keys
-    }
-    execution = snapshot_execution(operation, parameters, case=case)
     external = bool(execution and execution["location"] == "external")
-    if approved_execution is not None and approved_execution != execution:
-        raise AnalysisError("execution_changed")
-    if external:
-        if not external_services_allowed(case):
-            raise AnalysisError("external_processing_disabled")
-        if requires_inference(operation, parameters) and not inference_configured(
-            execution
-        ):
-            code = (
-                "gateway_transcription_not_configured"
-                if operation == "transcription"
-                else "gateway_not_configured"
-            )
-            raise AnalysisError(code)
-        if external_grant_revision is None:
-            external_grant_revision = case_grant_revision(case, operation, execution)
-        validate_case_execution_grant(
-            case, operation, execution, external_grant_revision
-        )
     if operation == "claim_comparison":
         from text.analysis.claim_comparison import MAX_SOURCES, validate_selection
 
@@ -151,41 +190,20 @@ def start_run(
         case=case, requested_by=actor, submission_id=submission_id
     )
     existing = submissions.first()
-    attributed = writing_scope(operation, parameters)
-    if operation == CONTACT_SEARCH:
-        attributed, snapshots = freeze_contact_request(
-            case, parameters, selections, previous_run, existing
-        )
-        parameters = {"writing_scope": attributed}
-    elif operation == FULL_WRITING_SEARCH:
-        revision = (case.activity.evidence, case.activity.people)
-        attributed, snapshots = freeze_full_writing_request(
-            case, parameters, selections, previous_run, existing
-        )
-        case = get_case_for_verified_user(actor.pk, case_id, edit=True, lock=True)
-        current = (
-            CaseActivity.objects.select_for_update()
-            .values_list("evidence", "people")
-            .get(case=case)
-        )
-        if current != revision:
-            raise ValidationError(
-                "The case changed while selecting writing. Try again."
-            )
-        # A matching submission may have committed while we read the inventory.
-        existing = submissions.first()
-        parameters = {"writing_scope": attributed}
-    elif ranked_pair:
-        from text.analysis.ranked_pair import freeze_ranked_pair
-
-        attributed, snapshots = freeze_ranked_pair(
-            case, parameters, selections, previous_run, existing
-        )
-        parameters = {"writing_scope": attributed}
-    elif attributed:
-        if ("period_split" in attributed) != (operation == "style_change"):
-            raise ValidationError("Choose the required message periods.")
-        snapshots = snapshot_messages(case, attributed, selections)
+    revision = (
+        (case.activity.evidence, case.activity.people)
+        if operation == FULL_WRITING_SEARCH
+        else None
+    )
+    writing = freeze_writing_request(
+        case, operation, parameters, selections, previous_run, existing
+    )
+    if writing:
+        parameters, snapshots = writing
+        if revision is not None:
+            case = _lock_after_inventory(actor, case_id, revision)
+            # A matching submission may have committed while we read the inventory.
+            existing = submissions.first()
     else:
         check_operation_source_limits(case, operation, parameters, selections)
         snapshots = snapshot_source_references(
@@ -197,54 +215,13 @@ def start_run(
     if (
         previous_run
         and (
-            attributed
+            writing
             or require_retained_inputs
             or operation in {"claim_comparison", "journey_claims", "sighting_group"}
         )
         and (previous_run.operation != operation or previous_run.inputs != snapshots)
     ):
         raise AnalysisError("source_changed")
-    if existing:
-
-        def comparable(values):
-            return [{k: v for k, v in x.items() if k != "id"} for x in values]
-
-        if (
-            existing.operation != operation
-            or {
-                key: value
-                for key, value in existing.parameters.items()
-                if key not in retained_keys
-            }
-            != parameters
-            or comparable(existing.inputs) != comparable(snapshots)
-            or existing.external_processing != external
-            or existing.previous_run_id != (previous_run.pk if previous_run else None)
-            or existing.batch_id != (batch.pk if batch else None)
-        ):
-            raise ValidationError(
-                "This submission was already used for different analysis settings."
-            )
-        if attributed:
-            return existing, False
-        if (
-            parameters.get("_search_generation") == "briefs"
-            and operation == "text_topics"
-        ):
-            resolve_processing_inputs(existing, case)
-        else:
-            resolve_snapshots(
-                snapshots,
-                case,
-                cache=cache or SourceResolutionCache(case, active_only=True),
-            )
-        return existing, False
-    if execution is not None:
-        parameters = parameters | {"_execution": execution}
-    if external:
-        parameters["_external_approval"] = {"revision": external_grant_revision}
-    if len(json.dumps(parameters, allow_nan=False).encode()) > parameter_limit:
-        raise ValidationError("Analysis settings exceed the supported limit.")
     run = AnalysisRun(
         case=case,
         requested_by=actor,
@@ -257,7 +234,27 @@ def start_run(
         previous_run=previous_run,
         batch=batch,
     )
-    if not attributed:
+    if existing:
+        _validate_resubmission(existing, run)
+        if not writing:
+            if (
+                parameters.get("_search_generation") == "briefs"
+                and operation == "text_topics"
+            ):
+                resolve_processing_inputs(existing, case)
+            else:
+                resolve_snapshots(
+                    snapshots,
+                    case,
+                    cache=cache or SourceResolutionCache(case, active_only=True),
+                )
+        return existing, False
+    if execution is not None:
+        run.parameters = parameters | {"_execution": execution}
+    if external:
+        run.parameters["_external_approval"] = {"revision": external_grant_revision}
+    _validate_settings(run.parameters, parameter_limit)
+    if not writing:
         resolved = resolve_processing_inputs(
             run, case, material_checked=True, cache=cache
         )

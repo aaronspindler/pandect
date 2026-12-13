@@ -16,7 +16,8 @@ from core.analysis.source_resolution import resolve_inputs
 from core.analysis.worker import process_run
 from core.case_search import lifecycle, material
 from core.case_search.tests.fixtures import indexed
-from core.evidence.deletion import CASE_CONFLICT, plan_deletion
+from core.evidence.deletion import plan_deletion
+from core.evidence.deletion_plan import CASE_CONFLICT
 from core.evidence.retention import set_evidence_archive
 from core.evidence_chat.analysis_reports import read_analysis_material
 from core.models import HostedSearchIndex, HostedSearchSource

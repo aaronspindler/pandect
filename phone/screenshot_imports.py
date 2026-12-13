@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from cases.external import external_services_allowed
 from cases.permissions import get_case
-from core.analysis.bulk import start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.execution import case_grant_revision, snapshot_execution
 from core.analysis.reprocessing import analysis_scope

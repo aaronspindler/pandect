@@ -1,21 +1,19 @@
 """Compare excerpt bandwidth and placement against a blind listening review."""
 
-import base64
 import hashlib
-import io
 import math
 import re
 import unicodedata
-import wave
 from collections import defaultdict
 from itertools import pairwise
 
+from audio.pcm import wav_file
 from core.analysis.errors import AnalysisError
 from core.analysis.sources import output
 from core.parser_contract import MAX_TRANSCRIPTION_SECONDS, TRANSCRIPTION_SAMPLE_RATE
 from core.parsers import read_source, run_parser
 
-from .ai import _segments
+from .ai import _segments, transcription_payload
 from .sources import _audio_input
 
 MAX_TARGETS = 6
@@ -141,13 +139,8 @@ def _frame_interval(start, end, rate, frames):
 
 
 def _wav(pcm, rate, first, last):
-    buffer = io.BytesIO()
-    with wave.open(buffer, "wb") as output_file:
-        output_file.setnchannels(1)
-        output_file.setsampwidth(2)
-        output_file.setframerate(rate)
-        output_file.writeframes(memoryview(pcm)[2 * first : 2 * last])
-    return buffer.getvalue()
+    frames = memoryview(pcm)[2 * first : 2 * last]
+    return wav_file(frames, rate, channels=1).getvalue()
 
 
 def review_clip(source, start_seconds, end_seconds):
@@ -191,16 +184,7 @@ def _request(client, pcm, rate, window, original):
         "sha256": hashlib.sha256(wav).hexdigest(),
     }
     try:
-        response = client.request(
-            "transcription",
-            {
-                "audio": base64.b64encode(wav).decode("ascii"),
-                "task": "transcribe",
-                "language": "en",
-                "vad_filter": False,
-                "condition_on_previous_text": False,
-            },
-        )
+        response = client.request("transcription", transcription_payload(wav, "en"))
         text, segments = _segments(response, (last - first) / rate)
     except AnalysisError as error:
         if error.code not in {

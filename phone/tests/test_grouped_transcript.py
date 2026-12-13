@@ -12,8 +12,11 @@ from django.urls import reverse
 from django.utils import timezone
 from PIL import Image
 
-from cases.transfer_graph import GraphError, capture, insert, validate
+from cases.transfer_graph import capture
 from cases.transfer_large_records import DiskRecords
+from cases.transfer_publication import insert
+from cases.transfer_records import GraphError
+from cases.transfer_validation import validate
 from core.evidence.deletion import execute_deletion, plan_deletion
 from core.evidence.retention import set_evidence_archive
 from core.tests.testing import EvidenceViewTestMixin

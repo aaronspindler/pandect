@@ -12,6 +12,7 @@ from django.utils import timezone
 
 from accounts.verification import has_verified_email
 from cases.permissions import get_case
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.evidence.source_clocks import message_event_clock
 from people.models import Person
@@ -140,7 +141,6 @@ def register_message_pairs(batch, case, messages):
 def start_grouping(
     actor, case, first, second, *, gap_minutes, reviewed_scope, submission_id
 ):
-    from core.analysis.bulk import start_case_analysis
 
     case = get_case(actor, case.pk, edit=True, lock=True)
     pair = sorted((getattr(first, "pk", first), getattr(second, "pk", second)))
@@ -367,16 +367,9 @@ def prepare_grouping_step(batch, case):
             raise
         request.error_code = failure.code
         request.save(update_fields=("error_code",))
-        batch.unavailable_sources += 1
-        if len(batch.preparation_errors) < 100:
-            batch.preparation_errors.append(
-                {
-                    "operation": "sessions",
-                    "people": [
-                        str(revision.first_person_id),
-                        str(revision.second_person_id),
-                    ],
-                    "message": error_message(failure.code),
-                }
-            )
+        batch.record_preparation_error(
+            error_message(failure.code),
+            operation="sessions",
+            people=[str(revision.first_person_id), str(revision.second_person_id)],
+        )
     return pending.exists()

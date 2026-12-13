@@ -10,6 +10,7 @@ from itertools import chain
 
 import av
 
+from audio.pcm import wav_file
 from audio.timeline import add_clipping_marker, pcm_peaks, recording_timeline
 from core.parser_contract import (
     MAX_AUDIO_SECONDS,
@@ -258,14 +259,7 @@ def _m4a(content, *, transcription, timeline, comparison_rate):
             else:
                 if len(pcm) != samples * channels * 2:
                     raise ParserFailure("malformed_audio")
-                buffer = io.BytesIO()
-                with wave.open(buffer, "wb") as recording:
-                    recording.setnchannels(channels)
-                    recording.setsampwidth(2)
-                    recording.setframerate(rate)
-                    recording.writeframes(pcm)
-                buffer.seek(0)
-                result = _audio(buffer)
+                result = _audio(wav_file(pcm, rate, channels))
             result.update(
                 format="M4A",
                 codec="AAC decoded to PCM signed 16-bit little-endian",

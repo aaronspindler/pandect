@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from cases.models import Case
 from cases.permissions import get_case_for_verified_user
-from core.analysis.bulk import start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
 from core.analysis.errors import AnalysisError
 from core.analysis.reprocessing import analysis_scope
 from core.case_search.indexing import add_sources

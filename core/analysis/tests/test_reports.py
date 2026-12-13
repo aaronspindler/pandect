@@ -1,6 +1,6 @@
 """Synthetic current-field reports: missingness, byte domains and source links."""
 
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
@@ -12,7 +12,7 @@ from django.utils.html import strip_tags
 
 from audio.models import AudioEvidence
 from core.analysis.reports import report
-from core.tests.testing import EvidenceViewTestMixin
+from core.analysis.tests.report_fixtures import INSTANT, ReportTestMixin
 from core.usage_budget import reserve
 from document.models import DocumentEvidence
 from geo.models import VehicleLocationEvidence, VehicleLocationImport
@@ -21,10 +21,8 @@ from people.models import Person
 from phone.models import CallEvidenceAttachment, FaceTimeEvidence, PhoneCallEvidence
 from vehicle.models import Vehicle
 
-INSTANT = datetime(2026, 10, 27, 12, tzinfo=UTC)
 
-
-class ExistingFieldReportTests(EvidenceViewTestMixin, TestCase):
+class ExistingFieldReportTests(ReportTestMixin, TestCase):
     def test_vehicle_request_budget_and_head_skip_report_computation(self):
         self.login("viewer")
         url = reverse("core:analysis:report", args=[self.case.pk, "vehicle-speed"])
@@ -90,58 +88,6 @@ class ExistingFieldReportTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertNotIn(str(self.person.pk), content)
         self.assertNotIn(str(recipient.pk), content)
-
-    def call(self, model=PhoneCallEvidence, **values):
-        if values.get("is_archived"):
-            values |= {
-                "archive_changed_at": INSTANT,
-                "archive_changed_by": self.users["owner"],
-            }
-        return model.objects.create(
-            **(
-                {
-                    "case": self.case,
-                    "uploaded_by": self.users["owner"],
-                    "title": "Synthetic call",
-                    "sender": self.person,
-                    "recipient": self.person,
-                }
-                | values
-            )
-        )
-
-    def batch(self):
-        document = DocumentEvidence.objects.create(
-            case=self.case,
-            uploaded_by=self.users["owner"],
-            title="Synthetic CSV",
-            file=SimpleUploadedFile("synthetic.csv", b"retained csv bytes"),
-        )
-        return VehicleLocationImport.objects.create(
-            case=self.case,
-            uploaded_by=self.users["owner"],
-            document=document,
-            timezone="UTC",
-        )
-
-    def observation(self, **values):
-        if values.get("is_archived"):
-            values |= {
-                "archive_changed_at": INSTANT,
-                "archive_changed_by": self.users["owner"],
-            }
-        return VehicleLocationEvidence.objects.create(
-            **(
-                {
-                    "case": self.case,
-                    "uploaded_by": self.users["owner"],
-                    "title": "Synthetic observation",
-                    "vehicle": self.vehicle,
-                    "address": "10 Example Street",
-                }
-                | values
-            )
-        )
 
     def attachment(self, call, content=b"same bytes", **values):
         return CallEvidenceAttachment.objects.create(

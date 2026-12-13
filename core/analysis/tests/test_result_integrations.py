@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 from copy import deepcopy
-from dataclasses import replace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -23,13 +22,12 @@ from core.analysis.catalogue import finding_queryset, project_result
 from core.analysis.errors import AnalysisError
 from core.analysis.estimate_dependencies import verified_estimate_uses
 from core.analysis.navigation import finding_url
-from core.analysis.operations import get_operation
 from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.sources import output
 from core.analysis.tests.test_gateway import response as gateway_response
 from core.analysis.tests.test_openai_gateway import OPENAI, openai_reply
-from core.analysis.tests.testing import external_grant_kwargs
+from core.analysis.tests.testing import external_grant_kwargs, mock_worker_operation
 from core.analysis.tests.testing import preview_image_bytes as image_bytes
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
@@ -52,7 +50,6 @@ from image.models import ImageEvidence
 class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
     def test_malformed_worker_output_records_a_safe_specific_failure(self):
         original = self.image()
-        operation = get_operation("image_metadata")
         for result, code in (
             ([], "invalid_result"),
             (output("Synthetic", outcome=[]), "invalid_result"),
@@ -77,10 +74,7 @@ class ResultIntegrationTests(EvidenceViewTestMixin, TestCase):
                     "image_metadata",
                     [{"kind": "image", "id": str(original.pk)}],
                 )
-                with patch(
-                    "core.analysis.worker.get_operation",
-                    return_value=replace(operation, function=Mock(return_value=result)),
-                ):
+                with mock_worker_operation(run, Mock(return_value=result)):
                     self.assertEqual(process_run(run.pk), code)
                 run.refresh_from_db()
                 self.assertEqual((run.status, run.error_code), ("failed", code))

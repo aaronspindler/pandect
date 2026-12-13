@@ -5,7 +5,7 @@ from uuid import UUID, uuid4
 from django import forms
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.db import DatabaseError
+from django.db import DatabaseError, transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
@@ -14,9 +14,10 @@ from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.approval import TransferReviewRequired, transfer_details
 from core.analysis.automatic import start_evidence_reprocessing
-from core.analysis.bulk import resume_case_analysis
+from core.analysis.batch_submission import resume_case_analysis, start_case_analysis
 from core.analysis.errors import AnalysisError, error_message
 from core.analysis.forms import EvidenceAnalysisForm
+from core.analysis.import_checks import imported_sources
 from core.analysis.reprocessing import (
     analysis_scope,
     reprocessing_confirmation,
@@ -27,6 +28,7 @@ from core.evidence.navigation import list_params
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.evidence.types import KIND_LABELS
 from core.evidence.workspace_views import render_detail
+from core.models import AnalysisRun, CaseAnalysisBatch
 
 
 class ReprocessingForm(forms.Form):
@@ -242,3 +244,69 @@ def process_evidence(request, case_id, kind, evidence_id):
                 )
             )
     return render_detail(request, case, kind, item, analysis_form=form, status=400)
+
+
+@product_login_required
+@require_POST
+def start_import_checks(request, case_id, import_type, import_id):
+
+    case = get_case(request.user, case_id, edit=True)
+    scope = {"type": import_type, "id": str(import_id)}
+    try:
+        kind, sources = imported_sources(case, scope)
+    except AnalysisError as error:
+        messages.error(request, error_message(error.code))
+        return redirect("core:analysis:processing", case_id=case.pk)
+    form = EvidenceAnalysisForm(request.POST)
+    if form.is_valid() and sources.exists():
+        try:
+            with transaction.atomic():
+                case = get_case(request.user, case_id, edit=True, lock=True)
+                submission_id = form.cleaned_data["submission_id"]
+                existing = CaseAnalysisBatch.objects.filter(
+                    submission_id=submission_id,
+                    case=case,
+                    requested_by=request.user,
+                    scope__type=import_type,
+                    scope__id=str(import_id),
+                ).first()
+                if existing:
+                    batch, created = existing, False
+                else:
+                    if import_type == "messages":
+                        scope["automatic"] = True
+                        scope["source_count"] = sources.count()
+                    batch, created = start_case_analysis(
+                        request.user,
+                        case.pk,
+                        submission_id=submission_id,
+                        scope=scope | analysis_scope(case, [kind]),
+                    )
+        except ValidationError, DatabaseError, AnalysisError:
+            messages.error(request, "Analysis could not be queued. Try again.")
+        else:
+            messages.success(
+                request,
+                "Analysis requested."
+                if created
+                else "This analysis was already requested.",
+            )
+            if (
+                import_type == "messages"
+                and AnalysisRun.objects.filter(
+                    pk=import_id,
+                    case=case,
+                    operation="imessage_import",
+                    method_version="2",
+                ).exists()
+            ):
+                return redirect(
+                    "phone:imessage_analysis_status", case_id=case.pk, batch_id=batch.pk
+                )
+            return redirect(
+                reverse("core:analysis:processing", args=[case.pk])
+                + f"?batch={batch.pk}"
+            )
+    else:
+        messages.error(request, "Return to the import and submit its analysis again.")
+    return redirect("core:analysis:processing", case_id=case.pk)

@@ -36,17 +36,14 @@ from text.analysis.attributed_sources import (
     confirmed_writing_originals,
 )
 from text.analysis.contact_search import MAX_SAMPLE_CHARACTERS
-from text.analysis.full_writing_search import (
-    OPERATION,
-    SCOPE_VERSION,
-    start_full_writing_search,
-)
+from text.analysis.full_writing_search import OPERATION, SCOPE_VERSION
 from text.analysis.written_communication import (
     eligible_writing_attributions,
     eligible_written_passages,
     get_writing_source,
     recorded_writing_reference,
 )
+from text.writing_requests import start_full_writing_search
 
 PAGE_SIZE = 25
 SOURCE_KINDS = ("message", "passage")

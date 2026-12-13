@@ -11,19 +11,20 @@ from django.test import RequestFactory, TestCase
 
 from core.analysis.errors import AnalysisError
 from core.analysis.retries import retry_run
+from core.analysis.services import start_run
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.models import CommunicationContext, TextMessageEvidence
 from text.analysis.contact_reader import contact_search_report
 from text.analysis.contact_search import (
+    OPERATION,
     analyze_contact_search,
     prepare_contact_search,
-    start_contact_search,
 )
 from text.analysis.contact_search_score import score_contact_search
-from text.analysis.full_writing_search import start_full_writing_search
 from text.tests.test_writing_match import message
+from text.writing_requests import start_full_writing_search
 
 
 class ContactScoreTests(UnitTestCase):
@@ -387,11 +388,17 @@ class ContactSelectionTests(EvidenceViewTestMixin, TestCase):
         run_id = uuid4()
 
         def submit():
-            return start_contact_search(
+            return start_run(
                 self.users["editor"],
                 self.case.pk,
-                contact_id=self.person.pk,
-                peer_id=self.person.pk,
+                OPERATION,
+                [],
+                parameters={
+                    "contact_id": str(self.person.pk),
+                    "peer_id": str(self.person.pk),
+                    "whole": True,
+                    "ruled_out_ids": [],
+                },
                 submission_id=run_id,
             )
 

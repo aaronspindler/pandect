@@ -1,7 +1,6 @@
 """Confirmed superuser deletion removes originals and dependent analysis files."""
 
 import json
-from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -18,6 +17,7 @@ from accounts.tests.testing import verify_test_email
 from cases.models import CaseMembership
 from cases.permissions import get_case
 from core.analysis.operations import get_operation
+from core.analysis.tests.testing import mock_worker_operation
 from core.analysis.worker import process_run
 from core.evidence import deletion
 from core.evidence.types import KINDS
@@ -257,10 +257,7 @@ class SuperuserEvidenceDeletionTests(EvidenceTestMixin, TestCase):
             self.assertEqual(response.status_code, 302)
             return {"summary": "Derived content", "items": []}
 
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=replace(operation, function=finish_after_delete),
-        ):
+        with mock_worker_operation(run, finish_after_delete):
             process_run(run.pk)
         self.assertFalse(AnalysisRun.objects.filter(pk=run.pk).exists())
         self.assertFalse(AnalysisResult.objects.filter(run_id=run.pk).exists())

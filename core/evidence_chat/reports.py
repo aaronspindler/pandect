@@ -2,7 +2,7 @@
 
 from datetime import timedelta
 
-from django.db.models import Case, F, Func, IntegerField, OuterRef, Subquery, When
+from django.db.models import Case, F, Func, IntegerField, When
 from django.db.models.functions import Cast, Coalesce
 from django.urls import reverse
 
@@ -11,14 +11,6 @@ from core.analysis.report_index import TIMING_FIELDS
 from phone.analysis.saved_timing import INLINE_MEMBERS, timing_members
 
 from . import corpus
-
-# Existing small reports keep their full original attribution and citation text.
-# Large reports pin the entire selection by result and expose a bounded sample.
-MAX_REPORTS = 3
-
-
-def _results(case):
-    return successful_results(case).filter(run__operation="comm_patterns")
 
 
 def _metrics(results):
@@ -163,38 +155,11 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
     return found
 
 
-def timing_materials(case, *, through, sources=None, after=None):
-    """Read up to three recent, current selections visible at this turn's cutoff."""
-    results = _results(case).filter(created_at__lte=through)
-    latest = results.filter(
-        run__equivalence_key=OuterRef("run__equivalence_key")
-    ).order_by("-run__created_at", "-run_id")
-    matches = results.filter(pk=Subquery(latest.values("pk")[:1]))
-    if after:
-        matches = matches.filter(created_at__gt=after)
-    if sources is not None:
-        from .analysis_reports import overlapping_results
-
-        matches = overlapping_results(
-            matches,
-            case,
-            [
-                loc
-                for loc in sources
-                if loc.get("kind") in ("text-message", "comm_patterns")
-            ],
-        )
-    candidates = _metrics(matches).order_by("-run__created_at", "-run_id")[:MAX_REPORTS]
-    return [
-        material
-        for candidate in candidates
-        if (material := _material(case, candidate, through=through))
-    ]
-
-
 def read_timing_material(case, result_id, start, size, *, through=None):
     """Reopen the pinned version, including a still-readable superseded result."""
-    results = _results(case).filter(pk=result_id)
+    results = successful_results(case).filter(
+        pk=result_id, run__operation="comm_patterns"
+    )
     if through is not None:
         results = results.filter(created_at__lte=through)
     result = _metrics(results).first()

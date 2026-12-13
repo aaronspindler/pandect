@@ -1,6 +1,5 @@
 """Case-authorized plate processing, private crops, and publication integrity."""
 
-from types import SimpleNamespace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -19,7 +18,11 @@ from core.analysis.services import start_run
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.sources import output
 from core.analysis.tests.test_openai_gateway import OPENAI
-from core.analysis.tests.testing import external_grant_kwargs, preview_image_bytes
+from core.analysis.tests.testing import (
+    external_grant_kwargs,
+    mock_worker_operation,
+    preview_image_bytes,
+)
 from core.analysis.worker import process_run
 from core.case_search.tests.fixtures import indexed
 from core.models import (
@@ -334,13 +337,7 @@ class PlateIntegrationTests(EvidenceViewTestMixin, TestCase):
             ],
             outcome="partial",
         ) | {"artifacts": [artifact]}
-        with patch(
-            "core.analysis.worker.get_operation",
-            return_value=SimpleNamespace(
-                version=run.method_version,
-                function=Mock(return_value=data),
-            ),
-        ):
+        with mock_worker_operation(run, Mock(return_value=data)):
             process_run(run.pk)
         run.refresh_from_db()
         self.assertEqual(run.error_code, "invalid_artifact")

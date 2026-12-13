@@ -13,7 +13,6 @@ from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from people.models import Person
 from phone.models import TextMessageEvidence
-from text.analysis.full_writing_search import start_full_writing_search
 from text.analysis.ranked_pair import (
     analyze_ranked_pair,
     freeze_ranked_pair,
@@ -22,6 +21,7 @@ from text.analysis.ranked_pair import (
 from text.analysis.written_communication import assign_writing, attribution_revision
 from text.models import TextEvidence
 from text.tests.test_writing_match import message
+from text.writing_requests import start_full_writing_search
 
 
 class RankedPairTests(EvidenceViewTestMixin, TestCase):

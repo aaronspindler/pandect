@@ -1,18 +1,14 @@
-"""Read published possible trips, optionally anchored to a message or observation."""
+"""Reopen saved trips and follow their verified intervals."""
 
 import re
 from datetime import datetime, timedelta
 
-from django.db.models import F, Q
-from django.db.models.functions import Greatest
 from django.urls import reverse
 
 from core.evidence.source_clocks import is_date_only_message
 from geo.trip_citations import citation_fields, citation_inputs, citation_trips
 
 from . import corpus
-
-MAX_TRIPS = 3
 
 
 def _material(case, trip, start, size):
@@ -47,77 +43,6 @@ def read_trip_material(case, trip_id, start, size, *, through=None):
         trips = trips.filter(generation__finished_at__lte=through)
     trip = trips.first()
     return _material(case, trip, start, size) if trip else None
-
-
-def trip_materials(
-    case, query, *, through, source, filters, after=None, prior_trips=None
-):
-    if filters.get("record_type", "vehicle-location") != "vehicle-location":
-        return []
-    if (
-        filters.get("start")
-        and filters.get("end")
-        and filters["start"] >= filters["end"]
-    ):
-        return []
-    trips = citation_trips(case).filter(generation__finished_at__lte=through)
-    if after:
-        trips = trips.filter(generation__finished_at__gt=after)
-    if prior_trips is not None:
-        vehicles = citation_trips(case, retained=True).filter(pk__in=prior_trips)
-        trips = trips.filter(vehicle_id__in=vehicles.order_by().values("vehicle_id"))
-    if start := filters.get("start"):
-        trips = trips.filter(end_at__gte=start)
-    if end := filters.get("end"):
-        trips = trips.filter(start_at__lt=end)
-    if source:
-        kind = source["kind"]
-        if source["surface"] != "original" or kind not in (
-            "vehicle-location",
-            "text-message",
-        ):
-            return []
-        originals = corpus.rows(case, "original", kind, False, through)
-        if kind == "vehicle-location":
-            trips = trips.filter(
-                sources__case=case,
-                sources__input__case=case,
-                sources__input__generation_id=F("generation_id"),
-                sources__input__observation__in=originals.filter(pk=source["pk"]),
-            )
-        else:
-            stamp = (
-                originals.exclude(is_date_only_message(case))
-                .filter(pk=source["pk"])
-                .values_list("occurred_at", flat=True)
-                .first()
-            )
-            if stamp is None:
-                return []
-            margin = timedelta(hours=1)
-            trips = trips.filter(
-                start_at__lte=stamp + margin, end_at__gte=stamp - margin
-            )
-            trips = trips.order_by(
-                Greatest(F("start_at") - stamp, stamp - F("end_at"), timedelta()),
-                "start_at",
-                "pk",
-            )
-    elif query.strip().casefold() != "recent":
-        # A named search should not broaden to other vehicles when there is no match.
-        words = query.split()[:6]
-        for word in words:
-            trips = trips.filter(
-                Q(vehicle__make__icontains=word)
-                | Q(vehicle__model__icontains=word)
-                | Q(vehicle__license_plate__iexact=word)
-                | Q(vehicle__vin__iexact=word)
-            )
-    return [
-        material
-        for trip in trips[:MAX_TRIPS]
-        if (material := _material(case, trip, 0, corpus.MAX_WINDOW))
-    ]
 
 
 def trip_links(case, locator, question, through, filters):

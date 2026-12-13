@@ -5,7 +5,6 @@ from text.claim_comparison_views import confirm as confirm_claim
 from . import (
     catalogue_views,
     connections,
-    import_checks,
     output_views,
     processing,
     relationship_views,
@@ -49,7 +48,7 @@ urlpatterns = [
     ),
     path(
         "imports/<str:import_type>/<uuid:import_id>/checks/",
-        import_checks.start,
+        reprocessing_views.start_import_checks,
         name="import_checks",
     ),
     path("new/", submission_views.create, name="create"),

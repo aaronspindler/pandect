@@ -146,16 +146,13 @@
       if (signal.aborted) return;
       if (!document.hidden && !stage.contains(document.activeElement)) {
         try {
-          const response = await fetch(location.href, {
-            cache: "no-store", redirect: "manual",
+          const response = await window.PandectPrivateSession.fetchHTML(location.href, {
             headers: {"X-Pandect-Live": "1"},
             signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]),
           });
-          const session = window.PandectPrivateSession;
-          if (signal.aborted || session.clearIfAccessDenied(response)) return;
-          if (!response.ok || response.headers.get("X-Pandect-Live") !== "1") throw Error();
-          if (!session.matches(response.headers.get("X-Pandect-Session"))) return;
-          const html = new DOMParser().parseFromString(await response.text(), "text/html");
+          if (!response || signal.aborted) return;
+          if (response.headers.get("X-Pandect-Live") !== "1") throw Error();
+          const html = response.page;
           const update = html.getElementById(stage.id);
           if (!update) throw Error();
           failures = 0;

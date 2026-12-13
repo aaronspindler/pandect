@@ -8,16 +8,33 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.utils import timezone
 
-from core.analysis.bulk import prepare_case_analysis_batch, start_case_analysis
+from core.analysis.batch_submission import start_case_analysis
+from core.analysis.bulk import prepare_case_analysis_batch
 from core.analysis.errors import AnalysisError
 from core.analysis.services import start_run
-from core.models import AnalysisRun, CaseAnalysisBatch, TaskDelivery
+from core.models import AnalysisRun, CaseAnalysisBatch, TaskDelivery, UsageBudget
 from core.tests.testing import EvidenceTestMixin
-from core.usage_budget import reserve
+from core.usage_budget import reserve, reserve_request
 from text.models import TextEvidence
 
 
 class AnalysisCapacityTests(EvidenceTestMixin, TestCase):
+    def test_case_limit_preserves_installation_and_account_capacity(self):
+        self.assertFalse(
+            reserve_request(
+                "synthetic",
+                self.owner.pk,
+                self.case.pk,
+                installation_limit=2,
+                account_limit=1,
+                case_limit=0,
+                window=timedelta(minutes=1),
+            )
+        )
+        self.assertFalse(
+            UsageBudget.objects.filter(scope__startswith="synthetic-").exists()
+        )
+
     def test_manual_batch_rejection_leaves_no_job_or_delivery(self):
         self.assertTrue(
             reserve(

@@ -8,9 +8,15 @@ from django.test.utils import CaptureQueriesContext
 from django.utils import timezone
 
 from core.analysis.catalogue import project_result
+from core.analysis.published import latest_successful_run_ids
 from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
-from core.evidence_chat import corpus, reports
+from core.evidence_chat import corpus
+from core.evidence_chat.analysis_reports import (
+    eligible_results,
+    overlapping_results,
+    read_analysis_material,
+)
 from core.evidence_chat.corpus_navigation import linked_materials
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceTestMixin
@@ -54,11 +60,20 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
         project_result(result)
         return result
 
+    def read(self, result, through=None):
+        return read_analysis_material(
+            self.case,
+            result.pk,
+            0,
+            corpus.MAX_WINDOW,
+            through=through or timezone.now(),
+        )
+
     def test_reads_saved_measurements_and_reopens_the_exact_source(self):
         result = self.save_report([self.first, self.second])
         self.assertFalse(result.findings.exists())
         with CaptureQueriesContext(connection) as queries:
-            (material,) = reports.timing_materials(self.case, through=timezone.now())
+            material = self.read(result)
         for query in queries:
             self.assertNotIn('"phone_textmessageevidence"."body"', query["sql"])
             self.assertNotIn('"core_analysisresult"."provenance"', query["sql"])
@@ -85,18 +100,22 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
         self.second.archive_changed_at = timezone.now()
         self.second.save()
         self.assertIsNone(corpus.read_window(self.case, material.locator))
-        self.assertEqual(
-            reports.timing_materials(self.case, through=timezone.now()), []
-        )
+        self.assertIsNone(self.read(result))
 
     def test_candidate_scope_and_historical_versions(self):
         original = self.save_report([self.first, self.second])
         cutoff = timezone.now()
         newer = self.save_report([self.first, self.second], status="partial")
         single = self.save_report([self.second])
-        (old,) = reports.timing_materials(self.case, through=cutoff)
+        old = self.read(original, cutoff)
+        self.assertIsNone(self.read(newer, cutoff))
         self.assertEqual(old.locator["pk"], str(original.pk))
-        current = reports.timing_materials(self.case, through=timezone.now())
+        current_rows = eligible_results(self.case).filter(
+            run_id__in=latest_successful_run_ids(self.case)
+        )
+        current = [
+            self.read(result) for result in current_rows.order_by("-created_at", "pk")
+        ]
         self.assertEqual(
             [m.locator["pk"] for m in current], [str(single.pk), str(newer.pk)]
         )
@@ -108,20 +127,12 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
             "kind": "text-message",
             "pk": str(self.first.pk),
         }
-        self.assertEqual(
-            [
-                m.locator
-                for m in reports.timing_materials(
-                    self.case, through=timezone.now(), sources=[source]
-                )
-            ],
-            [current[1].locator],
-        )
-        self.assertEqual(
-            reports.timing_materials(
-                self.case, through=timezone.now(), sources=[source | {"kind": "text"}]
-            ),
-            [],
+        matching = overlapping_results(current_rows, self.case, [source])
+        self.assertEqual(self.read(matching.get()).locator, current[1].locator)
+        self.assertFalse(
+            overlapping_results(
+                current_rows, self.case, [source | {"kind": "text"}]
+            ).exists()
         )
         self.assertEqual(corpus.read_window(self.case, old.locator)["text"], old.text)
 
@@ -132,9 +143,9 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
         ]
         self.create_evidence(TextMessageEvidence, body="Outside the selection")
         before = timezone.now()
-        self.save_report(selected)
+        result = self.save_report(selected)
         after = timezone.now()
-        (report,) = reports.timing_materials(self.case, through=after)
+        report = self.read(result, after)
         self.save_report(selected)
 
         def follow(*, case=None, through=after, filters=None, locator=None):

@@ -24,11 +24,13 @@ from core.analysis.automatic import start_added_evidence_analysis
 from core.evidence import bulk_deletion
 from core.evidence.deletion import (
     CHANGED,
-    deletion_manifest_response,
-    deletion_review_context,
     execute_deletion,
     get_deletion_target,
     plan_deletion,
+)
+from core.evidence.deletion_review import (
+    deletion_manifest_response,
+    deletion_review_context,
 )
 from core.evidence.forms import BaseEvidenceForm
 from core.evidence.queries import same_case_evidence

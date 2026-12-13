@@ -4,13 +4,23 @@ import hashlib
 import io
 import struct
 import wave
+from dataclasses import replace
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.urls import reverse
 from PIL import Image, ImageDraw, PngImagePlugin
 
 from core.analysis.sources import Source
+
+
+def mock_worker_operation(run, function):
+    """Replace only the implementation and keep the registered invocation rules."""
+    from core.analysis.operations import get_operation
+
+    operation = replace(get_operation(run.operation), function=function)
+    return patch("core.analysis.worker.get_operation", return_value=operation)
 
 
 def approve_case_execution(case, owner, executions):

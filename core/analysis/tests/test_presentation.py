@@ -101,6 +101,36 @@ class AnalysisPresentationTests(EvidenceViewTestMixin, TestCase):
         )  # The observed raw identifier stays exact.
         self.assertNotIn(f"person:{self.person.pk}", content)
 
+    def test_retained_bookkeeping_and_literal_uuids_do_not_consume_name_lookups(self):
+        hidden = [str(uuid4()) for _ in range(2001)]
+        values = {"source_ids": hidden, "quoted_text": " ".join(hidden)}
+        with self.assertNumQueries(0):
+            measurement_formatter(values, case=self.case)(values)
+        values["sender_id"] = str(self.person.pk)
+        values["counts_by_sender_id"] = {str(self.person.pk): 2}
+        with self.assertNumQueries(1) as queries:
+            rows = measurement_formatter(values, case=self.case)(values)
+        self.assertEqual(rows[1]["text"], str(self.person))
+        self.assertEqual(rows[2]["children"][0]["label"], str(self.person))
+        self.assertNotIn(hidden[-1], queries[0]["sql"])
+        self.assertNotIn('"notes"', queries[0]["sql"])
+        self.assertNotIn('"address"', queries[0]["sql"])
+
+    def test_displayed_vehicle_page_resolves_only_requested_ids(self):
+        ids = [str(uuid4()) for _ in range(200)]
+        values = {"vehicle_id": [*ids, str(self.vehicle.pk)]}
+        with self.assertNumQueries(1) as queries:
+            rows = measurement_formatter(values, case=self.case)(values)
+        self.assertNotIn(str(self.vehicle.pk), queries[0]["sql"])
+        page = rows[0]["pagination"]["anchor"]
+        with self.assertNumQueries(1) as queries:
+            rows = measurement_formatter(values, case=self.case, query={page: "2"})(
+                values
+            )
+        self.assertNotIn(ids[0], queries[0]["sql"])
+        self.assertNotIn('"notes"', queries[0]["sql"])
+        self.assertEqual(rows[0]["text"], str(self.vehicle))
+
     def test_foreign_record_names_cannot_appear_through_value_presentation(self):
         hidden = Person.objects.create(
             case=self.other_case, first_name="Unrelated secret name"

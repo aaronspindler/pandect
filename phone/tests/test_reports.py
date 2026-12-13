@@ -1,20 +1,18 @@
 """Deterministic call report calculations, provenance, and scoped filters."""
 
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import timedelta, timezone
 
 from django.core.exceptions import ValidationError
 from django.http import Http404
 from django.test import TestCase
 
 from core.analysis.reports import report
-from core.tests.testing import EvidenceViewTestMixin
+from core.analysis.tests.report_fixtures import INSTANT, ReportTestMixin
 from people.models import Person
 from phone.models import FaceTimeEvidence, PhoneCallEvidence
 
-INSTANT = datetime(2026, 10, 27, 12, tzinfo=UTC)
 
-
-class CallReportTests(EvidenceViewTestMixin, TestCase):
+class CallReportTests(ReportTestMixin, TestCase):
     def test_even_duration_median_preserves_submicrosecond_precision(self):
         self.call(duration=timedelta())
         self.call(FaceTimeEvidence, duration=timedelta(microseconds=1))
@@ -22,25 +20,6 @@ class CallReportTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(
             result["metrics"]["Reported duration median (seconds, known only)"],
             0.0000005,
-        )
-
-    def call(self, model=PhoneCallEvidence, **values):
-        if values.get("is_archived"):
-            values |= {
-                "archive_changed_at": INSTANT,
-                "archive_changed_by": self.users["owner"],
-            }
-        return model.objects.create(
-            **(
-                {
-                    "case": self.case,
-                    "uploaded_by": self.users["owner"],
-                    "title": "Synthetic call",
-                    "sender": self.person,
-                    "recipient": self.person,
-                }
-                | values
-            )
         )
 
     def test_calls_distinguish_unknown_zero_types_times_and_source_records(self):

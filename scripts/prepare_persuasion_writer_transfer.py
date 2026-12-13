@@ -1,14 +1,11 @@
 """Prepare fixed, same-role Persuasion for Good rosters for writer-model transfer."""
 
-import argparse
 import hashlib
 import json
-import os
 from collections import Counter, defaultdict
-from pathlib import Path
-from zipfile import ZipFile
 
 from scripts.prepare_photobook_ranking import _linked_games
+from scripts.writer_transfer_cli import write_rosters
 from text.analysis.shared import WORD, spread_indices
 
 ARCHIVE_SHA256 = "8d400dcb57e3c45ee7553742562679614abbc197536e9ed57ff77def6e176621"
@@ -122,33 +119,13 @@ def prepare(archive, source_documents):
 
 
 def main():
-    import django
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--source", required=True, help="Original PhotoBook manifest.")
-    parser.add_argument("--output-dir", type=Path, required=True)
-    args = parser.parse_args()
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.tests.settings")
-    django.setup()
-    from scripts.evaluate_frozen_writer_transfer import frozen_model
-    from scripts.evaluate_writer_recovery import _digest
-    from text.analysis.pair_training import load_json
-
-    source = load_json(args.source, 32 * 1024 * 1024)
-    if _digest(source) != frozen_model()["source_sha256"]:
-        parser.error("Supply the original PhotoBook source for the copy audit.")
-    with args.archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA256:
-            parser.error("Supply the documented ConvoKit Persuasion for Good v1 ZIP.")
-        with ZipFile(stream) as archive:
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            for i, roster in enumerate(prepare(archive, source["documents"]), 1):
-                path = args.output_dir / f"persuasion-transfer-{i}.json"
-                path.write_text(
-                    json.dumps(roster, ensure_ascii=False) + "\n", encoding="utf-8"
-                )
-                print(path)
+    write_rosters(
+        prepare,
+        description=__doc__,
+        archive_sha256=ARCHIVE_SHA256,
+        archive_label="ConvoKit Persuasion for Good v1 ZIP",
+        prefix="persuasion-transfer",
+    )
 
 
 if __name__ == "__main__":

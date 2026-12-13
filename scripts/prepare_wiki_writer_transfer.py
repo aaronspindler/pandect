@@ -1,17 +1,14 @@
 """Prepare held-out English Wikipedia reply rosters for frozen writer verification."""
 
-import argparse
 import hashlib
 import ipaddress
 import json
-import os
 import re
 from collections import defaultdict
 from functools import lru_cache
-from pathlib import Path
-from zipfile import ZipFile
 
 from scripts.prepare_photobook_ranking import _linked_games
+from scripts.writer_transfer_cli import write_rosters
 from text.analysis.shared import spread_indices
 
 ARCHIVE_SHA256 = "84e2d1ac60a3269251b5e175e549fc65cec875fdc926f99172b5b70d3ca1b122"
@@ -175,33 +172,13 @@ def rosters(archive, original):
 
 
 def main():
-    import django
-
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("archive", type=Path)
-    parser.add_argument("--source", required=True, help="Original PhotoBook manifest.")
-    parser.add_argument("--output-dir", type=Path, required=True)
-    args = parser.parse_args()
-    os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.tests.settings")
-    django.setup()
-    from scripts.evaluate_frozen_writer_transfer import frozen_model
-    from scripts.evaluate_writer_recovery import _digest
-    from text.analysis.pair_training import load_json
-
-    source = load_json(args.source, 32 * 1024 * 1024)
-    if _digest(source) != frozen_model()["source_sha256"]:
-        parser.error("Supply the original PhotoBook source for the copy audit.")
-    with args.archive.open("rb") as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != ARCHIVE_SHA256:
-            parser.error("Supply the documented Cornell CGA-WIKI archive.")
-        with ZipFile(stream) as archive:
-            args.output_dir.mkdir(parents=True, exist_ok=True)
-            for i, result in enumerate(rosters(archive, source["documents"]), 1):
-                path = args.output_dir / f"cga-wiki-{i}.json"
-                path.write_text(
-                    json.dumps(result, ensure_ascii=False) + "\n", encoding="utf-8"
-                )
-                print(path)
+    write_rosters(
+        rosters,
+        description=__doc__,
+        archive_sha256=ARCHIVE_SHA256,
+        archive_label="Cornell CGA-WIKI archive",
+        prefix="cga-wiki",
+    )
 
 
 if __name__ == "__main__":
