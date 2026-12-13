@@ -307,6 +307,25 @@ ANALYSES = {
             "remains unknown."
         ),
     },
+    "recording_comparison": {
+        "label": "Compare recordings and transcripts",
+        "description": (
+            "Check whether two recordings are exact copies or replay an interval "
+            "where two saved transcripts give different wording."
+        ),
+        "example": (
+            "Two transcripts of a tenant’s voicemail disagree on “Tuesday” and "
+            "“Thursday”. Listen to the disputed seconds before dating the report."
+        ),
+        "setup": (
+            "Included for two audio files, including call recordings, or two "
+            "saved transcripts of the same recording."
+        ),
+        "limit": (
+            "Different file bytes leave excerpt reuse unresolved. Wording "
+            "comparisons require matching, unambiguous segment times."
+        ),
+    },
     "narrative_relationships": {
         "label": "Review relationships described in text",
         "description": (

@@ -4,6 +4,10 @@ from core.analysis.presentation import group_by_source, prioritize_measurements
 
 
 def present(operation, items, formatter):
+    if operation == "recording_comparison":
+        for item in items:
+            item["comparison_sources"] = True
+        return [{"items": items}]
     for item in items:
         prioritize_measurements(
             item,

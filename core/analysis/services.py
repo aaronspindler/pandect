@@ -212,6 +212,11 @@ def start_run(
             allowed_kinds=specification.kinds,
             direct_messages=operation in PAIR_MESSAGE_OPERATIONS,
         )
+        if operation == "recording_comparison":
+            from audio.analysis.recordings import pin_transcripts
+
+            pin_transcripts(case, snapshots)
+            require_retained_inputs = True
     if (
         previous_run
         and (
