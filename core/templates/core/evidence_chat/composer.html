@@ -1,5 +1,5 @@
 {% if unavailable %}
-<p class="chat-unavailable" role="status">{{ unavailable }}{% if is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
+<p class="chat-unavailable" role="status">{{ unavailable }}{% if replace_selection %} <a href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>{% elif is_owner %} <a href="{% url 'cases:case_settings' case.pk %}">Open Case settings</a>.{% endif %}</p>
 {% endif %}
 {% if route_token or form.is_bound %}
 <form class="chat-composer" method="post" data-unsaved-form{% if form.is_bound %} data-live-dirty{% endif %} aria-label="{% if thread %}Ask a follow-up{% else %}Ask the evidence{% endif %}">
@@ -7,8 +7,14 @@
   {% include 'ui/components/form_errors.html' with form=form %}
   {% for field in form.hidden_fields %}{{ field }}{% endfor %}
   <div class="chat-scope">
+    {% if selected_evidence %}
+    <strong>Selected evidence ({{ selected_evidence.choices|length }})</strong>
+    <a class="record-link" href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a>
+    {% else %}
     <label for="{{ form.review.id_for_label }}">Review scope</label>
     {{ form.review }}{{ form.review.errors }}
+    {% if not thread %}<button class="button button-secondary" type="submit" formaction="{% url 'core:chat:choose' case.pk %}" formnovalidate>Choose evidence</button>{% endif %}
+    {% endif %}
   </div>
   <div class="chat-compose-box">
     <label class="visually-hidden" for="{{ form.question.id_for_label }}">{% if thread %}Follow-up question{% else %}Question{% endif %}</label>

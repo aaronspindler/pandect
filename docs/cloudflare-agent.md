@@ -49,7 +49,7 @@ follow-up if they exceed this per-request limit.
 
 ## Investigation and recovery
 
-Each question records the state of processing and search indexing at its evidence
+An ordinary question records the state of processing and search indexing at its evidence
 cutoff. Indexed passages can support an answer while other passages are queued
 or failed. The saved answer keeps that coverage notice after indexing recovers.
 
@@ -90,6 +90,16 @@ date and shows that no time was supplied. Structured counts include it in
 undated totals and disclose uncertainty when a count requires an event time. A proposed PDF extraction requires
 investigator approval and resumes the same question using the original
 cutoff plus that separately dated result.
+
+For [selected evidence](analysis.md#choose-evidence-for-a-new-chat), the
+confirmation binds the case, requester, chat, route and exact source versions.
+Pandect saves the selected entries and the new turn together. Agent v1 starts
+at the review step with the frozen entries. Selected evidence v1 uses the
+existing review and citation checks, skipping population discovery, case
+search, tools, counts and prior reply context. Each dispatch, retry and
+publication rechecks the whole selection, including the saved message range.
+An unavailable entry stops processing. The reply shows the review version,
+model usage and coverage for the selected entries.
 
 Worker and Gateway failures need attention. Retry from the reply to keep its
 cutoff and consumed budget. Inspect the delivery in the application environment.

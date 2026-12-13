@@ -301,6 +301,12 @@ messages for a wider review. A clarification can prefill the draft and scope.
 processing destination beside the composer. Viewers open saved chats from the
 same entry point.
 
+For a new chat, **Choose evidence** opens a paged list of document extractions,
+saved sessions and findings. Keep checked items, message ranges and the draft
+question across pages. Show the selected versions, gaps and destination before
+**Send**. Keep the selection visible on each turn and offer a new chat for a
+different selection.
+
 Show the ten most recent chats beside the wide transcript and highlight the
 open chat. **All saved chats** opens the paginated list. On narrow screens,
 **Saved chats** returns to that list. Opening a saved chat lands on the latest

@@ -603,6 +603,8 @@ assignment can block deletion of the person it identifies.
 The inventory includes evidence chat turns that used a deleted source or
 derived result, later follow-ups in that conversation, match rows, and related
 Important marks and notes. Removing its first turn also removes the chat.
+Deleting a message that retires a saved session includes turns that selected
+that session, even when the message falls outside the selected range.
 Source-document deletion also removes imported observations, calls, batches,
 staged rows, and source context, including archived derivatives. A direct message
 with a surviving export stays in evidence. If its primary source is deleted,
