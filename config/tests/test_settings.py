@@ -110,6 +110,7 @@ class StartupTests(SimpleTestCase):
     def test_product_limits_are_fixed_even_with_retired_environment_overrides(self):
         retired = (
             "PANDECT_MAX_FILE_BYTES",
+            "PANDECT_CASE_TRANSFER_MAX_BYTES",
             "PANDECT_MAX_TEXT_BYTES",
             "PANDECT_MAX_BATCH_FILES",
             "PANDECT_INVITATION_DAYS",
@@ -127,6 +128,7 @@ class StartupTests(SimpleTestCase):
         )
         settings = self.load_settings(**dict.fromkeys(retired, "not-an-integer"))
         self.assertEqual(settings["PANDECT_MAX_FILE_BYTES"], 1024**3)
+        self.assertEqual(settings["PANDECT_CASE_TRANSFER_MAX_BYTES"], 4 * 1024**3)
         self.assertEqual(settings["PANDECT_MAX_TEXT_BYTES"], 10 * 1024**2)
         self.assertEqual(settings["PANDECT_MAX_BATCH_FILES"], 100)
         self.assertEqual(settings["PANDECT_INVITATION_DAYS"], 7)
@@ -137,6 +139,24 @@ class StartupTests(SimpleTestCase):
         self.assertNotIn("daily_requests", gateway)
         self.assertEqual(gateway["max_request_bytes"], 8 * 1024**2)
         self.assertEqual(gateway["max_response_bytes"], 2 * 1024**2)
+
+    def test_case_transfer_staging_preserves_budgets_that_fit_one_large_import(self):
+        gib = 1024**3
+        for budget, expected in (
+            ("", 40 * gib),
+            (str(8 * gib), 18 * gib + 256 * 1024**2),
+            (str(24 * gib), 24 * gib),
+            (str(64 * gib), 64 * gib),
+        ):
+            with self.subTest(budget=budget):
+                settings = self.load_settings(
+                    PANDECT_CASE_TRANSFER_STORAGE_BYTES=budget
+                )
+                self.assertEqual(
+                    settings["PANDECT_CASE_TRANSFER_STORAGE_BYTES"], expected
+                )
+        with self.assertRaises(ImproperlyConfigured):
+            self.load_settings(PANDECT_CASE_TRANSFER_STORAGE_BYTES="0")
 
     def test_stale_direct_keys_never_select_a_direct_route(self):
         config = self.load_settings(

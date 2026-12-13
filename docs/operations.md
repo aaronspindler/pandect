@@ -126,47 +126,51 @@ rechecks approval before decrypting the package and before publishing records.
 If the original owner restores a case on the same installation, future exports
 keep that owner's new work separate from the imported historical attribution.
 
-The encrypted package limit defaults to 64 MiB
-(`PANDECT_CASE_TRANSFER_MAX_BYTES=67108864`) and can be raised to 1 GiB. With
-JavaScript enabled, the upload form sends packages larger than 32 MiB as
+Every installation accepts encrypted case packages up to 4 GiB
+(4,294,967,296 bytes) when transfer is enabled. The same limit applies to
+exports. Individual originals still have a 1 GiB limit. Pandect ignores the
+former `PANDECT_CASE_TRANSFER_MAX_BYTES` environment variable. Upload attempts
+started before an upgrade keep their original limit. Start a new import to
+use the higher limit.
+
+With JavaScript enabled, the upload form sends packages larger than 32 MiB as
 separate authenticated requests. Allow 32 MiB plus up to 64 KiB of multipart
 overhead per request at ingress. The form without JavaScript uploads the whole
-file in one request, subject to the receiving proxy's body limit. Pandect
-allows up to 180 seconds per request. Qualify the configured package and
-request limits with a synthetic upload, including a lost response and retry.
-Each attempt accepts one encrypted package.
+file in one request. For full-size uploads without JavaScript, allow 4 GiB
+plus 64 KiB on the case upload route. Pandect allows up to 180 seconds per
+request. Verify the proxy limits with a synthetic upload, including a lost
+response and retry. Each attempt accepts one encrypted package.
 
 Pandect writes version 1 packages when the case fits the encrypted package
 limit, the 16 MiB metadata limit, and the 300,000-record limit. Larger cases use
 version 2 with compressed metadata. Both installations need version 2 support
-for those transfers. The receiving
-installation still accepts version 1 packages. Version 2 supports up to
-1,000,000 records and expanded metadata up to four times the installation's
-encrypted package limit, capped at 2 GiB. Both versions support up to 10,000
-original files. Check the limits at both installations before transferring a
-large case. A package with linked audio or video from a message HTML import
-requires a receiving version that supports those attachment links.
+for those transfers. The receiving installation still accepts version 1
+packages. Version 2 supports up to 1,000,000 records and up to 2 GiB of
+expanded metadata. Both versions support up to 10,000 original files. Check
+the limits at both installations before transferring a large case. A package
+with linked audio or video from a message HTML import requires a receiving
+version that supports those attachment links.
 
-`PANDECT_CASE_TRANSFER_STORAGE_BYTES` defaults to 1 GiB and must cover at
-least four times the configured package limit. A standard export reserves two
-times that limit and an import reserves four times. If the package limit grows
-while an export is queued, the worker must reserve the additional space before
-writing the package. A version 2 attempt also reserves space for the full
-expanded metadata limit and a 256 MiB disk-backed index shared by record
-offsets and relationship validation. For example, with a
-512 MiB package limit, budget at least
-4.25 GiB for one version 2 import. Once an export is ready, only its encrypted
-package counts toward the staging budget until cleanup. Increase the budget
-for concurrent attempts or retained packages. Allow free disk space for request
-spooling, private staging, and final copies.
+The shared staging budget defaults to 40 GiB, enough for two version 2
+imports. A standard export reserves 8 GiB and an import reserves 16 GiB.
+Version 2 reserves another 2 GiB for expanded metadata and 256 MiB for a
+disk-backed index, bringing one import to 18.25 GiB. Once an export is ready,
+only its encrypted package counts toward the budget until cleanup.
+
+Set `PANDECT_CASE_TRANSFER_STORAGE_BYTES` on web and worker to customize
+the budget. Pandect raises smaller positive values to 18.25 GiB so one
+version 2 import fits. Allow extra capacity for concurrent attempts and
+retained exports. Reservations do not preallocate disk space. Check available
+space for request spooling, private staging, and final copies before upgrading.
 
 Server staging expires after 24 hours. A scheduled delivery clears staging
 after any active writer releases it. An account can reserve space for two
 unexpired attempts per direction. Verification and publication share one
-installation-wide processing slot with large case deletion. Separate
-installation and account limits govern transfer attempts, verification bytes,
-published cases, and published records per UTC day. Keep both worker queues
-active. Preview additional recovery cleanup with
+installation-wide processing slot with large case deletion. Verification
+allows up to 8 GiB per account and 32 GiB per installation per UTC day.
+Separate daily limits apply to transfer attempts, published cases, and
+published records. Keep both worker queues active. Preview additional
+recovery cleanup with
 `python manage.py cleanup_case_transfers --dry-run` and run
 `python manage.py cleanup_case_transfers --limit 100` to clean eligible
 attempts and expired deletion fences. The command avoids live writers and
