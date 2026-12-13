@@ -3,16 +3,18 @@
 import re
 
 from django import forms
+from django.contrib import messages
 from django.contrib.postgres.aggregates import BoolOr
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import CharField, Count, F, OuterRef, Q, Subquery, Value
 from django.db.models.functions import Cast, Coalesce, Concat, Substr
 from django.http import Http404
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from django.views.decorators.http import require_safe
+from django.views.decorators.http import require_POST, require_safe
 
-from cases.permissions import case_context, get_case
+from cases.permissions import case_context, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.catalogue import (
     FindingScopeForm,
@@ -21,10 +23,12 @@ from core.analysis.catalogue import (
     marked_finding,
     raw_finding_item,
 )
+from core.analysis.errors import AnalysisError
+from core.analysis.identifier_links import RULES, add_links, review_history, save_review
 from core.analysis.navigation import add_finding_returns
 from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
 from core.case_search.discovery import discover
-from core.models import AnalysisFindingSource
+from core.models import AnalysisFindingSource, AnalysisReview
 
 IDENTIFIERS = {
     "email": "Email",
@@ -46,23 +50,125 @@ class IdentifierForm(FindingScopeForm):
     field_order = ("q", "identifier_type", "kind", "person", "history", "evidence")
 
 
-def _page_rows(case, queryset, request):
-    page = Paginator(
-        queryset.annotate(
-            run_id=F("result__run_id"),
-            excerpt=F("preview"),
-            important=marked_finding(case),
-            raw_item=raw_finding_item(),
-        ).only("id", "case_id", "result_id", "item_index", "label", "weak", "preview"),
-        25,
-    ).get_page(request.GET.get("page"))
-    page.object_list = finding_rows(
-        case, page.object_list, navigation={}, comparison=True
+def _occurrences(case, queryset):
+    return queryset.annotate(
+        run_id=F("result__run_id"),
+        excerpt=F("preview"),
+        important=marked_finding(case),
+        raw_item=raw_finding_item(),
+    ).only(
+        "id",
+        "case_id",
+        "result_id",
+        "item_index",
+        "label",
+        "weak",
+        "preview",
+        "match_kind",
+        "match_key",
+        "match_digest",
+        "match_version",
     )
+
+
+def _latest_occurrences(case, matching):
+    """Keep the newest occurrence per original, including across overlapping runs."""
+    originals = (
+        AnalysisFindingSource.objects.filter(case=case, finding__in=matching)
+        .order_by(
+            "kind",
+            "evidence_id",
+            "attachment_id",
+            "-finding__result__run__created_at",
+            "-finding__result__run_id",
+            "finding__item_index",
+        )
+        .distinct("kind", "evidence_id", "attachment_id")
+        .values("finding_id")
+    )
+    return matching.filter(pk__in=Subquery(originals))
+
+
+def _page_rows(case, queryset, request, group):
+    page = Paginator(_occurrences(case, queryset), 25).get_page(request.GET.get("page"))
+    findings = list(page.object_list)
+    page.object_list = finding_rows(case, findings, navigation={}, comparison=True)
+    add_links(case, group, findings, page.object_list, request.user)
+    for row in page.object_list:
+        row["link_origin"] = f"{request.get_full_path()}#finding-{row['id']}"
     add_finding_returns(
         page.object_list, request.get_full_path(), case.pk, comparison=True
     )
     return page
+
+
+@product_login_required
+@require_POST
+@transaction.atomic
+def review(request, case_id, finding_id):
+    case = get_case(request.user, case_id, edit=True, lock=True)
+    require_verified_email(request.user)
+    kind = request.GET.get("identifier")
+    decision = request.POST.get("decision")
+    if kind not in RULES or decision not in AnalysisReview.Decision.values:
+        raise Http404("Link unavailable.")
+    matching = finding_queryset(case, {}).filter(
+        match_kind=kind,
+        match_digest=request.GET.get("key", ""),
+        result__run__operation="entities",
+    )
+    current = _latest_occurrences(case, matching)
+    finding = get_object_or_404(_occurrences(case, current), pk=finding_id)
+    group = {
+        "match_kind": kind,
+        "match_digest": finding.match_digest,
+        "match_version": finding.match_version,
+    }
+    comparison = finding_rows(case, [finding], navigation={}, comparison=True)
+    add_links(case, group, [finding], comparison, request.user)
+    row = comparison[0]
+    selected = row.get("identifier_input")
+    if (
+        not selected
+        or not AnalysisFindingSource.objects.filter(
+            case=case, finding__in=matching.filter(match_version=finding.match_version)
+        )
+        .exclude(
+            kind=selected["kind"],
+            evidence_id=selected["evidence_id"],
+            attachment_id=selected.get("attachment_id"),
+        )
+        .exists()
+    ):
+        raise Http404("Link unavailable.")
+    try:
+        saved = save_review(
+            case,
+            request.user,
+            row,
+            finding,
+            group,
+            request.POST.get("revision"),
+            decision,
+        )
+    except AnalysisError, forms.ValidationError:
+        saved = False
+    if saved:
+        messages.success(request, "Identifier link review saved.")
+    else:
+        messages.warning(
+            request,
+            "The match or a review changed. "
+            "Check the latest records and decisions before trying again.",
+        )
+    return redirect(
+        reverse(
+            "core:analysis:connections",
+            args=[case.pk],
+            query=request.GET,
+            fragment=f"finding-{finding.pk}",
+        )
+    )
 
 
 @product_login_required
@@ -135,21 +241,11 @@ def connections(request, case_id):
         matching = findings.filter(
             match_kind=kind, match_digest=digest, match_version=group["match_version"]
         )
-        # Keep the newest occurrence per original, regardless of retained reruns.
-        originals = (
-            AnalysisFindingSource.objects.filter(case=case, finding__in=matching)
-            .order_by(
-                "kind",
-                "evidence_id",
-                "attachment_id",
-                "-finding__result__run__created_at",
-                "-finding__result__run_id",
-                "finding__item_index",
+        page = _page_rows(case, _latest_occurrences(case, matching), request, group)
+        if kind in RULES:
+            context["review_history"] = review_history(
+                case, group, request, page.object_list
             )
-            .distinct("kind", "evidence_id", "attachment_id")
-            .values("finding_id")
-        )
-        page = _page_rows(case, matching.filter(pk__in=Subquery(originals)), request)
         list_page = request.GET.get("list_page", "")
         if re.fullmatch(r"[1-9][0-9]{0,8}", list_page):
             query["page"] = list_page

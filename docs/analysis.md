@@ -122,9 +122,25 @@ the original, finding or conversation to the same group, filters, page and row.
 **Back to repeated identifiers**
 returns to the group on the filtered list page, even after paging through
 occurrences. If the list has shortened, it opens the last available page.
-Extraction can stop at 2,000
-occurrences. A match establishes shared wording and leaves identity, ownership
-and source independence open.
+Extraction can stop at 2,000 occurrences. A match establishes shared wording
+and leaves identity, ownership and source independence open.
+
+**Possible links** compares each cited phone or email with reported contact
+details in [People](people.md). Explicit identifiers match whole, case-sensitive
+[vehicle plates or VINs](vehicles.md) and [reported usernames](people.md#social-accounts).
+The comparison runs locally, uses the displayed normalization and requires an
+exact position in the original or saved extraction. It shows the first ten
+matching case records and withholds review when more match. Names, narrative
+leads and other accepted links never supply a match.
+
+With **Latest results**, owners and editors can **Accept link**, **Reject
+link** or **Mark unresolved** separately for each occurrence and record.
+Check competing records and the date of the passage, especially for shared
+accounts or reassigned numbers. A decision leaves the original and case
+records unchanged. A changed passage, matching record or intervening decision
+requires a fresh review. **Link review history** lets all case members open
+the saved support, alternatives, reviewer and time for each decision.
+Archived or changed sources withhold that snapshot until they can be verified.
 
 **Case Tools → Narrative relationships** opens suggested leads and their
 quotations. It is also linked from **Repeated identifiers**. Recording a
