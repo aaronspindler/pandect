@@ -662,7 +662,12 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                     "View cited evidence",
                     "person-00@example.test",
                 ):
-                    occurrence.get_by_role("link", name=action).press("Enter")
+                    link = occurrence.get_by_role("link", name=action)
+                    destination = self.live_server_url + link.get_attribute("href")
+                    link.press("Enter")
+                    # The Back link can render before native fragment focus lands.
+                    page.wait_for_url(destination)
+                    expect(page.locator(":target")).to_be_focused()
                     if action == "Open cited passage":
                         expect(page.locator("mark#cited-passage")).to_have_text(
                             "person-00@example.test"

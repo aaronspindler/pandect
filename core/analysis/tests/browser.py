@@ -1629,6 +1629,9 @@ class AnalysisBrowserTests(BrowserTestCase):
                 row = page.locator("#evidence-findings .analysis-finding-rows li").first
                 origin = row.get_attribute("id")
                 row.locator("a").first.press("Enter")
+                # The Back link renders before the browser focuses the finding.
+                page.wait_for_url("**#finding-*")
+                expect(page.locator(".analysis-finding:target")).to_be_focused()
                 page.get_by_role("link", name="Back to evidence", exact=True).press(
                     "Enter"
                 )
