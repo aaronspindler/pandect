@@ -58,6 +58,9 @@ class FrozenWriterTransferTests(SimpleTestCase):
         study = root / "study"
         study.mkdir()
         (root / "outside.json").write_text("{}")
+        sibling = root / "study-copy"
+        sibling.mkdir()
+        (sibling / "source.json").write_text("{}")
         (study / "archive.zip").touch()
         (study / "source.json").symlink_to(root / "outside.json")
         (study / "linked").symlink_to(root, target_is_directory=True)
@@ -68,6 +71,7 @@ class FrozenWriterTransferTests(SimpleTestCase):
         ):
             for archive, source, argument in (
                 ("archive.zip", "../outside.json", "--source"),
+                ("archive.zip", "../study-copy/source.json", "--source"),
                 ("archive.zip", "linked/outside.json", "--source"),
                 ("archive.zip", "source.json", "--source"),
                 ("archive.zip", ".", "--source"),
@@ -90,7 +94,9 @@ class FrozenWriterTransferTests(SimpleTestCase):
         source = manifest("source", 1)
         roster = manifest("café", 1)
         root = Path(self.enterContext(TemporaryDirectory()))
-        path = root / "source.json"
+        study = root / "study"
+        study.mkdir()
+        path = study / "source.json"
         path.write_text(json.dumps(source))
         archive = root / "data.zip"
         with ZipFile(archive, "w") as data:
@@ -112,7 +118,7 @@ class FrozenWriterTransferTests(SimpleTestCase):
             ]
             with (
                 self.subTest(prefix=prefix),
-                chdir(root),
+                chdir(study),
                 patch("sys.argv", args),
                 patch("sys.stderr", StringIO()),
                 patch("sys.stdout", StringIO()),
