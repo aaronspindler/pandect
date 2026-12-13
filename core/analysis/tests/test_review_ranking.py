@@ -271,13 +271,13 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
     ):
         first = ("Identifier candidate", self.key)
         second = ("Identifier candidate", "B-11111")
-        self.publish_items(self.note, [second, first])
+        self.publish_items(self.note, [second, first, first])
         self.publish_items(self.original("Other receipt"), [first, second])
         self.publish_items(self.original("Footer"), [second])
         with patch("core.analysis.ranking.MAX_MATCH_KEYS", 1):
             self.assertEqual(
                 self.ranked(),
-                [(1, REVIEW_SIGNALS["matched_identifier"], 1), (0, "", 1)],
+                [(1, REVIEW_SIGNALS["matched_identifier"], 1), (0, "", 1), (2, "", 2)],
             )
 
     def test_other_case_projections_cannot_promote_a_finding(self):

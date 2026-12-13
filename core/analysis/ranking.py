@@ -32,8 +32,13 @@ def _verified_matches(queryset, case, *, match_digests):
     from core.analysis.catalogue import finding_queryset, finding_rows
 
     if match_digests is None:
+        # Deduplicate only the lookup keys. Otherwise PostgreSQL can rescan
+        # the evidence scope for every occurrence of a repeated identifier.
         match_digests = (
-            queryset.exclude(match_digest="").order_by().values("match_digest")
+            queryset.exclude(match_digest="")
+            .order_by()
+            .values("match_digest")
+            .distinct()
         )
     elif not match_digests:
         return {}
