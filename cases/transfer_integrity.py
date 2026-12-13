@@ -224,6 +224,12 @@ def _check_originals(instances, relationships):
             if hashlib.sha256(content).hexdigest() != item.sha256:
                 raise GraphError("A retained original no longer matches its checksum.")
 
+    for review in instances["text.eventdatereview"].values():
+        try:
+            review.clean()
+        except ValidationError, KeyError, TypeError, AttributeError:
+            raise GraphError("Invalid event date review in case package.") from None
+
     for row in instances[WRITTEN_ATTRIBUTION].values():
         _check_written_attribution(row, instances)
 

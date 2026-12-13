@@ -12,6 +12,7 @@ BROWSER_GROUP_1 = \
 	geo.tests.vehicle_import_browser \
 	geo.tests.records_browser \
 	people.tests.social_accounts_browser \
+	core.evidence.tests.date_review_browser \
 	core.evidence.tests.reader_browser \
 	core.evidence.tests.intake_browser \
 	core.evidence.tests.deletion_browser \

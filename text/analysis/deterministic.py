@@ -3,6 +3,7 @@
 import re
 import unicodedata
 from collections import Counter, defaultdict
+from hashlib import sha256
 from heapq import nsmallest
 from itertools import combinations
 from urllib.parse import urlsplit
@@ -11,7 +12,7 @@ from django.core.exceptions import ValidationError
 
 from core.analysis.sources import output
 from core.evidence.source_clocks import date_only_message_dates
-from text.analysis import passages
+from text.analysis import event_dates, passages
 from text.analysis.shared import (
     FUNCTION_WORDS,
     STOPWORDS,
@@ -22,7 +23,7 @@ from text.analysis.shared import (
 )
 
 VERSION = "text-rules-v1"
-ENTITY_VERSION = "entity-rules-v4"
+ENTITY_VERSION = "entity-rules-v5"
 ENTITY_SCOPE_WARNING = (
     "Names, organizations, and free-form addresses are not "
     "guessed by this deterministic extractor. Mentions do "
@@ -124,7 +125,7 @@ def extract_entities(sources, parameters):
             "Date candidate",
             re.compile(
                 rf"\b(?:{'|'.join(RELATIVE_DATES)}|"
-                rf"{NUMERIC_DATE}|"
+                rf"{event_dates.NEXT_WEEKDAY.pattern}|{NUMERIC_DATE}|"
                 r"(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|"
                 r"Jul(?:y)?|Aug(?:ust)?|Sep(?:tember)?|Oct(?:ober)?|Nov(?:ember)?|"
                 r"Dec(?:ember)?)\s+\d{1,2}(?:,?\s+\d{4})?)\b",
@@ -156,6 +157,7 @@ def extract_entities(sources, parameters):
     items = []
     for source in sources:
         reserved = defaultdict(list)
+        text_hash = None
         for label, pattern in patterns:
             for match in _outside_spans(pattern, source.text, reserved[label]):
                 raw = match.group()
@@ -208,8 +210,19 @@ def extract_entities(sources, parameters):
                         continue
                     values["digits_candidate"] = digits
                 elif label == "Date candidate":
-                    if raw.casefold() in RELATIVE_DATES:
+                    weekday = event_dates.NEXT_WEEKDAY.fullmatch(raw)
+                    if weekday or raw.casefold() in RELATIVE_DATES:
                         values["relative"] = True
+                    if (
+                        event_dates.correction_start(source.text, start, end)
+                        is not None
+                    ):
+                        values["dated_correction"] = True
+                    if weekday or values.get("dated_correction"):
+                        text_hash = (
+                            text_hash or sha256(source.text.encode()).hexdigest()
+                        )
+                        values["text_sha256"] = text_hash
                     values["interpretation"] = (
                         "Relative date with no established reference date."
                         if values.get("relative")

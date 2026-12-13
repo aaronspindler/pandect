@@ -47,7 +47,7 @@
       {% for claim in claims %}<li class="record-row"><div>
         {% if claim.unavailable %}<p>Source unavailable</p>{% else %}
         <a id="{{ claim.anchor }}" data-workspace-anchor-focus class="record-link" href="{{ claim.url }}">{{ claim.label }}</a>
-        {% if claim.uses_ai %}<p>AI suggestion · {{ claim.status }}</p>{% elif claim.label == "Relative date" %}<p>Reference date unknown</p>{% endif %}
+        {% if claim.uses_ai %}<p>AI suggestion · {{ claim.status }}</p>{% elif claim.date_review %}<a class="record-link" id="date-{{ claim.date_review }}" data-workspace-anchor-focus href="{% url 'core:evidence:date_review' case.pk claim.date_review %}{% querystring %}">Review possible dates</a>{% elif claim.label == "Relative date" %}<p>Reference date unknown</p>{% endif %}
         {% if claim.uses_ai and claim.text %}<p>{{ claim.text }}</p>{% endif %}
         {% for citation in claim.citations %}
           <blockquote>{{ citation.quote }}</blockquote>

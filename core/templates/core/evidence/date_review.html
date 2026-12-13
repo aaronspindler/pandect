@@ -1,0 +1,99 @@
+{% extends 'ui/base.html' %}
+{% load history_actors %}
+{% block title %}Possible event dates · {{ case }}{% endblock %}
+{% block content %}
+<div class="form-layout">
+  <a class="back-link" href="{{ back_url }}">Back to chronology</a>
+  <header class="page-header"><h1>Possible event dates</h1></header>
+  {% if saved %}
+    <p><strong>{% if saved.review.selected != None %}Accepted · {% endif %}{{ saved.outcome }}</strong><br>
+      {{ saved.review.reviewed_by|history_name:case }} · {{ saved.review.created_at|date:'j M Y, H:i T' }} · {{ saved.review.snapshot.timezone }}
+      {% if saved.correction and saved.correction != correction %} · <a id="{{ saved.anchor }}" data-workspace-anchor-focus href="{{ saved.correction_url }}">Saved correction</a>{% endif %}
+    </p>
+  {% elif unavailable %}
+    <p class="notice">The saved decision depends on an unavailable or changed reference.</p>
+  {% endif %}
+  {% include 'core/evidence/_date_reference.html' with reference=claim clock=proposal.clock only %}
+  {% if not proposal.clock %}
+    <p class="notice">No source clock establishes a reference day for this phrase.</p>
+  {% endif %}
+  {% if correction %}
+    <h2>Correction to compare</h2>
+    {% include 'core/evidence/_date_reference.html' with reference=correction clock=proposal.correction_clock only %}
+  {% endif %}
+  <div class="actions">
+    <a class="record-link" href="{% querystring compare='1' %}#corrections">{% if correction %}Compare another{% else %}Compare a dated correction{% endif %}</a>
+    {% if correction %}<a class="record-link" href="{% querystring correction='' compare=None %}">Use claim alone</a>{% endif %}
+  </div>
+  {% if page %}
+    <section class="content-section" aria-labelledby="corrections">
+      <h2 id="corrections" tabindex="-1">Dated corrections</h2>
+      <p>Choose a statement about the same event. The wording alone cannot establish that link.</p>
+      <ul class="record-list">
+        {% for option in options %}
+          <li class="record-row"><div>
+            <p><q>{{ option.lead }}<strong>{{ option.wording.quote }}</strong>{{ option.tail }}</q></p>
+            <a class="record-link" href="{% querystring correction=option.finding.pk compare=None %}">Compare {{ option.source.item.title }}</a>
+          </div></li>
+        {% empty %}<li>No eligible corrections on this page. Check for a separate source with “Correction:” and a date in YYYY-MM-DD form.</li>{% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=page label='Correction pages' query=request.GET parameter='compare' anchor='corrections' only %}
+      <a class="record-link" href="{% querystring compare=None %}">Close corrections</a>
+    </section>
+  {% endif %}
+  <section class="content-section" aria-labelledby="possible-dates">
+    <h2 id="possible-dates">Readings in {{ proposal.timezone }}</h2>
+    {% if proposal.candidates %}
+      <p>Accepting a date neither confirms the event nor changes its recorded time.</p>
+    {% endif %}
+    {% if can_edit and choices %}
+      <form method="post" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="revision" value="{{ revision }}">
+        {% include 'ui/components/form_fields.html' %}
+        <div class="form-actions">
+          <button class="button button-primary" type="submit">Save decision</button>
+          <a class="button button-secondary" href="{{ back_url }}">Cancel</a>
+        </div>
+      </form>
+    {% elif not can_edit %}
+      <ul>{% for choice,label in choices %}{% if choice != 'clear' %}<li>{{ label }}</li>{% endif %}{% endfor %}</ul>
+      <p class="role-note">Viewers can inspect dates and review history. An owner or editor can save a decision.</p>
+    {% else %}
+      {% include 'ui/components/form_errors.html' %}
+      <p>No supported date. Compare a dated correction if one applies.</p>
+    {% endif %}
+  </section>
+  <details class="disclosure">
+    <summary>Timezone and method</summary>
+    <div class="disclosure-body">
+      <p>“Next” can mean the first matching weekday after the reference day or the one a week later. An email uses the date at its stated offset. A message uses the selected timezone. Local clocks in the wording use that timezone.</p>
+      <p>Calendar rules · Version {{ proposal.version }}</p>
+      <form method="get">
+        {% for key,value in origin.items %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        <input type="hidden" name="correction" value="{{ correction.finding.pk }}">
+        {% include 'ui/components/form_fields.html' with form=zone_form %}
+        <button class="button button-secondary" type="submit">Update readings</button>
+      </form>
+    </div>
+  </details>
+  {% if history.paginator.count %}
+    <details class="disclosure" id="date-history"{% if request.GET.reviews %} open{% endif %}>
+      <summary>Earlier decisions ({{ history.paginator.count }})</summary>
+      <ul class="record-list">
+        {% for entry in earlier %}
+          <li class="record-row"><div>
+            {% if entry %}
+              <strong>{{ entry.outcome }}</strong>
+              <p>{{ entry.review.reviewed_by|history_name:case }} · {{ entry.review.created_at|date:'j M Y, H:i T' }} · {{ entry.review.snapshot.timezone }}</p>
+              {% if entry.correction %}<a id="{{ entry.anchor }}" data-workspace-anchor-focus class="record-link" href="{{ entry.correction_url }}">{{ entry.correction.wording.quote }}</a>{% endif %}
+              <ul>{% for label in entry.choices %}<li>{{ label }}</li>{% endfor %}</ul>
+            {% else %}Source unavailable{% endif %}
+          </div></li>
+        {% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=history label='Review history pages' query=request.GET parameter='reviews' anchor='date-history' only %}
+    </details>
+  {% endif %}
+</div>
+{% endblock %}

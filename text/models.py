@@ -106,3 +106,79 @@ class WrittenAttribution(models.Model):
             or self.passage.result.run.case_id != self.case_id
         ):
             raise ValidationError("The attributed source must be in this case.")
+
+
+class EventDateReview(models.Model):
+    """A decision about one occurrence, optionally compared with a dated correction."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    result = models.ForeignKey("core.AnalysisResult", on_delete=models.CASCADE)
+    item_index = models.PositiveIntegerField()
+    # The claim itself supplies the reference unless a correction is selected.
+    reference_result = models.ForeignKey(
+        "core.AnalysisResult", on_delete=models.CASCADE, related_name="+"
+    )
+    reference_index = models.PositiveIntegerField()
+    snapshot = models.JSONField(default=dict)
+    selected = models.PositiveSmallIntegerField(null=True, blank=True)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    # Deleting a correction must never promote a previously superseded decision.
+    current = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["-created_at", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("result", "item_index"),
+                condition=models.Q(current=True),
+                name="one_current_event_date",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Event date review {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Add a new date review to change the decision.")
+        self.clean()
+        kwargs["force_insert"] = True
+        return super().save(*args, **kwargs)
+
+    def clean(self):
+        super().clean()
+        reference = (
+            self.result
+            if self.result_id == self.reference_result_id
+            else self.reference_result
+        )
+        for result, index in (
+            (self.result, self.item_index),
+            (reference, self.reference_index),
+        ):
+            if (
+                result.case_id != self.case_id
+                or result.run.case_id != self.case_id
+                or result.run.operation != "entities"
+                or not 0 <= index < len(result.data["items"])
+                or result.data["items"][index].get("label") != "Date candidate"
+            ):
+                raise ValidationError("Choose a date reference from this case.")
+        if not isinstance(self.snapshot, dict) or not isinstance(
+            self.snapshot.get("timezone"), str
+        ):
+            raise ValidationError("Choose a timezone for the date review.")
+        candidates = self.snapshot.get("candidates")
+        if not isinstance(candidates, list) or (
+            self.selected is not None and not 0 <= self.selected < len(candidates)
+        ):
+            raise ValidationError("Choose one of the reviewed dates.")
+
+    @property
+    def correction_key(self):
+        key = self.reference_result_id, self.reference_index
+        if key != (self.result_id, self.item_index):
+            return key
+        return None
