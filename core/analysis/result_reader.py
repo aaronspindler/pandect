@@ -455,8 +455,14 @@ class ResultReader:
         anchors = [
             x for x in item.get("anchors", []) if x.get("source_id") == source_id
         ]
-        url, original_url, display_anchors, interval, audio_passages = (
-            self._source_targets(item, source, anchors)
+        url, original_url, display_anchors, interval, audio_passages = citation_targets(
+            item,
+            source,
+            anchors,
+            operation=self.run.operation,
+            result_id=self.result.pk,
+            focused_id=self.selection.focused_id,
+            focused=self.selection.focused,
         )
         link = {
             "id": source_id,
@@ -467,7 +473,7 @@ class ResultReader:
             ),
             "url": url,
             "anchors": display_anchors,
-            "excerpt": _source_excerpt(source, anchors) if show_excerpt else "",
+            "excerpt": source_excerpt(source, anchors) if show_excerpt else "",
             "reviewed_coordinates": source.derived_coordinates
             if getattr(source.item, "latitude", None) is not None
             else None,
@@ -503,76 +509,6 @@ class ResultReader:
         self._add_recording(item, source, source_id, interval, values)
         return link
 
-    def _source_targets(self, item, source, anchors):
-        url = source.url
-        display_anchors = list(anchors)
-        cited_passages = []
-        for anchor in anchors:
-            if source.derived_run_id and anchor.get("extraction_ranges"):
-                first = anchor["extraction_ranges"][0]
-                url = finding_url(
-                    self.case.pk, source.derived_run_id, first["finding_index"]
-                )
-                for part in anchor["extraction_ranges"]:
-                    for original in part.get("original_anchors", []):
-                        display_anchors.append(original)
-                        cited_passages.append((part["finding_index"], original))
-        original_url = source.original_url if source.derived_result_id else url
-        audio_passages = []
-        interval = next(
-            (anchor for anchor in display_anchors if "start_seconds" in anchor),
-            None,
-        )
-        if source.kind == "document":
-            pages = {anchor["page"] for anchor in display_anchors if anchor.get("page")}
-            if len(pages) == 1:
-                original_url += f"?document_page={pages.pop()}#document-preview"
-                if source.derived_result_id is None:
-                    url = original_url
-        elif (
-            self.selection.focused_id
-            and not interval
-            and len(item["source_ids"]) == 1
-            and source.has_original_text
-        ):
-            if original_text_range(source, item, self.run.operation):
-                url = original_passage_url(source, self.selection.focused_id)
-        elif (
-            self.selection.focused
-            and source.kind == "text"
-            and source.derived_result_id is None
-        ):
-            for anchor in anchors:
-                start, end = anchor.get("start"), anchor.get("end")
-                if type(start) is int and type(end) is int and 0 <= start < end:
-                    url = reverse(
-                        "core:evidence:detail",
-                        args=[self.case.pk, source.kind, source.item.pk],
-                        query={"passage": f"{start}-{end}"},
-                        fragment="cited-passage",
-                    )
-                    break
-        elif (
-            self.selection.focused
-            and interval
-            and (
-                source.kind == "audio" or (source.attachment and source.attachment.file)
-            )
-        ):
-            transcript_id = source.derived_result_id
-            if self.run.operation == "transcription" and not source.derived_result_id:
-                transcript_id = self.result.pk
-            audio_passages = _recording_passages(
-                original_url,
-                cited_passages or [(item["index"], anchor) for anchor in anchors],
-                transcript_id,
-            )
-            if audio_passages:
-                original_url = audio_passages[0]["url"]
-                if source.derived_result_id is None:
-                    url = original_url
-        return url, original_url, display_anchors, interval, audio_passages
-
     def _add_recording(self, item, source, source_id, interval, values):
         if (
             source.kind == "audio" or (source.attachment and source.attachment.file)
@@ -592,6 +528,74 @@ class ResultReader:
                     end_seconds=end,
                     audio_url=f"{item['recording_url']}#t={start},{end}",
                 )
+
+
+def citation_targets(
+    item, source, anchors, *, operation, result_id, focused_id, focused
+):
+    """Resolve a citation to the same page, passage or interval across readers."""
+    url = source.url
+    display_anchors = list(anchors)
+    cited_passages = []
+    for anchor in anchors:
+        if source.derived_run_id and anchor.get("extraction_ranges"):
+            first = anchor["extraction_ranges"][0]
+            url = finding_url(
+                source.item.case_id, source.derived_run_id, first["finding_index"]
+            )
+            for part in anchor["extraction_ranges"]:
+                for original in part.get("original_anchors", []):
+                    display_anchors.append(original)
+                    cited_passages.append((part["finding_index"], original))
+    original_url = source.original_url if source.derived_result_id else url
+    audio_passages = []
+    interval = next(
+        (anchor for anchor in display_anchors if "start_seconds" in anchor),
+        None,
+    )
+    if source.kind == "document":
+        pages = {anchor["page"] for anchor in display_anchors if anchor.get("page")}
+        if len(pages) == 1:
+            original_url += f"?document_page={pages.pop()}#document-preview"
+            if source.derived_result_id is None:
+                url = original_url
+    elif (
+        focused_id
+        and not interval
+        and len(item["source_ids"]) == 1
+        and source.has_original_text
+    ):
+        if original_text_range(source, item, operation):
+            url = original_passage_url(source, focused_id)
+    elif focused and source.kind == "text" and source.derived_result_id is None:
+        for anchor in anchors:
+            start, end = anchor.get("start"), anchor.get("end")
+            if type(start) is int and type(end) is int and 0 <= start < end:
+                url = reverse(
+                    "core:evidence:detail",
+                    args=[source.item.case_id, source.kind, source.item.pk],
+                    query={"passage": f"{start}-{end}"},
+                    fragment="cited-passage",
+                )
+                break
+    elif (
+        focused
+        and interval
+        and (source.kind == "audio" or (source.attachment and source.attachment.file))
+    ):
+        transcript_id = source.derived_result_id
+        if operation == "transcription" and not source.derived_result_id:
+            transcript_id = result_id
+        audio_passages = _recording_passages(
+            original_url,
+            cited_passages or [(item["index"], anchor) for anchor in anchors],
+            transcript_id,
+        )
+        if audio_passages:
+            original_url = audio_passages[0]["url"]
+            if source.derived_result_id is None:
+                url = original_url
+    return url, original_url, display_anchors, interval, audio_passages
 
 
 def _add_estimate_decisions(case, result, items, source_map, *, focused):
@@ -636,7 +640,7 @@ def _recording_passages(url, cited_passages, transcript_id):
     return [passages[key] for key in sorted(passages)]
 
 
-def _source_excerpt(source, anchors):
+def source_excerpt(source, anchors):
     for anchor in anchors:
         start, end = anchor.get("start"), anchor.get("end")
         if (

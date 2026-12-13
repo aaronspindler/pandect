@@ -146,6 +146,7 @@
     <div class="case-tools-links">
       <a class="case-tools-shortcut" href="{% url 'people:list' case.pk %}">People</a>
       <a class="case-tools-shortcut" href="{% url 'vehicle:list' case.pk %}">Vehicles</a>
+      <a href="{% url 'core:analysis:graph' case.pk %}">Investigation graph</a>
       <a href="{% url 'core:analysis:connections' case.pk %}">Repeated identifiers</a>
       <a href="{% url 'core:analysis:relationships' case.pk %}">Narrative relationships</a>
       <a href="{% url 'core:analysis:sighting_groups' case.pk %}">Sighting groups</a>

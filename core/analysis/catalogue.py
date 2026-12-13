@@ -306,8 +306,8 @@ def finding_queryset(
     )
 
 
-def resolved_findings(case, findings, *, with_content=False):
-    """Resolve one page of citations; request content only for exact passage readers."""
+def resolved_findings(case, findings, *, with_content=False, references_only=False):
+    """Resolve a page of citations. Reference-only views defer storage to the reader."""
     from core.analysis.address_estimates import require_current_geocode_reviews
     from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 
@@ -353,6 +353,14 @@ def resolved_findings(case, findings, *, with_content=False):
                 sources = resolve_inputs(
                     run, case, require_current_review=False, cache=cache
                 )
+                if references_only:
+                    # A required input can be outside the visible citation window.
+                    if len({source.id for source in sources}) != len(sources):
+                        raise AnalysisError("source_changed")
+                    for source in sources:
+                        cache.require_file(
+                            source.attachment or source.item, check_storage=False
+                        )
                 warning = ""
                 try:
                     require_current_geocode_reviews(run, sources)
@@ -392,15 +400,16 @@ def resolved_findings(case, findings, *, with_content=False):
             if unavailable
             else [source for key, source in sources.items() if key in cited]
         )
-        try:
-            for source in cited_sources:
-                cache.require_file(
-                    source.attachment or source.item,
-                    check_storage=with_content
-                    or settings.PANDECT_MEDIA_BACKEND != "r2",
-                )
-        except AnalysisError:
-            cited_sources = []
+        if not references_only:
+            try:
+                for source in cited_sources:
+                    cache.require_file(
+                        source.attachment or source.item,
+                        check_storage=with_content
+                        or settings.PANDECT_MEDIA_BACKEND != "r2",
+                    )
+            except AnalysisError:
+                cited_sources = []
         yield finding, run, cited_sources, warning
 
 

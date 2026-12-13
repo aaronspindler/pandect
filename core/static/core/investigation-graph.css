@@ -1,0 +1,76 @@
+.graph-workspace {
+  display: grid;
+  gap: 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.graph-workspace > section { min-width: 0; }
+.graph-groups, .graph-group ul { list-style: none; margin: 0; padding: 0; }
+.graph-group {
+  display: grid;
+  align-items: center;
+  gap: 1rem;
+  padding-block: .75rem;
+  border-top: 1px solid var(--divider);
+}
+.graph-original, .graph-group a {
+  display: block;
+  min-height: 44px;
+  padding: .5rem .75rem;
+  margin: 0;
+  border: 1px solid var(--boundary);
+  border-radius: var(--radius);
+}
+.graph-group a { text-decoration: none; }
+.graph-group a strong { text-decoration: underline; }
+.graph-group a:hover { background: var(--background); }
+.graph-group small {
+  display: block;
+  font-size: .875rem;
+  font-weight: 400;
+  color: var(--secondary);
+}
+.graph-selected {
+  background: var(--selected);
+  border-inline-start: .25rem solid var(--accent);
+}
+.graph-group li { position: relative; padding-block: .375rem; }
+.graph-reader { padding-block: 1rem; border-top: 1px solid var(--divider); }
+.graph-reader h3 { margin-block: 1rem .5rem; }
+.graph-reader figure { margin: 1rem 0; }
+.graph-reader .marked-image-preview svg {
+  filter: drop-shadow(0 0 1px var(--accent-ink)) drop-shadow(0 0 1px var(--accent-ink));
+}
+.graph-reader h2, .graph-group a { scroll-margin-block: 1rem; }
+
+@media (min-width: 36rem) {
+  .graph-group { grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 3rem; }
+  .graph-original { position: relative; }
+  .graph-original::after, .graph-group li::before, .graph-group li::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    width: 1.5rem;
+    border-top: 2px solid var(--boundary);
+  }
+  .graph-original::after { left: calc(100% + 1px); }
+  .graph-group li::before, .graph-group li::after { right: 100%; box-sizing: border-box; }
+  .graph-group li::after {
+    inset-block: 0;
+    border-top: 0;
+    border-left: 2px solid var(--boundary);
+  }
+  .graph-group li:first-child::after { top: 50%; }
+  .graph-group li:last-child::after { bottom: 50%; }
+  .graph-original.graph-selected::after, .graph-group li.graph-connected::before {
+    border-top: 4px solid var(--accent);
+  }
+}
+@media (min-width: 72rem) {
+  .graph-with-reader { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .graph-reader { border: 0; border-left: 1px solid var(--divider); padding: 0 0 0 1.5rem; }
+}
+@media (max-width: 35.999rem) {
+  .graph-group { gap: .25rem; }
+  .graph-group ul { border-left: 2px solid var(--boundary); margin-left: .75rem; padding-left: .75rem; }
+}

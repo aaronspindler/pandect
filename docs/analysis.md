@@ -104,6 +104,30 @@ topics, and session summaries remain in **Processing** and downloads.
 Complete and partial transcripts remain searchable. A timed speech finding
 shows its playback interval and model uncertainty.
 
+### Investigation graph
+
+Open **Case Tools → Investigation graph** to see which findings cite the same
+original. Each page checks up to six current findings and shows up to three
+citations per finding at a time. An original or call attachment appears once
+on the page even when several findings cite it. Matching names or checksums
+alone do not combine records. Narrative relationships stay in their own review
+screen.
+
+Select a finding to highlight its displayed sources and inspect the citation.
+**Next source** and **Previous source** reach further citations. Use **Open
+original** for the full reader, then **Back to graph** to return to the same
+page and selected link. These links work with a keyboard and without JavaScript.
+
+The graph checks the saved identities and checksums of all required inputs,
+including those outside the page. An invalid reference withholds the finding.
+Opening a citation checks the selected file’s size and SHA-256 up to the
+[16 MiB preview limit](original-previews.md). Larger files keep the link to
+the original reader and show that their bytes were not checked in the graph.
+An unreadable or changed file leaves the saved citation visible with **Retry
+source**. Browsing starts no analysis or hosted search.
+
+### Repeated identifiers and narrative relationships
+
 **Case Tools → Repeated identifiers** groups exact candidate emails, phones,
 URLs, bare domains, explicit identifiers and non-weak plate text. Normalization
 preserves email local-part and identifier case, phone international-prefix

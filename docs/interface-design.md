@@ -293,6 +293,12 @@ question. Show unavailable methods below them by setup requirement, linking
 owners to the relevant case setting when they can change it. The filterable
 **All analysis methods** catalogue uses the same routes and evidence types.
 
+In the [Investigation graph](analysis.md#investigation-graph), give each
+original a named list of citing findings. Keep surrounding links visible when
+a finding is selected. Show the source reader beside the graph on wide screens
+and below it on narrow screens. **Back to graph** restores focus to the exact
+citation. Keep graph controls and selection usable without scripts or color.
+
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
 example fills the draft. **Review scope** offers all eligible records or only

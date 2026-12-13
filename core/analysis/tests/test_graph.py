@@ -1,0 +1,379 @@
+"""The graph is a read-only view of currently verifiable finding references."""
+
+from hashlib import sha256
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.core.files.base import ContentFile
+from django.core.files.storage import FileSystemStorage
+from django.db import connection
+from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
+from django.urls import reverse
+from django.utils import timezone
+
+from cases.models import CaseMembership
+from core.analysis.catalogue import project_result
+from core.analysis.graph import FINDINGS_PER_PAGE, SOURCES_PER_FINDING
+from core.analysis.source_resolution import resolve_snapshots
+from core.analysis.source_selection import snapshot_source_references
+from core.analysis.tests.testing import graph_photo, wav_bytes
+from core.evidence.citation_navigation import citation_link
+from core.models import AnalysisFindingSource, AnalysisResult, AnalysisRun
+from core.parsers import MAX_BYTES
+from core.tests.testing import EvidenceViewTestMixin
+from image.models import ImageEvidence
+from phone.models import CallEvidenceAttachment, PhoneCallEvidence
+from text.models import TextEvidence
+
+
+class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.graph = reverse("core:analysis:graph", args=[self.case.pk])
+        self.login("viewer")
+        self.photo, self.inputs, self.items = graph_photo(self.case)
+
+    def publish(self, *, operation="plate_ocr", inputs=None, items=None, case=None):
+        case = case or self.case
+        run = AnalysisRun.objects.create(
+            case=case,
+            requested_by=case.owner,
+            operation=operation,
+            method_version="1",
+            inputs=self.inputs if inputs is None else inputs,
+            status="complete",
+        )
+        result = AnalysisResult.objects.create(
+            case=case, run=run, data={"items": self.items if items is None else items}
+        )
+        project_result(result)
+        return result
+
+    def groups(self, **query):
+        response = self.client.get(self.graph, query)
+        self.assertEqual(response.status_code, 200)
+        return list(response.context["groups"])
+
+    def test_read_only_by_role_and_exact_citation_returns(self):
+        self.assertContains(self.client.get(self.graph), "No current findings")
+        self.publish()
+        for role in ("owner", "editor", "viewer"):
+            self.login(role)
+            with (
+                self.subTest(role=role),
+                patch("core.analysis.gateway.GatewayClient.request") as gateway,
+                CaptureQueriesContext(connection) as queries,
+            ):
+                with (
+                    patch.object(FileSystemStorage, "exists") as exists,
+                    patch.object(FileSystemStorage, "open") as opened,
+                ):
+                    (group,) = self.groups()
+                exists.assert_not_called()
+                opened.assert_not_called()
+                self.assertEqual(group["title"], self.photo.title)
+                self.assertEqual(len(group["edges"]), 2)
+                for edge, item in zip(group["edges"], self.items, strict=True):
+                    selected = self.client.get(edge["url"])
+                    reader = selected.context["reader"]
+                    self.assertEqual(reader["anchors"], item["anchors"])
+                    self.assertEqual(reader["text"], item["text"])
+                    self.assertEqual(reader["checksum"], self.photo.sha256)
+                    self.assertContains(selected, "Cited region on the original image")
+                    self.assertContains(selected, 'aria-current="true"', count=1)
+                    self.assertTrue(next(iter(selected.context["groups"]))["neighbor"])
+                    self.assertEqual(
+                        reader["source_url"], self.url("detail", self.photo, "image")
+                    )
+                    original = self.client.get(
+                        citation_link(
+                            reader["source_url"],
+                            selected.context["origin"],
+                            self.case.pk,
+                            "Back to graph",
+                        )
+                    )
+                    self.assertContains(original, "Back to graph")
+                    self.assertTrue(
+                        original.context["citation_back_url"].endswith("#" + edge["id"])
+                    )
+                gateway.assert_not_called()
+                self.assertFalse(
+                    any(
+                        q["sql"].startswith(("UPDATE ", "INSERT ", "DELETE "))
+                        for q in queries
+                    )
+                )
+
+    def test_unreadable_or_changed_bytes_preserve_retriable_citation(self):
+        self.publish()
+        path = self.media_root / self.photo.file.name
+        original = path.read_bytes()
+        path.unlink()
+        (group,) = self.groups()
+        edge = group["edges"][1]
+        for missing in (True, False):
+            if not missing:
+                path.write_bytes(b"x" * len(original))
+            response = self.client.get(edge["url"])
+            self.assertContains(response, "Source unavailable")
+            self.assertContains(response, "Retry source")
+            self.assertContains(response, "12345")
+            self.assertNotContains(response, "data:image/")
+            self.assertNotContains(response, self.photo.file.name)
+            self.assertNotContains(response, "Open original")
+        path.write_bytes(original)
+        retry = self.client.get(response.context["reader"]["retry_url"])
+        self.assertContains(retry, "Cited region on the original image")
+        self.assertNotContains(retry, "Source unavailable")
+        self.assertEqual(AnalysisFindingSource.objects.count(), 2)
+
+    def test_mismatched_saved_checksum_is_never_an_openable_citation(self):
+        result = self.publish()
+        (group,) = self.groups()
+        first, second = group["edges"]
+        result.findings.get(item_index=0).sources.update(source_sha256="0" * 64)
+        (group,) = self.groups()
+        self.assertEqual([e["id"] for e in group["edges"]], [second["id"]])
+        self.assertEqual(self.client.get(first["url"]).status_code, 404)
+        ImageEvidence.objects.filter(pk=self.photo.pk).update(sha256="1" * 64)
+        self.assertEqual(self.groups(), [])
+        self.assertEqual(self.client.get(second["url"]).status_code, 404)
+        self.assertNotContains(self.client.get(self.graph), self.photo.title)
+
+    def test_attachment_checks_the_record_and_its_recording(self):
+        owner = self.users["owner"]
+        call = PhoneCallEvidence.objects.create(
+            case=self.case,
+            uploaded_by=owner,
+            title="Call",
+            sender=self.person,
+            recipient=self.person,
+        )
+        recording = CallEvidenceAttachment.objects.create(
+            case=self.case,
+            uploaded_by=owner,
+            phone_call=call,
+            file=ContentFile(wav_bytes(), name="call.wav"),
+        )
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "phone-call", "id": call.pk, "attachment_id": recording.pk}],
+        )
+        self.publish(
+            operation="transcription",
+            inputs=inputs,
+            items=[
+                {
+                    "label": "Uncertain speech",
+                    "text": "Call again",
+                    "source_ids": [inputs[0]["id"]],
+                    "anchors": [
+                        {
+                            "source_id": inputs[0]["id"],
+                            "start_seconds": 0,
+                            "end_seconds": 1,
+                        }
+                    ],
+                }
+            ],
+        )
+        (group,) = self.groups()
+        edge = group["edges"][0]
+        reader = self.client.get(edge["url"])
+        self.assertContains(reader, recording.audio_sha256)
+        self.assertContains(reader, recording.sha256)
+        self.assertIn(str(recording.pk), reader.context["reader"]["source_url"])
+        self.assertNotContains(reader, "Source unavailable")
+        changed = wav_bytes(value=400)
+        (self.media_root / recording.file.name).write_bytes(changed)
+        self.assertContains(self.client.get(edge["url"]), "Source unavailable")
+        # The new bytes and file digest agree, but the retained manifest does not.
+        CallEvidenceAttachment.objects.filter(pk=recording.pk).update(
+            audio_sha256=sha256(changed).hexdigest()
+        )
+        stale = self.client.get(edge["url"])
+        self.assertContains(stale, "Source unavailable")
+        self.assertNotContains(stale, "Open original")
+
+    def test_malformed_extraction_hides_only_its_finding(self):
+        prior = self.publish()
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "image", "id": self.photo.pk, "result_id": prior.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        anchor = source.anchor(start=0, end=5)
+        item = {
+            "label": "Identifier candidate",
+            "text": "LOCAL",
+            "source_ids": [source.id],
+            "anchors": [anchor],
+        }
+        result = self.publish(operation="entities", inputs=inputs, items=[item])
+        (group,) = self.groups()
+        derived, *neighbors = group["edges"]
+        self.assertEqual(len(neighbors), 2)
+        self.assertContains(self.client.get(derived["url"]), "Open cited version")
+        (part,) = anchor["extraction_ranges"]
+        for ranges in (
+            [{}],
+            [part | {"finding_index": -1}],
+            [part | {"original_anchors": None}],
+            [part | {"original_anchors": [None]}],
+            [part | {"original_anchors": [{}]}],
+            [part | {"original_anchors": [{"source_id": source.id, "page": [1]}]}],
+        ):
+            with self.subTest(ranges=ranges):
+                anchor["extraction_ranges"] = ranges
+                AnalysisResult.objects.filter(pk=result.pk).update(
+                    data={"items": [item]}
+                )
+                (remaining,) = self.groups()
+                self.assertEqual(
+                    [e["id"] for e in remaining["edges"]], [e["id"] for e in neighbors]
+                )
+                self.assertEqual(self.client.get(derived["url"]).status_code, 404)
+
+    def test_oversize_files_and_invalid_uncited_storage_keys(self):
+        note = self.text()
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "text", "id": note.pk}, {"kind": "image", "id": self.photo.pk}],
+        )
+        self.publish(
+            operation="entities",
+            inputs=inputs,
+            items=[{"label": "Identifier candidate", "source_ids": [inputs[0]["id"]]}],
+        )
+        self.publish()
+        photos = ImageEvidence.objects.filter(pk=self.photo.pk)
+        photos.update(byte_size=MAX_BYTES + 1)
+        with patch.object(FileSystemStorage, "open") as opened:
+            edge = self.groups()[0]["edges"][0]
+            reader = self.client.get(edge["url"])
+            self.assertContains(reader, "preview limit")
+            self.assertNotContains(reader, "data:image/")
+            opened.assert_not_called()
+        foreign_key = self.photo.file.name.replace(
+            str(self.case.pk), str(self.other_case.pk)
+        )
+        photos.update(file=foreign_key)
+        self.assertEqual(self.groups(), [])
+
+    def test_current_visible_results_only(self):
+        self.publish(operation="narrative_relationships")
+        self.publish(operation="image_metadata")
+        self.publish(items=self.items[:1])
+        self.publish(items=[])
+        self.assertEqual(self.groups(), [])
+        result = self.publish()
+        result.findings.filter(item_index=0).update(hidden_from_catalogue=True)
+        (group,) = self.groups()
+        self.assertEqual(len(group["edges"]), 1)
+        ImageEvidence.objects.filter(pk=self.photo.pk).update(
+            is_archived=True,
+            archive_changed_at=timezone.now(),
+            archive_changed_by=self.users["owner"],
+        )
+        self.assertEqual(self.groups(), [])
+
+    def test_membership_and_every_link_are_bound_to_one_case(self):
+        self.login("outsider")
+        self.assertEqual(self.client.get(self.graph).status_code, 404)
+        self.login("viewer")
+        CaseMembership.objects.create(case=self.other_case, user=self.users["viewer"])
+        foreign = TextEvidence.objects.create(
+            case=self.other_case,
+            uploaded_by=self.users["outsider"],
+            title="Foreign original",
+            body="Private elsewhere",
+        )
+        other_inputs = snapshot_source_references(
+            self.other_case, [{"kind": "text", "id": foreign.pk}]
+        )
+        other = self.publish(
+            case=self.other_case,
+            operation="entities",
+            inputs=other_inputs,
+            items=[{"label": "Foreign finding", "source_ids": [other_inputs[0]["id"]]}],
+        )
+        local = self.publish()
+        (group,) = self.groups()
+        url = group["edges"][0]["url"]
+        photo = self.url("detail", self.photo, "image")
+        preview = self.url("preview", self.photo, "image")
+        for target in (
+            url.replace(str(self.case.pk), str(self.other_case.pk)),
+            url.replace(
+                str(local.findings.get(item_index=0).pk), str(other.findings.get().pk)
+            ),
+            url.replace(self.inputs[0]["id"], other_inputs[0]["id"]),
+            photo.replace(str(self.case.pk), str(self.other_case.pk)),
+            preview.replace(str(self.case.pk), str(self.other_case.pk)),
+        ):
+            self.assertEqual(self.client.get(target).status_code, 404)
+        self.assertNotContains(self.client.get(self.graph), "Foreign")
+        AnalysisRun.objects.filter(pk=local.run_id).update(
+            inputs=self.inputs + other_inputs
+        )
+        self.assertEqual(self.groups(), [])
+        AnalysisRun.objects.filter(pk=local.run_id).update(inputs=self.inputs)
+        CaseMembership.objects.filter(
+            case=self.case, user=self.users["viewer"]
+        ).delete()
+        for target in (self.graph, url, photo, preview):
+            self.assertEqual(self.client.get(target).status_code, 404)
+
+    def test_pages_bound_output_but_all_required_inputs_must_still_match(self):
+        originals = TextEvidence.objects.bulk_create(
+            [
+                TextEvidence(
+                    case=self.case,
+                    uploaded_by=self.users["owner"],
+                    title=f"Original {index}",
+                    body="Known text",
+                    sha256=sha256(b"Known text").hexdigest(),
+                )
+                for index in range(500)
+            ]
+        )
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "text", "id": item.pk} for item in originals]
+        )
+        items = [
+            {
+                "label": f"Observation {index}",
+                "source_ids": [s["id"] for s in inputs[:-1]],
+            }
+            for index in range(FINDINGS_PER_PAGE + 1)
+        ]
+        result = self.publish(operation="entities", inputs=inputs, items=items)
+        with CaptureQueriesContext(connection) as queries:
+            first = self.groups()
+        self.assertLess(len(queries), 50)
+        self.assertEqual(len(first), SOURCES_PER_FINDING)
+        self.assertEqual(len(first[0]["edges"]), FINDINGS_PER_PAGE)
+        second = self.groups(page=2)
+        self.assertEqual(len(second[0]["edges"]), 1)
+        selected = self.client.get(second[-1]["edges"][0]["url"])
+        following = self.client.get(selected.context["reader"]["next"])
+        self.assertEqual(
+            following.context["reader"]["source_title"],
+            originals[SOURCES_PER_FINDING].title,
+        )
+        self.assertContains(following, "Source 4 of 499")
+        self.assertContains(following, 'href="?page=1"')
+        # The last input is required by the run but is not cited by these findings.
+        inputs[-1]["sha256"] = "0" * 64
+        AnalysisRun.objects.filter(pk=result.run_id).update(inputs=inputs)
+        self.assertEqual(self.groups(), [])
+        self.assertEqual(self.groups(page=2), [])
+
+    def test_canonical_and_projected_citations_must_agree(self):
+        result = self.publish()
+        self.items[0]["source_ids"].append(str(uuid4()))
+        AnalysisResult.objects.filter(pk=result.pk).update(data={"items": self.items})
+        (group,) = self.groups()
+        self.assertEqual([edge["row"]["text"] for edge in group["edges"]], ["12345"])
