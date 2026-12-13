@@ -165,6 +165,15 @@ validation output, including synthetic imports/exports, under ignored `data/`
 or outside the checkout. Generate committed fixtures in code. See
 [repository hygiene](validation.md#repository-hygiene) for commit/push hooks and limits.
 
+## Clean up stale Git branches
+
+Run `make prune` to fetch `origin` and remove stale remote-tracking references.
+It deletes a local branch only when its `origin` upstream is gone and its commits
+are in both `origin/main` and your current `HEAD`. It keeps `main`, branches
+checked out in any worktree, and branches without an upstream. Squash merges
+can leave commits outside the main branch's history, so review any branches
+listed as kept. The command never deletes branches on the remote.
+
 ## Manage dependencies
 
 Replace `package-name` and `tool-name` with the intended dependencies.

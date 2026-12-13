@@ -1,4 +1,4 @@
-"""Exercise the commit/push guard using disposable Git repositories only."""
+"""Exercise Git hooks and branch cleanup using disposable repositories only."""
 
 import os
 import shutil
@@ -65,6 +65,84 @@ class RepositoryHygieneTests(TestCase):
         shutil.copytree(ROOT / ".githooks", self.repository / ".githooks")
         (self.repository / "scripts").mkdir()
         shutil.copy2(SCRIPT, self.repository / "scripts" / SCRIPT.name)
+
+    def prepare_prune(self):
+        shutil.copy2(ROOT / "Makefile", self.repository)
+        scripts = self.repository / "scripts"
+        scripts.mkdir()
+        shutil.copy2(ROOT / "scripts" / "prune-branches.sh", scripts)
+        self.git("branch", "-M", "main")
+        self.git("init", "--bare", "--initial-branch=main", "origin.git")
+        self.git("remote", "add", "origin", "./origin.git")
+        self.git("push", "-u", "origin", "main")
+        self.git("update-ref", "refs/remotes/origin/removed", "HEAD")
+        self.git("branch", "--track", "topic/done", "origin/removed")
+
+    def prune(self):
+        return subprocess.run(
+            ["make", "prune"],
+            cwd=self.repository,
+            env=self.environment,
+            text=True,
+            capture_output=True,
+        )
+
+    def test_prune_only_removes_unused_merged_branches_with_gone_upstreams(self):
+        self.prepare_prune()
+        self.git("branch", "local-only")
+        self.git("branch", "--track", "live", "origin/main")
+        self.git("branch", "--set-upstream-to=origin/removed", "main")
+        for name in ("current", "linked", "unfinished"):
+            self.git("branch", "--track", name, "origin/removed")
+        self.git("worktree", "add", "linked checkout", "linked")
+        self.git("switch", "unfinished")
+        self.git("commit", "--allow-empty", "-m", "Unmerged work")
+        self.git("switch", "current")
+        self.write("prune")  # The target must run even with a file of the same name.
+
+        for _ in range(2):
+            result = self.prune()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("unfinished", result.stdout)
+            self.assertEqual(
+                set(self.git("branch", "--format=%(refname:lstrip=2)").splitlines()),
+                {"main", "current", "linked", "live", "local-only", "unfinished"},
+            )
+            self.assertEqual(self.git("branch", "-r", "--list", "origin/removed"), "")
+
+    def test_prune_only_uses_configured_remote_tracking_branch_mappings(self):
+        self.prepare_prune()
+        fetch = "remote.origin.fetch"
+        self.git("config", fetch, "+refs/heads/main:refs/remotes/origin/main")
+        self.git("config", "--add", fetch, "+refs/heads/v/*:refs/remotes/origin/ver/*")
+        self.git("push", "origin", "main:refs/heads/v/1")
+        self.git("branch", "--track", "live", "origin/ver/1")
+        self.git("config", "--add", fetch, "+refs/tags/*:refs/tags/*")
+        self.git("config", "--add", fetch, "+refs/heads/*:refs/heads/*")
+        self.git("-c", "tag.gpgsign=false", "tag", "local-tag")
+        self.git("branch", "local-only")
+        result = self.prune()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.git("rev-parse", "live@{upstream}"), self.git("rev-parse", "HEAD")
+        )
+        self.assertEqual(self.git("tag", "--list"), "local-tag")
+        self.assertEqual(self.git("branch", "--list", "local-only"), "local-only")
+
+    def test_prune_stops_before_local_deletion_if_fetch_fails(self):
+        self.prepare_prune()
+        self.git("update-ref", "-d", "refs/remotes/origin/removed")
+        self.git("remote", "set-url", "origin", "./missing.git")
+        self.assertNotEqual(self.prune().returncode, 0)
+        self.assertEqual(self.git("branch", "--list", "topic/done"), "topic/done")
+
+    def test_prune_keeps_commits_only_merged_locally(self):
+        self.prepare_prune()
+        self.git("commit", "--allow-empty", "-m", "Only on local main")
+        self.git("branch", "-f", "topic/done", "HEAD")
+        result = self.prune()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.git("branch", "--list", "topic/done"), "topic/done")
 
     def test_source_fixtures_and_approved_ui_assets_are_allowed(self):
         for path in (
