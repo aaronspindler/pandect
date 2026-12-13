@@ -20,6 +20,55 @@ also run when external services are on. Follow-up analysis and hosted search
 use the exact saved extraction.
 Verify uncertain material against the original.
 
+## Native PDF statement rows
+
+In **Analysis history** or **Processing**, open **Extract document text** and
+select the page’s **statement rows**. Choose a value, field label, heading or
+footnote to [see its position on the original page](original-previews.md#documents).
+**Back to statement** returns to the selected value. A dash marks an empty or
+unresolved cell. Check the page warnings before using a row. **Native page text**
+retains the content-stream order used for search and text analysis.
+
+The local check supports one text-only layout. Each page has optional
+**Account:** and **Period:** labels above a merged **Statement activity** heading,
+then seven left-aligned columns in this order.
+
+| Line | Posted | Authorized | Reference | Party | Kind | Amount (CAD) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2026-09-01 | 2026-08-29 | S-10 | Market House* | Purchase | -12.30 |
+
+Line numbers start at 1 and continue across pages. **Authorized** can be blank.
+Each row stays separate, including repeats, subtotals and carried balances.
+Only a same-page **Amount (CAD)** or **Amount (USD)** supplies a unit. A bare
+**Amount**, a dollar sign or a currency on the next page leaves the unit
+unknown. A single trailing footnote beginning with an asterisk and a space
+stays with its page. Review the literal marker against the original. The check
+does not interpret dates, infer parties, classify payments or calculate totals.
+
+Each label, value and heading occupies one horizontal, printable ASCII text
+object. A field label and its value share a baseline. Rows share a baseline
+within each line, with cell starts within two PDF units of their heading.
+The isolated parser compares PDFium’s object text with pypdf’s page text
+ignoring whitespace, then orders cells from top to bottom and left to right.
+Overlaps, misplaced values, missing headers, rotated pages, non-text objects
+and scans cannot supply verified rows. Ambiguous labels, skipped line numbers,
+missing required cells and uncertain units give partial coverage. Text layers
+can differ from visible content. Check the original for omissions or conflicts.
+
+From extraction version 4, **Download results** includes a `statement` on
+matching page entries. Each cell keeps its literal text, zero-based page
+object number and normalized left, top, right and bottom bounds from the
+top-left corner. The enclosing entry supplies the one-based page, source and
+checksum. Earlier results stay unchanged. Layout is limited to 280 objects per
+page, 160 characters per object and 512 KiB across a run. When a page exceeds
+the layout budget its native text remains available.
+
+The [generated two-page test](../document/tests/test_statement.py) draws
+columns first. All four expected rows matched their original columns and
+positions. None appeared as a complete line in the plain-text extraction.
+These counts describe this fixture only. The tests also cover withheld
+associations, missing pages of table content and access changes.
+
 ## Reviewing image metadata and OCR
 
 Open an image from **Images** to inspect its decoded dimensions and any saved

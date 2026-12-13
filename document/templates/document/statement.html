@@ -1,0 +1,33 @@
+{% load document_reader %}
+{% for issue in statement.issues %}<p class="notice">{{ issue }}</p>{% endfor %}
+{% if focused_finding %}
+  <p class="muted">Select a heading or value to see it on the original page.</p>
+  <div class="actions">
+    {% for field in statement.fields %}
+      <span>{% with cell=field.label %}{% partial cell_link %}{% endwith %} {% with cell=field.value %}{% partial cell_link %}{% endwith %}</span>
+    {% endfor %}
+  </div>
+  <table class="analysis-metadata-table statement-table" role="table">
+    <caption>{% with cell=statement.heading %}{% partial cell_link %}{% endwith %}</caption>
+    <thead role="rowgroup"><tr role="row">
+      {% for cell in statement.columns %}<th role="columnheader" scope="col">{% partial cell_link %}</th>{% endfor %}
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for row in item.statement_rows %}
+        <tr role="row">
+          {% for column,cell in row %}
+            <td role="cell"><span aria-hidden="true">{{ column.text }}</span>{% partial cell_link %}</td>
+          {% endfor %}
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if statement.footnote %}{% with cell=statement.footnote %}{% partial cell_link %}{% endwith %}{% endif %}
+{% else %}
+  <a class="record-link" href="{{ item.url }}">Review {{ statement.rows|length }} statement row{{ statement.rows|pluralize }}</a>
+{% endif %}
+<details class="disclosure"><summary>Native page text</summary><div class="original-text">{{ item.text }}</div></details>
+
+{% partialdef cell_link %}
+  {% if cell %}<a class="record-link" id="statement-cell-{{ cell.object }}" data-workspace-anchor-focus href="{% statement_link cell %}">{{ cell.text }}</a>{% else %}—{% endif %}
+{% endpartialdef %}
