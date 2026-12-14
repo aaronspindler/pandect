@@ -178,9 +178,10 @@ receipt IDs and byte counts. Indexing can continue independently. The retry
 contains no query or passage text and never sends another provider request.
 
 With built-in storage, each case can upload four receipts at once, with privacy
-and external service policy checked per upload. The worker can check 50 recent
-item statuses, up to ten exact receipt filenames, and up to two additional
-items individually. Increasing
+and external service policy checked per upload. For multiple passages, the
+worker checks up to 50 recently modified items. Each delivery checks up to two
+due passages missing from that page by item ID. Other missing passages stay
+pending until checked. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
 
