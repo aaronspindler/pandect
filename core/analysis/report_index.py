@@ -68,6 +68,9 @@ V1_FIELDS = {
         "Plate regions above filter",
         "Weak plate regions",
         "Text candidates",
+        "Crops submitted",
+        "Review-only readings",
+        "Crops without readable plate text",
         "Search limit reached",
     ),
     "transcription": (

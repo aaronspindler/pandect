@@ -105,7 +105,8 @@ Complete and partial transcripts remain searchable. A timed speech finding
 shows its playback interval and model uncertainty.
 
 **Case Tools → Repeated identifiers** groups exact candidate emails, phones,
-URLs, bare domains, explicit identifiers and non-weak plate text. Normalization
+URLs, bare domains, explicit identifiers and [eligible single-line plate
+readings](analysis-extraction.md#vehicle-plate-candidates). Normalization
 preserves email local-part and identifier case, phone international-prefix
 status and URL paths. Domains and hosts use lowercase, and plates use uppercase
 ASCII letters and digits. URLs and domains stay separate. Counts combine repeat

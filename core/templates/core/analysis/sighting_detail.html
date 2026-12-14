@@ -19,7 +19,7 @@
 {% if unavailable %}
 <p class="notice">Proposal unavailable. Its exact retained sources or comparisons could not be verified.</p>
 {% elif result %}
-{% if stale_code %}<p class="notice">Historical proposal. A source or comparison is no longer current. Review is closed for this version.</p>{% endif %}
+{% if stale_code %}<p class="notice">Historical proposal. {% if stale_code == 'sighting_plate_uncertain' %}An earlier plate reading is uncertain. Check the original image.{% else %}A source or comparison is no longer current.{% endif %} Review is closed for this version.</p>{% endif %}
 <section class="analysis-section" aria-labelledby="sighting-links">
   <h2 id="sighting-links" tabindex="-1">Candidate connections</h2>
   {% for link in links %}

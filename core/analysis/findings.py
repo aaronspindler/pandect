@@ -31,7 +31,7 @@ from core.analysis.presentation import (
     participant_names,
     participant_text,
 )
-from core.analysis.projection import is_ai_suggestion, is_timing_only
+from core.analysis.projection import identifier_key, is_ai_suggestion, is_timing_only
 from core.analysis.published import archived_result_ids, latest_successful_run_id
 from core.analysis.ranking import rank_findings
 from core.analysis.source_resolution import (
@@ -495,6 +495,7 @@ def _highlight_row(finding, index, run, case, sources, selected_sources):
         or is_result_detail(operation, finding)
         or is_run_detail(operation, finding)
         or is_timing_only(operation, finding)
+        or (operation == "plate_ocr" and not identifier_key(operation, finding)[1])
     ):
         return None
     row = source_reading(finding, index, run, case, sources, source)

@@ -18,8 +18,8 @@ from cases.permissions import case_context, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.catalogue import (
     FindingScopeForm,
-    finding_queryset,
     finding_rows,
+    identifier_queryset,
     marked_finding,
     raw_finding_item,
 )
@@ -112,7 +112,7 @@ def review(request, case_id, finding_id):
     decision = request.POST.get("decision")
     if kind not in RULES or decision not in AnalysisReview.Decision.values:
         raise Http404("Link unavailable.")
-    matching = finding_queryset(case, {}).filter(
+    matching = identifier_queryset(case, {}).filter(
         match_kind=kind,
         match_digest=request.GET.get("key", ""),
         result__run__operation="entities",
@@ -178,9 +178,9 @@ def connections(request, case_id):
     form = IdentifierForm(request.GET, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    findings = finding_queryset(
+    findings = identifier_queryset(
         case, {key: value for key, value in filters.items() if key != "q"}
-    ).exclude(match_kind="")
+    )
     results = discover(case, request.user, filters.get("q"), kind="finding")
     if filters.get("q") and not results.notice:
         findings = findings.filter(pk__in=results.findings)
