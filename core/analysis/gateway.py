@@ -548,6 +548,12 @@ class GatewayClient:
             response = result.get("response")
         if not isinstance(response, str):
             raise AnalysisError("gateway_invalid_response")
+        if api == "workers-ai":
+            fence = re.fullmatch(
+                r"```(?:json)?\r?\n(.*)\r?\n```", response.strip(), re.DOTALL
+            )
+            if fence:
+                response = fence[1]
         try:
             value = decode_json(response)
         except ValueError, RecursionError:

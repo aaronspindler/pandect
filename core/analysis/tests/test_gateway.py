@@ -499,6 +499,51 @@ class GatewayTests(EvidenceViewTestMixin, TestCase):
         ):
             self.client.infer("Synthetic", {})
 
+    def test_workers_text_accepts_one_complete_json_fence(self):
+        for text in (
+            '```\n{"items": []}\n```',
+            ' ```json\r\n{\r\n"items": []\r\n}\r\n```\n',
+        ):
+            with (
+                self.subTest(text=text),
+                patch.object(self.client, "request", return_value={"response": text}),
+            ):
+                self.assertEqual(self.client.infer("Synthetic", {}), {"items": []})
+
+        block = "```json\n{}\n```"
+        for text in (
+            "Here it is:\n" + block,
+            block + "\nDone",
+            block + "\n" + block,
+            "```json\n{}",
+            "```python\n{}\n```",
+            "```json\n{broken}\n```",
+            "```json\n3\n```",
+            '```json\n{"value": NaN}\n```',
+            '```json\n{"value": 1e999}\n```',
+        ):
+            with (
+                self.subTest(text=text),
+                patch.object(self.client, "request", return_value={"response": text}),
+                self.assertRaisesMessage(AnalysisError, "gateway_invalid_response"),
+            ):
+                self.client.infer("Synthetic", {})
+
+    def test_other_text_protocols_still_require_bare_json(self):
+        for api, extract in (
+            ("responses", "_openai_text"),
+            ("messages", "_anthropic_text"),
+            ("chat-completions", "_chat_text"),
+        ):
+            with (
+                self.subTest(api=api),
+                patch.object(self.client, "_execution", return_value={"api": api}),
+                patch.object(self.client, "request", return_value={}),
+                patch.object(self.client, extract, return_value="```json\n{}\n```"),
+                self.assertRaisesMessage(AnalysisError, "gateway_invalid_response"),
+            ):
+                self.client.infer("Synthetic", {})
+
     def test_invalid_prompt_or_schema_does_not_dispatch_or_record_usage(self):
         for prompt, schema in (
             ({"value": float("nan")}, {}),

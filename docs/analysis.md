@@ -524,7 +524,10 @@ quality require live qualification. See [OpenAI JSON output](https://developers.
 
 Workers AI uses `gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/workers-ai/MODEL`
 and sends its separate upstream token in `Authorization`. Text inference uses a
-4,096-token output allowance and temperature zero. Vision uses a gateway-stored
+4,096-token output allowance and temperature zero. The Workers AI text endpoint
+may wrap the entire JSON reply in one plain or `json` Markdown code fence.
+Pandect rejects surrounding prose and applies the same JSON and result checks.
+Vision uses a gateway-stored
 OpenAI key and a Responses-compatible vision model. Screenshot message
 extraction defaults to GPT-6 Luna. The case owner can select its model under
 **Settings → Models by task**.
