@@ -69,6 +69,9 @@ provider approvals, unfinished work and worker progress timestamps stay
 with the source installation.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
+Packages preserve [selected evidence](analysis.md#choose-evidence-for-a-new-chat)
+with the original document extraction, finding and saved session references.
+Import checks the selection format and rechecks saved reply availability.
 For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the

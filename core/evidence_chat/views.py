@@ -23,14 +23,14 @@ from core.important.reader import reader_context
 from core.models.chat import ChatTurn, EvidenceChat
 from ui.live import render_live
 
-from . import activity, services
+from . import activity, picker, selected, services
 from .forms import FIRST_QUESTIONS, FOLLOW_UP_QUESTIONS, QuestionForm
 from .search_scope import review_restart_code
 
 TURNS_PER_PAGE = 10
 
 
-def _route_context(case, *, turn=None):
+def _route_context(case, actor, *, turn=None, snapshot=None):
     if turn is not None and turn.include_archived:
         return {
             "unavailable": error_message("chat_archive_scope_retired"),
@@ -41,16 +41,26 @@ def _route_context(case, *, turn=None):
             "unavailable": error_message(code),
             "route_token": "",
         }
+    if turn is not None and "selected_evidence" in turn.plan:
+        try:
+            snapshot = selected.checked(turn).snapshot
+        except AnalysisError:
+            return {
+                "unavailable": selected.UNAVAILABLE,
+                "replace_selection": True,
+                "route_token": "",
+            }
     try:
-        selected = services.submission_route(case, turn=turn)
+        route = services.submission_route(case, turn=turn)
     except AnalysisError as exc:
         return {"unavailable": error_message(exc.code), "route_token": ""}
-    execution, revision = selected
+    execution, revision = route
+    scope = [str(case.pk), revision]
+    if snapshot is not None:
+        scope.extend([str(actor.pk), str(turn.chat_id) if turn else "", snapshot])
     return {
-        "selected_route": selected,
-        "route_token": execution_confirmation(
-            "chat.submit", [str(case.pk), revision], execution
-        ),
+        "selected_route": route,
+        "route_token": execution_confirmation("chat.submit", scope, execution),
         "external_destination": execution_destination(execution),
     }
 
@@ -80,6 +90,12 @@ def _row(request, case, turn):
     if turn.status == ChatTurn.Status.FAILED:
         row["error"] = error_message(turn.error_code)
     if turn.status != ChatTurn.Status.COMPLETE:
+        if "selected_evidence" in turn.plan:
+            try:
+                row["selected_rows"] = selected.checked(turn, saved=True).rows
+            except AnalysisError:
+                row["withheld"] = selected.UNAVAILABLE
+                return row
         return row | {"activity": activity.describe(turn)}
     answer = services.inspect_turn(turn)
     if answer is None:
@@ -109,9 +125,9 @@ def _row(request, case, turn):
         row["update_submission"] = uuid4()
         from .checkpoints import evidence_versions
 
-        row["newer_material"] = turn.plan.get("cutoff_versions") != evidence_versions(
-            case
-        )
+        row["newer_material"] = not answer.get("selected_rows") and turn.plan.get(
+            "cutoff_versions"
+        ) != evidence_versions(case)
     references = []
     claims = []
     support = turn.plan.get("claim_support", [])
@@ -132,11 +148,73 @@ def _row(request, case, turn):
         )
     return row | {
         "answer": answer,
+        "selected_rows": answer.get("selected_rows"),
         "activity": activity.describe(turn),
         "claims": claims,
         "references": references,
         "important": reader_context(request, case, source_url=url, chat_turn=turn),
     }
+
+
+@product_login_required
+@require_http_methods(["GET", "HEAD", "POST"])
+def choose(request, case_id):
+    case = get_case(request.user, case_id, edit=True)
+    data = request.POST
+    action = data.get("action")
+    tokens = picker.choices(data)
+    question = data.get("question", "")
+    if action == "summary":
+        question = (
+            "Summarize the selected evidence. Cite each claim and include "
+            "conflicts and uncertainty."
+        )
+    context = case_context(case, request.user)
+    form = QuestionForm(
+        data if action == "send" else None, initial={"question": question}
+    )
+    context["form"] = form
+    if action in {"review", "summary", "send"}:
+        try:
+            selection = selected.resolve(case, tokens)
+            context.update(
+                _route_context(case, request.user, snapshot=selection.snapshot)
+            )
+            context["selection"] = selection
+            selected.check_question(question)
+            if action == "send" and form.is_valid():
+                if (
+                    not context["route_token"]
+                    or form.cleaned_data["route"] != context["route_token"]
+                ):
+                    raise ValidationError(
+                        "The selection or destination changed. Review it again "
+                        "before sending."
+                    )
+                turn = services.submit_turn(
+                    request.user,
+                    case.pk,
+                    form.cleaned_data["question"],
+                    submission_id=form.cleaned_data["submission_id"],
+                    selected_evidence=selection.snapshot,
+                    expected_route=context["selected_route"],
+                )
+                return redirect(
+                    reverse(
+                        "core:chat:detail",
+                        args=[case.pk, turn.chat_id],
+                        fragment=f"turn-{turn.pk}",
+                    )
+                )
+        except (ValidationError, AnalysisError) as exc:
+            context["problem"] = (
+                error_message(exc.code)
+                if isinstance(exc, AnalysisError)
+                else " ".join(exc.messages)
+            )
+    if "selection" not in context:
+        context["groups"], context["retained"] = picker.pages(case, data, tokens)
+    return render(request, "core/evidence_chat/choose.html", context)
 
 
 @product_login_required
@@ -147,7 +225,16 @@ def chat(request, case_id, chat_id=None):
     thread = get_object_or_404(EvidenceChat, case=case, pk=chat_id) if chat_id else None
     context = case_context(case, request.user)
     if context["can_edit"]:
-        context.update(_route_context(case))
+        previous = (
+            thread.turns.filter(case=case).order_by("-ordinal").first()
+            if thread
+            else None
+        )
+        if previous and "selected_evidence" in previous.plan:
+            context["selected_evidence"] = previous.plan["selected_evidence"]
+            context.update(_route_context(case, request.user, turn=previous))
+        else:
+            context.update(_route_context(case, request.user))
         form = QuestionForm(
             request.POST if writing else None,
             initial={"route": context["route_token"]},
@@ -155,6 +242,8 @@ def chat(request, case_id, chat_id=None):
         )
         if writing and form.is_valid():
             try:
+                if "choice" in request.POST:
+                    raise ValidationError("Review the selection in a new chat first.")
                 if (
                     not context["route_token"]
                     or form.cleaned_data["route"] != context["route_token"]
@@ -170,6 +259,7 @@ def chat(request, case_id, chat_id=None):
                     submission_id=form.cleaned_data["submission_id"],
                     chat_id=chat_id,
                     expected_route=context["selected_route"],
+                    selected_evidence=context.get("selected_evidence"),
                 )
             except (AnalysisError, ValidationError) as exc:
                 form.add_error(
@@ -205,7 +295,11 @@ def chat(request, case_id, chat_id=None):
             case=case, status__in=(ChatTurn.Status.QUEUED, ChatTurn.Status.RUNNING)
         ).exists()
     )
-    if context.get("route_token") and not active_turn:
+    if (
+        context.get("route_token")
+        and not active_turn
+        and "selected_evidence" not in context
+    ):
         starters = FOLLOW_UP_QUESTIONS if thread else FIRST_QUESTIONS
         context["question_starters"] = starters
         if request.method == "GET" and (key := request.GET.get("starter")):
@@ -350,7 +444,8 @@ def reply(request, case_id, chat_id, turn_id):
                 turn, request.GET.get("gaps_page", 1)
             )
     if context["can_edit"] and turn.status == ChatTurn.Status.FAILED:
-        context.update(_route_context(case))
+        scope = turn if "selected_evidence" in turn.plan else None
+        context.update(_route_context(case, request.user, turn=scope))
         context["active_turn"] = turn.chat.turns.filter(
             case=case, status__in=(ChatTurn.Status.QUEUED, ChatTurn.Status.RUNNING)
         ).exists()
@@ -366,8 +461,10 @@ def reply(request, case_id, chat_id, turn_id):
                 )
             else:
                 context["can_retry"] = True
-    elif context["can_edit"] and row.get("newer_material"):
-        context.update(_route_context(case, turn=turn))
+    elif context["can_edit"] and (
+        row.get("newer_material") or row.get("selected_rows")
+    ):
+        context.update(_route_context(case, request.user, turn=turn))
     return render_live(request, "core/evidence_chat/reply.html", context)
 
 
@@ -376,7 +473,7 @@ def reply(request, case_id, chat_id, turn_id):
 def retry(request, case_id, chat_id, turn_id):
     case = get_case(request.user, case_id, edit=True)
     turn = _get_turn(case, chat_id, turn_id)
-    route = _route_context(case, turn=turn)
+    route = _route_context(case, request.user, turn=turn)
     try:
         if (
             not route["route_token"]
@@ -467,7 +564,7 @@ def proposal(request, case_id, chat_id, turn_id):
 def update_answer(request, case_id, chat_id, turn_id):
     case = get_case(request.user, case_id, edit=True)
     parent = _get_turn(case, chat_id, turn_id)
-    route = _route_context(case)
+    route = _route_context(case, request.user, turn=parent)
     try:
         if (
             not route["route_token"]
@@ -482,6 +579,7 @@ def update_answer(request, case_id, chat_id, turn_id):
             chat_id=chat_id,
             expected_route=route["selected_route"],
             update_of=parent.pk,
+            selected_evidence=parent.plan.get("selected_evidence"),
         )
     except (AnalysisError, ValidationError) as exc:
         messages.error(

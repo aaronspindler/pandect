@@ -165,7 +165,7 @@ investigation. The composer identifies the external destination before sending.
 Once a reply is ready, **Question ideas** offers follow-ups about its sources
 and uncertainty.
 
-Evidence chat saves the question, cutoff and processing coverage at submission. The
+Evidence chat saves the question, cutoff and scope. For an ordinary question, the
 Cloudflare investigation Agent searches the private case index, follows material
 leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.
@@ -201,6 +201,33 @@ cutoff. The approved result carries its own publication time.
 
 See the [Cloudflare investigation Worker guide](cloudflare-agent.md) for the
 private callback, worker configuration, budgets and interrupted-delivery recovery.
+
+### Choose evidence for a new chat
+
+Beside **Review scope**, select **Choose evidence**. Pick current document
+extractions (native text or OCR), saved sessions, findings or a combination.
+For a session, the first and last message numbers include both endpoints in
+the original saved order. Raw files and attachments are excluded.
+
+Choose up to eight items covering at most 64 passages, messages and findings
+and 64,000 characters including source details. Each derived result can have
+up to 64 inputs. Narrow a long session with the message fields. Duplicate
+entries, overlapping ranges or unreadable selections stop the review.
+
+Enter a question and choose **Review selection**, or choose **Prepare a
+summary** for an editable draft. Check the source links, versions, ranges,
+partial coverage and model destination. **Send** starts a shared chat. The
+Agent reviews the selected text in batches. The narrative uses up to eight
+representative quotations. Open the reply for the cited matches and gaps.
+Findings remain attributed to their analysis and can share an original with
+other selected items.
+
+Follow-ups, **Retry question** and **Run again with selected evidence** keep
+the same versions. Write each question in full because earlier replies stay
+out of the request. Start a new chat to change the selection, use a search
+filter, count records or review a wider population. A superseded extraction
+or finding needs a new selection for further processing. Saved replies stay
+readable while their sources can still be verified.
 
 ## Reports and search
 

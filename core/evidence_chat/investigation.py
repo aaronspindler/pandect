@@ -473,6 +473,8 @@ def _act(turn, decision):
 
 def step(turn, body):
     op = body["operation"]
+    if "selected_evidence" in turn.plan and op not in ("review", "verify"):
+        raise AnalysisError("processing_cancelled")
     try:
         if op == "start":
             if _review(turn):
