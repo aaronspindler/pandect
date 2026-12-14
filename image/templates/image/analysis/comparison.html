@@ -1,0 +1,15 @@
+{% load evidence_links %}
+<div class="analysis-media-pair">
+  {% for source in sources %}
+  <figure>
+    <a class="record-link" href="{% citation_link source.url finding_citation_origin case.pk 'Back to comparison' %}">Image {{ forloop.counter }} · {{ source.label }}</a>
+    {% if source.image_preview %}
+      {% if source.image_preview.width %}
+        {% include 'image/preview_region.html' with marked_preview=source.image_preview description='Matching points outlined on '|add:source.label only %}
+      {% else %}
+        <span class="marked-image-preview"><img src="{{ source.image_preview.url }}" alt="Preview of {{ source.label }}"></span>
+      {% endif %}
+    {% endif %}
+  </figure>
+  {% endfor %}
+</div>

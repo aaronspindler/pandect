@@ -214,6 +214,23 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "document_comparison": {
+        "label": "Compare PDF text",
+        "description": (
+            "Check shared, changed and reordered wording side by side. "
+            "Open each passage on its original page."
+        ),
+        "example": (
+            "One notice says Bay 4 opens at 8 and the other says 9. "
+            "Compare the times separately from the shared safety instructions."
+        ),
+        "setup": "Included. Choose saved text from two unencrypted PDFs.",
+        "limit": (
+            "The comparison uses native text. Scans can leave gaps and page "
+            "layout can affect reading order. Revision order remains unknown."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "image_metadata": {
         "label": "Inspect an image’s recorded details",
         "description": (
@@ -231,6 +248,22 @@ ANALYSES = {
             "hard to line up with records from another timezone."
         ),
         "walkthrough": CHRONOLOGY_WALKTHROUGH,
+    },
+    "image_similarity": {
+        "label": "Compare two images",
+        "description": (
+            "Check for identical file bytes or review a possible crop, resize or "
+            "recompressed copy beside the two originals."
+        ),
+        "example": (
+            "A listing shows part of a delivery photo. Open both images and "
+            "inspect the points that line up around the loading bay."
+        ),
+        "setup": "Included for two JPEG or single-frame PNG files up to 16 MiB total.",
+        "limit": (
+            "Shared designs can match and small crops can be missed. Similarity "
+            "cannot establish origin or alteration."
+        ),
     },
     "audio_metadata": {
         "label": "Inspect a recording",
@@ -269,6 +302,19 @@ ANALYSES = {
             "and records omitted pages."
         ),
     },
+    "qr_codes": {
+        "label": "Read QR codes",
+        "description": "Read a QR label locally beside its marked region.",
+        "example": (
+            "A photograph shows an exhibit tag with no printed number. Compare "
+            "the decoded tag with the inventory entry."
+        ),
+        "setup": "Choose one JPEG or single-frame PNG. No AI setup is needed.",
+        "limit": (
+            "Checks up to eight QR regions. Small or damaged codes may be missed. "
+            "Links stay as text."
+        ),
+    },
     "plate_ocr": {
         "label": "Read a possible vehicle plate",
         "description": (
@@ -305,6 +351,25 @@ ANALYSES = {
         "limit": (
             "The recording can contain gaps or indistinct speech. Speaker identity "
             "remains unknown."
+        ),
+    },
+    "recording_comparison": {
+        "label": "Compare recordings and transcripts",
+        "description": (
+            "Check whether two recordings are exact copies or replay an interval "
+            "where two saved transcripts give different wording."
+        ),
+        "example": (
+            "Two transcripts of a tenant’s voicemail disagree on “Tuesday” and "
+            "“Thursday”. Listen to the disputed seconds before dating the report."
+        ),
+        "setup": (
+            "Included for two audio files, including call recordings, or two "
+            "saved transcripts of the same recording."
+        ),
+        "limit": (
+            "Different file bytes leave excerpt reuse unresolved. Wording "
+            "comparisons require matching, unambiguous segment times."
         ),
     },
     "narrative_relationships": {
@@ -457,6 +522,26 @@ ANALYSES = {
         "limit": (
             "Standard wording and quotations can create matches. The texts alone "
             "leave the direction of copying open."
+        ),
+    },
+    "source_dependence": {
+        "label": "Check source independence",
+        "description": (
+            "Compare file checksums and shared passages. Record whether two "
+            "accounts draw on the same source and explain your decision."
+        ),
+        "example": (
+            "Two reports say “Bay 4 remains closed until Safety signs the release.” "
+            "Check whether both quote the same hold notice before counting them "
+            "as separate accounts."
+        ),
+        "setup": (
+            "Included. Choose two to eight originals. Select a saved text "
+            "extraction to check both the file and its wording."
+        ),
+        "limit": (
+            "A standard template can explain shared wording. A missing match "
+            "leaves independence unresolved."
         ),
     },
     "text_topics": {

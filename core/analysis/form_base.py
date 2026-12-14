@@ -81,7 +81,7 @@ class BaseAnalysisForm(forms.Form):
             reverse=sources_reverse,
             selected=selected[: settings.PANDECT_ANALYSIS_MAX_SOURCES],
             extractions_by_kind=CLAIM_EXTRACTIONS
-            if operation == "claim_comparison"
+            if operation in {"claim_comparison", "source_dependence"}
             else EXTRACTIONS_BY_KIND,
         )
         current = dict(self.source_page)

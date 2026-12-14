@@ -224,6 +224,12 @@ def _check_originals(instances, relationships):
             if hashlib.sha256(content).hexdigest() != item.sha256:
                 raise GraphError("A retained original no longer matches its checksum.")
 
+    for review in instances["text.eventdatereview"].values():
+        try:
+            review.clean()
+        except ValidationError, KeyError, TypeError, AttributeError:
+            raise GraphError("Invalid event date review in case package.") from None
+
     for row in instances[WRITTEN_ATTRIBUTION].values():
         _check_written_attribution(row, instances)
 
@@ -285,6 +291,16 @@ def _check_vehicle_locations(instances):
             or row.document.uploaded_by_id != row.uploaded_by_id
         ):
             raise GraphError("Invalid retained vehicle import.")
+    for review in instances["geo.deviceassociationreview"].values():
+        try:
+            review.clean()
+            if not review.decision or any(
+                row.confirmed_vehicle_id() not in instances["vehicle.vehicle"]
+                for row in (review.first_row, review.second_row)
+            ):
+                raise GraphError("Missing device decision or case vehicle.")
+        except ValidationError:
+            raise GraphError("Invalid retained device association review.") from None
     for row in instances["geo.vehiclelocationgpslink"].values():
         observation = row.observation
         if (

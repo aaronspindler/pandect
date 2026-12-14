@@ -20,6 +20,12 @@ hyphenated number stays part of the number. Whole-number coordinate pairs
 need an explicit GPS or coordinate cue. The saved run retains dates and
 amounts. Chronology also shows date mentions.
 
+Version 5 adds “next” with a full English weekday and marks explicit ISO-dated
+corrections. These occurrences retain a digest of the exact text used by
+[date review](chronology.md#review-possible-event-dates). Investigators compare
+the source clock and a separately selected correction locally. The extraction
+itself never chooses a date.
+
 Bare domains allow ASCII labels up to 63 characters, 253 overall, and the
 [conservative suffix allowlist](../text/analysis/deterministic.py), excluding file
 extensions/dotted prose. Other suffixes and IDNs are unsupported. Domains inside
@@ -131,6 +137,13 @@ and missing context in the originals. Different hashes leave source independence
 unresolved. Owners and editors queue work. Current viewers can inspect available
 results. Archived or unavailable inputs stop processing and withhold saved
 results. Processing provides retry and download controls.
+
+For potentially supporting quotations, **View source review** links to a
+current [source independence review](analysis.md#check-source-independence)
+when an investigator accepted a direct dependency between the selected
+versions of the claim and support, or between two supporting sources.
+A reviewed passage match must overlap both quotations. The warning reflects
+current decisions and leaves the saved suggestion unchanged.
 
 ## Pairwise authorship comparison
 

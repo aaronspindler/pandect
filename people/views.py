@@ -1,6 +1,7 @@
 import logging
 from functools import partial
 from urllib.parse import urlencode
+from uuid import UUID
 
 from django.contrib import messages
 from django.core.paginator import Paginator
@@ -8,7 +9,7 @@ from django.db import transaction
 from django.db.models import OuterRef, Q, Subquery, Value
 from django.db.models.deletion import RestrictedError
 from django.db.models.functions import Concat
-from django.http import QueryDict
+from django.http import Http404, QueryDict
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_safe
@@ -19,6 +20,7 @@ from cases.permissions import case_context, get_case
 from cases.records import edit_case_record, list_case_records, log_record_change
 from config.access import product_login_required
 from core.analysis.catalogue import catalogue_page
+from core.evidence.citation_navigation import citation_navigation_context
 from core.evidence.collection import collection_context
 from geo.map_navigation import prerequisite_return
 from people.forms import PersonDeleteForm, PersonForm
@@ -29,6 +31,7 @@ from ui.dialogs import form_saved, render_quick_form, render_record, wants_recor
 from ui.navigation import list_query
 
 logger = logging.getLogger("pandect.people")
+ACCOUNTS_PER_PAGE = 25
 
 
 _log_person_change = partial(log_record_change, logger, Person)
@@ -52,6 +55,21 @@ def _search_people(people, query):
 @require_safe
 def person_list(request, case_id):
     return list_case_records(request, case_id, Person, _search_people)
+
+
+def _account_page(person, query):
+    """Locate a reported username in the person's current platform/username order."""
+    if query.get("account_page") or not query.get("account"):
+        return query.get("account_page")
+    try:
+        account_id = UUID(query["account"])
+    except ValueError:
+        raise Http404("Account not found.") from None
+    account = get_object_or_404(person.social_accounts, pk=account_id)
+    before = Q(platform__lt=account.platform) | Q(
+        platform=account.platform, username__lt=account.username
+    )
+    return 1 + person.social_accounts.filter(before).count() // ACCOUNTS_PER_PAGE
 
 
 @product_login_required
@@ -89,6 +107,7 @@ def person_detail(request, case_id, person_id):
         "people/detail.html",
         {
             **context,
+            **citation_navigation_context(request),
             "social_accounts": Paginator(
                 person.social_accounts.annotate(
                     sherlock_scan_id=Subquery(attachment.values("scan_id")[:1]),
@@ -96,8 +115,8 @@ def person_detail(request, case_id, person_id):
                         attachment.values("candidate_id")[:1]
                     ),
                 ),
-                25,
-            ).get_page(request.GET.get("account_page")),
+                ACCOUNTS_PER_PAGE,
+            ).get_page(_account_page(person, request.GET)),
             "has_sherlock_scans": person.sherlock_scans.exists(),
             "related_evidence": related_evidence,
             "related_findings": related_findings,

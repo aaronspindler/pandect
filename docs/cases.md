@@ -69,6 +69,9 @@ provider approvals, unfinished work and worker progress timestamps stay
 with the source installation.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
+Packages preserve [selected evidence](analysis.md#choose-evidence-for-a-new-chat)
+with the original document extraction, finding and saved session references.
+Import checks the selection format and rechecks saved reply availability.
 For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
@@ -76,6 +79,9 @@ original is included, including archived originals.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.
+Packages with [event date decisions](chronology.md#review-possible-event-dates)
+require a destination release that supports those decisions. They retain both
+source references, competing readings and decision history.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.

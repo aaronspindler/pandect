@@ -5,14 +5,22 @@ import io
 
 from allauth.account.models import EmailAddress
 from django.contrib.auth import get_user_model
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.urls import reverse
 from django.utils import timezone
 
 from cases.models import Case, CaseMembership
+from document.models import DocumentEvidence
 from geo.models import (
     LocationEvidence,
     PersonLocationEvidence,
     VehicleLocationEvidence,
+    VehicleLocationImport,
+)
+from geo.vehicle_import_jobs import (
+    enqueue_completion,
+    enqueue_preparation,
+    process_import,
 )
 from geo.vehicle_imports import HEADERS, iter_csv
 from people.models import Person
@@ -41,6 +49,33 @@ def csv_content(*rows, **changes):
 
 def parse_csv(content, timezone_name):
     return list(iter_csv(io.BytesIO(content), timezone_name))
+
+
+def publish_locations(vehicle, confirmer, name, *rows, keep=False):
+    case = vehicle.case
+    document = DocumentEvidence.objects.create(
+        case=case,
+        uploaded_by=case.owner,
+        title=name,
+        file=SimpleUploadedFile(name, csv_content(*rows), "text/csv"),
+    )
+    batch = VehicleLocationImport.objects.create(
+        case=case, uploaded_by=case.owner, document=document, timezone="UTC"
+    )
+    job = enqueue_preparation(case.owner, case.pk, batch.pk)
+    process_import(job.pk, job.job_token)
+    batch.refresh_from_db()
+    job = enqueue_completion(
+        confirmer,
+        case.pk,
+        batch.pk,
+        {str(index): str(vehicle.pk) for index in range(len(batch.groups))},
+        confirm_duplicates=keep,
+    )
+    if process_import(job.pk, job.job_token) != "complete":
+        raise AssertionError("Synthetic vehicle import did not complete.")
+    batch.refresh_from_db()
+    return batch
 
 
 class MapCaseFixtures:

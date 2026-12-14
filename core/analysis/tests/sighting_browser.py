@@ -20,7 +20,7 @@ from core.analysis.worker import process_run
 from core.models import AnalysisRun
 from geo.models import LocationEvidence, PersonLocationEvidence
 from image.models import ImageEvidence
-from image.tests.testing import plate_scene
+from image.tests.testing import plate_reply, plate_scene
 from people.models import Person
 
 
@@ -250,8 +250,8 @@ class SightingBrowserTests(BrowserTestCase):
             for title, angle in (("Market photograph", 0), ("Harbour photograph", 8))
         ]
         with patch(
-            "core.analysis.gateway.GatewayClient.read_image",
-            return_value=("TEST 482", False),
+            "core.analysis.gateway.GatewayClient.image_json",
+            return_value=plate_reply(),
         ) as recognize:
             for image in images:
                 self.run_analysis("plate_ocr", "image", [image], **approval)

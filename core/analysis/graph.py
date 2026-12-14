@@ -20,9 +20,12 @@ from core.analysis.catalogue import (
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row, source_reading
 from core.analysis.important import has_available_citations
+from core.analysis.passages import needs_passage_content
 from core.analysis.result_reader import citation_targets, source_excerpt
 from core.analysis.source_resolution import SourceResolutionCache, resolve_snapshots
-from core.evidence.types import KIND_LABELS
+from core.analysis.sources import cited_text_range
+from core.evidence.time_claims import claim_citations
+from core.evidence.types import KIND_LABELS, LOCATION_KINDS
 from core.parser_contract import valid_region
 from core.parsers import MAX_BYTES, preview_slot
 from core.storage import verify_file_contents
@@ -61,32 +64,82 @@ def _valid_citation(anchor, sources):
     )
 
 
-def _cited_source(run, source, cache):
-    selection = next(entry for entry in run.inputs if entry["id"] == source.id)
-    (resolved,) = resolve_snapshots([selection], cache.case, cache=cache)
-    return resolved
+def _cited_sources(run, ids, cache):
+    selections = [entry for entry in run.inputs if entry["id"] in ids]
+    return resolve_snapshots(selections, cache.case, cache=cache)
 
 
-def _valid_entity(run, item, sources, cache):
-    """A derived entity quotes one exact span of one retained extraction."""
-    if run.operation != "entities" or not any(s.derived_result_id for s in sources):
+def _valid_sighting_locations(anchors, sources):
+    """Every cited observation pins its whole source, including any import row."""
+    locations = {key: s for key, s in sources.items() if s.kind in LOCATION_KINDS}
+    for anchor in anchors:
+        key = anchor["source_id"]
+        if sources[key].kind not in LOCATION_KINDS:
+            continue
+        source = locations.pop(key, None)
+        if source is None:
+            return False
+        row = getattr(source.item, "source_row", None)
+        if row and type(anchor.get("source_row")) is not int:
+            return False
+        expected = source.anchor(source_row=row) if row else source.anchor()
+        if anchor != expected:
+            return False
+    return not locations
+
+
+def _valid_passages(run, item, sources, cache):
+    """Replay exact passages without treating a summary as a quotation."""
+    if needs_passage_content(run.operation, item["label"]):
+        # The catalogue already verified temporal claims and document comparisons.
         return True
+    if run.operation == "content_events":
+        return bool(claim_citations(run.operation, item, sources))
     anchors = item.get("anchors", [])
-    if len(sources) != 1 or len(anchors) != 1:
-        return False
-    anchor = anchors[0]
-    start, end = anchor.get("start"), anchor.get("end")
-    if type(start) is not int or type(end) is not int or not 0 <= start < end:
-        return False
+    if run.operation == "sighting_group":
+        return _valid_sighting_locations(anchors, sources)
+
+    quoted = run.operation in {"entities", "claim_comparison"}
+    if quoted:
+        # Older findings can link the original without quoting a passage.
+        if len(sources) != 1 or not anchors:
+            return not any(source.derived_result_id for source in sources.values())
+        (source,) = sources.values()
+        if not source.derived_result_id and (
+            not source.has_original_text or anchors == [source.anchor()]
+        ):
+            return True
+        if len(anchors) != 1:
+            return False
+    else:
+        # A whole-source citation, e.g. a location estimate, has no text range.
+        anchors = [
+            a
+            for a in anchors
+            if sources[a["source_id"]].derived_result_id
+            and a != sources[a["source_id"]].anchor()
+        ]
+        if not anchors:
+            return True
+
     try:
-        source = _cited_source(run, sources[0], cache)
+        resolved = _cited_sources(run, {a["source_id"] for a in anchors}, cache)
     except AnalysisError, AttributeError, KeyError, TypeError, ValueError:
         return False
-    return (
-        end <= len(source.text)
-        and source.text[start:end] == item.get("text")
-        and anchor == source.anchor(start=start, end=end)
-    )
+    if quoted:
+        return cited_text_range(resolved[0], item, run.operation) is not None
+    by_id = {s.id: s for s in resolved}
+    for anchor in anchors:
+        source = by_id[anchor["source_id"]]
+        start, end = anchor.get("start"), anchor.get("end")
+        if (
+            type(start) is not int
+            or type(end) is not int
+            or not 0 <= start < end <= len(source.text)
+            or anchor != source.anchor(start=start, end=end)
+        ):
+            return False
+    return True
 
 
 def _citation_url(case, page, finding, source):
@@ -107,8 +160,10 @@ def _reader(case, actor, finding, run, sources, source, cache):
     row["audio_checksum"] = getattr(record, "audio_sha256", "")
     try:
         has_original_text = source.has_original_text
-        if has_original_text or source.attachment:
-            source = _cited_source(run, source, cache)
+        if (has_original_text or source.attachment) and not needs_passage_content(
+            run.operation
+        ):
+            (source,) = _cited_sources(run, {source.id}, cache)
         if has_original_text:
             row["excerpt"] = source_excerpt(source, row["anchors"])
         target, original, anchors, _, _ = citation_targets(
@@ -186,7 +241,7 @@ def investigation_graph(request, case_id):
             or set(raw["source_ids"]) != by_id.keys()
             or not isinstance(raw.get("anchors", []), list)
             or not all(_valid_citation(a, by_id) for a in raw.get("anchors", []))
-            or not _valid_entity(run, raw, sources, cache)
+            or not _valid_passages(run, raw, by_id, cache)
         ):
             unavailable += 1
             continue

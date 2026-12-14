@@ -16,17 +16,23 @@ from django.utils import timezone
 from PIL import Image
 
 from cases.models import CaseMembership
+from core.analysis.address_estimates import set_address_estimate
 from core.analysis.catalogue import project_result
 from core.analysis.graph import FINDINGS_PER_PAGE, SOURCES_PER_FINDING
 from core.analysis.navigation import finding_url
+from core.analysis.services import start_run
+from core.analysis.sightings import candidate_links, start_sighting
 from core.analysis.source_resolution import resolve_snapshots
 from core.analysis.source_selection import snapshot_source_references
 from core.analysis.sources import source_item
 from core.analysis.tests.testing import graph_photo, wav_bytes
+from core.analysis.worker import process_run
 from core.evidence.citation_navigation import citation_link
 from core.models import AnalysisFindingSource, AnalysisResult, AnalysisRun
 from core.parsers import MAX_BYTES
 from core.tests.testing import EvidenceViewTestMixin
+from geo.models import LocationEvidence
+from geo.tests.testing import csv_content, parse_csv, publish_locations
 from image.models import ImageEvidence
 from phone.models import CallEvidenceAttachment, PhoneCallEvidence
 from text.models import TextEvidence
@@ -318,6 +324,247 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
                     [e["id"] for e in remaining["edges"]], [e["id"] for e in neighbors]
                 )
                 self.assertEqual(self.client.get(derived["url"]).status_code, 404)
+
+    def test_derived_quotes_and_multi_passage_suggestions_verify_each_location(self):
+        prior = self.publish(operation="ocr")
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "image", "id": self.photo.pk, "result_id": prior.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        first = source.anchor(start=0, end=5)
+        second = source.anchor(start=6, end=11)
+        quote = source_item(
+            source, "Potentially supporting", text="LOCAL", anchors=[first]
+        )
+        suggestion = source_item(
+            source,
+            "factual_claim",
+            text="The image lists a local number.",
+            anchors=[first, second],
+        )
+        comparison = self.publish(
+            operation="claim_comparison", inputs=inputs, items=[quote]
+        )
+        events = self.publish(
+            operation="content_events", inputs=inputs, items=[suggestion]
+        )
+        with (
+            patch.object(FileSystemStorage, "exists") as exists,
+            patch.object(FileSystemStorage, "open") as opened,
+        ):
+            (group,) = self.groups()
+        exists.assert_not_called()
+        opened.assert_not_called()
+        event, claim = group["edges"]
+        self.assertContains(
+            self.client.get(claim["url"]), "Cited region on the original image"
+        )
+        self.assertNotContains(
+            self.client.get(event["url"]), "Cited region on the original image"
+        )
+        # A valid citation to the wrong quotation must not replace the original.
+        quote["anchors"] = [second]
+        AnalysisResult.objects.filter(pk=comparison.pk).update(data={"items": [quote]})
+        self.assertEqual(self.client.get(claim["url"]).status_code, 404)
+        self.assertEqual(self.client.get(event["url"]).status_code, 200)
+        # The suggestion is a paraphrase, but even its second citation must match.
+        second["extraction_ranges"][0]["original_anchors"] = self.items[0]["anchors"]
+        AnalysisResult.objects.filter(pk=events.pk).update(data={"items": [suggestion]})
+        self.assertEqual(self.groups(), [])
+        self.assertEqual(self.client.get(event["url"]).status_code, 404)
+
+    def test_original_quotes_must_match_the_selected_words(self):
+        inputs = snapshot_source_references(
+            self.case, [{"kind": "text", "id": self.text().pk}]
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        for operation, label in (
+            ("entities", "Identifier candidate"),
+            ("claim_comparison", "Potentially supporting"),
+        ):
+            item = source_item(
+                source, label, text="Original", anchors=[source.anchor(start=0, end=8)]
+            )
+            self.publish(
+                operation=operation,
+                inputs=inputs,
+                items=[
+                    item,
+                    item | {"anchors": [source.anchor(start=9, end=13)]},
+                    source_item(source, label),
+                ],
+            )
+        (group,) = self.groups()
+        self.assertEqual(len(group["edges"]), 4)
+        for edge in group["edges"]:
+            reader = self.client.get(edge["url"]).context["reader"]
+            self.assertEqual(reader["excerpt"], edge["row"]["text"])
+
+    def test_factual_claims_require_exact_coverage_of_original_and_mixed_sources(self):
+        prior = self.publish(operation="ocr")
+        note = self.text()
+        inputs = snapshot_source_references(
+            self.case,
+            [
+                {"kind": "text", "id": note.pk},
+                {"kind": "image", "id": self.photo.pk, "result_id": prior.pk},
+            ],
+        )
+        original, extraction = resolve_snapshots(inputs, self.case)
+        passage = original.anchor(start=0, end=8)
+        region = extraction.anchor(start=0, end=5)
+        direct = source_item(
+            original,
+            "factual_claim",
+            text="A note identifies a place.",
+            anchors=[passage],
+        )
+        mixed = direct | {
+            "source_ids": [original.id, extraction.id],
+            "anchors": [passage, region],
+            "text": "Both sources identify a place.",
+        }
+        result = self.publish(
+            operation="content_events", inputs=inputs, items=[direct, mixed]
+        )
+        group, _ = self.groups()
+        valid, changed = group["edges"]
+        self.assertContains(self.client.get(changed["url"]), mixed["text"])
+        for anchors in ([region], [passage | {"end": 999}, region]):
+            AnalysisResult.objects.filter(pk=result.pk).update(
+                data={"items": [direct, mixed | {"anchors": anchors}]}
+            )
+            self.assertEqual(self.client.get(changed["url"]).status_code, 404)
+            self.assertContains(self.client.get(valid["url"]), direct["text"])
+        direct["anchors"] = [passage | {"start": False}]
+        AnalysisResult.objects.filter(pk=result.pk).update(
+            data={"items": [direct, mixed]}
+        )
+        self.assertEqual(self.client.get(valid["url"]).status_code, 404)
+        self.assertContains(self.client.get(changed["url"]), mixed["text"])
+
+    def test_factual_claim_checks_retained_passages_without_a_temporal_claim(self):
+        prior = self.publish(operation="ocr")
+        inputs = snapshot_source_references(
+            self.case,
+            [{"kind": "image", "id": self.photo.pk, "result_id": prior.pk}],
+        )
+        (source,) = resolve_snapshots(inputs, self.case)
+        claim = source_item(
+            source,
+            "factual_claim",
+            text="The sign mentions the area.",
+            anchors=[source.anchor(start=0, end=5)],
+        )
+        self.publish(
+            operation="content_events",
+            inputs=inputs,
+            items=[claim, claim | {"text": "The sign refers to a local service."}],
+        )
+        # Historical extractions may have no separately retained passage.
+        (group,) = self.groups()
+        url = group["edges"][0]["url"]
+        self.assertContains(self.client.get(url), claim["text"])
+        prior.passages.create(
+            case=self.case,
+            kind="image",
+            evidence_id=self.photo.pk,
+            evidence_sha256=self.photo.sha256,
+            text=self.items[0]["text"],
+            anchors=self.items[0]["anchors"],
+        )
+        with CaptureQueriesContext(connection) as queries:
+            self.assertContains(self.client.get(url), claim["text"])
+        self.assertEqual(sum('"core_extractedpassage"' in q["sql"] for q in queries), 1)
+        # Replaying the same range and region cannot detect equal-length drift.
+        self.items[0]["text"] = "OTHER"
+        AnalysisResult.objects.filter(pk=prior.pk).update(data={"items": self.items})
+        self.assertEqual(self.groups(), [])
+        self.assertEqual(self.client.get(url).status_code, 404)
+        AnalysisResult.objects.filter(pk=prior.pk).update(data={"items": [None]})
+        self.assertEqual(self.groups(), [])
+
+    def test_sighting_checks_import_rows_with_and_without_a_reviewed_estimate(self):
+        owner = self.case.owner
+        row = parse_csv(csv_content(), "UTC")[0].raw
+        batch = publish_locations(
+            self.vehicle, owner, "observations.csv", row, row | {"Asset": "Other van"}
+        )
+        observation, support = batch.observations.order_by("source_row")
+        nearby = LocationEvidence.objects.create(
+            case=self.case, uploaded_by=owner, title="Nearby", address="Market hall"
+        )
+        choices = [
+            {"kind": "vehicle-location", "id": str(observation.pk)},
+            {"kind": "location", "id": str(nearby.pk)},
+        ]
+        inputs = snapshot_source_references(self.case, choices)
+        estimate = self.publish(
+            operation="geocode_locations",
+            inputs=inputs,
+            items=[
+                {
+                    "label": "Candidate address estimate",
+                    "source_ids": [entry["id"]],
+                    "values": {"latitude": "43.65", "longitude": "-79.38"},
+                }
+                for entry in inputs
+            ],
+        )
+        for index, choice in enumerate(choices):
+            set_address_estimate(owner, self.case.pk, estimate.run_id, index, use=True)
+            choice.update(result_id=str(estimate.pk), geocode_candidate=index)
+        comparison, _ = start_run(owner, self.case.pk, "spatial_groups", choices)
+        process_run(comparison.pk)
+        anchor = f"vehicle-location:{observation.pk}"
+        link = next(
+            link
+            for link in candidate_links(self.case, anchor)
+            if link["token"].startswith("spatial:")
+        )
+        sighting = start_sighting(
+            owner,
+            self.case.pk,
+            anchor,
+            [link["token"]],
+            {f"vehicle-location:{support.pk}": "supporting"},
+            submission_id=uuid4(),
+        )
+        process_run(sighting.pk)
+        result = AnalysisResult.objects.get(run=sighting)
+        edges = {g["title"]: g["edges"] for g in self.groups()}
+        edge, comparison_edge = edges[observation.title]
+        self.assertEqual(edge["row"]["label"], "Sighting group")
+        reader = self.client.get(edge["url"]).context["reader"]
+        self.assertEqual(
+            reader["source_url"], finding_url(self.case.pk, estimate.run_id, 0)
+        )
+        self.assertEqual(reader["anchors"][0]["source_row"], observation.source_row)
+        for title, target in (
+            (nearby.title, finding_url(self.case.pk, estimate.run_id, 1)),
+            (support.title, self.url("detail", support, "vehicle-location")),
+        ):
+            selected = self.client.get(edges[title][0]["url"])
+            self.assertEqual(selected.context["reader"]["source_url"], target)
+        anchors = result.data["items"][0]["anchors"]
+        for index in (0, 2):
+            anchor = anchors[index]
+            row = anchor["source_row"]
+            missing = {
+                key: value for key, value in anchor.items() if key != "source_row"
+            }
+            for changed in (
+                missing,
+                anchor | {"source_row": row + 1},
+                anchor | {"source_row": float(row)},
+            ):
+                with self.subTest(index=index, changed=changed):
+                    anchors[index] = changed
+                    AnalysisResult.objects.filter(pk=result.pk).update(data=result.data)
+                    self.assertEqual(self.client.get(edge["url"]).status_code, 404)
+            anchors[index] = anchor
+        self.assertEqual(self.client.get(comparison_edge["url"]).status_code, 200)
 
     def test_oversize_files_and_invalid_uncited_storage_keys(self):
         note = self.text()

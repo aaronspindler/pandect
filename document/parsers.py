@@ -6,6 +6,7 @@ import math
 import sys
 
 from core.parser_contract import MAX_BYTES, MAX_TEXT, ParserFailure
+from document.statement import add_statement_layout
 
 MAX_PAGES = 100
 MAX_STREAM_BYTES = 4 * 1024 * 1024
@@ -30,7 +31,7 @@ def _pdf_reader(content):
     return PdfReader(io.BytesIO(content), strict=True)
 
 
-def _pdf(content):
+def _pdf(content, layout_budget):
     import pypdf
 
     reader = _pdf_reader(content)
@@ -54,6 +55,8 @@ def _pdf(content):
         if text_bytes > MAX_TEXT:
             raise ParserFailure("extracted_text_limit")
         pages.append({"page": number, "text": text, "native_text": bool(text.strip())})
+    if layout_budget is not None:
+        add_statement_layout(content, pages, layout_budget)
     return {
         "status": "complete",
         "format": "PDF",
@@ -63,12 +66,12 @@ def _pdf(content):
     }
 
 
-def _document(content):
+def _document(content, layout_budget=None):
     if content.startswith(b"%PDF-"):
         from pypdf.errors import LimitReachedError
 
         try:
-            return _pdf(content)
+            return _pdf(content, layout_budget)
         except LimitReachedError:
             raise ParserFailure("document_stream_limit") from None
     try:
@@ -144,5 +147,5 @@ def parse(operation, content, options):
     return (
         _preview(content, options)
         if operation == "document_preview"
-        else _document(content)
+        else _document(content, options.get("layout_budget"))
     )

@@ -18,6 +18,9 @@
     {% if interaction_usage %}
     <details class="content-section">
       <summary>Model usage for this question and check</summary>
+      {% if turn.plan.agent_version %}
+      <p>Cloudflare Agent v{{ turn.plan.agent_version }}{% if turn.plan.selected_evidence %} · Selected evidence v{{ turn.plan.selected_evidence.version }}{% endif %}{% if turn.plan.review_version %} · Review v{{ turn.plan.review_version }}{% endif %}{% if turn.execution.model %} · {{ turn.execution.provider }} {{ turn.execution.model }}{% endif %}</p>
+      {% endif %}
       <p>Reported tokens include input and output. Reserved tokens are estimates for requests with missing usage.</p>
       <dl class="metadata-list">
         {% for stage in interaction_usage %}

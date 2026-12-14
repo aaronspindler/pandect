@@ -161,7 +161,7 @@ def _ordinary_reply_context(previous, turn, hints, read, *, recalled):
 
 
 def reply_context(turn, *, hints=None):
-    if question_filters(turn):
+    if "selected_evidence" in turn.plan or question_filters(turn):
         # Earlier prose can mix original evidence with facts from outside the
         # new scope. Retrieve current evidence afresh for an explicit filter.
         return []

@@ -44,6 +44,15 @@ def authorize_turn(turn, windows=(), *, lock=False, metadata=False, review=False
     if code := review_restart_code(turn):
         raise AnalysisError(code)
     ai.check_execution(turn, case)
+    if "selected_evidence" in turn.plan:
+        from .selected import checked
+
+        selection = checked(turn)
+        eligible = {loc["key"]: loc for loc in selection.locators}
+        for window in windows:
+            current = eligible.get(window.locator["key"])
+            if not current or window.locator["version"] != current["version"]:
+                raise AnalysisError("source_changed")
     if turn.plan.get("approved_proposal"):
         from .proposals import check_continuation
 

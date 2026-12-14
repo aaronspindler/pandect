@@ -1,0 +1,21 @@
+{% if manifest.skipped %}
+  <details class="disclosure">
+    <summary>Skipped email parts ({{ manifest.skipped|length }})</summary>
+    <p class="muted">Check the original email for these parts. Their contents were not extracted.</p>
+    <ul class="source-list">
+      {% for part in manifest.skipped %}
+        <li><strong><bdi>{{ part.filename|default:"No clear file name" }}</bdi></strong><br>
+          Part {{ part.path }} · <bdi>{{ part.type|default:"Type unclear" }}</bdi>{% if part.disposition %} · <bdi>{{ part.disposition }}</bdi>{% endif %}
+        </li>
+      {% endfor %}
+    </ul>
+  </details>
+{% endif %}
+<details class="disclosure">
+  <summary>Raw email headers</summary>
+  <p class="muted">Selected fields as reported in the file. Sender, software and time are unverified.</p>
+  <div class="original-text">{{ manifest.headers }}</div>
+  {% for part in manifest.skipped %}
+    {% if part.headers %}<strong>Part {{ part.path }}</strong><div class="original-text">{{ part.headers }}</div>{% endif %}
+  {% endfor %}
+</details>

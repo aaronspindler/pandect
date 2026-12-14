@@ -23,7 +23,9 @@ def eligible_results(case):
     return (
         successful_results(case)
         .filter(run__operation__in=OPERATIONS)
-        .exclude(run__operation="full_writing_search")
+        .exclude(
+            run__operation__in=("full_writing_search", "qr_codes", "image_similarity")
+        )
         .exclude(run__parameters__contains={"_search_generation": "briefs"})
     )
 

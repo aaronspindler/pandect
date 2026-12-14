@@ -39,6 +39,8 @@ def citation_link(url, origin, case_id, label):
             "core:evidence:detail",
             "core:analysis:detail",
             "phone:conversation_detail",
+            "people:detail",
+            "vehicle:detail",
         }
         or destination.kwargs["case_id"] != case_id
         or referring_screen.view_name
@@ -50,6 +52,7 @@ def citation_link(url, origin, case_id, label):
             "core:analysis:report",
             "core:chat:reply",
             "core:evidence:chronology",
+            "core:evidence:date_review",
             "core:important:list",
             "core:search:results",
             "geo:case_map",
