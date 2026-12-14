@@ -35,6 +35,7 @@ from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from core.important.reader import reader_context
 from core.models import AnalysisArtifact, AnalysisResult, AnalysisReview
+from document.analysis.presentation import verify_statement_reviews
 from geo.address_assessments import add_candidate_address_checks
 from geo.analysis import presentation as geo_presentation
 from image.analysis.metadata import display_metadata
@@ -237,6 +238,8 @@ class ResultReader:
             self._finding_detail(index, finding, formatter)
             for index, finding in entries
         ]
+        if self.run.operation == "native_text":
+            verify_statement_reviews(items, self.result.data.get("items", []))
         if self.run.operation == "geocode_locations":
             _add_estimate_decisions(
                 self.case,

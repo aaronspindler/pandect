@@ -123,6 +123,10 @@ def reader_location(request, kind):
             and 0 < int(value) <= limit
         ):
             params[key] = value
+    if "document_page" in params and re.fullmatch(
+        r"[0-9a-f-]{36}\.[0-9]{1,4}\.[0-9]{1,3}", request.GET.get("statement_cell", "")
+    ):
+        params["statement_cell"] = request.GET["statement_cell"]
     for key in ("source_context", "message_region", "message_time_region"):
         if raw := request.GET.get(key):
             try:

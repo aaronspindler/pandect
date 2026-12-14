@@ -42,8 +42,10 @@ It displays HTML-like text literally. Downloads serve the available stored bytes
 
 A `.eml` Document shows decoded headers and body text. The preview prefers the
 plain-text body and extracts literal text from an HTML-only body. The reader
-escapes the result and excludes attachments, links embedded as attributes,
-and remote content. **Download original** preserves the entire email file.
+escapes the result and excludes attachment contents, links embedded as
+attributes and remote content. **Skipped email parts** lists omissions and
+**Raw email headers** shows selected claims, including repeated values.
+Both work without JavaScript. **Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
 PDFs render local page images with Previous/Next navigation and a **Page number**
@@ -51,6 +53,13 @@ field with **Go to page**, including without JavaScript. Page changes retain the
 evidence-list filters. Invalid page requests offer **Open first page**. PDFium
 renders in the isolated parser. The reader displays the rendered page image.
 Preview images stay local and are generated per request.
+
+Links from [statement rows](analysis-extraction.md#native-pdf-statement-rows)
+mark the selected text on the original page. The reader checks the saved
+extraction, current document checksum and page before drawing the outline.
+Changing pages clears the selection. **Back to statement** returns to the
+value in the saved extraction. A missing or mismatched reference leaves the
+page unmarked.
 
 Document previews allow up to 16 MiB per original, 2 MiB decoded text and
 100 PDF pages. Each PDF image request renders one page at up to 2,048 pixels

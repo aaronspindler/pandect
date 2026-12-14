@@ -6,6 +6,7 @@
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
+    {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
   {% elif preview.format == 'PDF' %}
     <nav class="actions" aria-label="Document pages">
@@ -19,6 +20,12 @@
       <input type="number" name="document_page" id="document-page-number" value="{{ number }}" min="1" max="{{ preview.page_count }}" required inputmode="numeric">
       <button class="button button-secondary" type="submit">Go to page</button>
     </form>
-    <img src="{% url 'core:evidence:document_page' case_id=case.pk evidence_id=item.pk page=number %}" data-record-label="Page {{ number }} of " alt="Page {{ number }} of {{ item.title }}" loading="lazy">
+    {% if marked %}
+      <p>Marked on page {{ number }} · <strong>{{ selection }}</strong></p>
+      {% include 'image/preview_region.html' with marked_preview=marked description='Original PDF page with the selected statement text marked' only %}
+    {% else %}
+      {% if unavailable %}<p class="notice">This statement reference could not be verified. Showing the page without a highlight.</p>{% endif %}
+      <img src="{% url 'core:evidence:document_page' case_id=case.pk evidence_id=item.pk page=number %}" data-record-label="Page {{ number }} of " alt="Page {{ number }} of {{ item.title }}" loading="lazy">
+    {% endif %}
   {% endif %}
 </section>

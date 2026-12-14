@@ -1,5 +1,6 @@
 """Read synthetic originals and seek recordings in both supported browsers."""
 
+from itertools import product
 from urllib.parse import parse_qs, urljoin, urlsplit
 
 from django.core.files.base import ContentFile
@@ -8,9 +9,12 @@ from playwright.sync_api import expect
 from audio.models import AudioEvidence
 from cases.models import Case, CaseMembership
 from config.tests.browser_base import BrowserTestCase
+from core.analysis.services import start_run
 from core.analysis.tests.testing import wav_bytes
+from core.analysis.worker import process_run
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
+from document.tests.test_transactions import reviewed_statement
 
 
 class OriginalPreviewBrowserTests(BrowserTestCase):
@@ -55,6 +59,166 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
         return self.url(
             "core:evidence:detail", case_id=self.case.pk, kind=kind, evidence_id=item.pk
         )
+
+    def test_email_inspection_uses_inert_keyboard_disclosures(self):
+        from document.tests.test_email import manifest_email
+
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Saved receipt",
+            file=ContentFile(manifest_email(), name="receipt.eml"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(source.pk)}],
+        )
+        process_run(run.pk)
+        detail = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        remote = []
+
+        def block(route):
+            remote.append(route.request.url)
+            route.abort()
+
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                capture = engine if javascript else f"{engine}-no-js"
+                page.route("https://example.test/**", block)
+                for label, url in (
+                    ("preview", self.detail_url(source)),
+                    ("result", detail + "?finding=1"),
+                ):
+                    page.goto(url)
+                    parts = page.get_by_text("Skipped email parts (4)", exact=True)
+                    parts.press("Enter")
+                    expect(parts).to_be_focused()
+                    expect(
+                        page.get_by_text("forwarded.eml", exact=True)
+                    ).to_be_visible()
+                    raw = page.get_by_text("Raw email headers", exact=True)
+                    page.keyboard.press("Tab")
+                    expect(raw).to_be_focused()
+                    page.keyboard.press("Enter")
+                    expect(
+                        page.get_by_text("https://example.test/remote")
+                    ).to_be_visible()
+                    expect(
+                        page.locator('details a[href*="example.test"]')
+                    ).to_have_count(0)
+                    for width, height in (
+                        (1440, 900),
+                        (1440, 1024),
+                        (768, 1024),
+                        (390, 844),
+                        (320, 844),
+                    ):
+                        page.set_viewport_size({"width": width, "height": height})
+                        parts.evaluate("node => node.scrollIntoView({block: 'start'})")
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            width + 1,
+                        )
+                        self.capture(page, capture, f"email-{label}-{width}x{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                raw.scroll_into_view_if_needed()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "email-dark-zoom")
+                page.emulate_media(forced_colors="active")
+                self.capture(page, capture, "email-forced")
+                self.assertEqual(remote, [])
+
+    def test_statement_cell_opens_exact_page_and_returns(self):
+        source = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic account statement",
+            file=ContentFile(reviewed_statement(), name="statement.pdf"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(source.pk)}],
+        )
+        process_run(run.pk)
+        url = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine, javascript in product(self.engines, (True, False)):
+            with (
+                self.subTest(engine=engine, javascript=javascript),
+                self.browser_page(engine, java_script_enabled=javascript) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(url)
+                page.get_by_role("link", name="Review 7 statement rows").press("Enter")
+                capture = engine if javascript else f"{engine}-no-js"
+                table = page.get_by_role("table", name="Statement activity")
+                expect(table).to_be_visible()
+                expect(
+                    page.get_by_text("Totals withheld.", exact=False)
+                ).to_be_visible()
+                expect(table.get_by_text("Unclear posting date")).to_be_visible()
+                expect(table.get_by_text("Payment unconfirmed")).to_be_visible()
+                amount = table.get_by_role("link", name="+2.00", exact=True)
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    amount.focus()
+                    expect(amount).to_be_focused()
+                    amount.scroll_into_view_if_needed()
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, capture, f"statement-{width}x{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                amount.scroll_into_view_if_needed()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, capture, "statement-dark-zoom")
+                page.emulate_media(forced_colors="active")
+                self.capture(page, capture, "statement-forced")
+                page.emulate_media(forced_colors="none", color_scheme="light")
+                amount.press("Enter")
+                expect(
+                    page.get_by_text("Marked on page 2", exact=False)
+                ).to_be_visible()
+                image = page.get_by_role(
+                    "img",
+                    name="Original PDF page with the selected statement text marked",
+                )
+                expect(image).to_have_js_property("naturalWidth", 1360)
+                expect(page.locator("#document-preview rect")).to_have_count(1)
+                self.capture(page, capture, "statement-marked-mobile")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                self.capture(page, capture, "statement-marked-desktop")
+                page.get_by_role("link", name="Back to statement").press("Enter")
+                expect(amount).to_be_focused()
+                expect(table.get_by_role("link", name="Amount (CAD)")).to_be_visible()
+                duplicate = table.get_by_role("row").filter(
+                    has_text="Possible duplicate"
+                )
+                compare = duplicate.get_by_role("link", name="Compare item 1, line 1")
+                compare.press("Enter")
+                purchase = table.get_by_role("link", name="1", exact=True)
+                expect(purchase).to_be_focused()
+                expect(table.get_by_role("link", name="-12.30")).to_be_visible()
+                self.capture(page, capture, "statement-compare")
 
     def test_pdf_text_and_recording_readers_without_javascript(self):
         for engine in self.engines:

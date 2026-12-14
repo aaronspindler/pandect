@@ -20,6 +20,108 @@ also run when external services are on. Follow-up analysis and hosted search
 use the exact saved extraction.
 Verify uncertain material against the original.
 
+## Native PDF statement rows
+
+In **Analysis history** or **Processing**, open **Extract document text** and
+select the page’s **statement rows**. Choose a value, field label, heading or
+footnote to [see its position on the original page](original-previews.md#documents).
+**Back to statement** returns to the selected value. A dash marks an empty or
+unresolved cell. Check the page warnings before using a row. **Native page text**
+retains the content-stream order used for search and text analysis.
+
+The local check supports one text-only layout. Each page has optional
+**Account:** and **Period:** labels above a merged **Statement activity** heading,
+then seven left-aligned columns in this order.
+
+| Line | Posted | Authorized | Reference | Party | Kind | Amount (CAD) |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 2026-09-01 | 2026-08-29 | S-10 | Market House* | Purchase | -12.30 |
+
+Line numbers start at 1 and continue across pages. **Authorized** can be blank.
+Each row stays separate, including repeats, subtotals and carried balances.
+Only a same-page **Amount (CAD)** or **Amount (USD)** supplies a unit. A bare
+**Amount**, a dollar sign or a currency on the next page leaves the unit
+unknown. A single trailing footnote beginning with an asterisk and a space
+stays with its page. Review the literal marker against the original. The layout
+keeps the reported values separate from the [transaction checks](#reported-transactions).
+
+Each label, value and heading occupies one horizontal, printable ASCII text
+object. A field label and its value share a baseline. Rows share a baseline
+within each line, with cell starts within two PDF units of their heading.
+The isolated parser compares PDFium’s object text with pypdf’s page text
+ignoring whitespace, then orders cells from top to bottom and left to right.
+Overlaps, misplaced values, missing headers, rotated pages, non-text objects
+and scans cannot supply verified rows. Ambiguous labels, skipped line numbers,
+missing required cells and uncertain units give partial coverage. Text layers
+can differ from visible content. Check the original for omissions or conflicts.
+
+From extraction version 4, **Download results** includes a `statement` on
+matching page entries. Each cell keeps its literal text, zero-based page
+object number and normalized left, top, right and bottom bounds from the
+top-left corner. The enclosing entry supplies the one-based page, source and
+checksum. Earlier results stay unchanged. Layout is limited to 280 objects per
+page, 160 characters per object and 512 KiB across a run. When a page exceeds
+the layout budget its native text remains available.
+
+The [generated two-page test](../document/tests/test_statement.py) draws
+columns first. All four expected rows matched their original columns and
+positions. None appeared as a complete line in the plain-text extraction.
+These counts describe this fixture only. The tests also cover withheld
+associations, missing pages of table content and access changes.
+
+### Reported transactions
+
+On a supported statement page, **Review** flags unclear fields, possible
+duplicates and conflicting references. **Compare** jumps to the matching
+line in the same saved result. Select either amount or its heading to check
+the original PDF. To compare two statements, select both documents for one
+**Extract document text** run. Automatic single-document checks cannot see
+another upload. **Run again** creates a fresh result for an older extraction
+that has no transaction checks.
+
+Each line supplies at most one entry. The local check accepts calendar dates
+in YYYY-MM-DD order, keeping authorization and posting separate. It preserves
+the printed sign and two decimal places for CAD or USD amounts with up to
+12 whole digits. Purchases, posted replacements and recurring charges expect
+a minus sign. Refunds and partial refunds expect a plus sign. Check ambiguous
+dates, unknown parties, sign conflicts, missing currencies and unsupported
+kinds against the cells. A line with multiple amounts stays unresolved.
+A merchant label cannot establish the cardholder’s location. A recurring
+charge cannot establish app use.
+
+A matching file checksum warns of a possible copy. Activity rows need a
+clear reference for comparison. Exact repeats ignore the line number.
+Other matches use the first occurrence of that reference under the same
+account label. Without a clear account, comparison stays within one document.
+Check different kinds with matching party and currency for related activity.
+Other disagreements flag a conflict. Each comparison links one example.
+Check the other occurrences before deciding. Replacements and refunds
+remain separate, even when the reference matches. Transfers, balances,
+subtotals, totals and invoices stay as context. An invoice alone cannot
+confirm payment. Pandect never adds these lines together.
+
+To record a correction or reconciliation, **Mark important** on the saved
+page and **Add note** with the line number and reference. Open **Notes** there
+or under [Important items](cases.md#important-items) for dated decisions and
+authors. Add a new note for a revision. Earlier entries stay on that exact
+page result across reruns. They never change the statement or its extraction.
+
+**Download results** retains transaction interpretation version 1 under
+`transactions` on each checked page. Entries follow `statement.rows` in order
+and identify the line cell by its page object number. Above 1,000 retained
+rows per run, Pandect skips transaction checks and reports partial coverage.
+The existing layout limits can leave fewer rows available. If saved reviews
+or comparison links disagree with the retained rows, Pandect withholds the
+review column across the run. The statement cells and dated notes remain
+available.
+
+In the [synthetic two-page example](../document/tests/test_transactions.py),
+four lines on page 2 required finding the purchase on page 1 by hand using
+the original cell view. All four now link to that purchase, covering a posted
+replacement, a partial refund, a duplicate and an amount conflict. None of
+the three unrelated lines on page 2 linked to it. These counts apply only
+to this fixture.
+
 ## Reviewing image metadata and OCR
 
 Open an image from **Images** to inspect its decoded dimensions and any saved
@@ -65,12 +167,41 @@ including rotated, unreadable, blank and unsupported-script controls.
 
 Upload one `.eml` file as a Document. **Extract document text** reads selected
 message headers (From, To, Cc, Bcc, Date, Subject and Message-ID) and one body
-locally. The displayed headers are decoded and unfolded. The body prefers plain
+locally. The searchable headers are decoded and unfolded. The body prefers plain
 text, falling back to text extracted from HTML. HTML layout, scripts, embedded
 resources, links in attributes and other non-text content are excluded. No URL is
 fetched. The retained result and reader disclose when alternate bodies,
 attachments or other MIME parts were skipped, when conversion was lossy, and when
 decoding problems were detected. Consider them when assessing search coverage.
+
+Open **Skipped email parts** on the [original](original-previews.md#documents)
+or the saved extraction to see each omitted part’s reported name, MIME type
+and disposition when available. Part 1.2 is the second child of the first
+part. Forwarded messages and attached containers each appear once. Their
+contents stay in the original. Pandect does not unpack archives, run scripts,
+follow references or offer separate attachment downloads.
+
+**Raw email headers** shows the selected fields before decoding, plus Sender,
+User-Agent, X-Mailer and selected MIME fields when supplied. Compare repeated
+headers and conflicting file names here. The parser preserves encoded words
+and folded values, normalizes field separators and escapes null and invalid
+bytes. Use the original for exact bytes. The decoder accepts spaces and tabs
+around a supported transfer encoding. Ambiguous or compressed parts cannot
+supply the message body.
+
+From extraction version 5, **Download results** includes `email_manifest` on
+the email entry alongside its source, checksum and parser version. Earlier
+results stay unchanged. Inspected part headers share 64 KiB of normalized
+UTF-8 per email, including a colon, a space and a line feed per field and
+the full escapes for null and invalid bytes.
+Over-limit headers or structure leave the email unsupported. Inventories
+share 512 KiB per extraction run. When an inventory does not fit, the message
+text remains available with partial coverage.
+
+The inventory adds no searchable text. On the
+[synthetic email](../document/tests/test_email.py), it listed all three named
+attachments and the alternate HTML body. The previous text and skipped count
+identified none of the names. This comparison covers only that fixture.
 
 Search and follow-up analysis cite the retained extraction and the original email
 file. Headers are claims in the email and can be missing or forged. They do not

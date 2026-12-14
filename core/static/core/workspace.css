@@ -580,6 +580,10 @@ mark#cited-passage {
   margin:0;
 }
 
+#document-preview .marked-image-preview { display:block; }
+#document-preview .marked-image-preview img { width:100%; max-height:none; }
+#document-preview .marked-image-preview rect { stroke-width:1.5px; }
+
 .evidence-original :is(h4,h5) {
   margin:0 0 .75rem;
   font-size:1rem;
