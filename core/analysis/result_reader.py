@@ -595,6 +595,14 @@ def citation_targets(
     ):
         if original_text_range(source, item, operation):
             url = original_passage_url(source, focused_id)
+    elif (
+        operation == "claim_comparison"
+        and item.get("label") == "Source claim"
+        and source.kind == "text-message"
+        and (span := original_text_range(source, item, operation))
+    ):
+        # The selected claim is run context and has no projected finding ID.
+        url = f"{url}?passage={span[0]}-{span[1]}#cited-passage"
     elif focused and source.kind == "text" and source.derived_result_id is None:
         for anchor in anchors:
             start, end = anchor.get("start"), anchor.get("end")

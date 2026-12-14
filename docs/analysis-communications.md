@@ -130,6 +130,10 @@ for the claim. Runtime limits can require a smaller selection.
 needs an extraction. **Cancel** and the result's **Back to evidence** restore
 the starting evidence and filters when available.
 
+Open the message link under **Source claim** to read the selected words in
+context. Pandect highlights them when the saved range and quotation match the
+original message.
+
 The queued comparison retains the original claim, exact source versions and
 quotations, matching checksum warnings and potentially supporting, conflicting
 or unresolved suggestions. Review attribution, dates, negation, cancellation
@@ -137,6 +141,16 @@ and missing context in the originals. Different hashes leave source independence
 unresolved. Owners and editors queue work. Current viewers can inspect available
 results. Archived or unavailable inputs stop processing and withhold saved
 results. Processing provides retry and download controls.
+
+Version 3 asks the model to leave namesakes, unrelated identifiers and
+ambiguous references unresolved. An earlier plan or confirmation alone cannot
+settle what happened later. A conflict requires incompatible accounts of the
+same subject, event and time.
+
+Pandect locates unique quotations in the selected text. Repeated quotations
+require an exact character offset. An incorrect offset, an offset without
+a quotation or a missing comparison prevents publication of the whole result.
+Earlier results stay in history.
 
 For potentially supporting quotations, **View source review** links to a
 current [source independence review](analysis.md#check-source-independence)
