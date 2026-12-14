@@ -112,11 +112,15 @@ class SelectedChatTests(EvidenceViewTestMixin, TestCase):
             for r in records
         ]
         claims.append(dict(claims[0], text="The booking went ahead."))
-        return {"clarification": "", "lead": "", "claims": claims}
+        return {
+            "clarification": "",
+            "lead": "Check why the two booking reports conflict.",
+            "claims": claims,
+        }
 
-    def finish(self, turn, *, gaps=1):
+    def finish(self, turn, *, gaps=1, model=None, calls=3):
         with (
-            patch.object(ai, "infer", side_effect=self.model) as inference,
+            patch.object(ai, "infer", side_effect=model or self.model) as inference,
             patch("core.case_search.hosted.search") as search,
             patch("core.evidence_chat.investigation.reply_context") as history,
         ):
@@ -132,7 +136,7 @@ class SelectedChatTests(EvidenceViewTestMixin, TestCase):
                     break
             search.assert_not_called()
             history.assert_not_called()
-            self.assertEqual(inference.call_count, 3)
+            self.assertEqual(inference.call_count, calls)
         self.assertEqual(
             (turn.status, turn.reviewed, turn.total, turn.gaps),
             ("complete", 3, 3, gaps),
@@ -152,6 +156,9 @@ class SelectedChatTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(turn.plan["agent_version"], 1)
             self.assertEqual(turn.plan["selected_evidence"]["choices"], self.tokens)
             self.assertEqual(len(turn.answer["claims"]), 3)
+            self.assertEqual(
+                turn.answer["lead"], "Review the sources with incomplete coverage."
+            )
             answer = services.inspect_turn(turn)
             self.assertEqual(len(answer["claims"]), 3)
             self.assertIn(
@@ -174,8 +181,46 @@ class SelectedChatTests(EvidenceViewTestMixin, TestCase):
                 self.assertContains(reply, "Booking reference")
                 self.assertContains(reply, "Selected evidence v1")
                 self.assertNotContains(reply, "The booking went ahead.")
+                self.assertNotContains(reply, "booking reports conflict")
                 self.assertNotContains(reply, "Run again with selected evidence")
                 self.login("editor")
+
+    def test_resumed_review_withholds_uncited_lead_when_all_claims_fail(self):
+        def reject_claims(*args):
+            reply = self.model(*args)
+            if "supported" in reply:
+                return {"supported": [False] * 4}
+            return reply
+
+        # Persist the draft and resume verification in a separate delivery.
+        with patch("core.evidence_chat.full_review.STRUCTURED_BATCH", 3):
+            turn = self.finish(self.ask(), model=reject_claims)
+        self.assertEqual(turn.answer["claims"], [])
+        self.assertIn("insufficient support", turn.answer["summary"])
+        self.assertEqual(turn.hits.count(), 3)
+        self.assertEqual(
+            turn.answer["lead"], "Review the sources with incomplete coverage."
+        )
+
+    def test_uncited_clarification_cannot_replace_coverage_or_matches(self):
+        question = "Which of the conflicting booking reports is correct?"
+
+        def clarify(*args):
+            reply = self.model(*args)
+            if "claims" in reply:
+                return {"claims": [], "clarification": question, "lead": ""}
+            return reply
+
+        turn = self.finish(self.ask(), model=clarify, calls=2)
+        self.assertEqual(turn.answer["clarification"], "")
+        self.assertEqual(turn.answer["claims"], [])
+        reply = self.client.get(
+            reverse("core:chat:reply", args=[self.case.pk, turn.chat_id, turn.pk])
+        )
+        self.assertNotContains(reply, question)
+        self.assertContains(reply, "No answer was verified")
+        self.assertContains(reply, "Coverage is incomplete for 1 source entry.")
+        self.assertContains(reply, "The booking was cancelled.")
 
     def test_findings_share_source_checks_only_within_one_resolution(self):
         report = AnalysisResult.objects.get(case=self.case, run__operation="entities")
@@ -207,7 +252,13 @@ class SelectedChatTests(EvidenceViewTestMixin, TestCase):
             submission_id=uuid4(),
             selected_evidence=selected.resolve(self.case, choices).snapshot,
         )
-        answer = services.inspect_turn(self.finish(turn, gaps=0))
+        turn = self.finish(turn, gaps=0)
+        self.assertEqual(turn.answer["lead"], "")
+        # Existing replies are filtered on read without changing the saved record.
+        turn.answer["lead"] = "Check why the two booking reports conflict."
+        answer = services.inspect_turn(turn)
+        self.assertEqual(answer["lead"], "")
+        self.assertIn("booking reports conflict", turn.answer["lead"])
         self.assertEqual(
             [claim["citations"][0]["quote"] for claim in answer["claims"]], texts
         )

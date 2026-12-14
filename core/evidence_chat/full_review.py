@@ -515,16 +515,28 @@ def _finish_review(turn, accounted):
         )
         turn.plan["stop_reason"] = "budget"
     if turn.gaps:
-        summary += f" Coverage is incomplete for {turn.gaps} source entries."
-    lead = "Review the sources with incomplete coverage." if turn.gaps else ""
+        unit = "source entry" if turn.gaps == 1 else "source entries"
+        summary += f" Coverage is incomplete for {turn.gaps} {unit}."
     draft = turn.plan.pop("draft", None) or engine.empty_answer()
     if n := turn.plan.get("examples"):
         unit = "quotation" if "selected_evidence" in turn.plan else "matching record"
         if n != 1:
             unit += "s"
-        summary += f" The narrative uses {n} representative {unit}."
+        if "selected_evidence" in turn.plan and not draft.get("claims"):
+            summary += f" No answer was verified from {n} representative {unit}."
+        else:
+            summary += f" The narrative uses {n} representative {unit}."
     if draft.get("summary"):
         summary += " " + draft["summary"]
     draft["summary"] = summary
-    draft["lead"] = draft.get("lead") or lead
-    complete_turn(turn, draft)
+    complete_turn(turn, review_answer(turn, draft))
+
+
+def review_answer(turn, answer):
+    """Keep unchecked model prose out of new, resumed and saved selections."""
+    lead = "Review the sources with incomplete coverage." if turn.gaps else ""
+    if "selected_evidence" in turn.plan:
+        if not lead and not answer.get("claims"):
+            lead = "Ask a more specific question about the selected evidence."
+        return answer | {"lead": lead, "clarification": ""}
+    return answer | {"lead": answer.get("lead") or lead}

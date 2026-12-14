@@ -17,7 +17,7 @@ from core.evidence.queries import scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisResult, ChatMatch, ChatSource, ChatTurn, EvidenceChat
 
-from . import ai, checkpoints, corpus, selected
+from . import ai, checkpoints, corpus, full_review, selected
 from .search_scope import FULL_REVIEW_VERSION, review_restart_code
 
 
@@ -320,7 +320,7 @@ def inspect_turn(turn, *, read=None):
             run__operation="native_text",
         ).exists():
             return None
-    answer = turn.answer
+    answer = full_review.review_answer(turn, turn.answer) if selection else turn.answer
     resolved = []
     claims = answer.get("claims", [])
     keys = {ref["key"] for claim in claims for ref in claim["citations"]}

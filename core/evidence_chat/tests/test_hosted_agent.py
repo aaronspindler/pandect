@@ -299,6 +299,7 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
                 )
             return self.decision(
                 "answer",
+                lead="Check the dispatch log for a driver name.",
                 claims=[
                     {
                         "text": (
@@ -357,6 +358,7 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
             reverse("core:chat:reply", args=[turn.case_id, turn.chat_id, turn.pk])
         )
         self.assertContains(reply, "Driver field blank.")
+        self.assertContains(reply, "Check the dispatch log for a driver name.")
         self.assertContains(reply, "1 failed check")
         self.assertContains(reply, "Search indexing failed at cutoff")
         self.assertContains(reply, "Evidence cutoff")

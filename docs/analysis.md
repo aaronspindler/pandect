@@ -264,7 +264,9 @@ Enter a question and choose **Review selection**, or choose **Prepare a
 summary** for an editable draft. Check the source links, versions, ranges,
 partial coverage and model destination. **Send** starts a shared chat. The
 Agent reviews the selected text in batches. The narrative uses up to eight
-representative quotations. Open the reply for the cited matches and gaps.
+representative quotations. Only claims that pass citation and support checks
+appear in the narrative. Pandect supplies any suggested next check. Open the
+reply for cited matches and coverage gaps even when no claim passes.
 A match can support, contradict or qualify an answer. For example, a later
 message can change an earlier plan, and two accounts can mention the same
 name while leaving the person's identity unresolved.
