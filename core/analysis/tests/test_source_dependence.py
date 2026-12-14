@@ -1,0 +1,390 @@
+"""Contrary source reviews stay with one exact, authorized pair."""
+
+from unittest.mock import patch
+
+from django.core.exceptions import ValidationError
+from django.core.files.base import ContentFile
+from django.http import Http404
+from django.test import TestCase, override_settings
+from django.urls import reverse
+
+from cases.models import CaseMembership
+from core.analysis.navigation import finding_url, run_url
+from core.analysis.services import start_run
+from core.analysis.source_dependence import compare_sources
+from core.analysis.source_picker import source_choices
+from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.sources import selection, source_id
+from core.analysis.tests.report_fixtures import ReportTestMixin
+from core.analysis.tests.test_gateway import CONFIG
+from core.analysis.tests.testing import external_grant_kwargs, mock_worker_operation
+from core.analysis.worker import process_run
+from core.models import AnalysisResult, AnalysisReview, AnalysisRun
+from document.models import DocumentEvidence
+from phone.models import (
+    CallEvidenceAttachment,
+    CommunicationContext,
+    TextMessageEvidence,
+)
+from text.models import TextEvidence
+
+PASSAGE = "The night ferry was diverted to the west dock"
+
+
+class SourceDependenceTests(ReportTestMixin, TestCase):
+    def setUp(self):
+        super().setUp()
+        self.login("editor")
+
+    def note(self, title, body=PASSAGE):
+        return self._record(TextEvidence, {}, {"title": title, "body": body})
+
+    def document(self, name):
+        return self._record(
+            DocumentEvidence,
+            {},
+            {
+                "title": f"Publication {name}",
+                "source": f"Press desk {name}",
+                "file": ContentFile(f"Notice. {PASSAGE}.".encode(), name=name),
+            },
+        )
+
+    def start(self, *tokens, operation="source_dependence", **kwargs):
+        return start_run(
+            self.users["editor"],
+            self.case.pk,
+            operation,
+            [selection(token) for token in tokens],
+            **kwargs,
+        )[0]
+
+    def complete(self, *tokens, **kwargs):
+        run = self.start(*tokens, **kwargs)
+        with patch("core.analysis.gateway.GatewayClient.infer") as infer:
+            process_run(run.pk)
+        infer.assert_not_called()
+        run.refresh_from_db()
+        self.assertEqual(run.status, "complete", run.error_code)
+        return run
+
+    def review(
+        self, run, index=0, decision="accepted", revision="", comment="Same release"
+    ):
+        return self.client.post(
+            reverse(
+                "core:analysis:source_review",
+                args=[self.case.pk, run.pk],
+                query={"finding": index + 1},
+            ),
+            {"decision": decision, "comment": comment, "revision": revision},
+        )
+
+    def test_files_partial_quotation_and_independently_similar_account(self):
+        original, copy = self.document("wire.txt"), self.document("edition.txt")
+        cited = self.note(
+            "Local report", f"On Wednesday: {PASSAGE.lower()}! Check returns."
+        )
+        similar = self.note(
+            "Later account", "Another late boat arrived at the west dock on Tuesday."
+        )
+        extracted = self.complete(f"document:{original.pk}", operation="native_text")
+        AnalysisRun.objects.filter(pk=extracted.pk).update(status="partial")
+        version = f"document:{original.pk}:-:{extracted.result.pk}"
+        with self.assertRaisesMessage(ValidationError, "one version"):
+            self.start(version, f"document:{original.pk}")
+        run = self.complete(
+            version, f"document:{copy.pk}", f"text:{cited.pk}", f"text:{similar.pk}"
+        )
+        result = run.result
+        self.assertFalse(result.provenance["external_processing"])
+        self.assertEqual(result.provenance["source_inputs"], run.inputs)
+        self.assertEqual(result.findings.count(), 0)
+        self.assertEqual(result.data["metrics"]["Wording pairs compared"], 3)
+        byte_pair, quote, *others = result.data["items"]
+        self.assertEqual(byte_pair["values"]["File SHA-256"], original.sha256)
+        self.assertEqual(quote["label"], "Shared wording")
+        first, second = quote["anchors"]
+        self.assertEqual(first["derived_result_id"], str(extracted.result.pk))
+        self.assertTrue(first["extraction_ranges"])
+        self.assertEqual(cited.body[second["start"] : second["end"]], PASSAGE.lower())
+        self.assertEqual([item["label"] for item in others], ["Origin unresolved"] * 4)
+        DocumentEvidence.objects.filter(pk=original.pk).update(source="Later label")
+        page = self.client.get(finding_url(self.case.pk, run.pk, 0))
+        self.assertContains(page, "Partial extraction")
+        for item in (original, copy):
+            self.assertContains(page, item.source)
+            self.assertContains(page, self.url("detail", item, "document"))
+        self.assertContains(page, original.sha256)
+        page = self.client.get(finding_url(self.case.pk, run.pk, 1))
+        self.assertContains(page, PASSAGE)
+        self.assertContains(page, PASSAGE.lower())
+        self.assertContains(page, "Open original")
+        self.assertEqual(DocumentEvidence.objects.count(), 2)
+
+    def test_audio_byte_domain_and_off_page_additions(self):
+        document, call = self.document("audio.bin"), self.call()
+        audio = self._record(
+            CallEvidenceAttachment,
+            {},
+            {
+                "phone_call": call,
+                "file": ContentFile(document.file.read(), name="call.wav"),
+            },
+        )
+        transcript = self._record(
+            CallEvidenceAttachment,
+            {},
+            {
+                "phone_call": call,
+                "transcript": PASSAGE,
+            },
+        )
+        tokens = [f"phone-call:{call.pk}:{item.pk}" for item in (audio, transcript)]
+        choices = source_choices(self.case, "source_dependence", selected=tokens)
+        self.assertEqual([key for key, _ in choices.retained], tokens)
+        self.assertIn("call.wav", dict(choices)[tokens[0]])
+        with patch("core.analysis.source_picker.SOURCE_PAGE_SIZE", 1):
+            page = source_choices(self.case, "source_dependence", selected=tokens)
+        self.assertEqual(page.retained, choices.retained)
+        with self.assertRaisesMessage(ValidationError, "call recording"):
+            self.start(f"document:{document.pk}", f"phone-call:{call.pk}")
+        run = self.complete(f"document:{document.pk}", *tokens)
+        self.assertEqual(run.result.data["metrics"]["File pairs compared"], 1)
+        self.assertEqual(
+            run.result.data["items"][0]["values"]["File SHA-256"], audio.audio_sha256
+        )
+        self.assertNotEqual(audio.audio_sha256, audio.sha256)
+        self.assertContains(
+            self.client.get(run_url(self.case.pk, run.pk)), f"#attachment-{audio.pk}"
+        )
+
+    def test_imported_template_and_competing_decisions_preserve_both_reasons(self):
+        template = "Please include the reference number on all further correspondence"
+        export = self.document("export.txt")
+        message = self._record(
+            TextMessageEvidence,
+            {},
+            {
+                "title": "Request",
+                "sender": self.person,
+                "recipient": self.person,
+                "body": f"Refund request. {template}.",
+            },
+        )
+        CommunicationContext.objects.create(
+            case=self.case,
+            message=message,
+            source_document=export,
+            source_sha256=export.sha256,
+            source_row=42,
+            source_start=5,
+            source_end=15,
+            parser_version="synthetic.v1",
+            timezone="UTC",
+            raw_sender="Synthetic",
+        )
+        other = self.note("Repair", f"Inspection report. {template}.")
+        run = self.complete(f"text-message:{message.pk}", f"text:{other.pk}")
+        url = run_url(self.case.pk, run.pk)
+        self.assertContains(
+            self.client.get(url), "Imported from Publication export.txt · Export row 42"
+        )
+        self.assertEqual(self.review(run, comment="  ").status_code, 400)
+        self.assertEqual(self.review(run, index=222).status_code, 404)
+        self.assertFalse(AnalysisReview.objects.exists())
+        self.assertEqual(self.review(run).status_code, 302)
+        first = run.result.reviews.get()
+        self.login("owner")
+        rejected = {
+            "decision": "rejected",
+            "comment": "Only a common template <script>",
+        }
+        conflict = self.review(run, **rejected)
+        self.assertContains(conflict, "Another review was saved", status_code=409)
+        self.assertContains(
+            conflict, "Only a common template &lt;script&gt;", status_code=409
+        )
+        self.assertEqual(run.result.reviews.count(), 1)
+        self.assertEqual(
+            self.review(run, revision=first.pk, **rejected).status_code, 302
+        )
+        self.login("viewer")
+        reviewed = self.client.get(url)
+        for text in (
+            "Rejected",
+            "Only a common template &lt;script&gt;",
+            "Accepted",
+            "Same release",
+            "owner",
+            "editor",
+        ):
+            self.assertContains(reviewed, text)
+        self.assertNotContains(reviewed, "Save decision")
+        self.assertEqual(self.review(run).status_code, 403)
+        self.assertEqual(run.result.reviews.count(), 2)
+
+    def test_chains_and_cycles_never_propagate_review_or_imply_independence(self):
+        tokens = [f"text:{self.note(str(i), f'Account {i}').pk}" for i in range(3)]
+        run = self.complete(*tokens)
+        for index in (0, 1):
+            self.assertEqual(
+                self.review(run, index, comment="Reported common bulletin").status_code,
+                302,
+            )
+        overview = self.client.get(run_url(self.case.pk, run.pk))
+        self.assertContains(overview, "Unreviewed", count=1)
+        self.assertEqual(self.review(run, 2).status_code, 302)
+        cycle = self.client.get(run_url(self.case.pk, run.pk))
+        self.assertContains(cycle, "Shared source · Accepted", count=3)
+        self.assertContains(cycle, "never establishes independent support")
+        latest = run.result.reviews.get(item_index=2)
+        self.assertEqual(
+            self.review(run, 2, "unresolved", latest.pk, "Unverified").status_code, 302
+        )
+        self.assertContains(
+            self.client.get(run_url(self.case.pk, run.pk)), "Shared source · Unresolved"
+        )
+        successor = self.complete(*tokens, previous_run=run)
+        self.assertFalse(successor.result.reviews.exists())
+        self.assertContains(self.review(run), "Review closed", status_code=409)
+        self.assertEqual(run.result.reviews.count(), 4)
+
+    @override_settings(PANDECT_AI_GATEWAY=CONFIG)
+    def test_claim_warning_requires_current_acceptance_and_relevant_quotations(self):
+        for claim_text, support_text, relevant in (
+            (PASSAGE, PASSAGE, True),
+            ("The harbour closed.", "The harbour is shut.", False),
+        ):
+            footer = "Please do not reply to this automated response"
+            message = self._record(
+                TextMessageEvidence,
+                {},
+                {
+                    "title": "Claim",
+                    "sender": self.person,
+                    "recipient": self.person,
+                    "body": f"{claim_text} Update. {footer}",
+                },
+            )
+            report = self.note("Notice", f"{support_text} Notice. {footer}")
+            second = self.note("Dispatch", f"{support_text} Dispatch. {footer}")
+            context = self.note("Other comparison input", "Unrelated background.")
+            # An earlier common passage is longer than the footer in the first pair.
+            tokens = (
+                f"text-message:{message.pk}",
+                f"text:{report.pk}",
+                f"text:{second.pk}",
+            )
+            comparison = self.complete(*tokens, f"text:{context.pk}")
+            claim = self.start(
+                *tokens,
+                operation="claim_comparison",
+                parameters={
+                    "claim": {
+                        "source_id": source_id(selection(tokens[0])),
+                        "start": 0,
+                        "end": len(claim_text),
+                    },
+                },
+                **external_grant_kwargs(self.case, "claim_comparison"),
+            )
+            reply = {
+                "items": [
+                    {
+                        "source_id": source_id(selection(token)),
+                        "status": "supporting",
+                        "quote": support_text,
+                        "reason": "Also reports the event.",
+                    }
+                    for token in tokens[1:]
+                ]
+            }
+            with patch("core.analysis.gateway.GatewayClient.infer", return_value=reply):
+                process_run(claim.pk)
+            url = run_url(self.case.pk, claim.pk)
+            initial = self.client.get(url)
+            self.assertContains(initial, "Potentially supporting")
+            self.assertNotContains(initial, "View source review")
+            self.assertEqual(self.review(comparison).status_code, 302)
+            self.assertEqual(self.review(comparison, 1).status_code, 302)
+            if relevant:
+                with patch(
+                    "core.analysis.source_reviews.resolve_active_inputs",
+                    wraps=resolve_active_inputs,
+                ) as resolve:
+                    self.assertContains(
+                        self.client.get(url), "View source review", count=2
+                    )
+                    resolve.assert_called_once_with(comparison, self.case)
+                    self.client.post(self.url("archive", context))
+                    self.assertNotContains(self.client.get(url), "View source review")
+                    self.assertEqual(resolve.call_count, 2)
+                self.client.post(self.url("restore", context))
+                self.assertEqual(
+                    self.review(
+                        comparison,
+                        decision="rejected",
+                        revision=comparison.result.reviews.get(item_index=0).pk,
+                    ).status_code,
+                    302,
+                )
+                self.assertContains(self.client.get(url), "View source review", count=1)
+            else:
+                self.assertNotContains(self.client.get(url), "View source review")
+
+    def test_bounds_and_cross_case_inputs(self):
+        tokens = [f"text:{self.note(str(i), 'one ' * 1250).pk}" for i in range(9)]
+        for selection_tokens in (tokens[:1], tokens):
+            with self.assertRaisesMessage(ValidationError, "2–8"):
+                self.start(*selection_tokens)
+        with self.assertRaisesMessage(ValidationError, "5,000"):
+            self.start(tokens[0], f"text:{self.note('Oversized', 'word ' * 5001).pk}")
+        foreign = self._record(
+            TextEvidence,
+            {"title": "Foreign", "body": PASSAGE},
+            {
+                "case": self.other_case,
+                "uploaded_by": self.users["outsider"],
+            },
+        )
+        with self.assertRaises(Http404):
+            self.start(tokens[0], f"text:{foreign.pk}")
+        run = self.complete(*tokens[:8])
+        self.assertEqual(len(run.result.data["items"]), 28)
+        self.assertEqual(run.result.data["metrics"]["Wording pairs compared"], 28)
+
+    def test_archive_tamper_and_revocation_block_review_download_and_publication(self):
+        first, second = self.note("First"), self.note("Second")
+        tokens = (f"text:{first.pk}", f"text:{second.pk}")
+        run = self.complete(*tokens)
+        queued = self.start(*tokens)
+        detail = run_url(self.case.pk, run.pk)
+        download = reverse("core:analysis:download", args=[self.case.pk, run.pk])
+        self.assertEqual(self.client.get(download).status_code, 200)
+        self.client.post(self.url("archive", second))
+        self.assertEqual(process_run(queued.pk), "source_archived")
+        self.assertNotContains(self.client.get(detail), PASSAGE)
+        self.assertEqual(self.client.get(download).status_code, 404)
+        self.assertEqual(self.review(run).status_code, 409)
+        self.client.post(self.url("restore", second))
+        TextEvidence.objects.filter(pk=second.pk).update(body="Tampered")
+        self.assertContains(self.client.get(detail), "Result withheld")
+        self.assertEqual(self.review(run).status_code, 409)
+        TextEvidence.objects.filter(pk=second.pk).update(body=second.body)
+        self.assertContains(self.client.get(detail), PASSAGE)
+        pending = self.start(*tokens)
+
+        def revoke(sources, parameters):
+            CaseMembership.objects.filter(
+                case=self.case, user=self.users["editor"]
+            ).delete()
+            return compare_sources(sources, parameters)
+
+        with mock_worker_operation(pending, revoke):
+            self.assertEqual(process_run(pending.pk), "access_removed")
+        self.assertFalse(AnalysisResult.objects.filter(run=pending).exists())
+        self.assertEqual(self.review(run).status_code, 404)
+        self.assertEqual(self.client.get(detail).status_code, 404)
+        self.assertEqual(self.client.get(download).status_code, 404)
+        self.assertFalse(AnalysisReview.objects.exists())

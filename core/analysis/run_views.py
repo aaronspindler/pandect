@@ -7,6 +7,7 @@ from uuid import uuid4
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Page, Paginator
+from django.db import transaction
 from django.http import Http404, HttpResponse
 from django.shortcuts import redirect
 from django.urls import reverse
@@ -15,7 +16,7 @@ from django.views.decorators.http import (
     require_safe,
 )
 
-from cases.permissions import case_context, case_role, get_case
+from cases.permissions import case_context, case_role, get_case, require_verified_email
 from config.access import product_login_required
 from core.analysis.address_estimates import (
     require_current_geocode_reviews,
@@ -51,13 +52,19 @@ from core.analysis.retries import (
 )
 from core.analysis.services import cancel_run, case_run
 from core.analysis.source_resolution import resolve_active_inputs
+from core.analysis.source_reviews import (
+    SourceReviewForm,
+    add_claim_warnings,
+    add_reviews,
+    current_comparisons,
+)
 from core.analysis.transcription_compare_views import (
     add_word_playback,
     comparison_result_context,
 )
 from core.evidence.citation_navigation import citation_navigation_context
 from core.important.navigation import return_params
-from core.models import AnalysisResult, AnalysisRun
+from core.models import AnalysisResult, AnalysisReview, AnalysisRun
 from geo.analysis import presentation as geo_presentation
 from geo.map_tiles import map_tile_context
 from people.models import Person
@@ -341,7 +348,11 @@ def _add_result(request, context, inputs, writing, history, finding_history):
             finding_history=finding_history,
         ).context()
     )
-    if run.operation == "transcription":
+    if run.operation == "source_dependence":
+        add_reviews(request, context)
+    elif run.operation == "claim_comparison":
+        add_claim_warnings(case, result, context["items"])
+    elif run.operation == "transcription":
         add_word_playback(
             case,
             run,
@@ -483,6 +494,10 @@ def _add_run_actions(request, context):
 def detail(request, case_id, run_id):
     case = get_case(request.user, case_id)
     run = case_run(case, run_id)
+    return _detail(request, case, run)
+
+
+def _detail(request, case, run, *, review_form=None, status=200):
     writing = writing_scope(run.operation, run.parameters)
     inputs = _run_inputs(case, run, writing, request.GET)
     history = history_query(request.GET)
@@ -528,7 +543,55 @@ def detail(request, case_id, run_id):
     else:
         context.update(citation_navigation_context(request))
     _add_run_actions(request, context)
-    return render_live(request, "core/analysis/detail.html", context)
+    if review_form is not None:
+        context["review_form"] = review_form
+    return render_live(request, "core/analysis/detail.html", context, status=status)
+
+
+@product_login_required
+@require_POST
+@transaction.atomic
+def source_review(request, case_id, run_id):
+    case = get_case(request.user, case_id, edit=True, lock=True)
+    require_verified_email(request.user)
+    run = case_run(case, run_id)
+    if run.operation != "source_dependence":
+        raise Http404("Comparison unavailable.")
+    result = current_comparisons(case).filter(run=run).first()
+    if not result:
+        return _detail(request, case, run, status=409)
+    try:
+        index = int(request.GET.get("finding", "")) - 1
+        if not 0 <= index < len(result.data["items"]):
+            raise ValueError
+    except ValueError:
+        raise Http404("Comparison unavailable.") from None
+    try:
+        resolve_active_inputs(run, case)
+    except AnalysisError:
+        return _detail(request, case, run, status=409)
+    latest = result.reviews.filter(case=case, item_index=index).first()
+    form = SourceReviewForm(request.POST)
+    if request.POST.get("revision", "") != (str(latest.pk) if latest else ""):
+        form.add_error(
+            None, "Another review was saved. Check it before saving your decision."
+        )
+        return _detail(request, case, run, review_form=form, status=409)
+    if not form.is_valid():
+        return _detail(request, case, run, review_form=form, status=400)
+    AnalysisReview.objects.create(
+        case=case,
+        result=result,
+        item_index=index,
+        reviewed_by=request.user,
+        **form.cleaned_data,
+    )
+    messages.success(request, "Source review saved.")
+    return redirect(
+        finding_url(
+            case.pk, run.pk, index, history=result_navigation(request.GET, case.pk)
+        )
+    )
 
 
 @product_login_required

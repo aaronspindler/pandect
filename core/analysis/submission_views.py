@@ -239,7 +239,7 @@ def _needs_retained_choice(case, operation, origin, call_recording):
     source = origin.focused_source
     if origin.all_sources or source.count(":") != 1:
         return False
-    if call_recording:
+    if call_recording or operation == "source_dependence" and origin.kind in CALL_KINDS:
         return True
     if origin.kind not in EXTRACTIONS_BY_KIND or (
         operation not in TEXT_OPERATIONS and operation not in COORDINATE_OPERATIONS

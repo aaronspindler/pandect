@@ -222,6 +222,35 @@ Call duplication uses the audio-byte hash. Unknowns and time
 exclusions remain visible. Times use the account timezone with explicit UTC
 labels for hourly analysis.
 
+### Check source independence
+
+Use **Case Tools → Analyze evidence → Check source independence** before
+counting several accounts as corroboration. Choose two to eight active
+originals. Select a saved extraction to check both the original file and
+its wording. For a call, select a recording, supplied transcript or saved
+transcription. Choose only one version of each original or call addition.
+
+The local check shows matching file groups first, then shared passages and
+the remaining pairs. File matches use the same SHA-256 checksums as the
+exact-byte report, including recording bytes for call additions. Wording
+uses [Find repeated wording](analysis-communications.md#supported-text-operations)
+with an eight-word minimum, up to 5,000 words or numbers per source and
+100,000 characters total. Check both quotations in context. A template or
+quoted passage can explain a match. Partial extractions can omit material.
+
+Open a pair to inspect its originals, collection details and any available
+primary message export row. The comparison keeps the reported source and
+collection time at processing. **Review pair** lets owners and editors
+accept a shared source, reject it or leave it unresolved. Give the reason,
+including any reported common source or contrary evidence. Viewers can
+inspect decisions, reviewers and earlier reasons. A rejected link, missing
+match, chain or cycle never establishes independent support.
+
+Decisions apply to the selected pair in that result. A newer equivalent
+comparison closes review on the earlier version and starts with no decisions.
+Archiving or losing an input withholds the result and download. The download
+contains the original comparison. Open the saved result for review history.
+
 ## Retained processing
 
 New uploads, manually added evidence, call additions and newly published

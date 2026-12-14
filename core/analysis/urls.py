@@ -86,6 +86,11 @@ urlpatterns = [
     ),
     path("<uuid:run_id>/download/", output_views.download, name="download"),
     path(
+        "<uuid:run_id>/source-review/",
+        run_views.source_review,
+        name="source_review",
+    ),
+    path(
         "<uuid:run_id>/sources/<uuid:source_id>/audio/",
         output_views.audio,
         name="audio",

@@ -52,6 +52,12 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "source_dependence":
+        from core.analysis.source_dependence import MAX_ORIGINALS
+
+        if not 2 <= len(selections) <= MAX_ORIGINALS:
+            raise ValidationError(f"Choose 2–{MAX_ORIGINALS} different originals.")
+
     if operation == "pair_authorship":
         from text.analysis.pair_comparison import selected_groups
         from text.analysis.pair_methods import MAX_DOCUMENT_CHARS

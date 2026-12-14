@@ -8,7 +8,12 @@ from core.analysis.presentation import prioritize_measurements
 def present(operation, items, formatter):
     for item in items:
         values = item.get("values", {})
-        if operation == "copied_text":
+        if operation == "source_dependence":
+            item["comparison_sources"] = item["sources"]
+            prioritize_measurements(
+                item, "File group" if "File group" in values else "Wording"
+            )
+        elif operation == "copied_text":
             item["comparison_sources"] = [
                 source for source in item["sources"] if source.get("excerpt")
             ]

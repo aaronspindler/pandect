@@ -45,6 +45,7 @@ RESULT_VIEWS = {
             "contact_writing_search",
             "full_writing_search",
             "copied_text",
+            "source_dependence",
             "text_topics",
             "content_events",
             "narrative_relationships",

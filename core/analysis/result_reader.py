@@ -416,6 +416,7 @@ class ResultReader:
         show_excerpt = self.run.operation in {
             "entities",
             "copied_text",
+            "source_dependence",
             "text_topics",
             "content_events",
             "message_leads",

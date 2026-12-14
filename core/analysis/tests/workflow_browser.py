@@ -1277,6 +1277,89 @@ class InvestigationWorkflowBrowserTests(BrowserTestCase):
                 retried = self.db(AnalysisRun.objects.get, previous_run=prior)
                 self.assertEqual(retried.batch_id, self.batch.pk)
 
+    def test_review_source_independence_with_keyboard_and_no_javascript(self):
+        passage = "The night ferry was diverted to the west dock"
+        for name in ("Wire release", "Morning edition"):
+            DocumentEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=name,
+                source=name,
+                file=SimpleUploadedFile(f"{name}.txt", passage.encode()),
+            )
+        for name, body in (
+            ("Harbour report", passage),
+            ("Local report", f"Update. {passage}."),
+        ):
+            TextEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=name,
+                body=body,
+            )
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(self.url("core:analysis:create", case_id=self.case.pk))
+                page.get_by_role("link", name="Check source independence").press(
+                    "Enter"
+                )
+                for name in (
+                    "Wire release",
+                    "Morning edition",
+                    "Harbour report",
+                    "Local report",
+                ):
+                    choice = page.get_by_role("checkbox", name=name)
+                    choice.focus()
+                    expect(choice).to_be_focused()
+                    choice.press("Space")
+                    expect(choice).to_be_checked()
+                page.get_by_role("button", name="Start analysis").press("Enter")
+                page.wait_for_url(re.compile(r"/analysis/[0-9a-f-]{36}/$"))
+                self.db(process_run, UUID(page.url.rstrip("/").split("/")[-1]))
+                page.reload()
+                expect(
+                    page.get_by_role("link", name="Matching file bytes")
+                ).to_be_visible()
+                self.capture_layouts(page, engine, "source-pairs")
+                page.get_by_role("link", name="Shared wording", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("heading", name="Shared source review")
+                ).to_be_visible()
+                page.get_by_role("link", name="Local report", exact=True).press("Enter")
+                expect(page.locator("#cited-passage")).to_have_text(passage)
+                page.get_by_role("link", name="Back to finding").press("Enter")
+                decision = page.get_by_role("radio", name="Reject a shared source")
+                decision.press("Space")
+                page.get_by_role("button", name="Save decision").press("Enter")
+                expect(page.get_by_role("alert")).to_contain_text(
+                    "Evidence for this decision"
+                )
+                expect(decision).to_be_checked()
+                reason = page.get_by_label("Evidence for this decision")
+                reason.fill("Both authors used the standard header.")
+                reason.focus()
+                expect(reason).to_be_focused()
+                self.capture_layouts(
+                    page,
+                    engine,
+                    "source-review",
+                    section=page.locator("#source-review-heading"),
+                )
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "source-review-dark")
+                page.emulate_media(color_scheme="light", forced_colors="active")
+                self.capture(page, engine, "source-review-forced-colors")
+                page.get_by_role("button", name="Save decision").press("Enter")
+                expect(page.get_by_text("Source review saved.")).to_be_visible()
+                expect(page.get_by_text("Rejected", exact=True)).to_be_visible()
+
     def test_account_returns_to_paged_preparation_history(self):
         CaseAnalysisBatch.objects.bulk_create(
             [

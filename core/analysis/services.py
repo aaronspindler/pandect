@@ -217,7 +217,13 @@ def start_run(
         and (
             writing
             or require_retained_inputs
-            or operation in {"claim_comparison", "journey_claims", "sighting_group"}
+            or operation
+            in {
+                "claim_comparison",
+                "journey_claims",
+                "sighting_group",
+                "source_dependence",
+            }
         )
         and (previous_run.operation != operation or previous_run.inputs != snapshots)
     ):
@@ -264,6 +270,12 @@ def start_run(
             return reused, False
         if operation == "claim_comparison":
             validate_selection(resolved, run.parameters)
+        elif operation == "source_dependence":
+            from core.analysis.source_dependence import (
+                validate_selection as validate_originals,
+            )
+
+            validate_originals(resolved)
         elif operation == "question_synthesis":
             from text.analysis.synthesis import records_for_selection
 

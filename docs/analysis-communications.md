@@ -132,6 +132,13 @@ unresolved. Owners and editors queue work. Current viewers can inspect available
 results. Archived or unavailable inputs stop processing and withhold saved
 results. Processing provides retry and download controls.
 
+For potentially supporting quotations, **View source review** links to a
+current [source independence review](analysis.md#check-source-independence)
+when an investigator accepted a direct dependency between the selected
+versions of the claim and support, or between two supporting sources.
+A reviewed passage match must overlap both quotations. The warning reflects
+current decisions and leaves the saved suggestion unchanged.
+
 ## Pairwise authorship comparison
 
 In **Case Tools → Analyze evidence → Compare two writing samples**, assign
