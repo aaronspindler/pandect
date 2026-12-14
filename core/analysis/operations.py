@@ -198,7 +198,7 @@ OPERATIONS = {
         "Compare a claim",
         compare_claim,
         COMPARISON_KINDS,
-        version="2",
+        version="3",
         inference="text",
         context_required=True,
         max_text_characters=CLAIM_CHARACTERS,

@@ -428,7 +428,7 @@ def index(request, case_id):
     imports = vehicle_import_work(request, case, history_page)
     calls = call_import_work(request, case, history_page)
     trips = trip_work(case, history_page)
-    search_index = search_index_status(case)
+    search_index = search_index_status(case, processing_actor_id=request.user.pk)
     search_pending = search_index["status"] == "queued"
     run_counts, analysis_run_counts = _run_counts(case_runs)
     checks = _check_work(

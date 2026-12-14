@@ -43,7 +43,7 @@ WINDOW = 1200
 
 
 def processing_coverage(case):
-    from core.case_search.indexing import search_index_status
+    from core.case_search.indexing import search_index_state
 
     statuses = (
         AnalysisRun.objects.filter(
@@ -54,7 +54,7 @@ def processing_coverage(case):
         .annotate(total=Count("pk"))
     )
     coverage = {row["status"]: row["total"] for row in statuses}
-    index_status = search_index_status(case, count_passages=False)["status"]
+    index_status = search_index_state(case)[1]
     if index_status in ("unprepared", "queued", "failed"):
         coverage["search_index"] = index_status
     return coverage

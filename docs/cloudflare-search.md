@@ -30,6 +30,17 @@ can still be highlighted. A metadata-only match opens the record. A direct
 message match opens its conversation at the message. **Back to case search**
 restores the query and filters from both kinds of reader.
 
+**Case search** shows verified passages first. Opening the form or applying
+filters without a search term skips the coverage check. If coverage is limited,
+**Check indexing status** opens the search section of Processing. The notice
+describes sources across the case, even when the query has type or date filters.
+Passage counts on the results page include only verified matches. If Pandect
+cannot check storage for an original, Case search stops checking further
+matches. The page keeps any passages verified so far and reports incomplete
+coverage even when no passage could be verified. If storage confirms an
+original is missing, Case search skips that passage and continues checking
+other matches. The warning appears before the next indexing pass.
+
 ## Configure the production namespace
 
 1. Use the private `openpandect` AI Search namespace for OpenPandect. For other
@@ -237,6 +248,13 @@ provider capacity. It admits 16 case lookups per account, 24 per case, and 36
 per installation. Each case in a cross-case search counts as one lookup.
 The rest of the sustained provider capacity serves indexing and retained work.
 
+Processing uses the same per-minute limits in a separate budget for local
+coverage checks. The page and its live updates share that budget. When it
+runs out, indexing status and history remain available. Reload Processing in
+a minute to check source and passage counts again. If the search destination
+is missing or differs from the saved index, Processing shows the saved status
+and recheck history. Ask an operator to check the configuration before retrying.
+
 Passages become searchable individually after indexing completes. Queries
 recheck membership, external service policy, the cutoff and exact source version and
 offset. Evidence chat uses the same locators to verify quotations. Narrative
@@ -252,11 +270,38 @@ under recheck can still supply results after Pandect verifies the current source
 An indexing request can time out while removing an obsolete passage. The panel
 reports the indexing error and shows how many known passages await removal.
 
+Source totals use the current eligible case inventory. Each original,
+attachment, extraction passage, finding, report or other eligible record counts
+once, regardless of how many passages it supplies. Processing groups the
+sources by type and shows how many have an indexed passage, including those
+with unfinished, failed or rechecking passages. The remaining sources are
+pending their first passage, omitted with no passage pending, or unavailable
+since indexing. These counts come from local indexing state. A finished index
+does not establish that every original has searchable content or is still
+available. A file may contribute only metadata.
+
+Reports that use an archived original stay out of the coverage totals until
+the original is restored. Archiving an export also excludes the messages,
+calls and vehicle locations it supplied, along with their call attachments,
+trips and analysis results. A message from overlapping screenshots counts
+once while at least one verified screenshot remains active. The evidence
+used to confirm its sent time and any export that supplied that evidence
+must also be active. The imported records keep their own archive status in
+Evidence.
+
+If the inventory takes longer than one second to check, the page reports the
+incomplete check and keeps verified results. Reload Processing to try again.
+
 If Pandect cannot check storage for an original or a contributor to a passage,
 the worker keeps its receipt and retries after 15, 60 and 240 seconds.
 Processing shows incomplete coverage if those retries fail. Restore access to
 the files and select **Resume indexing**. A confirmed missing original still
 retires the affected passage.
+The worker remembers when a previously indexed source could no longer be
+verified, even after the last passage is removed. Restore access to the
+originals and use **Recheck and resync index** to prepare fresh passages.
+Older removals without that history appear as omissions. New checks clear
+the unavailable status when the worker can verify the source again.
 
 Case owners and editors can select **Recheck and resync index**, including while
 ordinary indexing is underway. The worker compares the current eligible case
