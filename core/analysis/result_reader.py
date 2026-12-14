@@ -43,6 +43,7 @@ from image.analysis.presentation import (
     previews_by_result,
     visible_structure,
 )
+from image.previews import marked_preview_region
 from phone.analysis import presentation as phone_presentation
 from phone.models import CommunicationContext
 
@@ -505,6 +506,17 @@ class ResultReader:
                 sent_at=sent_at,
                 reported_day=None if sent_at else reported_message_day(message),
             )
+        if (
+            self.run.operation == "image_similarity"
+            and self.run.status != "unsupported"
+        ):
+            preview = reverse(
+                "core:evidence:preview", args=[self.case.pk, "image", source.item.pk]
+            )
+            region = anchors[0].get("region") if anchors else None
+            link["image_preview"] = marked_preview_region(preview, region) or {
+                "url": preview
+            }
         self._add_recording(item, source, source_id, interval, values)
         return link
 

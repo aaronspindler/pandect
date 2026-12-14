@@ -413,7 +413,13 @@ def source_choices(
     reverse=False,
     extractions_by_kind=EXTRACTIONS_BY_KIND,
 ):
-    if operation in {"plate_ocr", "qr_codes", "audio_metadata", "transcription"}:
+    if operation in {
+        "plate_ocr",
+        "qr_codes",
+        "image_similarity",
+        "audio_metadata",
+        "transcription",
+    }:
         extractions_by_kind = {}
     choices = list(
         islice(

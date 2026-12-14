@@ -232,6 +232,22 @@ ANALYSES = {
         ),
         "walkthrough": CHRONOLOGY_WALKTHROUGH,
     },
+    "image_similarity": {
+        "label": "Compare two images",
+        "description": (
+            "Check for identical file bytes or review a possible crop, resize or "
+            "recompressed copy beside the two originals."
+        ),
+        "example": (
+            "A listing shows part of a delivery photo. Open both images and "
+            "inspect the points that line up around the loading bay."
+        ),
+        "setup": "Included for two JPEG or single-frame PNG files up to 16 MiB total.",
+        "limit": (
+            "Shared designs can match and small crops can be missed. Similarity "
+            "cannot establish origin or alteration."
+        ),
+    },
     "audio_metadata": {
         "label": "Inspect a recording",
         "description": (

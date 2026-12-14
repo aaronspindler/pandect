@@ -16,6 +16,8 @@ from image.analysis import MIN_OCR_WORD_SCORE
 
 
 def present(operation, items, formatter):
+    if operation == "image_similarity":
+        return [{"items": items}]
     groups = group_by_source(items)
     if operation == "image_metadata":
         for item in items:

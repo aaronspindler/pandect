@@ -58,6 +58,7 @@ RUN_DETAIL_LABELS = {
         "Map reference coverage",
     ),
     "location_quality": ("Source-row ordering discrepancy",),
+    "image_similarity": ("Image comparison inconclusive",),
     "movement_routines": (
         "Period A observation coverage",
         "Period B observation coverage",
