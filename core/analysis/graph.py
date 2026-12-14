@@ -61,6 +61,34 @@ def _valid_citation(anchor, sources):
     )
 
 
+def _cited_source(run, source, cache):
+    selection = next(entry for entry in run.inputs if entry["id"] == source.id)
+    (resolved,) = resolve_snapshots([selection], cache.case, cache=cache)
+    return resolved
+
+
+def _valid_entity(run, item, sources, cache):
+    """A derived entity quotes one exact span of one retained extraction."""
+    if run.operation != "entities" or not any(s.derived_result_id for s in sources):
+        return True
+    anchors = item.get("anchors", [])
+    if len(sources) != 1 or len(anchors) != 1:
+        return False
+    anchor = anchors[0]
+    start, end = anchor.get("start"), anchor.get("end")
+    if type(start) is not int or type(end) is not int or not 0 <= start < end:
+        return False
+    try:
+        source = _cited_source(run, sources[0], cache)
+    except AnalysisError, AttributeError, KeyError, TypeError, ValueError:
+        return False
+    return (
+        end <= len(source.text)
+        and source.text[start:end] == item.get("text")
+        and anchor == source.anchor(start=start, end=end)
+    )
+
+
 def _citation_url(case, page, finding, source):
     return reverse(
         "core:analysis:graph",
@@ -70,7 +98,7 @@ def _citation_url(case, page, finding, source):
     )
 
 
-def _reader(case, actor, finding, run, sources, source):
+def _reader(case, actor, finding, run, sources, source, cache):
     """Read only the selected original. Keep its citation if storage is unavailable."""
     raw = finding.raw_item
     row = source_reading(raw, finding.item_index, run, case, sources, source)
@@ -80,12 +108,7 @@ def _reader(case, actor, finding, run, sources, source):
     try:
         has_original_text = source.has_original_text
         if has_original_text or source.attachment:
-            selection = next(entry for entry in run.inputs if entry["id"] == source.id)
-            (source,) = resolve_snapshots(
-                [selection],
-                case,
-                cache=SourceResolutionCache(case, active_only=True, check_files=False),
-            )
+            source = _cited_source(run, source, cache)
         if has_original_text:
             row["excerpt"] = source_excerpt(source, row["anchors"])
         target, original, anchors, _, _ = citation_targets(
@@ -151,6 +174,7 @@ def investigation_graph(request, case_id):
     groups = {}
     reader = None
     unavailable = 0
+    cache = SourceResolutionCache(case, active_only=True, check_files=False)
     for finding, run, sources, warning in resolved_findings(
         case, page, references_only=True
     ):
@@ -162,6 +186,7 @@ def investigation_graph(request, case_id):
             or set(raw["source_ids"]) != by_id.keys()
             or not isinstance(raw.get("anchors", []), list)
             or not all(_valid_citation(a, by_id) for a in raw.get("anchors", []))
+            or not _valid_entity(run, raw, sources, cache)
         ):
             unavailable += 1
             continue
@@ -199,7 +224,9 @@ def investigation_graph(request, case_id):
             if active:
                 group["neighbor"] = True
             if current:
-                reader = _reader(case, request.user, finding, run, sources, source)
+                reader = _reader(
+                    case, request.user, finding, run, sources, source, cache
+                )
                 reader.update(
                     edge=edge,
                     warning=warning,

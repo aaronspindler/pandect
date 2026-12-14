@@ -18,6 +18,7 @@ from PIL import Image
 from cases.models import CaseMembership
 from core.analysis.catalogue import project_result
 from core.analysis.graph import FINDINGS_PER_PAGE, SOURCES_PER_FINDING
+from core.analysis.navigation import finding_url
 from core.analysis.source_resolution import resolve_snapshots
 from core.analysis.source_selection import snapshot_source_references
 from core.analysis.sources import source_item
@@ -279,26 +280,38 @@ class InvestigationGraphTests(EvidenceViewTestMixin, TestCase):
             "source_ids": [source.id],
             "anchors": [anchor],
         }
-        result = self.publish(operation="entities", inputs=inputs, items=[item])
+        second = source.anchor(start=6, end=11)
+        other = item | {"text": "12345", "anchors": [second]}
+        result = self.publish(operation="entities", inputs=inputs, items=[item, other])
         (group,) = self.groups()
         derived, *neighbors = group["edges"]
-        self.assertEqual(len(neighbors), 2)
+        self.assertEqual(len(neighbors), 3)
+        reader = self.client.get(neighbors[0]["url"]).context["reader"]
+        self.assertEqual(
+            reader["source_url"], finding_url(self.case.pk, prior.run_id, 1)
+        )
+        self.assertEqual(reader["anchors"][-1], self.items[1]["anchors"][0])
         selected = self.client.get(derived["url"])
         self.assertContains(selected, "Open cited version")
         self.assertContains(selected, "Cited region on the original image")
         (part,) = anchor["extraction_ranges"]
-        for ranges in (
+        bad_ranges = (
             [{}],
             [part | {"finding_index": -1}],
+            [part | {"finding_index": 1}],
+            [part | {"original_anchors": self.items[1]["anchors"]}],
             [part | {"original_anchors": None}],
             [part | {"original_anchors": [None]}],
             [part | {"original_anchors": [{}]}],
             [part | {"original_anchors": [{"source_id": source.id, "page": [1]}]}],
-        ):
-            with self.subTest(ranges=ranges):
-                anchor["extraction_ranges"] = ranges
+        )
+        invalid = [anchor | {"extraction_ranges": ranges} for ranges in bad_ranges]
+        # The entire second anchor is valid, but it does not cite "LOCAL".
+        for citation in [*invalid, second]:
+            with self.subTest(citation=citation):
+                item["anchors"] = [citation]
                 AnalysisResult.objects.filter(pk=result.pk).update(
-                    data={"items": [item]}
+                    data={"items": [item, other]}
                 )
                 (remaining,) = self.groups()
                 self.assertEqual(
