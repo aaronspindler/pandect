@@ -1,5 +1,7 @@
 <p class="search-index-stage"><strong>
-  {% if search_pending and search_index.reason %}
+  {% if search_index.coverage_issue == 'configuration' %}
+    Saved indexing status · {{ search_index.label }}
+  {% elif search_pending and search_index.reason %}
     Waiting to retry indexing
   {% elif search_pending and not search_index.provisioned %}
     Setting up the private search index
@@ -12,8 +14,24 @@
   {% endif %}
 </strong></p>
 {% if search_index.reason %}<p class="muted">{{ search_index.reason }}</p>{% endif %}
-{% if search_index.sources_in_scope is not None %}
+{% if search_index.coverage_issue == 'configuration' %}
+<p>Search is unavailable. Ask an operator to check the Cloudflare search configuration for this case.</p>
+{% elif search_index.coverage_issue == 'limit' %}
+<p>Search coverage checks have reached their limit. Reload this page in a minute for source and passage counts.</p>
+{% else %}
+{% if search_index.coverage_incomplete %}
+<p>The case coverage check did not finish. Reload this page to try again.</p>
+{% elif search_index.sources_in_scope is not None %}
 <p><strong>{{ search_index.sources_in_scope|floatformat:'0g' }}</strong> source{{ search_index.sources_in_scope|pluralize }} in scope for indexing</p>
+{% with coverage=search_index.coverage categories=search_index.categories %}
+<p>{{ search_index.documents|floatformat:'0g' }} with indexed passages{% if categories.indexed %} · <span class="muted">{{ categories.indexed }}</span>{% endif %}</p>
+{% if coverage.partial %}<p>{{ coverage.partial|floatformat:'0g' }} of these partially indexed or under recheck · <span class="muted">{{ categories.partial }}</span></p>{% endif %}
+{% if coverage.pending %}<p>{{ coverage.pending|floatformat:'0g' }} pending · <span class="muted">{{ categories.pending }}</span></p>{% endif %}
+{% if coverage.omitted %}<p>{{ coverage.omitted|floatformat:'0g' }} omitted · <span class="muted">{{ categories.omitted }}</span></p>{% endif %}
+{% if coverage.unavailable %}<p>{{ coverage.unavailable|floatformat:'0g' }} unavailable since indexing · <span class="muted">{{ categories.unavailable }}</span></p>{% endif %}
+{% if coverage.unavailable %}<p>Previously indexed sources could no longer be verified. Restore access to the originals, then {% if can_edit %}recheck and resync the index{% else %}ask an owner or editor to recheck the index{% endif %}.</p>{% endif %}
+{% if coverage.omitted %}<p>Omitted sources have no indexed passage and none pending.</p>{% endif %}
+{% endwith %}
 {% endif %}
 {% if search_pending and search_index.provisioned and search_index.preparing %}
 <p class="muted">Passage counts can grow during preparation.</p>
@@ -28,19 +46,20 @@
   {% endif %}
 </dl>
 {% endif %}
-{% if search_index.documents or search_index.checked_at or search_index.rechecking or search_index.pending_removal %}
+{% if search_index.checked_at or search_index.rechecking or search_index.pending_removal %}
 <p class="muted search-index-meta">
-  {% if search_index.documents %}<span>Indexed passages from {{ search_index.documents|floatformat:'0g' }} source{{ search_index.documents|pluralize }}</span>{% endif %}
   {% if search_index.rechecking %}<span>Rechecking {{ search_index.rechecking|floatformat:'0g' }} previously indexed passage{{ search_index.rechecking|pluralize }}</span>{% endif %}
   {% if search_index.pending_removal %}<span>{{ search_index.pending_removal|floatformat:'0g' }} passage{{ search_index.pending_removal|pluralize }} awaiting removal</span>{% endif %}
   {% if search_index.checked_at %}<span>Latest passage check <time datetime="{{ search_index.checked_at|date:'c' }}">{{ search_index.checked_at|date:'j M Y, H:i T' }}</time></span>{% endif %}
 </p>
 {% endif %}
+{% if search_index.provisioned %}<p class="muted">One source can supply several passages. Search checks each match against the current source.</p>{% endif %}
+{% endif %}
 {% if search_index.rechecked_at %}<p class="muted">Last full recheck completed <time datetime="{{ search_index.rechecked_at|date:'c' }}">{{ search_index.rechecked_at|date:'j M Y, H:i T' }}</time></p>{% endif %}
 {% if search_index.recheck_page is not None %}
 <p><strong>{% if search_index.can_retry %}Full index recheck interrupted.{% elif search_index.recheck_page == 0 %}Full index recheck queued.{% else %}Full index recheck in progress.{% endif %}</strong></p>
 {% endif %}
-{% if can_edit and search_index.index_id %}
+{% if can_edit and search_index.index_id and search_index.coverage_issue != 'configuration' %}
 {% if search_index.recheck_page is None %}<p class="muted" id="search-recheck-help">A full recheck restores missing passages and removes stale copies from this case’s Cloudflare index.{% if search_index.status == 'queued' %} Nudge indexing resumes interrupted work from its saved position.{% endif %}</p>{% endif %}
 <div class="actions search-index-actions">
 {% if search_index.recheck_page is None %}
