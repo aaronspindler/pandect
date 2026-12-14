@@ -326,6 +326,42 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             "metadata": metadata,
         }
 
+    @patch.object(cloudflare, "request")
+    def test_search_flags_a_missing_original_before_the_next_recheck(self, request):
+        doc, receipt = self.indexed_document()
+        (text,) = self.create_sources(1)
+        visible = self.complete_passage(text.pk)
+        self.deliver()
+        self.deliver()
+        self.assertEqual(self.index.status, "ready")
+        self.assertEqual(
+            material.source_coverage(self.case, self.index)[0], {"indexed": 2}
+        )
+        self.client.force_login(self.owner)
+        search = reverse("core:search:results", args=[self.case.pk])
+        missing = {"item": {"key": receipt.filename}, "text": doc.title}
+        request.return_value = {"chunks": [missing, missing]}
+        doc.file.storage.delete(doc.file.name)
+        with patch.object(
+            doc.file.storage, "exists", wraps=doc.file.storage.exists
+        ) as exists:
+            filtered = self.client.get(search, {"q": "dispatch", "type": "text"})
+            self.assertContains(filtered, "No verified passages found")
+            exists.assert_not_called()
+            response = self.client.get(search, {"q": "dispatch"})
+            exists.assert_called_once_with(doc.file.name)
+        self.assertContains(response, "Search coverage is incomplete.")
+        self.assertContains(response, "An original file is missing.")
+        self.assertNotContains(response, "No verified")
+        self.assertNotContains(response, doc.title)
+        verified = {"item": {"key": visible.filename}, "text": text.body}
+        for chunks in ([verified, missing], [missing, verified]):
+            request.return_value = {"chunks": chunks}
+            response = self.client.get(search, {"q": "dispatch"})
+            self.assertContains(response, "1 ranked passage returned.")
+            self.assertContains(response, "Search coverage is incomplete.")
+        self.assertTrue(self.items.filter(pk=receipt.pk, status="completed").exists())
+
     @patch.object(cloudflare, "ensure_instance")
     @patch.object(cloudflare, "request")
     def test_search_coverage_survives_removal_and_clears_after_resync(

@@ -19,9 +19,10 @@ from core.models import (
     HostedSearchSource,
 )
 from core.task_delivery import TaskDelivery, TaskStatus
+from core.usage_budget import reserve_request
 
 from . import r2
-from .cloudflare import configured_destination
+from .cloudflare import HostedSearchError, configured_destination
 from .lifecycle import (
     case_setting_changed,
     changed,
@@ -38,6 +39,13 @@ from .notices import NOTICES
 from .policy import authorize
 
 CLAIM_GRACE = timedelta(minutes=5)
+INDEX_LABELS = {
+    "disabled": "External services are off for this case or installation.",
+    "unprepared": "The private search instance is awaiting preparation.",
+    "queued": "Cloudflare search indexing is in progress.",
+    "ready": "Search indexing finished.",
+    "failed": "Cloudflare search indexing needs attention.",
+}
 
 
 def add_sources(case_id, source, ids):
@@ -179,7 +187,25 @@ def search_index_state(case):
     return index, status, code
 
 
-def search_index_status(case, *, count_passages=True):
+def _processing_coverage_issue(case, index, actor_id):
+    try:
+        authorize(case, index)
+    except HostedSearchError:
+        return "configuration"
+    if not reserve_request(
+        "processing-coverage",
+        actor_id,
+        case.pk,
+        installation_limit=36,
+        account_limit=16,
+        case_limit=24,
+        window=timedelta(minutes=1),
+    ):
+        return "limit"
+    return ""
+
+
+def search_index_status(case, *, count_passages=True, processing_actor_id=None):
     index, status, code = search_index_state(case)
     recheck = getattr(index, "recheck", None)
     if code == "search_unavailable":
@@ -192,7 +218,14 @@ def search_index_status(case, *, count_passages=True):
         )
     counts = {"documents": 0, "passages": 0}
     sources_in_scope = None
-    if index:
+    issue = (
+        _processing_coverage_issue(case, index, processing_actor_id)
+        if index and processing_actor_id is not None
+        else ""
+    )
+    if issue:
+        counts = {"coverage_incomplete": True, "coverage_issue": issue}
+    elif index:
         try:
             with timed_query(seconds=1, error_code="search_coverage_timeout"):
                 coverage, categories = source_coverage(case, index)
@@ -229,13 +262,7 @@ def search_index_status(case, *, count_passages=True):
             )
     return {
         "status": status,
-        "label": {
-            "disabled": "External services are off for this case or installation.",
-            "unprepared": "The private search instance is awaiting preparation.",
-            "queued": "Cloudflare search indexing is in progress.",
-            "ready": "Search indexing finished.",
-            "failed": "Cloudflare search indexing needs attention.",
-        }[status],
+        "label": INDEX_LABELS[status],
         "reason": reason,
         "provisioned": bool(index and index.provisioned),
         "sources_in_scope": sources_in_scope,

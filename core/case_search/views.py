@@ -27,9 +27,11 @@ from core.evidence.citation_navigation import citation_link
 from .cloudflare import HostedSearchError, check_deadline
 from .hosted import hits
 from .indexing import (
+    INDEX_LABELS,
     nudge_case_search,
     recheck_case_search,
     resume_case_search,
+    search_index_state,
     search_index_status,
 )
 from .material import kind_label
@@ -199,7 +201,11 @@ def results(request, case_id):
             limited = exc.code == "search_view_budget"
     incomplete = bool(warnings)
     if incomplete:
-        context["notice"] = NOTICES["search_storage_unavailable"]
+        context["notice"] = NOTICES[
+            "search_original_missing"
+            if warnings == {"search_original_missing"}
+            else "search_storage_unavailable"
+        ]
     elif "rows" in context:
         index = search_index_status(case, count_passages=False)
         context["notice"] = coverage_notice(index)
@@ -376,7 +382,9 @@ def retry(request, case_id):
     else:
         messages.info(
             request,
-            "Search indexing queued." if queued else search_index_status(case)["label"],
+            "Search indexing queued."
+            if queued
+            else INDEX_LABELS[search_index_state(case)[1]],
         )
     return redirect(
         reverse(

@@ -8,9 +8,11 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request
 from uuid import uuid4
 
-from django.db import transaction
+from django.contrib.messages import get_messages
+from django.db import connection, transaction
 from django.http import Http404
 from django.test import SimpleTestCase, TestCase, override_settings
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
@@ -32,7 +34,9 @@ from core.models import (
     ExtractedPassage,
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchSource,
+    UsageBudget,
 )
 from core.tests.testing import EvidenceViewTestMixin
 from geo.models import PointOfInterest, VehicleLocationEvidence
@@ -756,6 +760,97 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             ):
                 self.assertNotContains(response, hidden)
 
+    @patch("core.case_search.cloudflare.request")
+    def test_processing_coverage_limit_keeps_status_history_and_search(self, request):
+        self.setup_item()
+        self.login("viewer")
+        processing = reverse("core:analysis:processing", args=[self.case.pk])
+        with (
+            patch("core.usage_budget.reserve", return_value=False),
+            CaptureQueriesContext(connection) as queries,
+        ):
+            for headers in ({}, {"X-Pandect-Live": "1"}):
+                with self.subTest(headers=headers):
+                    response = self.client.get(
+                        processing, {"history": 1}, headers=headers
+                    )
+                    self.assertContains(response, "Reload this page in a minute")
+                    self.assertContains(
+                        response, "Cloudflare search indexing is in progress."
+                    )
+                    self.assertContains(response, 'id="processing-history"')
+                    self.assertNotContains(response, "Nudge indexing")
+                    self.assertNotContains(response, 'aria-label="Passage counts"')
+                    self.assertNotContains(response, "in scope for indexing")
+                    status = response.context["search_index"]
+                    self.assertTrue(status["coverage_incomplete"])
+                    self.assertIsNone(status.get("passages"))
+                    self.assertIsNone(status.get("documents"))
+        self.assertFalse(
+            any(HostedSearchItem._meta.db_table in q["sql"] for q in queries)
+        )
+        restored = self.client.get(processing)
+        self.assertContains(restored, "in scope for indexing")
+        self.assertEqual(restored.context["search_index"]["passages"], 1)
+        self.assertEqual(
+            dict(UsageBudget.objects.values_list("scope", "subject")),
+            {
+                "processing-coverage-account": str(self.users["viewer"].pk),
+                "processing-coverage-case": str(self.case.pk),
+                "processing-coverage-installation": "all",
+            },
+        )
+        request.assert_not_called()
+        request.return_value = self.response
+        result = self.client.get(
+            reverse("core:search:results", args=[self.case.pk]), {"q": "harbour"}
+        )
+        self.assertContains(result, "1 ranked passage returned.")
+        self.assertContains(result, "Check indexing status")
+
+    def test_processing_keeps_saved_status_when_search_configuration_changes(self):
+        self.setup_item()
+        HostedSearchRecheck.objects.create(
+            index=self.index, page=None, rechecked_at=timezone.now()
+        )
+        self.login("editor")
+        processing = reverse("core:analysis:processing", args=[self.case.pk])
+        for config in ({}, CONFIG | {"namespace": "changed"}):
+            with (
+                self.subTest(configured=bool(config)),
+                self.settings(PANDECT_CLOUDFLARE_SEARCH=config),
+                CaptureQueriesContext(connection) as queries,
+            ):
+                response = self.client.get(processing)
+                self.assertContains(response, "Saved indexing status")
+                self.assertContains(response, "Last full recheck completed")
+                self.assertContains(response, "check the Cloudflare search")
+                self.assertNotContains(response, "Nudge indexing")
+                self.assertNotContains(response, "Recheck and resync index")
+                self.assertNotContains(response, 'aria-label="Passage counts"')
+            self.assertFalse(
+                any(HostedSearchItem._meta.db_table in q["sql"] for q in queries)
+            )
+        self.assertFalse(UsageBudget.objects.exists())
+        self.assertContains(self.client.get(processing), "Recheck and resync index")
+
+    def test_noop_retry_reads_only_index_state(self):
+        self.setup_item()
+        self.login("editor")
+        with CaptureQueriesContext(connection) as queries:
+            response = self.client.post(
+                reverse("core:search:retry", args=[self.case.pk])
+            )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            [str(message) for message in get_messages(response.wsgi_request)],
+            ["Cloudflare search indexing is in progress."],
+        )
+        self.assertFalse(
+            any(HostedSearchItem._meta.db_table in q["sql"] for q in queries)
+        )
+        self.assertFalse(UsageBudget.objects.exists())
+
     @patch("core.case_search.indexing.source_coverage", wraps=material.source_coverage)
     @patch("core.case_search.cloudflare.request")
     def test_coverage_requires_a_successful_search(self, request, coverage):
@@ -807,6 +902,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             empty = self.client.get(search, {"q": "harbour"})
             self.assertNotContains(empty, "No verified")
             self.assertContains(empty, "Check indexing status")
+            progress = self.client.get(
+                reverse("core:analysis:processing", args=[self.case.pk])
+            )
+            self.assertContains(progress, "Reload this page to try again.")
+            self.assertContains(progress, 'aria-label="Passage counts"')
 
     @patch("core.case_search.cloudflare.request")
     def test_withdrawal_during_coverage_discards_hits_and_counts(self, request):

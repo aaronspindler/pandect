@@ -3,7 +3,7 @@
 from collections import Counter, defaultdict
 from datetime import datetime
 
-from django.contrib.postgres.aggregates import BoolOr
+from django.contrib.postgres.aggregates import BoolAnd, BoolOr
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, Now
 from django.urls import reverse
@@ -14,6 +14,7 @@ from core.evidence.source_clocks import message_event_clock
 from core.evidence.types import KIND_LABELS, KINDS
 from core.evidence_chat import corpus
 from core.models import HostedSearchSource
+from core.storage import MissingOriginal
 from geo.trip_models import VehicleTripSource
 from phone.models import ScreenshotMessageContext, ScreenshotMessageSource
 from socialmedia.models import SocialAccount
@@ -265,6 +266,16 @@ def _read(
                 return None
             values.pop("record_type")
         if surface == "finding":
+            if record_type := values.get("record_type"):
+                # Only a single cited original gives a finding its record type.
+                qs = (
+                    qs.filter(sources__case=case)
+                    .alias(
+                        originals=Count("sources__evidence_id", distinct=True),
+                        matching_kind=BoolAnd(Q(sources__kind=record_type)),
+                    )
+                    .filter(originals=1, matching_kind=True)
+                )
             if after := values.get("start"):
                 qs = qs.filter(result__run__created_at__gte=after)
             if before := values.get("end"):
@@ -421,6 +432,7 @@ def read(
     *,
     omit_record_notes=False,
     chat_scope=False,
+    warnings=None,
 ):
     try:
         found = _read(
@@ -432,6 +444,10 @@ def read(
             omit_record_notes=omit_record_notes,
             chat_scope=chat_scope,
         )
+    except MissingOriginal:
+        if warnings is not None:
+            warnings.add("search_original_missing")
+        return None
     except OSError:
         # Only a conclusive negative read may retire a passage receipt.
         raise HostedSearchError("search_storage_unavailable") from None

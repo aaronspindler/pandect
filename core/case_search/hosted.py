@@ -167,6 +167,7 @@ def hits(
                     through=through,
                     filters=filters,
                     chat_scope=chat_scope,
+                    warnings=warnings,
                 )
             except HostedSearchError as exc:
                 # Keep earlier hits only when the caller can flag partial coverage.

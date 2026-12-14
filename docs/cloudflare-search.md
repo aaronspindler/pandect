@@ -37,7 +37,9 @@ describes sources across the case, even when the query has type or date filters.
 Passage counts on the results page include only verified matches. If Pandect
 cannot check storage for an original, Case search stops checking further
 matches. The page keeps any passages verified so far and reports incomplete
-coverage even when no passage could be verified.
+coverage even when no passage could be verified. If storage confirms an
+original is missing, Case search skips that passage and continues checking
+other matches. The warning appears before the next indexing pass.
 
 ## Configure the production namespace
 
@@ -246,6 +248,13 @@ provider capacity. It admits 16 case lookups per account, 24 per case, and 36
 per installation. Each case in a cross-case search counts as one lookup.
 The rest of the sustained provider capacity serves indexing and retained work.
 
+Processing uses the same per-minute limits in a separate budget for local
+coverage checks. The page and its live updates share that budget. When it
+runs out, indexing status and history remain available. Reload Processing in
+a minute to check source and passage counts again. If the search destination
+is missing or differs from the saved index, Processing shows the saved status
+and recheck history. Ask an operator to check the configuration before retrying.
+
 Passages become searchable individually after indexing completes. Queries
 recheck membership, external service policy, the cutoff and exact source version and
 offset. Evidence chat uses the same locators to verify quotations. Narrative
@@ -281,7 +290,7 @@ must also be active. The imported records keep their own archive status in
 Evidence.
 
 If the inventory takes longer than one second to check, the page reports the
-incomplete check and keeps verified results. Refresh Processing to try again.
+incomplete check and keeps verified results. Reload Processing to try again.
 
 If Pandect cannot check storage for an original or a contributor to a passage,
 the worker keeps its receipt and retries after 15, 60 and 240 seconds.

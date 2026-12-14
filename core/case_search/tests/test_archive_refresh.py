@@ -12,7 +12,8 @@ from core.analysis.catalogue import project_result
 from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.worker import process_run
-from core.case_search import archive, cloudflare, lifecycle, material
+from core.case_search import archive, cloudflare, hosted, lifecycle, material
+from core.case_search.index_hooks import EVIDENCE_KINDS
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
 from core.models import (
@@ -110,7 +111,8 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
 
     def result(self, *originals):
         inputs = snapshot_sources(
-            self.case, [{"kind": "text", "id": item.pk} for item in originals]
+            self.case,
+            [{"kind": EVIDENCE_KINDS[type(item)], "id": item.pk} for item in originals],
         )
         run = AnalysisRun.objects.create(
             case=self.case,
@@ -137,6 +139,47 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         project_result(result)
         return result
 
+    @patch.object(cloudflare, "request")
+    def test_finding_type_filter_checks_cited_original_before_storage(self, request):
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic document",
+            file=ContentFile(b"Retained text", name="note.txt"),
+        )
+        text = self.text()
+        result = self.result(document, text)
+        excluded, matching = (
+            self.stage_receipt("finding", "", finding)
+            for finding in result.findings.order_by("item_index")
+        )
+        original = self.stage_receipt("original", "text", text)
+        filters = {"record_type": "text"}
+        # The second finding cites only the text, even though the run used both.
+        found = material.read(self.case, matching.source, filters=filters)
+        self.assertEqual(found.locator["evidence_id"], str(text.pk))
+        request.return_value = {
+            "chunks": [
+                {"item": {"key": excluded.filename}, "text": "CASE-100"},
+                {"item": {"key": original.filename}, "text": "café"},
+            ]
+        }
+        warnings = set()
+        with patch.object(
+            document.file.storage, "exists", side_effect=OSError
+        ) as probe:
+            hits = hosted.hits(
+                self.case,
+                self.owner,
+                "café",
+                filters=filters,
+                interactive=True,
+                warnings=warnings,
+            )
+        probe.assert_not_called()
+        self.assertFalse(warnings)
+        self.assertEqual([quote for _, _, quote in hits], ["café"])
+
     def test_report_coverage_distinguishes_archived_and_missing_originals(self):
         baseline = material.source_coverage(self.case, self.index)
         document = DocumentEvidence.objects.create(
@@ -157,7 +200,9 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(counts["indexed"], 1)
 
         self.archive(document, "document")
-        self.assertIsNone(material.read(self.case, report.source))
+        warnings = set()
+        self.assertIsNone(material.read(self.case, report.source, warnings=warnings))
+        self.assertFalse(warnings)
         self.assertEqual(material.source_coverage(self.case, self.index), baseline)
         self.stage_derivatives()
         report.source.refresh_from_db()
@@ -174,6 +219,8 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(categories["indexed"], "Saved analysis")
 
         document.file.storage.delete(document.file.name)
+        self.assertIsNone(material.read(self.case, restored.source, warnings=warnings))
+        self.assertEqual(warnings, {"search_original_missing"})
         restored.source.offset = 0
         lifecycle.prepare_window(self.case, restored.source)
         counts, categories = material.source_coverage(self.case, self.index)

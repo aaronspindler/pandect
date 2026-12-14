@@ -5,6 +5,9 @@ NOTICES = {
     "search_configuration": "Cloudflare AI Search needs an operator configuration.",
     "search_preparing": "Cloudflare is indexing this case. More passages may follow.",
     "search_unavailable": "Cloudflare AI Search is unavailable. Try again later.",
+    "search_original_missing": (
+        "Search coverage is incomplete. An original file is missing."
+    ),
     "search_storage_unavailable": (
         "Search coverage is incomplete. Check access to original files and retry."
     ),

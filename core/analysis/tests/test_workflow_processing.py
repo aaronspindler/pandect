@@ -717,6 +717,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                     f"{self.processing_url()}?outcome={outcome}#processing-history",
                 )
 
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
     def test_search_index_progress_is_case_scoped(self):
         indexed_source = self.text()
         self.text()
@@ -737,6 +738,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             case_key=self.case.pk,
             revision=self.case.external_ai_revision,
             provisioned=True,
+            **cloudflare.destination(),
         )
         checked_at = timezone.now()
 
