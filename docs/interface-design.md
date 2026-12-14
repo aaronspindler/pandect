@@ -27,7 +27,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   six quick matches with feedback while they load or when they are unavailable.
   Arrow keys and Enter select a result, and Escape closes suggestions.
   **Search all results** submits the typed query with the current filters. **Filter
-  passages** narrows the ranked results by record type or date. See
+  passages** narrows the ranked results by record type or date. Verified
+  passages appear before any case-wide coverage notice. **Check indexing
+  status** opens the source and passage counts in Processing. See
   [Cloudflare search](cloudflare-search.md) for index coverage and availability.
 - Hide hosted-only keyword fields when the case or installation disables
   search or the service lacks configuration. If a saved query cannot run,

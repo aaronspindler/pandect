@@ -11,12 +11,10 @@
 <p class="notice" role="status">{{ notice }}</p>
 <p>Filter evidence by type, person or state. You can also look up <a href="{% url 'people:list' case.pk %}">people</a> or <a href="{% url 'vehicle:list' case.pk %}">vehicles</a> locally.</p>
 {% else %}
-<p class="muted">Cloudflare AI Search returns up to 30 ranked passages from indexed case material. Archived originals are excluded.</p>
+<p class="muted">Cloudflare AI Search returns up to {{ result_limit }} ranked passages from indexed case material. Pandect checks each match against its active source.</p>
 {% include 'ui/components/form_errors.html' with form=search_form %}
 {% if search_form.q.errors %}<div id="case-query-errors">{{ search_form.q.errors }}</div>{% endif %}
-{% if notice %}<div class="notice case-search-notice" role="status"><p>{{ notice }}</p><a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a></div>
-{% elif index.status != 'ready' %}<div class="notice case-search-notice"><p>{{ index.label }}</p><a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a></div>
-{% elif not case_search_query and not search_form.errors %}
+{% if not case_search_query and not search_form.errors %}
   <section class="case-search-start" aria-labelledby="search-start-heading">
     <h2 id="search-start-heading">Find a passage in this case</h2>
     <p>Search for a name, place, or phrase such as <em>north entrance</em>.</p>
@@ -27,16 +25,19 @@
   <div class="case-search-filter-fields">{% for field in search_form %}{% if field.name != 'q' %}<div class="field">{{ field.label_tag }}{{ field }}{{ field.errors }}</div>{% endif %}{% endfor %}</div>
   <button type="submit" form="case-search" class="button button-secondary">Apply filters</button>{% if filters_applied or search_form.errors %} <a class="button button-secondary" href="{% url 'core:search:results' case.pk %}{% querystring q=case_search_query type=None start=None end=None %}">Clear filters</a>{% endif %}
 </details>
-{% if case_search_query and not notice and not search_form.errors %}
+{% if rows is not None %}
 <section aria-labelledby="passages-heading">
   <h2 id="passages-heading">Ranked passages</h2>
   {% if rows %}
     <p>{% if rows|length == result_limit %}Top {{ result_limit }} passages{% else %}{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned.{% endif %}</p>
     {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
   {% else %}
-    <div class="empty-state"><h3>No verified passages found</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>
+    <div class="empty-state"><h3>{% if notice %}No verified matches in the available passages{% else %}No verified passages found{% endif %}</h3><p>Try a shorter phrase or different spelling, or broaden your filters.</p></div>
   {% endif %}
 </section>
+{% endif %}
+{% if notice %}
+<p class="notice case-search-notice" role="status">{{ notice }} <a href="{% url 'core:analysis:processing' case.pk %}#case-search-index-progress">Check indexing status</a></p>
 {% endif %}
 {% endif %}
 {% endblock %}

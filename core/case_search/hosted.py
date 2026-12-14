@@ -45,6 +45,7 @@ def hits(
     deadline=None,
     omit_record_notes=False,
     chat_scope=False,
+    warnings=None,
 ):
     query = query.strip()
     if not query or len(query) > 2000 or not 1 <= limit <= 50:
@@ -158,14 +159,22 @@ def hits(
         ):
             continue
         if item_id not in materials:
-            materials[item_id] = material.read(
-                case,
-                item.source,
-                item.start,
-                through=through,
-                filters=filters,
-                chat_scope=chat_scope,
-            )
+            try:
+                materials[item_id] = material.read(
+                    case,
+                    item.source,
+                    item.start,
+                    through=through,
+                    filters=filters,
+                    chat_scope=chat_scope,
+                    warnings=warnings,
+                )
+            except HostedSearchError as exc:
+                # Keep earlier hits only when the caller can flag partial coverage.
+                if warnings is None or exc.code != "search_storage_unavailable":
+                    raise
+                warnings.add(exc.code)
+                break
         found = materials[item_id]
         if (
             found is None
