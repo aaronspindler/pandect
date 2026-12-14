@@ -10,7 +10,7 @@ from django.core.files.base import ContentFile
 from django.http import Http404
 from django.test import TestCase, override_settings
 from django.urls import reverse
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from cases.models import CaseMembership
 from core.analysis.errors import AnalysisError
@@ -26,7 +26,13 @@ from core.parsers import run_parser
 from core.tests.testing import EvidenceViewTestMixin
 from image.analysis.similarity import compare
 from image.models import ImageEvidence
-from image.tests.similarity_scenes import encoded, jpeg_recompression, scene, trials
+from image.tests.similarity_scenes import (
+    crop_trials,
+    encoded,
+    jpeg_recompression,
+    scene,
+    trials,
+)
 from image.tests.testing import jpeg_bytes
 
 
@@ -35,7 +41,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
         super().setUp()
         self.original, self.variants = trials("circles", 1003)
         self.first = self.image(self.original, "Winter poster")
-        self.second = self.image(self.variants["crop"], "Window detail")
+        self.second = self.image(self.variants["small crop"], "Window detail")
         self.choices = [
             {"kind": "image", "id": str(item.pk)} for item in (self.first, self.second)
         ]
@@ -93,7 +99,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
             with self.subTest(label=label):
                 entry = self.compare(self.first, self.image(content))["items"][0]
                 results[label] = entry["values"]
-                if label in ("crop", "PNG to JPEG", "resize"):
+                if label in ("crop", "small crop", "PNG to JPEG", "resize"):
                     self.assertEqual(entry["label"], "Possible visual reuse")
                     self.assertEqual(len(entry["anchors"]), 2)
                     for anchor in entry["anchors"]:
@@ -106,11 +112,85 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
         self.assertGreater(results["crop"]["Image 2 point coverage (%)"], 35)
         self.assertLess(results["lookalike"]["Image 2 point coverage (%)"], 8)
         self.assertGreater(results["lookalike"]["Consistent point pairs"], 24)
+        small = results["small crop"]
+        self.assertLess(small["Image 1 point coverage (%)"], 8)
+        self.assertGreater(small["Image 2 point coverage (%)"], 16)
         reverse = self.compare(self.second, self.first)["items"][0]
+        self.assertEqual(reverse["label"], "Possible visual reuse")
         self.assertEqual(
             reverse["values"]["Image 1 point coverage (%)"],
-            results["crop"]["Image 2 point coverage (%)"],
+            small["Image 2 point coverage (%)"],
         )
+        left, top, right, bottom = reverse["anchors"][1]["region"]
+        self.assertGreaterEqual(left, 220 / 720)
+        self.assertGreaterEqual(top, 190 / 480)
+        self.assertLessEqual(right, 500 / 720)
+        self.assertLessEqual(bottom, 380 / 480)
+
+    def test_shared_heading_or_partial_overlap_can_have_high_correlation(self):
+        for kind, seed, variant, reason in (
+            ("text", 1068, "shared heading", "lack matching detail"),
+            ("rectangles", 1004, "partial overlap", "Only part"),
+        ):
+            with self.subTest(variant=variant):
+                original, variants = crop_trials(kind, seed)
+                result = self.compare(
+                    self.image(original), self.image(variants[variant])
+                )
+                item = result["items"][0]
+                self.assertEqual(item["label"], "Image comparison inconclusive")
+                self.assertIn(reason, item["values"]["Reason"])
+                self.assertGreater(item["values"]["Aligned detail correlation"], 0.9)
+                for anchor in item["anchors"]:
+                    self.assertNotIn("region", anchor)
+
+    def test_enlarged_crop_can_have_more_pixels_than_its_source(self):
+        original = scene("lines", 1003)
+        enlarged = original.crop((220, 190, 500, 380)).resize((840, 570))
+        result = self.compare(
+            self.image(encoded(original, "PNG")), self.image(encoded(enlarged))
+        )
+        item = result["items"][0]
+        self.assertEqual(item["label"], "Possible visual reuse")
+        values = item["values"]
+        self.assertGreater(values["Overlap (% of smaller aligned image)"], 95)
+        self.assertGreater(values["Image 2 point coverage (%)"], 30)
+
+    def test_one_flat_quarter_needs_the_same_tone_and_three_detailed_quarters(self):
+        poster = scene("circles", 3000)
+        corner = (340, 220, 720, 480)
+        poster.paste("white", corner)
+        original = self.image(encoded(poster, "PNG"))
+        for copy in (
+            encoded(poster, quality=35),
+            encoded(poster.resize((420, 280)), quality=55),
+        ):
+            item = self.compare(original, self.image(copy))["items"][0]
+            self.assertEqual(item["label"], "Possible visual reuse")
+            values = item["values"]
+            self.assertEqual(values["Quarters with measured detail"], 3)
+            self.assertEqual(values["Quarters with matching flat tones"], 1)
+            self.assertLess(values["Lowest quarter detail correlation"], 1)
+
+        marked = poster.copy()
+        ImageDraw.Draw(marked).text((500, 350), "ID", fill="black")
+        dark = poster.copy()
+        dark.paste("black", corner)
+        half = poster.copy()
+        half.paste("white", (0, 220, 720, 480))
+        for source, copy, measured, flat in (
+            (original, marked, 3, 0),
+            (original, dark, 3, 0),
+            (self.image(encoded(half, "PNG")), half, 2, 2),
+        ):
+            other = self.image(encoded(copy, quality=35))
+            item = self.compare(source, other)["items"][0]
+            self.assertEqual(item["label"], "Image comparison inconclusive")
+            values = item["values"]
+            self.assertGreater(values["Aligned detail correlation"], 0.9)
+            self.assertEqual(values["Quarters with measured detail"], measured)
+            self.assertEqual(values["Quarters with matching flat tones"], flat)
+            self.assertTrue(all("region" not in anchor for anchor in item["anchors"]))
 
     def test_recompressed_jpeg_is_a_visual_candidate(self):
         original, variants = jpeg_recompression("circles", 1003)
@@ -207,7 +287,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(process_run(run.pk), "complete")
         result = run.result
         self.assertEqual(result.provenance["source_inputs"], run.inputs)
-        self.assertEqual(result.provenance["method_version"], "1")
+        self.assertEqual(result.provenance["method_version"], "2")
         self.assertEqual(result.findings.count(), 1)
         self.assertFalse(result.passages.exists())
         self.assertFalse(rows(self.case, "report", "").filter(pk=result.pk).exists())
@@ -225,7 +305,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
         protected = [detail, download]
         for image, content in (
             (self.first, self.original),
-            (self.second, self.variants["crop"]),
+            (self.second, self.variants["small crop"]),
         ):
             self.assertContains(page, image.sha256)
             self.assertContains(page, self.url("detail", image, "image"))
@@ -287,7 +367,7 @@ class ImageSimilarityTests(EvidenceViewTestMixin, TestCase):
         stale.inputs[1]["sha256"] = "a" * 64
         AnalysisRun.objects.filter(pk=stale.pk).update(inputs=stale.inputs)
         version = self.start()
-        AnalysisRun.objects.filter(pk=version.pk).update(method_version="old")
+        AnalysisRun.objects.filter(pk=version.pk).update(method_version="1")
         with patch("image.analysis.similarity.run_parser") as parser:
             self.assertEqual(process_run(stale.pk), "source_changed")
             self.assertEqual(process_run(version.pk), "processing_version_unavailable")

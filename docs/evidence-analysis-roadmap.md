@@ -26,9 +26,9 @@ evidence cannot leak through retrieval or generated answers.
 Visual or entity-linking additions to [sighting groups](analysis.md#sighting-groups)
 need exact source anchors and reviewable comparisons.
 
-- **Images and plates:** improve supported plate conditions and qualify
-  [pair comparison](analysis-extraction.md#comparing-two-images) on representative
-  photographs, shared templates and small crops. Retain ambiguous readings,
+- **Images and plates:** extend the [18-photograph comparison](analysis-extraction.md#photograph-comparisons)
+  to representative case material, especially enlarged crops and shared
+  templates. Improve supported plate conditions and retain ambiguous readings,
   source regions and alternatives. Similarity establishes neither the same
   capture nor owner/driver.
 - **Structured documents:** define formats before adding tables, forms and
@@ -122,7 +122,7 @@ effect on live answers remains unmeasured.
 | [What did email extraction skip? #117](https://github.com/aaronspindler/pandect/issues/117) | [Inspect raw headers and skipped parts in one `.eml` file #321](https://github.com/aaronspindler/pandect/pull/321) |
 | [Do the recordings or transcripts differ? #106](https://github.com/aaronspindler/pandect/issues/106) | [Compare audio bytes or two timed transcripts of one recording #319](https://github.com/aaronspindler/pandect/pull/319) |
 | [What does this exhibit label say? #107](https://github.com/aaronspindler/pandect/issues/107) | [Decode QR values locally and mark the source region #324](https://github.com/aaronspindler/pandect/pull/324) |
-| [Could these images share a source? #114](https://github.com/aaronspindler/pandect/issues/114) | [Compare two originals for visual reuse #333](https://github.com/aaronspindler/pandect/pull/333). The trial missed every small crop. |
+| [Could these images share a source? #114](https://github.com/aaronspindler/pandect/issues/114) | [Compare two originals for visual reuse #333](https://github.com/aaronspindler/pandect/pull/333). [Version 2](analysis-extraction.md#generated-image-comparisons) found 96/120 previously missed small crops. Shared templates can match despite different text. |
 | [Which record fits this identifier? #102](https://github.com/aaronspindler/pandect/issues/102) | [Review competing matches for one occurrence #314](https://github.com/aaronspindler/pandect/pull/314) |
 | [Which imports assign one device to different vehicles? #104](https://github.com/aaronspindler/pandect/issues/104) | [Trace both decisions to the original import rows #315](https://github.com/aaronspindler/pandect/pull/315) |
 
