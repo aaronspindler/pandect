@@ -149,23 +149,6 @@ class EventDateReview(models.Model):
 
     def clean(self):
         super().clean()
-        reference = (
-            self.result
-            if self.result_id == self.reference_result_id
-            else self.reference_result
-        )
-        for result, index in (
-            (self.result, self.item_index),
-            (reference, self.reference_index),
-        ):
-            if (
-                result.case_id != self.case_id
-                or result.run.case_id != self.case_id
-                or result.run.operation != "entities"
-                or not 0 <= index < len(result.data["items"])
-                or result.data["items"][index].get("label") != "Date candidate"
-            ):
-                raise ValidationError("Choose a date reference from this case.")
         if not isinstance(self.snapshot, dict) or not isinstance(
             self.snapshot.get("timezone"), str
         ):
@@ -175,6 +158,99 @@ class EventDateReview(models.Model):
             self.selected is not None and not 0 <= self.selected < len(candidates)
         ):
             raise ValidationError("Choose one of the reviewed dates.")
+        self._check_occurrence(
+            self.result,
+            self.item_index,
+            self.snapshot.get("claim"),
+            self.snapshot.get("clock"),
+        )
+        correction = self.snapshot.get("correction")
+        clock = self.snapshot.get("correction_clock")
+        if self.correction_key:
+            reference = (
+                self.result
+                if self.result_id == self.reference_result_id
+                else self.reference_result
+            )
+            self._check_occurrence(reference, self.reference_index, correction, clock)
+        elif correction is not None or clock is not None:
+            raise ValidationError("The correction needs its own date reference.")
+
+    def _check_occurrence(self, result, index, wording, clock):
+        """Bind saved quotations to retained inputs without recalculating readings."""
+        if (
+            result.case_id != self.case_id
+            or result.run.case_id != self.case_id
+            or result.run.operation != "entities"
+            or not 0 <= index < len(result.data["items"])
+        ):
+            raise ValidationError("Choose a date reference from this case.")
+        item = result.data["items"][index]
+        if (
+            item.get("label") != "Date candidate"
+            or len(item.get("anchors", [])) != 1
+            or not isinstance(wording, dict)
+            or (clock is not None and not isinstance(clock, dict))
+        ):
+            raise ValidationError("Choose a reviewed date occurrence.")
+        date = item["anchors"][0]
+        source = next(
+            (s for s in result.run.inputs if s["id"] == date["source_id"]), None
+        )
+        if (
+            not source
+            or item["source_ids"] != [source["id"]]
+            or date.get("derived_result_id") != source.get("result_id")
+            or not wording.get("source_sha256")
+            or wording.get("source_sha256") != source["sha256"]
+            or not wording.get("text_sha256")
+            or wording.get("text_sha256") != item["values"]["text_sha256"]
+            or wording.get("date_text") != item["text"]
+        ):
+            raise ValidationError("The reviewed date does not match its source.")
+
+        # A correction marker or adjoining time can extend the quoted date.
+        anchor = self._quote_anchor(wording, date)
+        start, end = anchor["start"], anchor["end"]
+        if (
+            not start <= date["start"] < date["end"] <= end
+            or wording["quote"][date["start"] - start : date["end"] - start]
+            != item["text"]
+        ):
+            raise ValidationError("The quotation does not match the reviewed date.")
+        if clock is not None and ("quote" in clock or "anchor" in clock):
+            self._quote_anchor(clock, date)
+
+    @staticmethod
+    def _quote_anchor(citation, date):
+        anchor = citation.get("anchor")
+        if (
+            not isinstance(anchor, dict)
+            or type(anchor.get("start")) is not int
+            or type(anchor.get("end")) is not int
+            or not 0 <= anchor["start"] < anchor["end"]
+            or not isinstance(citation.get("quote"), str)
+            or len(citation["quote"]) != anchor["end"] - anchor["start"]
+        ):
+            raise ValidationError("The quotation does not match its source.")
+        start, end = anchor["start"], anchor["end"]
+        expected = date | {"start": start, "end": end}
+        if date.get("derived_result_id"):
+            # Wording stays on one extracted line. An email and its Date header
+            # share one decoded passage, with offsets relative to that passage.
+            parts = date.get("extraction_ranges", [])
+            if len(parts) != 1:
+                raise ValidationError("Choose an exact date passage.")
+            part = parts[0]
+            offset = date["start"] - part["start"]
+            if not 0 <= offset <= start or date["end"] - offset != part["end"]:
+                raise ValidationError("The date no longer matches its passage.")
+            expected["extraction_ranges"] = [
+                part | {"start": start - offset, "end": end - offset}
+            ]
+        if anchor != expected:
+            raise ValidationError("The quotation does not match the date source.")
+        return anchor
 
     @property
     def correction_key(self):

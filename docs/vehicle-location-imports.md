@@ -93,7 +93,11 @@ parser versions, timezones, assignments and duplicate choices. Archiving a CSV
 keeps that history. Permanent deletion of either CSV includes these reviews in
 the deletion inventory. The other CSV and its observations remain. A
 [case transfer](cases.md#transfer-a-case) carrying these decisions requires a
-destination with device association review support.
+destination with device association review support. Transfer checks that each
+group has one vehicle UUID in the original lowercase, hyphenated form, even
+when every row was skipped. A saved decision requires both vehicles in the
+package. Transfer preserves older assignments with no saved decision even
+if a previous release allowed the owner to delete the vehicle.
 
 ## Supported columns and interpretation
 
