@@ -339,14 +339,17 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         progress = reverse("core:analysis:processing", args=[self.case.pk])
         verified = {"item": {"key": visible.filename}, "text": text.body}
         unavailable = {"item": {"key": retired.filename}, "text": doc.title}
-        request.return_value = {"chunks": [unavailable, verified]}
+        request.return_value = {"chunks": [verified, unavailable]}
         with patch.object(doc.file.storage, "exists", side_effect=OSError):
             response = self.client.get(search, {"q": "dispatch"})
             self.assertContains(response, "1 ranked passage returned.")
             self.assertContains(response, "Search coverage is incomplete.")
             self.assertNotContains(response, doc.title)
-            request.return_value = {"chunks": [unavailable]}
-            response = self.client.get(search, {"q": "dispatch"})
+            request.return_value = {"chunks": [unavailable, verified]}
+            with patch.object(material, "read", wraps=material.read) as read:
+                response = self.client.get(search, {"q": "dispatch"})
+            read.assert_called_once()
+            self.assertNotContains(response, text.body)
             self.assertNotContains(response, "No verified")
             self.assertContains(response, "Search coverage is incomplete.")
             self.deliver()

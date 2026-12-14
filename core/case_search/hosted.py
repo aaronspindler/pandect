@@ -169,11 +169,11 @@ def hits(
                     chat_scope=chat_scope,
                 )
             except HostedSearchError as exc:
-                # Only a caller that can display a partial check may keep other hits.
+                # Keep earlier hits only when the caller can flag partial coverage.
                 if warnings is None or exc.code != "search_storage_unavailable":
                     raise
                 warnings.add(exc.code)
-                materials[item_id] = None
+                break
         found = materials[item_id]
         if (
             found is None

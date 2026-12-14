@@ -33,9 +33,10 @@ restores the query and filters from both kinds of reader.
 **Case search** shows verified passages first. If coverage is limited,
 **Check indexing status** opens the search section of Processing. The notice
 describes sources across the case, even when the query has type or date filters.
-Passage counts on the results page include only verified matches. If storage
-cannot be checked, other verified matches remain available and the page reports
-an incomplete check instead of concluding there were no matches.
+Passage counts on the results page include only verified matches. If Pandect
+cannot check storage for an original, Case search stops checking further
+matches. The page keeps any passages verified so far and reports incomplete
+coverage even when no passage could be verified.
 
 ## Configure the production namespace
 
