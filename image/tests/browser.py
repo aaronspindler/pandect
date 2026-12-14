@@ -672,7 +672,7 @@ class ImageComparisonBrowserTests(CaseBrowserTestCase):
         original, variants = trials("circles", 1003)
         for title, data in (
             ("Winter poster", original),
-            ("Window detail", variants["crop"]),
+            ("Window detail", variants["small crop"]),
         ):
             ImageEvidence.objects.create(
                 case=self.case,
@@ -735,6 +735,9 @@ class ImageComparisonBrowserTests(CaseBrowserTestCase):
                         "heading", name="Possible visual reuse", level=1
                     )
                     expect(lead).to_be_visible()
+                    expect(
+                        page.get_by_text("even when the text differs")
+                    ).to_be_visible()
                     pair = page.locator(".analysis-media-pair")
                     expect(pair.locator("svg rect")).to_have_count(2)
                     self.check_previews(pair.get_by_role("img"), 2)
@@ -743,6 +746,11 @@ class ImageComparisonBrowserTests(CaseBrowserTestCase):
                     page.get_by_text("Finding details", exact=True).press("Enter")
                     expect(
                         page.get_by_text("Consistent point pairs", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_text(
+                            "Lowest quarter detail correlation", exact=True
+                        )
                     ).to_be_visible()
                     for title in ("Winter poster", "Window detail"):
                         source = pair.get_by_role("link", name=re.compile(title))

@@ -224,7 +224,11 @@ OPERATIONS = {
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
     ),
     "image_similarity": Operation(
-        "Compare two images", similarity.compare, ("image",), context_required=True
+        "Compare two images",
+        similarity.compare,
+        ("image",),
+        version="2",
+        context_required=True,
     ),
     "audio_metadata": Operation(
         "Inspect audio metadata",

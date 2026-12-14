@@ -26,9 +26,9 @@ evidence cannot leak through retrieval or generated answers.
 Visual or entity-linking additions to [sighting groups](analysis.md#sighting-groups)
 need exact source anchors and reviewable comparisons.
 
-- **Images and plates:** improve supported plate conditions and qualify
-  [pair comparison](analysis-extraction.md#comparing-two-images) on representative
-  photographs, shared templates and small crops. Retain ambiguous readings,
+- **Images and plates:** extend the [18-photograph comparison](analysis-extraction.md#photograph-comparisons)
+  to representative case material, especially enlarged crops and shared
+  templates. Improve supported plate conditions and retain ambiguous readings,
   source regions and alternatives. Similarity establishes neither the same
   capture nor owner/driver.
 - **Structured documents:** define formats before adding tables, forms and
@@ -59,9 +59,10 @@ on representative confirmed writing, including changes in topic, channel and
 audience, before claiming field accuracy. For the [case-wide writing search](analysis-communications.md#find-similar-writers),
 the [SMS and controlled-chat benchmark](conversation-writer-ranking-benchmark.md)
 measures how often the search names someone when the sending account is absent
-and how many correct leads survive the stricter rule. Repeat on independently
-confirmed human writers and additional genres before
-estimating identification probabilities. Evaluate biometric false matches separately.
+and how many correct leads survive the stricter rule. The
+[supervised classroom study](confirmed-writers-study.md) found false leads
+even with the writer present. Field accuracy remains unknown.
+Evaluate biometric false matches separately.
 Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond
@@ -121,7 +122,7 @@ effect on live answers remains unmeasured.
 | [What did email extraction skip? #117](https://github.com/aaronspindler/pandect/issues/117) | [Inspect raw headers and skipped parts in one `.eml` file #321](https://github.com/aaronspindler/pandect/pull/321) |
 | [Do the recordings or transcripts differ? #106](https://github.com/aaronspindler/pandect/issues/106) | [Compare audio bytes or two timed transcripts of one recording #319](https://github.com/aaronspindler/pandect/pull/319) |
 | [What does this exhibit label say? #107](https://github.com/aaronspindler/pandect/issues/107) | [Decode QR values locally and mark the source region #324](https://github.com/aaronspindler/pandect/pull/324) |
-| [Could these images share a source? #114](https://github.com/aaronspindler/pandect/issues/114) | [Compare two originals for visual reuse #333](https://github.com/aaronspindler/pandect/pull/333). The trial missed every small crop. |
+| [Could these images share a source? #114](https://github.com/aaronspindler/pandect/issues/114) | [Compare two originals for visual reuse #333](https://github.com/aaronspindler/pandect/pull/333). [Version 2](analysis-extraction.md#generated-image-comparisons) found 96/120 previously missed small crops. Shared templates can match despite different text. |
 | [Which record fits this identifier? #102](https://github.com/aaronspindler/pandect/issues/102) | [Review competing matches for one occurrence #314](https://github.com/aaronspindler/pandect/pull/314) |
 | [Which imports assign one device to different vehicles? #104](https://github.com/aaronspindler/pandect/issues/104) | [Trace both decisions to the original import rows #315](https://github.com/aaronspindler/pandect/pull/315) |
 
@@ -142,17 +143,18 @@ Check citations in PDF comparison, the graph and Evidence chat with the
 [shared browser tests #308](https://github.com/aaronspindler/pandect/pull/308).
 Each link should open the correct source version and respect current access.
 
-### Evaluations still needed
+For [known writers #124](https://github.com/aaronspindler/pandect/issues/124),
+the [classroom study](confirmed-writers-study.md) tested two groups of 12
+writers. Search named the wrong writer on three whole drafts in the first
+group and one in the second. Removing the writer produced the same errors.
+
+### Evaluation still needed
 
 - For [plate readings #113](https://github.com/aaronspindler/pandect/issues/113),
   [the filter #327](https://github.com/aaronspindler/pandect/pull/327) excludes
   partial and ambiguous readings from new exact matches. The
   [generated checks](analysis-extraction.md#generated-plate-checks) used scripted
   readings. Live transcription accuracy remains untested.
-- For [known writers #124](https://github.com/aaronspindler/pandect/issues/124),
-  the [writing controls](writing-comparisons-study.md#comparisons-with-references)
-  used formatting rules. Evaluation needs authorized samples with independently
-  verified authorship.
 
 ### Reasons to defer 17 proposals
 

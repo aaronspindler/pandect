@@ -84,17 +84,33 @@ def _two_contexts(rows, seed):
     return [r for r in rows if (r.conversation, r.recipient) in retained[r.author]]
 
 
-def _searches(phase, rows, source_groups, requests, seed, *, two_contexts=False):
+def score_roster(sample, references, roster, documents):
+    """Run the production ranking with local corpus originals in snapshot order."""
     from text.analysis import full_writing_score
     from text.analysis.full_writing_search import SCOPE_VERSION
-
-    donors = tuple(sorted({row.author for row in rows}))
-    snapshots = {row.document.id: _snapshot(row, "reference") for row in rows}
-    documents = {snapshots[r.document.id]["id"]: r for r in rows}
 
     def read_originals(case, records, *, saved=False):
         for record in records:
             yield record, documents[record["id"]].document.text
+
+    counts = Counter(r["writer"] for r in references)
+    scope = {
+        "version": SCOPE_VERSION,
+        "sample_count": len(sample),
+        "candidates": {w: counts[w] for w in roster},
+        "pasted_text": "",
+        "masked_names": [],
+    }
+    with patch.object(full_writing_score, "reopen_writing_sources", read_originals):
+        return full_writing_score.score_full_writing(
+            None, scope, sample + references, lambda _: None
+        )["full_writing_search"]
+
+
+def _searches(phase, rows, source_groups, requests, seed, *, two_contexts=False):
+    donors = tuple(sorted({row.author for row in rows}))
+    snapshots = {row.document.id: _snapshot(row, "reference") for row in rows}
+    documents = {snapshots[r.document.id]["id"]: r for r in rows}
 
     visits = 0
     for requested in requests:
@@ -116,24 +132,12 @@ def _searches(phase, rows, source_groups, requests, seed, *, two_contexts=False)
                             raise ValueError(
                                 "Requested rosters exceed the evaluation limit."
                             )
-                        inputs = [_snapshot(r, "sample") for r in sample]
-                        inputs.extend(snapshots[r.document.id] for r in references)
-                        counts = Counter(r.author for r in references)
-                        scope = {
-                            "version": SCOPE_VERSION,
-                            "sample_count": size,
-                            "candidates": {w: counts[w] for w in roster},
-                            "pasted_text": "",
-                            "masked_names": [],
-                        }
-                        # Keep this substitution confined to the scorer call, even
-                        # when a caller stops consuming the generator early.
-                        with patch.object(
-                            full_writing_score, "reopen_writing_sources", read_originals
-                        ):
-                            report = full_writing_score.score_full_writing(
-                                None, scope, inputs, lambda _: None
-                            )["full_writing_search"]
+                        report = score_roster(
+                            [_snapshot(r, "sample") for r in sample],
+                            [snapshots[r.document.id] for r in references],
+                            roster,
+                            documents,
+                        )
                     yield dict(
                         donor=donor,
                         present=present,
