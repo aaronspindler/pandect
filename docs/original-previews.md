@@ -42,8 +42,10 @@ It displays HTML-like text literally. Downloads serve the available stored bytes
 
 A `.eml` Document shows decoded headers and body text. The preview prefers the
 plain-text body and extracts literal text from an HTML-only body. The reader
-escapes the result and excludes attachments, links embedded as attributes,
-and remote content. **Download original** preserves the entire email file.
+escapes the result and excludes attachment contents, links embedded as
+attributes and remote content. **Skipped email parts** lists omissions and
+**Raw email headers** shows selected claims, including repeated values.
+Both work without JavaScript. **Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
 PDFs render local page images with Previous/Next navigation and a **Page number**

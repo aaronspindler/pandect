@@ -13,6 +13,9 @@
     </div>
   {% endif %}
   {% if focused_finding and run.status != 'complete' %}<p><span class="badge" role="status">{{ run.get_status_display }}</span></p>{% endif %}
+  {% if run.operation == 'native_text' and item.email_manifest %}
+    {% include 'document/email_manifest.html' with manifest=item.email_manifest only %}
+  {% endif %}
   {% if run.operation == 'native_text' and item.statement %}
     {% include 'document/statement.html' with statement=item.statement %}
   {% elif item.text or item.weak_ocr_text %}

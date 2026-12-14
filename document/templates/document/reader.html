@@ -6,6 +6,7 @@
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded document text">{{ preview.text }}</div>
   {% elif preview.format == 'Email' %}
     {% if preview.partial %}<p class="notice">{{ preview.coverage }}</p>{% endif %}
+    {% include 'document/email_manifest.html' with manifest=preview.email_manifest only %}
     <div class="original-text" tabindex="0" role="region" aria-label="Decoded email text">{{ preview.text }}</div>
   {% elif preview.format == 'PDF' %}
     <nav class="actions" aria-label="Document pages">
