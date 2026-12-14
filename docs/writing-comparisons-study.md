@@ -5,7 +5,8 @@ Two false pairs survived reshuffling when no counterpart existed. Review
 [profiles and original passages](analysis-communications.md#descriptive-writing-profiles)
 directly. A saving in reading time remains unproven.
 
-**Human validation remains open** ([#124](https://github.com/aaronspindler/pandect/issues/124)).
+The separate [supervised writing study](confirmed-writers-study.md)
+tested known writers ([#124](https://github.com/aaronspindler/pandect/issues/124)).
 The [v4 benchmark](conversation-writer-ranking-benchmark.md#all-available-candidate-writers)
 reported 5 correct leads with the account present and 0 false leads with it
 absent for NUS SMS, versus 0 and 2 for PhotoBook (48 attempts per condition

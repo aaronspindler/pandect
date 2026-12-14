@@ -488,7 +488,9 @@ probability. The [writer-search benchmark](conversation-writer-ranking-benchmark
 reports correct leads retained and false leads with and without the
 sending participant. It also compares background scores from other writers,
 PPM, and expanded linguistic features at the same development false-lead
-budget on SMS and controlled chat.
+budget on SMS and controlled chat. In the
+[supervised classroom study](confirmed-writers-study.md), every unanimous
+lead pointed to the wrong writer even with the actual writer present.
 
 Owners and editors queue one local job for the whole sample. The report
 accounts for all eligible reference originals without sampling a fixed number

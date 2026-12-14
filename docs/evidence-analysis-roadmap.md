@@ -59,9 +59,10 @@ on representative confirmed writing, including changes in topic, channel and
 audience, before claiming field accuracy. For the [case-wide writing search](analysis-communications.md#find-similar-writers),
 the [SMS and controlled-chat benchmark](conversation-writer-ranking-benchmark.md)
 measures how often the search names someone when the sending account is absent
-and how many correct leads survive the stricter rule. Repeat on independently
-confirmed human writers and additional genres before
-estimating identification probabilities. Evaluate biometric false matches separately.
+and how many correct leads survive the stricter rule. The
+[supervised classroom study](confirmed-writers-study.md) found false leads
+even with the writer present. Field accuracy remains unknown.
+Evaluate biometric false matches separately.
 Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.
 Advanced road-route inference and broad semantic linking need evaluation beyond
@@ -142,17 +143,18 @@ Check citations in PDF comparison, the graph and Evidence chat with the
 [shared browser tests #308](https://github.com/aaronspindler/pandect/pull/308).
 Each link should open the correct source version and respect current access.
 
-### Evaluations still needed
+For [known writers #124](https://github.com/aaronspindler/pandect/issues/124),
+the [classroom study](confirmed-writers-study.md) tested two groups of 12
+writers. Search named the wrong writer on three whole drafts in the first
+group and one in the second. Removing the writer produced the same errors.
+
+### Evaluation still needed
 
 - For [plate readings #113](https://github.com/aaronspindler/pandect/issues/113),
   [the filter #327](https://github.com/aaronspindler/pandect/pull/327) excludes
   partial and ambiguous readings from new exact matches. The
   [generated checks](analysis-extraction.md#generated-plate-checks) used scripted
   readings. Live transcription accuracy remains untested.
-- For [known writers #124](https://github.com/aaronspindler/pandect/issues/124),
-  the [writing controls](writing-comparisons-study.md#comparisons-with-references)
-  used formatting rules. Evaluation needs authorized samples with independently
-  verified authorship.
 
 ### Reasons to defer 17 proposals
 
