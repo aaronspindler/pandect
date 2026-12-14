@@ -375,18 +375,7 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                 expect(marked).to_be_visible()
                 expect(page.get_by_text(payload, exact=True)).to_be_visible()
                 expect(page.get_by_text(script, exact=True)).to_have_count(0)
-                for width, height in (
-                    (1440, 900),
-                    (1440, 1024),
-                    (768, 1024),
-                    (390, 844),
-                    (320, 844),
-                ):
-                    page.set_viewport_size({"width": width, "height": height})
-                    self.assertLessEqual(
-                        page.evaluate("document.documentElement.scrollWidth"), width + 1
-                    )
-                    self.capture(page, engine, f"qr-source-{width}x{height}")
+                self.assert_viewport_reflow(page, engine, "qr-source")
                 cited = page.get_by_role("region", name="Cited evidence")
                 cited.get_by_role("link", name=image.title, exact=True).press("Enter")
                 expect(

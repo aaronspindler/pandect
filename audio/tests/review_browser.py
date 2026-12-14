@@ -166,19 +166,7 @@ class AudioReviewBrowserTests(BrowserTestCase):
                     expect(result).to_be_visible()
                     expect(page.locator(".analysis-source-excerpt")).to_have_count(2)
                     if js:
-                        for width, height in (
-                            (1440, 900),
-                            (1440, 1024),
-                            (768, 1024),
-                            (390, 844),
-                            (320, 844),
-                        ):
-                            page.set_viewport_size({"width": width, "height": height})
-                            self.assertLessEqual(
-                                page.evaluate("document.documentElement.scrollWidth"),
-                                width + 1,
-                            )
-                            self.capture(page, engine, f"compare-{width}x{height}")
+                        self.assert_viewport_reflow(page, engine, "compare")
                         page.evaluate(
                             "document.documentElement.style.fontSize = '200%'"
                         )

@@ -248,6 +248,21 @@ class BrowserTestCase(BrowserLiveServerTestCase):
             summary.press("Enter")
         return panel
 
+    def assert_viewport_reflow(self, page, engine, name):
+        """Check and capture each layout, leaving the viewport at 320 × 844."""
+        for width, height in (
+            (1440, 900),
+            (1440, 1024),
+            (768, 1024),
+            (390, 844),
+            (320, 844),
+        ):
+            page.set_viewport_size({"width": width, "height": height})
+            self.assertLessEqual(
+                page.evaluate("document.documentElement.scrollWidth"), width + 1
+            )
+            self.capture(page, engine, f"{name}-{width}x{height}")
+
     def capture(self, page, engine, name):
         logo = page.locator(".wordmark picture img")
         if logo.count() and logo.is_visible():
