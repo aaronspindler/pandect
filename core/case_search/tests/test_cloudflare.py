@@ -756,6 +756,40 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             ):
                 self.assertNotContains(response, hidden)
 
+    @patch("core.case_search.indexing.source_coverage", wraps=material.source_coverage)
+    @patch("core.case_search.cloudflare.request")
+    def test_coverage_requires_a_successful_search(self, request, coverage):
+        self.setup_item()
+        self.login("viewer")
+        search = reverse("core:search:results", args=[self.case.pk])
+        for params, status in (
+            ({}, 200),
+            ({"q": ""}, 200),
+            ({"q": "   "}, 200),
+            ({"type": "text"}, 200),
+            ({"q": "harbour", "type": "invalid"}, 400),
+        ):
+            with self.subTest(params=params):
+                self.assertEqual(self.client.get(search, params).status_code, status)
+        with patch(
+            "core.case_search.hosted.reserve_interactive_search",
+            side_effect=cloudflare.HostedSearchError("search_view_budget"),
+        ):
+            limited = self.client.get(search, {"q": "harbour"})
+        self.assertEqual(limited.status_code, 429)
+        self.assertEqual(limited["Retry-After"], "60")
+        request.assert_not_called()
+        coverage.assert_not_called()
+
+        self.text()
+        request.return_value = {"chunks": []}
+        response = self.client.get(search, {"q": "harbour", "type": "text"})
+        self.assertEqual(response.context["rows"], [])
+        self.assertContains(response, "pending")
+        self.assertContains(response, "Check indexing status")
+        request.assert_called_once()
+        coverage.assert_called_once()
+
     @patch("core.case_search.cloudflare.request")
     def test_coverage_timeout_does_not_hide_hits_or_claim_no_match(self, request):
         self.setup_item()

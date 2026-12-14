@@ -30,7 +30,8 @@ can still be highlighted. A metadata-only match opens the record. A direct
 message match opens its conversation at the message. **Back to case search**
 restores the query and filters from both kinds of reader.
 
-**Case search** shows verified passages first. If coverage is limited,
+**Case search** shows verified passages first. Opening the form or applying
+filters without a search term skips the coverage check. If coverage is limited,
 **Check indexing status** opens the search section of Processing. The notice
 describes sources across the case, even when the query has type or date filters.
 Passage counts on the results page include only verified matches. If Pandect
