@@ -54,6 +54,13 @@ CASE_PATHS = {
         "observation__import_batch__document__case_id",
     ),
     "geo.vehiclelocationimportrow": ("batch__case_id",),
+    "geo.deviceassociationreview": (
+        "case_id",
+        "first_row__batch__case_id",
+        "first_row__batch__document__case_id",
+        "second_row__batch__case_id",
+        "second_row__batch__document__case_id",
+    ),
     "phone.callhistoryimport": ("case_id", "source__case_id", "document__case_id"),
     "phone.callhistoryrow": (
         "batch__case_id",
