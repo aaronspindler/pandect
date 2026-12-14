@@ -6,6 +6,9 @@
       {% if item.short_value %}<p class="muted">{% if item.ai_suggestion %}AI suggestion · {% endif %}{{ item.label }}</p>{% endif %}
     {% else %}<h3 id="finding-heading-{{ item.number }}">{% include 'core/analysis/finding_link.html' %}</h3>{% endif %}
   </header>
+  {% if item.dependency_url %}
+    <p class="notice">An investigator linked these sources. Check what they share before counting this passage as independent support. <a href="{{ item.dependency_url }}">View source review</a></p>
+  {% endif %}
   {% if focused_finding %}
     <div class="actions analysis-finding-actions">
       {% if has_cited_evidence %}<a class="button button-primary" href="#finding-evidence-{{ item.number }}">View cited evidence</a>{% endif %}
@@ -13,7 +16,12 @@
     </div>
   {% endif %}
   {% if focused_finding and run.status != 'complete' %}<p><span class="badge" role="status">{{ run.get_status_display }}</span></p>{% endif %}
-  {% if item.text or item.weak_ocr_text %}
+  {% if run.operation == 'native_text' and item.email_manifest %}
+    {% include 'document/email_manifest.html' with manifest=item.email_manifest only %}
+  {% endif %}
+  {% if run.operation == 'native_text' and item.statement %}
+    {% include 'document/statement.html' with statement=item.statement %}
+  {% elif item.text or item.weak_ocr_text %}
     {% if not focused_finding or not item.short_value and run.operation != 'claim_comparison' and run.operation != 'message_leads' %}
     <div class="{% if focused_finding %}analysis-finding-lead{% else %}original-text{% endif %} analysis-finding-text{% if item.value_first and item.summary_text == item.text %} analysis-finding-short-value{% endif %}">{% firstof item.text item.weak_ocr_text %}</div>
     {% endif %}
@@ -41,6 +49,7 @@
     </section>
     {% endif %}
     {% partial limitations %}
+    {% if run.operation == 'source_dependence' %}{% include 'core/analysis/source_review.html' %}{% endif %}
     {% partial estimate_action %}
     {% partial details %}
   {% else %}
@@ -57,6 +66,9 @@
       {% partial sources %}
     {% endif %}
     {% partial details %}
+    {% if run.operation == 'source_dependence' %}
+      <p>Shared source · {% if item.source_review %}{{ item.source_review.get_decision_display }}{% else %}Unreviewed{% endif %} · <a class="record-link" href="{{ item.url }}">{% if can_edit %}Review pair{% else %}View pair{% endif %}<span class="sr-only"> · {{ item.sources.0.label }} and {{ item.sources.1.label }}</span></a></p>
+    {% endif %}
     {% partial reference_download %}
   {% endif %}
 </article>
@@ -80,7 +92,9 @@
 {% partialdef sources %}
   {% if item.display_sources %}
   <div{% if item.comparison_sources %} class="analysis-source-comparison"{% endif %}>
-    {% if item.comparison_links %}
+    {% if run.operation == 'image_similarity' %}
+      {% include 'image/analysis/comparison.html' with sources=item.display_sources %}
+    {% elif item.comparison_links %}
       <ul class="source-list">{% for label,url,context_link in item.comparison_links %}<li class="analysis-source-links"><a class="record-link" href="{% citation_link url finding_citation_origin case.pk 'Back to finding' %}">{{ label }}</a>{% include 'core/analysis/citation_context_link.html' with link=context_link only %}</li>{% endfor %}</ul>
     {% else %}
       {% include 'core/analysis/finding_sources.html' with sources=item.display_sources %}

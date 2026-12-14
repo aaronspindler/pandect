@@ -131,6 +131,10 @@ or rewrite shared history as routine validation.
 
 ## Evidence Chat qualification
 
+Use the [fictional retrieval and interpretation exercise](retrieval-qualification.md)
+to score private Case Search, Evidence chat and Compare a claim separately.
+The offline scorer accepts coded observations from a reviewed run.
+
 Use synthetic evidence, a disposable PostgreSQL database and an isolated search
 namespace. Exercise two cases, revoked access, duplicate remote acknowledgements,
 conflicting statements, an unsupported conclusion and an exact passage in a long

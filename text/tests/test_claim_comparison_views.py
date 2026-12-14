@@ -1,3 +1,5 @@
+import re
+from html import unescape
 from unittest.mock import patch
 from urllib.parse import urlencode
 from uuid import uuid4
@@ -110,6 +112,7 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(self.confirm(draft).url, queued.url)
         run = AnalysisRun.objects.get(operation=self.operation)
         self.assertTrue(run.external_processing)
+        self.assertEqual(run.method_version, "3")
         span = run.parameters["claim"]
         self.assertEqual(
             self.message.body[span["start"] : span["end"]], self.claim_text
@@ -145,6 +148,24 @@ class ClaimComparisonViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(
             reading, f'href="{self.url("detail", duplicate, kind="text-message")}"'
         )
+        focused = self.client.get(queued.url, {"finding": 1})
+        self.assertTrue(focused.context["focused_finding"])
+        for page in (reading, focused):
+            link = re.search(
+                r'href="([^"]+#cited-passage)">Original message</a>', page.text
+            )
+            self.assertIsNotNone(link)
+            original = self.client.get(unescape(link[1]))
+            self.assertEqual(original.context["item"], self.message)
+            self.assertContains(
+                original,
+                f'<mark id="cited-passage" tabindex="-1">{self.claim_text}</mark>',
+            )
+            if page is focused:
+                self.assertEqual(
+                    original.context["citation_back_url"],
+                    focused.context["finding_citation_origin"],
+                )
         self.login("outsider")
         self.assertEqual(self.client.get(queued.url).status_code, 404)
 

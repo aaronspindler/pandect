@@ -52,6 +52,9 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
     def test_filters_stay_inside_the_collection_with_and_without_search(self):
         record = self.make_text_record()
         for engine in self.engines:
+            tab = (
+                "Alt+Tab" if engine == "webkit" and sys.platform == "darwin" else "Tab"
+            )
             for search in (False, True):
                 with (
                     self.subTest(engine=engine, search=search),
@@ -76,18 +79,19 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                         self.assertLessEqual(
                             menu["x"] + menu["width"], box["x"] + box["width"]
                         )
-                    for label in ("Evidence type", "Related person", "State"):
-                        page.keyboard.press("Tab")
-                        self.assert_filter_focus(
-                            toolbar.get_by_label(label, exact=True)
-                        )
-                    page.keyboard.press("Tab")
+                    evidence_type = toolbar.get_by_label("Evidence type", exact=True)
                     apply = toolbar.get_by_role("button", name="Apply filters")
-                    self.assert_filter_focus(apply)
-                    self.capture(page, engine, f"reader-filters-search-{search}")
-                    toolbar.get_by_label("Evidence type", exact=True).select_option(
-                        "text"
+                    controls = (
+                        evidence_type,
+                        toolbar.get_by_label("Related person", exact=True),
+                        toolbar.get_by_label("State", exact=True),
+                        apply,
                     )
+                    for control in controls:
+                        page.keyboard.press(tab)
+                        self.assert_filter_focus(control)
+                    self.capture(page, engine, f"reader-filters-search-{search}")
+                    evidence_type.select_option("text")
                     apply.click()
                     expect(page).to_have_url(re.compile(r"[?&]type=text(&|$)"))
                     expect(page.locator("#evidence-reader h1")).to_have_text(
@@ -103,7 +107,9 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     expect(mark).to_have_text("Synthetic")
                     page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                     page.set_viewport_size({"width": 390, "height": 844})
-                    toggle.click()
+                    # Start keyboard traversal from the disclosure itself.
+                    # A pointer click can leave WebKit's tab order on the summary.
+                    toggle.press("Enter")
                     expect(panel).to_be_visible()
                     for width in (390, 320):
                         page.set_viewport_size({"width": width, "height": 844})
@@ -118,18 +124,16 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                         ).bounding_box()
                         box = toolbar.get_by_role("searchbox").bounding_box()
                         self.assertLessEqual(label["y"] + label["height"], box["y"])
-                    toggle.focus()
-                    for label in ("Evidence type", "Related person", "State"):
-                        page.keyboard.press("Tab")
-                        self.assert_filter_focus(
-                            toolbar.get_by_label(label, exact=True)
-                        )
-                    page.keyboard.press("Tab")
-                    self.assert_filter_focus(apply)
+                    expect(toggle).to_be_focused()
+                    for control in controls:
+                        page.keyboard.press(tab)
+                        self.assert_filter_focus(control)
                     self.assertLessEqual(
                         panel.evaluate("el => el.scrollWidth - el.clientWidth"), 1
                     )
                     self.capture(page, engine, f"reader-filters-large-text-{search}")
+                    toggle.click()
+                    expect(panel).to_be_hidden()
 
     def test_evidence_disclosures_preserve_keyboard_and_error_recovery(self):
         self.make_text_record()

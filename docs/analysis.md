@@ -104,8 +104,38 @@ topics, and session summaries remain in **Processing** and downloads.
 Complete and partial transcripts remain searchable. A timed speech finding
 shows its playback interval and model uncertainty.
 
+### Investigation graph
+
+Open **Case Tools → Investigation graph** to see which findings cite the same
+original. Each page checks up to six current findings and shows up to three
+citations per finding at a time. An original or call attachment appears once
+on the page even when several findings cite it. Matching names or checksums
+alone do not combine records. Narrative relationships stay in their own review
+screen.
+
+Select a finding to highlight its displayed sources and inspect the citation.
+Both the finding link and the citation flag **Low OCR score** when a saved
+plate reading has a low word score. Check the text against the original image.
+The graph outlines a single region in its saved orientation. For plate and OCR
+readings this can differ from the camera rotation in the full image reader.
+Multiple regions or an unknown orientation leave the preview unmarked.
+**Next source** and **Previous source** reach further citations. Use **Open
+original** for the full reader, then **Back to graph** to return to the same
+page and selected link. These links work with a keyboard and without JavaScript.
+
+The graph checks the saved identities and checksums of all required inputs,
+including those outside the page. An invalid reference withholds the finding.
+Opening a citation checks the selected file’s size and SHA-256 up to the
+[16 MiB preview limit](original-previews.md). Larger files keep the link to
+the original reader and show that their bytes were not checked in the graph.
+An unreadable or changed file leaves the saved citation visible with **Retry
+source**. Browsing starts no analysis or hosted search.
+
+### Repeated identifiers and narrative relationships
+
 **Case Tools → Repeated identifiers** groups exact candidate emails, phones,
-URLs, bare domains, explicit identifiers and non-weak plate text. Normalization
+URLs, bare domains, explicit identifiers and [eligible single-line plate
+readings](analysis-extraction.md#vehicle-plate-candidates). Normalization
 preserves email local-part and identifier case, phone international-prefix
 status and URL paths. Domains and hosts use lowercase, and plates use uppercase
 ASCII letters and digits. URLs and domains stay separate. Counts combine repeat
@@ -122,9 +152,25 @@ the original, finding or conversation to the same group, filters, page and row.
 **Back to repeated identifiers**
 returns to the group on the filtered list page, even after paging through
 occurrences. If the list has shortened, it opens the last available page.
-Extraction can stop at 2,000
-occurrences. A match establishes shared wording and leaves identity, ownership
-and source independence open.
+Extraction can stop at 2,000 occurrences. A match establishes shared wording
+and leaves identity, ownership and source independence open.
+
+**Possible links** compares each cited phone or email with reported contact
+details in [People](people.md). Explicit identifiers match whole, case-sensitive
+[vehicle plates or VINs](vehicles.md) and [reported usernames](people.md#social-accounts).
+The comparison runs locally, uses the displayed normalization and requires an
+exact position in the original or saved extraction. It shows the first ten
+matching case records and withholds review when more match. Names, narrative
+leads and other accepted links never supply a match.
+
+With **Latest results**, owners and editors can **Accept link**, **Reject
+link** or **Mark unresolved** separately for each occurrence and record.
+Check competing records and the date of the passage, especially for shared
+accounts or reassigned numbers. A decision leaves the original and case
+records unchanged. A changed passage, matching record or intervening decision
+requires a fresh review. **Link review history** lets all case members open
+the saved support, alternatives, reviewer and time for each decision.
+Archived or changed sources withhold that snapshot until they can be verified.
 
 **Case Tools → Narrative relationships** opens suggested leads and their
 quotations. It is also linked from **Repeated identifiers**. Recording a
@@ -165,7 +211,7 @@ investigation. The composer identifies the external destination before sending.
 Once a reply is ready, **Question ideas** offers follow-ups about its sources
 and uncertainty.
 
-Evidence chat saves the question, cutoff and processing coverage at submission. The
+Evidence chat saves the question, cutoff and scope. For an ordinary question, the
 Cloudflare investigation Agent searches the private case index, follows material
 leads, opens the original passages and uses the case's configured model through
 AI Gateway. Published substantive claims link to quotations in eligible sources.
@@ -202,6 +248,38 @@ cutoff. The approved result carries its own publication time.
 See the [Cloudflare investigation Worker guide](cloudflare-agent.md) for the
 private callback, worker configuration, budgets and interrupted-delivery recovery.
 
+### Choose evidence for a new chat
+
+Beside **Review scope**, select **Choose evidence**. Pick current document
+extractions (native text or OCR), saved sessions, findings or a combination.
+For a session, the first and last message numbers include both endpoints in
+the original saved order. Raw files and attachments are excluded.
+
+Choose up to eight items covering at most 64 passages, messages and findings
+and 64,000 characters including source details. Each derived result can have
+up to 64 inputs. Narrow a long session with the message fields. Duplicate
+entries, overlapping ranges or unreadable selections stop the review.
+
+Enter a question and choose **Review selection**, or choose **Prepare a
+summary** for an editable draft. Check the source links, versions, ranges,
+partial coverage and model destination. **Send** starts a shared chat. The
+Agent reviews the selected text in batches. The narrative uses up to eight
+representative quotations. Only claims that pass citation and support checks
+appear in the narrative. Pandect supplies any suggested next check. Open the
+reply for cited matches and coverage gaps even when no claim passes.
+A match can support, contradict or qualify an answer. For example, a later
+message can change an earlier plan, and two accounts can mention the same
+name while leaving the person's identity unresolved.
+Findings remain attributed to their analysis and can share an original with
+other selected items.
+
+Follow-ups, **Retry question** and **Run again with selected evidence** keep
+the same versions. Write each question in full because earlier replies stay
+out of the request. Start a new chat to change the selection, use a search
+filter, count records or review a wider population. A superseded extraction
+or finding needs a new selection for further processing. Saved replies stay
+readable while their sources can still be verified.
+
 ## Reports and search
 
 The Evidence text filter uses verified [Cloudflare AI Search](cloudflare-search.md)
@@ -221,6 +299,35 @@ These report requests share database time and per-minute admission limits.
 Call duplication uses the audio-byte hash. Unknowns and time
 exclusions remain visible. Times use the account timezone with explicit UTC
 labels for hourly analysis.
+
+### Check source independence
+
+Use **Case Tools → Analyze evidence → Check source independence** before
+counting several accounts as corroboration. Choose two to eight active
+originals. Select a saved extraction to check both the original file and
+its wording. For a call, select a recording, supplied transcript or saved
+transcription. Choose only one version of each original or call addition.
+
+The local check shows matching file groups first, then shared passages and
+the remaining pairs. File matches use the same SHA-256 checksums as the
+exact-byte report, including recording bytes for call additions. Wording
+uses [Find repeated wording](analysis-communications.md#supported-text-operations)
+with an eight-word minimum, up to 5,000 words or numbers per source and
+100,000 characters total. Check both quotations in context. A template or
+quoted passage can explain a match. Partial extractions can omit material.
+
+Open a pair to inspect its originals, collection details and any available
+primary message export row. The comparison keeps the reported source and
+collection time at processing. **Review pair** lets owners and editors
+accept a shared source, reject it or leave it unresolved. Give the reason,
+including any reported common source or contrary evidence. Viewers can
+inspect decisions, reviewers and earlier reasons. A rejected link, missing
+match, chain or cycle never establishes independent support.
+
+Decisions apply to the selected pair in that result. A newer equivalent
+comparison closes review on the earlier version and starts with no decisions.
+Archiving or losing an input withholds the result and download. The download
+contains the original comparison. Open the saved result for review history.
 
 ## Retained processing
 
@@ -524,7 +631,10 @@ quality require live qualification. See [OpenAI JSON output](https://developers.
 
 Workers AI uses `gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/workers-ai/MODEL`
 and sends its separate upstream token in `Authorization`. Text inference uses a
-4,096-token output allowance and temperature zero. Vision uses a gateway-stored
+4,096-token output allowance and temperature zero. The Workers AI text endpoint
+may wrap the entire JSON reply in one plain or `json` Markdown code fence.
+Pandect rejects surrounding prose and applies the same JSON and result checks.
+Vision uses a gateway-stored
 OpenAI key and a Responses-compatible vision model. Screenshot message
 extraction defaults to GPT-6 Luna. The case owner can select its model under
 **Settings → Models by task**.

@@ -27,7 +27,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   six quick matches with feedback while they load or when they are unavailable.
   Arrow keys and Enter select a result, and Escape closes suggestions.
   **Search all results** submits the typed query with the current filters. **Filter
-  passages** narrows the ranked results by record type or date. See
+  passages** narrows the ranked results by record type or date. Verified
+  passages appear before any case-wide coverage notice. **Check indexing
+  status** opens the source and passage counts in Processing. See
   [Cloudflare search](cloudflare-search.md) for index coverage and availability.
 - Hide hosted-only keyword fields when the case or installation disables
   search or the service lacks configuration. If a saved query cannot run,
@@ -273,6 +275,9 @@ The preview, metadata disclosures, and gallery links work without JavaScript.
 Owners and editors can choose **Extract messages** from the gallery to select
 an ordered set of retained screenshots, or from the reader of an active image
 to start with that image. See [screenshot review](analysis-communications.md#message-screenshot-imports).
+Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
+from the gallery or from **Analyze evidence** in the reader to review an exact
+byte match or possible visual reuse with both originals side by side.
 
 ## Case Tools, Processing, and additional analysis
 
@@ -293,6 +298,12 @@ question. Show unavailable methods below them by setup requirement, linking
 owners to the relevant case setting when they can change it. The filterable
 **All analysis methods** catalogue uses the same routes and evidence types.
 
+In the [Investigation graph](analysis.md#investigation-graph), give each
+original a named list of citing findings. Keep surrounding links visible when
+a finding is selected. Show the source reader beside the graph on wide screens
+and below it on narrow screens. **Back to graph** restores focus to the exact
+citation. Keep graph controls and selection usable without scripts or color.
+
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
 example fills the draft. **Review scope** offers all eligible records or only
@@ -300,6 +311,12 @@ messages for a wider review. A clarification can prefill the draft and scope.
 **Send** submits it. Show case sharing and the configured
 processing destination beside the composer. Viewers open saved chats from the
 same entry point.
+
+For a new chat, **Choose evidence** opens a paged list of document extractions,
+saved sessions and findings. Keep checked items, message ranges and the draft
+question across pages. Show the selected versions, gaps and destination before
+**Send**. Keep the selection visible on each turn and offer a new chat for a
+different selection.
 
 Show the ten most recent chats beside the wide transcript and highlight the
 open chat. **All saved chats** opens the paginated list. On narrow screens,

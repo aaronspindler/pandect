@@ -1,6 +1,5 @@
 """Transactional delivery of private search instances and versioned passage windows."""
 
-import json
 import logging
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
@@ -38,8 +37,6 @@ PREPARE_LIMIT = 16
 PREPARE_SECONDS = 10
 TRANSFER_LIMIT = 4
 STATUS_LIMIT = 50
-# Cloudflare accepts at most ten values in an item metadata $in filter.
-STATUS_FILTER_LIMIT = 10
 STATUS_FALLBACK_LIMIT = 2
 POLL_INTERVAL = timedelta(seconds=30)
 RETRY_DELAYS = (15, 60, 240)
@@ -241,9 +238,12 @@ def prepare_window(case, source):
     found = material.read(case, source, source.offset)
     dates = material.event_dates(case, source, found.locator) if found else None
     if dates is None:
+        if items.filter(status__in=("completed", "check")).exists():
+            source.unavailable_since_indexing = True
         items.update(status="delete")
         source.dirty = False
     else:
+        source.unavailable_since_indexing = False
         identity = {
             "version": found.locator["version"],
             "event_start": dates[0],
@@ -270,7 +270,7 @@ def prepare_window(case, source):
                 item.save(update_fields=["status"])
         source.offset += material.WINDOW
         source.dirty = source.offset < found.locator["length"]
-    source.save(update_fields=["dirty", "offset"])
+    source.save(update_fields=["dirty", "offset", "unavailable_since_indexing"])
 
 
 def prepare_passages(case, sources, *, limit=PREPARE_LIMIT):
@@ -548,15 +548,8 @@ def delete_passages(index, pending):
     raise_batch_error(errors)
 
 
-def list_passage_statuses(index, targets=()):
-    params = {"source": "builtin", "per_page": STATUS_LIMIT}
-    if targets:
-        params["metadata_filter"] = json.dumps(
-            {"filename": {"$in": [item.filename for item in targets]}},
-            separators=(",", ":"),
-        )
-    else:
-        params["sort_by"] = "modified_at"
+def list_passage_statuses(index):
+    params = {"source": "builtin", "per_page": STATUS_LIMIT, "sort_by": "modified_at"}
     active_case(index)
     listing = cloudflare.request(index, "GET", "/items?" + urlencode(params))
     if not isinstance(listing, list) or any(
@@ -579,19 +572,10 @@ def reconcile_statuses(items, by_id):
 
 def check_passages(index, due, neighbors):
     missing = due
-    candidates = due + neighbors
-    if len(candidates) > 1:
-        targeted = len(candidates) <= STATUS_FILTER_LIMIT
-        statuses = list_passage_statuses(index, candidates if targeted else ())
+    if len(due) + len(neighbors) > 1:
+        statuses = list_passage_statuses(index)
         missing = reconcile_statuses(due, statuses)
         reconcile_statuses(neighbors, statuses)
-        if not targeted and len(missing) > STATUS_FALLBACK_LIMIT:
-            # The newest page can omit older receipts that are still due.
-            targets = missing[:STATUS_FILTER_LIMIT]
-            statuses = list_passage_statuses(index, targets)
-            missing = (
-                reconcile_statuses(targets, statuses) + missing[STATUS_FILTER_LIMIT:]
-            )
     # A list response cannot establish absence. Confirm due misses by ID.
     for item in missing[:STATUS_FALLBACK_LIMIT]:
         active_case(index)

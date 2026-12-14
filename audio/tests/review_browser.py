@@ -4,6 +4,7 @@ import io
 import re
 import struct
 import wave
+from urllib.parse import urlsplit
 
 from django.core.files.base import ContentFile
 from playwright.sync_api import expect
@@ -18,6 +19,7 @@ from core.analysis.source_resolution import resolve_inputs
 from core.analysis.source_selection import snapshot_sources
 from core.analysis.sources import Source, source_item
 from core.analysis.tests.testing import wav_bytes
+from core.analysis.worker import process_run
 from core.models import AnalysisResult, AnalysisRun
 
 
@@ -59,7 +61,7 @@ class AudioReviewBrowserTests(BrowserTestCase):
         candidates = [
             source_item(
                 source,
-                "Transcribed speech candidate"
+                "Transcript segment candidate"
                 if phrase
                 else "Interval without transcribed text",
                 text=phrase,
@@ -111,6 +113,90 @@ class AudioReviewBrowserTests(BrowserTestCase):
             kind="audio",
             evidence_id=self.recording.pk,
         )
+
+    def test_compare_saved_versions_and_replay_both_citations_by_keyboard(self):
+        original = AnalysisResult.objects.get(pk=self.transcript_id)
+        rows = original.data["items"]
+        rows[2]["text"] = "I will send the signed forms after noon."
+        newer = self.save_result("transcription", original.run.inputs, {"items": rows})
+        for engine in self.engines:
+            for js in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=js),
+                    self.browser_page(engine, java_script_enabled=js) as (_, page),
+                ):
+                    self.authenticate(page)
+                    page.goto(
+                        self.reader_url()
+                        + f"?type=audio&audio_transcript={self.transcript_id}"
+                    )
+                    compare = page.get_by_role("link", name="Compare versions")
+                    compare.press("Enter")
+                    expect(
+                        page.get_by_role(
+                            "heading", name="Compare recordings and transcripts"
+                        )
+                    ).to_be_visible()
+                    expect(page.get_by_role("link", name="Cancel")).to_have_attribute(
+                        "href",
+                        re.compile(
+                            f"type=audio.*audio_transcript={self.transcript_id}"
+                        ),
+                    )
+                    selected = page.get_by_role(
+                        "checkbox", name=re.compile(self.transcript_id.hex[:8])
+                    )
+                    expect(selected).to_be_checked()
+                    other = page.get_by_role(
+                        "checkbox", name=re.compile(newer.pk.hex[:8])
+                    )
+                    other.press("Space")
+                    expect(other).to_be_checked()
+                    self.capture(page, engine, f"compare-picker-js-{js}")
+                    page.get_by_role("button", name="Start analysis").press("Enter")
+                    expect(
+                        page.get_by_text("Analysis queued.", exact=True)
+                    ).to_be_visible()
+                    run_id = urlsplit(page.url).path.rstrip("/").split("/")[-1]
+                    self.db(process_run, run_id)
+                    page.reload()
+                    result = page.get_by_role(
+                        "heading", name="Wording differs · 2–3 seconds"
+                    )
+                    expect(result).to_be_visible()
+                    expect(page.locator(".analysis-source-excerpt")).to_have_count(2)
+                    if js:
+                        self.assert_viewport_reflow(page, engine, "compare")
+                        page.evaluate(
+                            "document.documentElement.style.fontSize = '200%'"
+                        )
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), 321
+                        )
+                        page.evaluate("document.documentElement.style.fontSize = ''")
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture(page, engine, "compare-dark")
+                        page.emulate_media(forced_colors="active")
+                        self.capture(page, engine, "compare-forced-colors")
+                    for version, wording in (
+                        (newer.pk, "after noon"),
+                        (self.transcript_id, "before noon"),
+                    ):
+                        citation = page.locator(".analysis-finding-sources li").filter(
+                            has_text=wording
+                        )
+                        citation.get_by_role("link", name="Open original").press(
+                            "Enter"
+                        )
+                        expect(page.locator(".audio-cue-cited")).to_contain_text(
+                            wording
+                        )
+                        self.assertIn(f"audio_transcript={version}", page.url)
+                        expect(
+                            page.locator("#audio-review audio source")
+                        ).to_have_attribute("src", re.compile(r"#t=2,3$"))
+                        page.get_by_role("link", name="Back to finding").press("Enter")
+                        expect(result).to_be_visible()
 
     def test_follow_seek_and_replay_quiet_sections(self):
         for engine in self.engines:

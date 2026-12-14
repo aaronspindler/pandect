@@ -9,6 +9,7 @@ from django.db.models import Prefetch, prefetch_related_objects
 
 from core.analysis.errors import AnalysisError
 from core.analysis.source_limits import payload_bytes
+from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.types import COMMUNICATION_KINDS, FILE_KINDS, LOCATION_KINDS
 from core.storage import private_file
 from geo.analysis.deterministic.journey_claims import (
@@ -38,7 +39,7 @@ def check_comparison_inputs(run, sources, case, cache, depth):
     from geo.journey_claim_inputs import validate_dependencies
 
     try:
-        check_source_integrity(case, sources)
+        check_source_integrity(case, sources, cache=cache)
         subjects = {"person": set(), "vehicle": set()}
         for claim in run.parameters["claims"]:
             for subject in claimed_subjects(claim):
@@ -73,7 +74,7 @@ def _check_private_key(case, record):
         raise AnalysisError("source_unavailable") from error
 
 
-def check_source_integrity(case, sources):
+def check_source_integrity(case, sources, *, cache=None):
     """Recompute structured originals and check availability of their source exports."""
     for source in sources:
         if source.kind in FILE_KINDS:
@@ -128,14 +129,11 @@ def check_source_integrity(case, sources):
         ):
             raise AnalysisError("source_changed")
         documents.add(document)
+    cache = cache or SourceResolutionCache(case)
     for document in documents:
-        original = _check_private_key(case, document)
-        try:
-            available = original.storage.exists(original.name)
-        except OSError:
-            available = False
-        if not available:
+        if not document.file:
             raise AnalysisError("source_unavailable")
+        cache.require_file(document)
 
     # Catalogue readers defer bodies and transcripts. Load only the missing field,
     # in batches, without retaining those private bodies in the catalogue cache.

@@ -1,6 +1,6 @@
 import hashlib
 from datetime import UTC
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core.exceptions import ValidationError
@@ -8,7 +8,7 @@ from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models, router
 from django.utils import timezone
 
-from core.models import Evidence
+from core.models import AnalysisReview, Evidence
 from core.storage import (
     canonical_bytes,
 )
@@ -25,7 +25,7 @@ from geo.trip_models import (  # noqa: F401
     VehicleTripSource,
     VehicleTripState,
 )
-from geo.vehicle_imports import PARSER_VERSION
+from geo.vehicle_imports import MAX_GROUPS, PARSER_VERSION, row_fingerprint
 
 
 class LocationContent(Evidence):
@@ -242,24 +242,52 @@ class VehicleLocationImport(models.Model):
         kwargs["force_insert" if self._state.adding else "force_update"] = True
         return super().save(using=using, **kwargs)
 
+    def assigned_vehicle_id(self, index):
+        value = self.vehicle_mapping.get(str(index))
+        if not isinstance(value, str) or len(value) != 36:
+            return None
+        try:
+            vehicle_id = UUID(value)
+        except ValueError:
+            return None
+        return vehicle_id if str(vehicle_id) == value else None
+
+    def confirmed_devices(self):
+        """Match only complete labels, preserving exact cell spelling and order."""
+        if (
+            self.status != "complete"
+            or not self.completed_at
+            or not self.requested_by_id
+            or len(self.groups) > MAX_GROUPS
+        ):
+            return {}
+        devices = {}
+        for index, pair in enumerate(self.groups):
+            if not (
+                isinstance(pair, list)
+                and len(pair) == 2
+                and all(
+                    isinstance(cell, str) and cell.strip() and len(cell) <= 255
+                    for cell in pair
+                )
+            ):
+                continue
+            if vehicle := self.assigned_vehicle_id(index):
+                devices[tuple(pair)] = (index, vehicle)
+        return devices
+
     @classmethod
     def referencing_vehicle(cls, vehicle):
-        # Reviewed assignments map group numbers to UUID strings. Even an
-        # all-skipped import retains those links without any observations.
-        return (
-            cls.objects.filter(case_id=vehicle.case_id)
-            .alias(
-                reviewed_ids=models.Func(
-                    "vehicle_mapping",
-                    models.Value("$.*"),
-                    function="jsonb_path_query_array",
-                    output_field=models.JSONField(),
-                )
-            )
-            .filter(
-                models.Q(selected_vehicle=vehicle)
-                | models.Q(reviewed_ids__contains=[str(vehicle.pk)])
-            )
+        # Older transfers accepted mixed-case IDs. Keep those links even
+        # when all rows were skipped and no observation protects the vehicle.
+        assigned = models.Func(
+            "vehicle_mapping",
+            models.Value(f'$.* ? (@ like_regex "^{vehicle.pk}$" flag "i")'),
+            function="jsonb_path_exists",
+            output_field=models.BooleanField(),
+        )
+        return cls.objects.filter(case_id=vehicle.case_id).filter(
+            models.Q(selected_vehicle=vehicle) | assigned
         )
 
     def clean(self, *, using=None):
@@ -297,6 +325,8 @@ class VehicleLocationImport(models.Model):
             )
             published = (
                 "completed_at",
+                "requested_by_id",
+                "groups",
                 "vehicle_mapping",
                 "duplicates_confirmed",
                 "duplicate_count",
@@ -354,6 +384,21 @@ class VehicleLocationImportRow(models.Model):
     def serial(self):
         return self.raw.get("Serial Number", "")
 
+    def confirmed_vehicle_id(self):
+        if (
+            self.number < 2
+            or self.errors
+            or not isinstance(self.asset, str)
+            or not isinstance(self.serial, str)
+            or self.fingerprint != row_fingerprint(self.raw)
+            or not (
+                device := self.batch.confirmed_devices().get((self.asset, self.serial))
+            )
+            or device[0] != self.group_index
+        ):
+            raise ValidationError("The confirmed device assignment is unavailable.")
+        return device[1]
+
     @property
     def values(self):
         return {
@@ -362,6 +407,90 @@ class VehicleLocationImportRow(models.Model):
             "received_at": self.received_at,
             "speed_kmh": self.speed_kmh,
         }
+
+
+class DeviceAssociationReview(models.Model):
+    """One investigator's interpretation of a pair of confirmed assignments."""
+
+    id = models.UUIDField(primary_key=True, default=uuid4, editable=False)
+    case = models.ForeignKey("cases.Case", on_delete=models.CASCADE)
+    first_row = models.ForeignKey(
+        VehicleLocationImportRow, on_delete=models.CASCADE, related_name="+"
+    )
+    second_row = models.ForeignKey(
+        VehicleLocationImportRow, on_delete=models.CASCADE, related_name="+"
+    )
+    method = models.CharField(max_length=32, default="asset-serial.v1")
+    source_sha256 = models.CharField(max_length=64)
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    decision = models.CharField(max_length=16, choices=AnalysisReview.Decision)
+    reviewed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ("-reviewed_at", "pk")
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(first_row_id__lt=models.F("second_row_id")),
+                name="geo_device_review_row_order",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(decision__in=AnalysisReview.Decision.values),
+                name="geo_device_review_decision",
+            ),
+        ]
+
+    def __str__(self):
+        return f"Device association review {self.pk}"
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValidationError("Reviews are retained. Add a further review.")
+        self.full_clean()
+        ids = (
+            self.first_row.confirmed_vehicle_id(),
+            self.second_row.confirmed_vehicle_id(),
+        )
+        if self.case.vehicles.filter(pk__in=ids).count() != 2:
+            raise ValidationError("Choose two different vehicles in this case.")
+        kwargs["force_insert"] = True
+        return super().save(*args, **kwargs)
+
+    def source_digest(self):
+        sources = []
+        for row in (self.first_row, self.second_row):
+            batch = row.batch
+            if batch.case_id != self.case_id or batch.document.case_id != self.case_id:
+                raise ValidationError("Both imports must belong to this case.")
+            sources.append(
+                {
+                    "batch": str(batch.pk),
+                    "vehicle": str(row.confirmed_vehicle_id()),
+                    "document": str(batch.document_id),
+                    "sha256": batch.document.sha256,
+                    "parser": batch.parser_version,
+                    "timezone": batch.timezone,
+                    "completed": batch.completed_at.astimezone(UTC).isoformat(),
+                    "row": row.number,
+                    "fingerprint": row.fingerprint,
+                    "group": row.group_index,
+                    "keep_duplicates": batch.duplicates_confirmed,
+                    "duplicate": row.duplicate,
+                }
+            )
+        if (
+            self.method != "asset-serial.v1"
+            or self.first_row_id >= self.second_row_id
+            or self.first_row.batch_id == self.second_row.batch_id
+            or (self.first_row.asset, self.first_row.serial)
+            != (self.second_row.asset, self.second_row.serial)
+            or sources[0]["vehicle"] == sources[1]["vehicle"]
+        ):
+            raise ValidationError("Choose two different assignments for these labels.")
+        return hashlib.sha256(canonical_bytes([self.method, sources])).hexdigest()
+
+    def clean(self):
+        if self.source_sha256 != self.source_digest():
+            raise ValidationError("The confirmed device assignments changed.")
 
 
 class VehicleLocationEvidence(LocationContent):
@@ -461,8 +590,6 @@ class VehicleLocationEvidence(LocationContent):
             raise ValidationError("Choose an import in this case.")
 
     def _prepare_original(self):
-        from geo.vehicle_imports import row_fingerprint
-
         self.raw_fingerprint = (
             row_fingerprint(self.raw_row) if self.import_batch_id else ""
         )

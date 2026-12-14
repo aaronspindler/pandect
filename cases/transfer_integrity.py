@@ -9,6 +9,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.result_validation import validate_output
 from core.models import ChatTurn, FileEvidence
 from core.parser_contract import valid_region
+from geo.vehicle_imports import MAX_GROUPS
 from phone.instagram_parser import (
     PARSER_VERSION,
     InstagramImportError,
@@ -31,6 +32,7 @@ from .transfer_records import (
     WRITTEN_ATTRIBUTION,
     GraphError,
     historical_fields,
+    record_uuid,
 )
 from .transfer_references import typed_kind
 
@@ -224,6 +226,21 @@ def _check_originals(instances, relationships):
             if hashlib.sha256(content).hexdigest() != item.sha256:
                 raise GraphError("A retained original no longer matches its checksum.")
 
+    for review in instances["text.eventdatereview"].values():
+        try:
+            review.clean()
+            for key, result in (
+                ("claim", review.result),
+                ("clock", review.result),
+                ("correction", review.reference_result),
+                ("correction_clock", review.reference_result),
+            ):
+                citation = review.snapshot.get(key)
+                if citation and "quote" in citation:
+                    _check_date_quote(instances, result.run, citation)
+        except ValidationError, KeyError, TypeError, AttributeError:
+            raise GraphError("Invalid event date review in case package.") from None
+
     for row in instances[WRITTEN_ATTRIBUTION].values():
         _check_written_attribution(row, instances)
 
@@ -237,6 +254,42 @@ def _check_originals(instances, relationships):
     for row in instances["phone.callhistoryimport"].values():
         if row.status != "completed" or row.source_sha256 != row.document.sha256:
             raise GraphError("Call import provenance no longer matches the original.")
+
+
+def _check_date_quote(instances, run, citation):
+    """Compare the entire quote with its retained text, including any local time."""
+    anchor = citation["anchor"]
+    if version := anchor.get("derived_result_id"):
+        results = instances["core.analysisresult"]
+        key = record_uuid(version)
+        if key not in results:  # Already listed as unavailable in this package.
+            return
+        anchor = anchor["extraction_ranges"][0]
+        index = anchor["finding_index"]
+        items = results[key].data["items"]
+        if (
+            type(index) is not int
+            or not 0 <= index < len(items)
+            or anchor["original_anchors"] != items[index]["anchors"]
+        ):
+            raise ValidationError("The quoted date passage does not match.")
+        text = items[index]["text"]
+    else:
+        source = _run_sources(run)[anchor["source_id"]]
+        if attachment := source.get("attachment_id"):
+            originals = instances["phone.callevidenceattachment"]
+            key = record_uuid(attachment)
+        else:
+            originals = instances[typed_kind(source["kind"])]
+            key = record_uuid(source.get("evidence_id", source["id"]))
+        if key not in originals:
+            return
+        original = originals[key]
+        if original.sha256 != source["sha256"]:
+            raise ValidationError("The quoted date source does not match.")
+        text = original.transcript if attachment else original.body
+    if text[anchor["start"] : anchor["end"]] != citation["quote"]:
+        raise ValidationError("The quoted date text does not match.")
 
 
 def _check_message_sources(instances, relationships):
@@ -283,8 +336,24 @@ def _check_vehicle_locations(instances):
             row.status != "complete"
             or not row.completed_at
             or row.document.uploaded_by_id != row.uploaded_by_id
+            or len(row.groups) > MAX_GROUPS
+            or len(row.vehicle_mapping) != len(row.groups)
+            or any(
+                row.assigned_vehicle_id(index) is None
+                for index in range(len(row.groups))
+            )
         ):
             raise GraphError("Invalid retained vehicle import.")
+    for review in instances["geo.deviceassociationreview"].values():
+        try:
+            review.clean()
+            if not review.decision or any(
+                row.confirmed_vehicle_id() not in instances["vehicle.vehicle"]
+                for row in (review.first_row, review.second_row)
+            ):
+                raise GraphError("Missing device decision or case vehicle.")
+        except ValidationError:
+            raise GraphError("Invalid retained device association review.") from None
     for row in instances["geo.vehiclelocationgpslink"].values():
         observation = row.observation
         if (

@@ -274,7 +274,7 @@
 </section>
 {% endpartialdef %}
 
-<details data-workspace-region class="disclosure processing-disclosure processing-search" id="case-search-index"{% if search_pending or search_index.status == 'failed' %} open{% endif %}>
+<details data-workspace-region class="disclosure processing-disclosure processing-search" id="case-search-index"{% if search_pending or search_index.status == 'failed' or search_index.coverage.unavailable or search_index.coverage.omitted or search_index.coverage_incomplete %} open{% endif %}>
   <summary>Cloudflare AI Search indexing</summary>
   {% partialdef search_progress inline %}
   <div class="search-index-progress" id="case-search-index-progress" data-live-region data-live-poll="{{ search_pending|yesno:'true,false' }}"{% if search_index.status == 'ready' or search_index.status == 'failed' %} data-live-outcome="{{ search_index.label }}"{% endif %}>

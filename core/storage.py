@@ -114,6 +114,10 @@ def private_file(record, case_id):
     return record.file
 
 
+class MissingOriginal(Exception):
+    """A strict storage check confirmed that the original is absent."""
+
+
 def original_exists(original, *, strict=False):
     """Keep inconclusive storage probes distinct from confirmed missing files."""
     storage, name = original.storage, original.name
@@ -126,10 +130,12 @@ def original_exists(original, *, strict=False):
             storage.size(name)
             return True
     except FileNotFoundError:
-        return False
+        pass
     except OSError:
         if strict:
             raise
+    if strict:
+        raise MissingOriginal
     return False
 
 

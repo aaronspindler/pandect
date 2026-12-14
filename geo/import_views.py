@@ -4,6 +4,7 @@ from django.conf import settings
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
+from django.db import transaction
 from django.db.models import F, Min
 from django.forms import CheckboxInput
 from django.shortcuts import get_object_or_404, redirect, render
@@ -13,7 +14,12 @@ from django.views.decorators.http import require_http_methods
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.queries import scoped_evidence
-from geo.import_forms import VehicleImportReviewForm, VehicleImportUploadForm
+from geo.device_associations import device_dispute, device_summary
+from geo.import_forms import (
+    DeviceAssociationForm,
+    VehicleImportReviewForm,
+    VehicleImportUploadForm,
+)
 from geo.map_navigation import (
     import_trips_return_query,
     trip_intake_params,
@@ -360,7 +366,7 @@ def vehicle_import_review(request, case_id, import_id):
     case = get_case(request.user, case_id, edit=request.method == "POST")
     batch = get_object_or_404(
         case_imports(case).select_related(
-            "document", "uploaded_by", "selected_vehicle"
+            "document", "uploaded_by", "selected_vehicle", "requested_by"
         ),
         pk=import_id,
     )
@@ -414,6 +420,7 @@ def vehicle_import_review(request, case_id, import_id):
                 else origin,
             ),
             **_review_rows(request, case, batch, focus_row),
+            **(device_summary(case, batch, request.GET) if batch.completed_at else {}),
             "error_message": error_message,
             "processing_error": ERROR_MESSAGES.get(
                 batch.error_code,
@@ -427,5 +434,69 @@ def vehicle_import_review(request, case_id, import_id):
             and batch.attempts < 3,
             "nav_section": "evidence",
         },
+        status=status,
+    )
+
+
+@product_login_required
+@require_http_methods(["GET", "POST"])
+@transaction.atomic
+def device_association(request, case_id, import_id, group, other_id):
+    submitted = request.method == "POST"
+    case = get_case(request.user, case_id, edit=submitted, lock=submitted)
+    dispute = device_dispute(
+        case, import_id, group, other_id, request.GET, request.user
+    )
+    context = case_context(case, request.user)
+    query = request.GET.copy()
+    query.pop("source_rows", None)
+    query.pop("other_rows", None)
+    query.pop("history", None)
+    back_url = reverse(
+        "geo:vehicle_import_review",
+        args=(case.pk, import_id),
+        query=query,
+        fragment=f"dispute-{group}-{other_id}",
+    )
+    status = 200
+    form = None
+    if context["can_edit"] and not dispute["archived"]:
+        form = DeviceAssociationForm(
+            request.POST if submitted else None,
+            initial={"revision": dispute["revision"]},
+        )
+    if submitted:
+        if not form:
+            status = 409
+        elif not form.is_valid():
+            status = 400
+        elif form.cleaned_data["revision"] != dispute["revision"]:
+            status = 409
+            form.add_error(
+                None,
+                "This comparison changed. Check the current "
+                "assignments and decision before saving again.",
+            )
+            form.data = form.data.copy()
+            form.data["revision"] = dispute["revision"]
+        else:
+            review = dispute["review"]
+            review.decision = form.cleaned_data["decision"]
+            review.save()
+            messages.success(request, "Device association review saved.")
+            return redirect(
+                reverse(
+                    "geo:device_association",
+                    args=(case.pk, import_id, group, other_id),
+                    query=query,
+                    fragment="decision",
+                )
+            )
+    return render(
+        request,
+        "geo/device_association.html",
+        context
+        | dispute
+        | {"form": form, "back_url": back_url, "nav_section": "evidence"},
         status=status,
     )

@@ -3,9 +3,9 @@
   {% if group.source %}{% include 'core/analysis/source_heading.html' with source=group.source only %}{% endif %}
   {% if group.preview %}
   <details class="disclosure">
-  <summary>Compare extracted text with the image</summary>
+  <summary>{% if run.operation == 'qr_codes' %}Compare QR codes with the image{% else %}Compare extracted text with the image{% endif %}</summary>
   <figure class="analysis-group-preview">
-    <svg class="analysis-image-preview" viewBox="0 0 {{ group.preview.width }} {{ group.preview.height }}" role="img" aria-label="Retained image preview with the extracted text regions marked">
+    <svg class="analysis-image-preview" viewBox="0 0 {{ group.preview.width }} {{ group.preview.height }}" role="img" aria-label="{% if run.operation == 'qr_codes' %}Source image with QR regions marked{% else %}Retained image preview with the extracted text regions marked{% endif %}">
       <image href="{{ group.preview.url }}" width="{{ group.preview.width }}" height="{{ group.preview.height }}"/>
       {% for item in group.regions %}
       <a href="{{ item.url }}" aria-label="{{ item.label }} · {{ item.summary_text }}">

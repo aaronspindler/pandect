@@ -1,6 +1,7 @@
 """Published comparisons link exact private sources throughout their lifetime."""
 
 from datetime import UTC, datetime
+from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -12,7 +13,9 @@ from core.analysis.errors import AnalysisError
 from core.analysis.services import start_run
 from core.analysis.sources import source_id
 from core.analysis.worker import process_run
-from core.models import AnalysisResult
+from core.case_search import cloudflare, lifecycle
+from core.case_search.tests.fixtures import indexed
+from core.models import AnalysisResult, HostedSearchItem
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
@@ -281,6 +284,26 @@ class ComparisonReaderTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(preview, "Review the selection")
         self.assertNotContains(preview, "See you Friday.")
 
+        call, addition, call_run = self.recording_comparison()
+        other_kind = addition.file.storage.save(
+            f"evidence/cases/{self.case.pk}/audioevidence/{uuid4().hex}",
+            SimpleUploadedFile("other.wav", b"Other file."),
+        )
+        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(file=other_kind)
+        self.assert_withheld(call_run)
+        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(
+            transcript="See you Friday.", file=addition.file.name
+        )
+        self.assert_withheld(call_run)
+        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(
+            transcript=addition.transcript
+        )
+        PhoneCallEvidence.objects.filter(pk=call.pk).update(
+            occurred_at=datetime(2026, 10, 1, tzinfo=UTC)
+        )
+        self.assert_withheld(call_run)
+
+    def recording_comparison(self, **fields):
         call = PhoneCallEvidence.objects.create(
             case=self.case,
             uploaded_by=self.users["owner"],
@@ -303,39 +326,79 @@ class ComparisonReaderTests(EvidenceViewTestMixin, TestCase):
             },
             0,
             len(addition.transcript),
+            **fields,
         )
         process_run(call_run.pk)
-        other_kind = addition.file.storage.save(
-            f"evidence/cases/{self.case.pk}/audioevidence/{uuid4().hex}",
-            SimpleUploadedFile("other.wav", b"Other file."),
+        return call, addition, call_run
+
+    def retained_export(self):
+        return DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Retained export",
+            file=SimpleUploadedFile("export.csv", b"row,source\n1,synthetic\n"),
         )
-        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(file=other_kind)
-        self.assert_withheld(call_run)
-        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(
-            transcript="See you Friday.", file=addition.file.name
+
+    def use_imported_location(self, document):
+        batch = VehicleLocationImport.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            document=document,
+            timezone="UTC",
         )
-        self.assert_withheld(call_run)
-        CallEvidenceAttachment.objects.filter(pk=addition.pk).update(
-            transcript=addition.transcript
+        source = VehicleLocationEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            vehicle=self.vehicle,
+            title="Reported imported position",
+            address="19 Source Road",
+            observed_at=self.observation.observed_at,
+            import_batch=batch,
+            source_row=2,
+            raw_row={"Address": "19 Source Road"},
         )
-        PhoneCallEvidence.objects.filter(pk=call.pk).update(
-            occurred_at=datetime(2026, 10, 1, tzinfo=UTC)
+        self.movement = {"kind": "vehicle-location", "id": str(source.pk)}
+
+    def test_search_keeps_comparison_receipt_during_recording_or_csv_outage(self):
+        document = self.retained_export()
+        self.use_imported_location(document)
+        _, addition, run = self.recording_comparison(
+            subjects=[f"vehicle:{self.vehicle.pk}"], address="19 Source Road"
         )
-        self.assert_withheld(call_run)
+        with indexed(self.case, [("report", "", run.result.pk)]):
+            receipt = HostedSearchItem.objects.get(source__source_key=run.result.pk)
+            source = receipt.source
+            source.offset = 0
+            storage = document.file.storage
+            for responses, expected in (
+                (OSError, [addition.file.name]),
+                ([True, OSError], [addition.file.name, document.file.name]),
+            ):
+                with (
+                    self.subTest(failed=expected[-1]),
+                    patch.object(storage, "exists", side_effect=responses) as probe,
+                ):
+                    with self.assertRaisesMessage(
+                        cloudflare.HostedSearchError, "search_storage_unavailable"
+                    ):
+                        lifecycle.prepare_window(self.case, source)
+                    self.assertEqual(
+                        [c.args[0] for c in probe.call_args_list], expected
+                    )
+                    receipt.refresh_from_db()
+                    self.assertEqual(receipt.status, "completed")
+            storage.delete(document.file.name)
+            lifecycle.prepare_window(self.case, source)
+            receipt.refresh_from_db()
+            self.assertEqual(receipt.status, "delete")
 
     def test_unavailable_parent_csv_withholds_both_message_and_vehicle_row_comparisons(
         self,
     ):
-        owner = self.users["owner"]
-        document = DocumentEvidence.objects.create(
-            case=self.case,
-            uploaded_by=owner,
-            title="Retained export",
-            file=SimpleUploadedFile("export.csv", b"row,source\n1,synthetic\n"),
-        )
+        document = self.retained_export()
         message = TextMessageEvidence.objects.create(
             case=self.case,
-            uploaded_by=owner,
+            uploaded_by=self.users["owner"],
             sender=self.person,
             recipient=self.person,
             title="Imported appointment",
@@ -357,20 +420,7 @@ class ComparisonReaderTests(EvidenceViewTestMixin, TestCase):
             {"kind": "text-message", "id": str(message.pk)}, 0, len(message.body)
         )
         process_run(message_run.pk)
-        batch = VehicleLocationImport.objects.create(
-            case=self.case, uploaded_by=owner, document=document, timezone="UTC"
-        )
-        source = VehicleLocationEvidence.objects.create(
-            case=self.case,
-            uploaded_by=owner,
-            vehicle=self.vehicle,
-            title="Reported imported position",
-            address="19 Source Road",
-            import_batch=batch,
-            source_row=2,
-            raw_row={"Address": "19 Source Road"},
-        )
-        self.movement = {"kind": "vehicle-location", "id": str(source.pk)}
+        self.use_imported_location(document)
         text = self.text()
         location_run, _ = self.request_run({"kind": "text", "id": str(text.pk)}, 0, 8)
         process_run(location_run.pk)

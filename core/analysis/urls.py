@@ -5,6 +5,7 @@ from text.claim_comparison_views import confirm as confirm_claim
 from . import (
     catalogue_views,
     connections,
+    graph,
     output_views,
     processing,
     relationship_views,
@@ -25,7 +26,13 @@ urlpatterns = [
         relationship_views.review,
         name="relationship_review",
     ),
+    path(
+        "connections/<uuid:finding_id>/review/",
+        connections.review,
+        name="identifier_review",
+    ),
     path("connections/", connections.connections, name="connections"),
+    path("graph/", graph.investigation_graph, name="graph"),
     path("sightings/", sighting_views.index, name="sighting_groups"),
     path("sightings/new/", sighting_views.create, name="sighting_create"),
     path("sightings/<uuid:run_id>/", sighting_views.detail, name="sighting_detail"),
@@ -85,6 +92,11 @@ urlpatterns = [
         name="select_estimate",
     ),
     path("<uuid:run_id>/download/", output_views.download, name="download"),
+    path(
+        "<uuid:run_id>/source-review/",
+        run_views.source_review,
+        name="source_review",
+    ),
     path(
         "<uuid:run_id>/sources/<uuid:source_id>/audio/",
         output_views.audio,

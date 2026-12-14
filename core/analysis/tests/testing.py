@@ -155,6 +155,46 @@ def file_source(content, kind="document", **values):
     return Source(str(uuid4()), kind, item)
 
 
+def graph_photo(case):
+    """Two findings anchored to different regions of one generated original."""
+    from django.core.files.base import ContentFile
+
+    from core.analysis.source_selection import snapshot_source_references
+    from image.models import ImageEvidence
+    from image.tests.testing import jpeg_bytes
+
+    photo = ImageEvidence.objects.create(
+        case=case,
+        uploaded_by=case.owner,
+        title="Harbour photograph",
+        file=ContentFile(jpeg_bytes(), name="harbour.jpeg"),
+    )
+    inputs = snapshot_source_references(case, [{"kind": "image", "id": photo.pk}])
+    items = [
+        {
+            "label": f"Possible plate · region {n}",
+            "text": text,
+            "source_ids": [inputs[0]["id"]],
+            "anchors": [
+                {
+                    "source_id": inputs[0]["id"],
+                    "region": region,
+                    "coordinate_space": "original_unoriented_pixels",
+                }
+            ],
+            "values": {"Minimum word confidence (0–100)": score},
+        }
+        for n, (text, region, score) in enumerate(
+            [
+                ("LOCAL", [0.26, 0.21, 0.43, 0.53], 10),
+                ("12345", [0.55, 0.21, 0.7, 0.53], 97),
+            ],
+            start=1,
+        )
+    ]
+    return photo, inputs, items
+
+
 def image_bytes(*, exif=False, xmp=None, rotate=False):
     image = Image.new("RGB", (120, 80), "white")
     ImageDraw.Draw(image).text((5, 20), "Synthetic receipt", fill="black")

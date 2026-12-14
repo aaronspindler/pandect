@@ -30,6 +30,17 @@ can still be highlighted. A metadata-only match opens the record. A direct
 message match opens its conversation at the message. **Back to case search**
 restores the query and filters from both kinds of reader.
 
+**Case search** shows verified passages first. Opening the form or applying
+filters without a search term skips the coverage check. If coverage is limited,
+**Check indexing status** opens the search section of Processing. The notice
+describes sources across the case, even when the query has type or date filters.
+Passage counts on the results page include only verified matches. If Pandect
+cannot check storage for an original, Case search stops checking further
+matches. The page keeps any passages verified so far and reports incomplete
+coverage even when no passage could be verified. If storage confirms an
+original is missing, Case search skips that passage and continues checking
+other matches. The warning appears before the next indexing pass.
+
 ## Configure the production namespace
 
 1. Use the private `openpandect` AI Search namespace for OpenPandect. For other
@@ -178,9 +189,10 @@ receipt IDs and byte counts. Indexing can continue independently. The retry
 contains no query or passage text and never sends another provider request.
 
 With built-in storage, each case can upload four receipts at once, with privacy
-and external service policy checked per upload. The worker can check 50 recent
-item statuses, up to ten exact receipt filenames, and up to two additional
-items individually. Increasing
+and external service policy checked per upload. For multiple passages, the
+worker checks up to 50 recently modified items. Each delivery checks up to two
+due passages missing from that page by item ID. Other missing passages stay
+pending until checked. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
 
@@ -236,6 +248,13 @@ provider capacity. It admits 16 case lookups per account, 24 per case, and 36
 per installation. Each case in a cross-case search counts as one lookup.
 The rest of the sustained provider capacity serves indexing and retained work.
 
+Processing uses the same per-minute limits in a separate budget for local
+coverage checks. The page and its live updates share that budget. When it
+runs out, indexing status and history remain available. Reload Processing in
+a minute to check source and passage counts again. If the search destination
+is missing or differs from the saved index, Processing shows the saved status
+and recheck history. Ask an operator to check the configuration before retrying.
+
 Passages become searchable individually after indexing completes. Queries
 recheck membership, external service policy, the cutoff and exact source version and
 offset. Evidence chat uses the same locators to verify quotations. Narrative
@@ -251,11 +270,55 @@ under recheck can still supply results after Pandect verifies the current source
 An indexing request can time out while removing an obsolete passage. The panel
 reports the indexing error and shows how many known passages await removal.
 
-If Pandect cannot check storage for an original or a contributor to a passage,
-the worker keeps its receipt and retries after 15, 60 and 240 seconds.
+Source totals use the current eligible case inventory. Each original,
+attachment, extraction passage, finding, report or other eligible record counts
+once, regardless of how many passages it supplies. Processing groups the
+sources by type and shows how many have an indexed passage, including those
+with unfinished, failed or rechecking passages. The remaining sources are
+pending their first passage, omitted with no passage pending, or unavailable
+since indexing. These counts come from local indexing state. A finished index
+does not establish that every original has searchable content or is still
+available. A file may contribute only metadata.
+
+Coverage totals exclude results linked directly to an archived original
+through the run or a saved finding. Archiving an export excludes the
+messages, calls and vehicle locations it supplied, along with their call
+attachments, trips and analysis results that use those records directly.
+A message from overlapping screenshots counts once while at least one
+verified screenshot remains active. If evidence confirmed its sent time,
+that evidence and any export that supplied it must also be active. An
+estimated time needs no separate source. The same checks apply to analysis
+results that use the message, even when a report displays only a sample
+of its sources. Imported records keep their own archive status in Evidence.
+
+A result can still count in this inventory when only an earlier result
+depends on archived evidence. Before returning a report, finding or extracted
+passage, Pandect checks those indirect links at the search cutoff. The worker
+checks them against current evidence before upload. Each check follows up to
+eight levels and 500 distinct earlier results, excluding the selected result.
+Earlier results already loaded count toward those limits. A separate 16 MiB
+limit applies to the combined input lists and parameters the check fetches
+for additional earlier results.
+
+If the chain is invalid, exceeds any limit or cannot be verified, Pandect
+withholds the passage from search and blocks the upload. An incomplete
+check cannot confirm that Cloudflare removed an existing copy.
+
+If the inventory takes longer than one second to check, the page reports the
+incomplete check and keeps verified results. Reload Processing to try again.
+
+An archived source triggers withdrawal of dependent passages even if storage
+for another input is unavailable. If Pandect cannot check storage for an
+otherwise eligible passage, the worker keeps its receipt and retries after
+15, 60 and 240 seconds.
 Processing shows incomplete coverage if those retries fail. Restore access to
 the files and select **Resume indexing**. A confirmed missing original still
 retires the affected passage.
+The worker remembers when a previously indexed source could no longer be
+verified, even after the last passage is removed. Restore access to the
+originals and use **Recheck and resync index** to prepare fresh passages.
+Older removals without that history appear as omissions. New checks clear
+the unavailable status when the worker can verify the source again.
 
 Case owners and editors can select **Recheck and resync index**, including while
 ordinary indexing is underway. The worker compares the current eligible case
@@ -303,11 +366,34 @@ Allow time for Cloudflare to finish indexing passages it has already received.
 Archiving evidence queues removal of its indexed passages in the archive
 transaction. The index worker resolves the affected analysis results once per
 archive or restore and rechecks their derivatives in pages before unrelated
-uploads. Restoring evidence queues the same background reconciliation
-against current case records. Archiving also restarts a failed active index.
-Canonical verification excludes archived originals during cleanup. Renaming a
-person or vehicle refreshes records that render that label. Saving unchanged
-record details preserves their existing search passages.
+uploads. For an archived export this includes messages, calls, call attachments,
+vehicle locations, trips and analysis based on those records. Archiving an
+individual imported record also triggers checks for reports that cite it
+only in an older finding and for later results that copied those reports.
+Before uploading a passage, the worker rechecks the sources, including
+screenshots, evidence used to confirm message times and their source exports.
+Restoring evidence queues the same checks against current case records.
+Archiving also restarts a failed active index.
+
+The worker skips PostgreSQL just-in-time compilation for the query that
+saves affected result IDs. Compilation alone can consume several seconds
+of the ten-second budget even when only one result changes. The worker
+preserves any shorter database timeout and restores the prior compilation
+setting after the query.
+
+Coverage totals describe eligible sources. They cannot confirm that Cloudflare
+has removed an older passage. If an export, individual imported record or
+screenshot source was archived before this fix, an earlier worker may have
+skipped call attachments, screenshot messages or analysis results, even
+if it had already prepared the refresh. After
+upgrading web and workers, a case owner or editor can select **Recheck and
+resync index** in **Processing** for each affected case. This rechecks
+completed passages too.
+Wait for the full recheck to finish and verify that no removals are pending.
+Upgrading alone does not start a full recheck.
+
+Renaming a person or vehicle refreshes records that render that label.
+Saving unchanged record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
 

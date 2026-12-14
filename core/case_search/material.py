@@ -1,20 +1,27 @@
 """Read a bounded window and canonical locator directly from the authorized case."""
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import datetime
 
-from django.db.models.functions import Coalesce
+from django.contrib.postgres.aggregates import BoolAnd, BoolOr
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce, Now
 from django.urls import reverse
+from django.utils import timezone
 
 from core.analysis.published import archived_result_ids
-from core.evidence.queries import active_at_cutoff, scoped_evidence
+from core.evidence.queries import IMPORT_DOCUMENT, active_at_cutoff, scoped_evidence
 from core.evidence.source_clocks import message_event_clock
-from core.evidence.types import KIND_LABELS
+from core.evidence.types import KIND_LABELS, KINDS
 from core.evidence_chat import corpus
+from core.models import HostedSearchSource
+from core.storage import MissingOriginal
+from geo.trip_models import VehicleTripSource
+from phone.models import ScreenshotMessageContext
 from socialmedia.models import SocialAccount
 
 from .cloudflare import HostedSearchError
-from .sources import dated, sources
+from .sources import LABELS, dated, sources
 
 RECORDS = {
     "person": (
@@ -100,14 +107,134 @@ def rows(case, surface, kind, through=None):
     return qs
 
 
-def source_count(case):
-    """Count the worker's discovery inventory before passage preparation."""
+def messages_timed_by(case, kind, condition):
+    clock = scoped_evidence(case, kind).filter(
+        condition, pk=OuterRef("time_source_id"), sha256=OuterRef("time_source_sha256")
+    )
+    return ScreenshotMessageContext.objects.filter(
+        Exists(clock), case=case, time_source_kind=kind
+    ).values("message_id")
+
+
+def _archived_screenshot_messages(case, archived_exports):
+    """Any verified image can supply the message, but its time source is fixed."""
+    regions = corpus.screenshot_regions(case, OuterRef("message_id"))
+    contexts = ScreenshotMessageContext.objects.filter(case=case).values("message_id")
+    last_image = contexts.filter(
+        Exists(regions.filter(image__is_archived=True)),
+        ~Exists(regions.filter(image__is_archived=False)),
+    )
+    # Separate branches let PostgreSQL use semi-joins for each clock type.
+    clocks = (
+        messages_timed_by(
+            case, kind, Q(is_archived=True) | archived_exports.get(kind, Q())
+        )
+        for kind in KINDS
+    )
+    return last_image.union(*clocks, all=True)
+
+
+def imported_inputs(case, *, document_id=None):
+    """Select rows from one export for refresh, or all archived exports for coverage."""
+    filters = {
+        kind: Q(**{document + "__is_archived": True})
+        if document_id is None
+        else Q(**{document + "_id": document_id})
+        for kind, document in IMPORT_DOCUMENT.items()
+    }
+    # The reader uses only the verified primary export as a dependency.
+    filters["text-message"] &= Q(
+        communication_context__case=case,
+        communication_context__source_document__case=case,
+        communication_context__source_sha256=F(
+            "communication_context__source_document__sha256"
+        ),
+    )
+    return filters
+
+
+def source_coverage(case, index):
+    """Count each eligible source once, independent of ranked hits or old receipts."""
+    sources = HostedSearchSource.objects.filter(
+        index=index, source_key=OuterRef("pk")
+    ).annotate(
+        indexed=BoolOr(Q(hostedsearchitem__status__in=("completed", "check"))),
+        pending=BoolOr(Q(hostedsearchitem__status__in=("queued", "recover", "poll"))),
+        needs_check=BoolOr(Q(hostedsearchitem__status__in=("error", "check"))),
+        state=Case(
+            When(unavailable_since_indexing=True, then=Value("unavailable")),
+            When(
+                Q(dirty=True) | Q(pending=True) | Q(needs_check=True),
+                indexed=True,
+                then=Value("partial"),
+            ),
+            When(indexed=True, then=Value("indexed")),
+            When(Q(dirty=True) | Q(pending=True), then=Value("pending")),
+            default=Value("omitted"),
+        ),
+    )
+
+    archived_exports = imported_inputs(case)
+    archived_exports["text-message"] |= Q(
+        pk__in=_archived_screenshot_messages(case, archived_exports)
+    )
+    imported_results = archived_result_ids(case, archived_inputs=archived_exports)
+
+    def inventory(surface, kind):
+        if surface == "attachment":
+            # The cutoff query checks the call's export as well as the call itself.
+            return rows(case, surface, kind, through=Now())
+        qs = rows(case, surface, kind)
+        if surface == "report":
+            return qs.exclude(pk__in=archived_result_ids(case)).exclude(
+                pk__in=imported_results
+            )
+        if surface in ("finding", "passage"):
+            return qs.exclude(result_id__in=imported_results)
+        if surface == "trip":
+            archived = scoped_evidence(case, "vehicle-location").filter(
+                Q(is_archived=True) | archived_exports["vehicle-location"]
+            )
+            links = VehicleTripSource.objects.filter(
+                case=case,
+                input__case=case,
+                input__generation_id=F("trip__generation_id"),
+                input__sha256=F("input__observation__sha256"),
+                input__observation__in=archived,
+            )
+            return qs.exclude(pk__in=links.values("trip_id"))
+        if surface == "original" and kind in archived_exports:
+            qs = qs.exclude(archived_exports[kind])
+        return qs
+
+    # Group in PostgreSQL, including sources still awaiting initial discovery.
     first, *others = (
-        rows(case, surface, kind).order_by().values_list("pk", flat=True)
+        inventory(surface, kind)
+        .order_by()
+        .values(
+            category=Value(
+                {
+                    "attachment": "Call attachment",
+                    "passage": "Extraction",
+                    "social": "Social account",
+                }.get(surface, LABELS.get(kind or surface, "Other"))
+            ),
+            coverage=Subquery(
+                sources.filter(surface=surface, kind=kind).values("state")
+            ),
+        )
+        .annotate(total=Count("pk"))
         for surface, kind in surfaces()
     )
-    # Each surface is separate work, even if two surfaces share a UUID.
-    return first.union(*others, all=True).count()
+    counts = Counter()
+    categories = defaultdict(set)
+    undiscovered = "pending" if index.phase < len(surfaces()) else "omitted"
+    for row in first.union(*others, all=True).order_by():
+        state = row["coverage"] or undiscovered
+        counts[state] += row["total"]
+        categories[state].add(row["category"])
+    categories["indexed"].update(categories["partial"])
+    return counts, {key: ", ".join(sorted(names)) for key, names in categories.items()}
 
 
 def _read(
@@ -149,6 +276,16 @@ def _read(
                 return None
             values.pop("record_type")
         if surface == "finding":
+            if record_type := values.get("record_type"):
+                # Only a single cited original gives a finding its record type.
+                qs = (
+                    qs.filter(sources__case=case)
+                    .alias(
+                        originals=Count("sources__evidence_id", distinct=True),
+                        matching_kind=BoolAnd(Q(sources__kind=record_type)),
+                    )
+                    .filter(originals=1, matching_kind=True)
+                )
             if after := values.get("start"):
                 qs = qs.filter(result__run__created_at__gte=after)
             if before := values.get("end"):
@@ -305,7 +442,15 @@ def read(
     *,
     omit_record_notes=False,
     chat_scope=False,
+    warnings=None,
 ):
+    # Indexing has no question cutoff. Check the full set of inputs at delivery,
+    # including the export behind a call or an unsampled report member.
+    if through is None and (
+        source.kind == "text-message"
+        or source.surface in ("attachment", "report", "finding", "passage")
+    ):
+        through = timezone.now()
     try:
         found = _read(
             case,
@@ -316,6 +461,10 @@ def read(
             omit_record_notes=omit_record_notes,
             chat_scope=chat_scope,
         )
+    except MissingOriginal:
+        if warnings is not None:
+            warnings.add("search_original_missing")
+        return None
     except OSError:
         # Only a conclusive negative read may retire a passage receipt.
         raise HostedSearchError("search_storage_unavailable") from None

@@ -1,3 +1,7 @@
 {% if external_destination %}
+{% if selected_evidence or row.turn.plan.selected_evidence %}
+<p class="chat-transfer help-text">The Cloudflare Agent coordinates this review. Pandect sends your question and selected excerpts with source details to <strong>{{ external_destination }}</strong> in multiple requests. Earlier replies stay out of the request.</p>
+{% else %}
 <p class="chat-transfer help-text">Search uses Cloudflare AI Search. Your question, relevant chat history and excerpts go to <strong>{{ external_destination }}</strong>.{% if show_full_review %} A full review may send excerpts from every eligible record in multiple requests.{% endif %}</p>
+{% endif %}
 {% endif %}
