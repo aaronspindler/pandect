@@ -70,19 +70,7 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     expect(status).to_contain_text(
                         "1 pending · 1 unavailable since indexing"
                     )
-                    for width, height in (
-                        (1440, 900),
-                        (1440, 1024),
-                        (768, 1024),
-                        (390, 844),
-                        (320, 844),
-                    ):
-                        page.set_viewport_size({"width": width, "height": height})
-                        self.assertLessEqual(
-                            page.evaluate("document.documentElement.scrollWidth"),
-                            width + 1,
-                        )
-                        self.capture(page, engine, f"coverage-{width}x{height}")
+                    self.assert_viewport_reflow(page, engine, "coverage")
                     page.evaluate("document.documentElement.style.fontSize = '200%'")
                     self.assertLessEqual(
                         page.evaluate("document.documentElement.scrollWidth"), 321

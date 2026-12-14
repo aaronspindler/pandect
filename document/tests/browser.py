@@ -377,18 +377,7 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 expect(changed).to_contain_text("Bay 4 is shut at 8 am.")
                 expect(changed).to_contain_text("Bay 4 is shut at 9 am.")
                 expect(changed.locator("mark")).to_have_text(["9", "8"])
-                for width, height in (
-                    (1440, 900),
-                    (1440, 1024),
-                    (768, 1024),
-                    (390, 844),
-                    (320, 844),
-                ):
-                    page.set_viewport_size({"width": width, "height": height})
-                    self.assertLessEqual(
-                        page.evaluate("document.documentElement.scrollWidth"), width + 1
-                    )
-                    self.capture(page, engine, f"comparison-{width}x{height}")
+                self.assert_viewport_reflow(page, engine, "comparison")
                 page.emulate_media(color_scheme="dark", reduced_motion="reduce")
                 self.capture(page, engine, "comparison-dark")
                 page.emulate_media(forced_colors="active")
