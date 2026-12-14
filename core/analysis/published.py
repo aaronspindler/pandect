@@ -29,15 +29,17 @@ def earlier_identifier_rules(run):
     )
 
 
-def archived_result_ids(case):
+def archived_result_ids(case, *, archived_inputs=None):
     """Find results that use archived originals, including report-only inputs."""
+    if archived_inputs is None:
+        archived_inputs = {kind: Q(is_archived=True) for kind in KINDS}
     sources = [
         scoped_evidence(case, kind)
-        .filter(is_archived=True)
+        .filter(archived)
         .order_by()
         .annotate(archive_kind=Value(kind))
         .values_list("archive_kind", "pk")
-        for kind in KINDS
+        for kind, archived in archived_inputs.items()
     ]
     archived = sources[0].union(*sources[1:], all=True).order_by()
     sql, params = archived.query.sql_with_params()

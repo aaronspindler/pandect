@@ -268,6 +268,15 @@ since indexing. These counts come from local indexing state. A finished index
 does not establish that every original has searchable content or is still
 available. A file may contribute only metadata.
 
+Reports that use an archived original stay out of the coverage totals until
+the original is restored. Archiving an export also excludes the messages,
+calls and vehicle locations it supplied, along with their call attachments,
+trips and analysis results. A message from
+overlapping screenshots counts once while at least one verified screenshot
+remains active. Archiving the evidence used to confirm its sent time also
+excludes the message until that evidence is restored. The imported records
+keep their own archive status in Evidence.
+
 If the inventory takes longer than one second to check, the page reports the
 incomplete check and keeps verified results. Refresh Processing to try again.
 

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import timedelta
 from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,7 +9,9 @@ from django.utils import timezone
 from PIL import Image
 
 from core.analysis.catalogue import project_result
+from core.analysis.services import start_run
 from core.analysis.source_selection import snapshot_sources
+from core.analysis.worker import process_run
 from core.case_search import archive, cloudflare, lifecycle, material
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
@@ -25,6 +27,9 @@ from core.models import (
 )
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from geo.models import VehicleLocationEvidence, VehicleLocationImport
+from geo.trip_jobs import process_trips
+from geo.trip_processing import prepare_case_trips
 from image.models import ImageEvidence
 from people.models import Person
 from phone.models import (
@@ -81,7 +86,7 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
                 return
         self.fail("The derivative refresh did not finish.")
 
-    def message(self, body):
+    def message(self, body, *, occurred_at=None):
         recipient = Person.objects.create(
             case=self.case, first_name="Synthetic recipient"
         )
@@ -90,6 +95,7 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             uploaded_by=self.owner,
             title="Synthetic message",
             body=body,
+            occurred_at=occurred_at,
             sender=self.person,
             recipient=recipient,
         )
@@ -130,6 +136,49 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         )
         project_result(result)
         return result
+
+    def test_report_coverage_distinguishes_archived_and_missing_originals(self):
+        baseline = material.source_coverage(self.case, self.index)
+        document = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Synthetic document",
+            file=ContentFile(b"Retained text", name="note.txt"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "native_text",
+            [{"kind": "document", "id": str(document.pk)}],
+        )
+        process_run(run.pk)
+        report = self.stage_receipt("report", "", run.result)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+
+        self.archive(document, "document")
+        self.assertIsNone(material.read(self.case, report.source))
+        self.assertEqual(material.source_coverage(self.case, self.index), baseline)
+        self.stage_derivatives()
+        report.source.refresh_from_db()
+        lifecycle.prepare_window(self.case, report.source)
+        self.assertTrue(report.source.unavailable_since_indexing)
+        with self.assertNumQueries(1):
+            self.assertEqual(material.source_coverage(self.case, self.index), baseline)
+
+        self.archive(document, "document", archived=False)
+        self.stage_derivatives()
+        restored = self.stage_receipt("report", "", run.result)
+        counts, categories = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+        self.assertEqual(categories["indexed"], "Saved analysis")
+
+        document.file.storage.delete(document.file.name)
+        restored.source.offset = 0
+        lifecycle.prepare_window(self.case, restored.source)
+        counts, categories = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["unavailable"], 1)
+        self.assertEqual(categories["unavailable"], "Saved analysis")
 
     def test_archive_and_restore_refresh_only_affected_result_material(self):
         changing, sibling, unrelated = self.text(), self.text(), self.text()
@@ -244,13 +293,16 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(passage_receipt.status, "queued")
 
     def test_document_archive_refreshes_its_imported_message(self):
-        message = self.message("Synthetic exported message.")
+        standalone = self.message("Message without an export.")
+        self.stage_receipt("original", "text-message", standalone)
+        message = self.message("Contact example@example.test")
         document = DocumentEvidence.objects.create(
             case=self.case,
             uploaded_by=self.owner,
             title="Synthetic export",
             file=ContentFile(
-                b"Sender,Text\nSynthetic,Synthetic message\n", name="export.csv"
+                b"Sender,Text\nSynthetic,Contact example@example.test\n",
+                name="export.csv",
             ),
         )
         CommunicationContext.objects.create(
@@ -266,8 +318,18 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             raw_sender="Synthetic",
         )
         receipt = self.stage_receipt("original", "text-message", message)
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text-message", "id": str(message.pk)}],
+        )
+        process_run(run.pk)
+        self.stage_receipt("report", "", run.result)
+        self.stage_receipt("finding", "", run.result.findings.first())
 
         self.archive(document, "document")
+        self.assertIsNone(material.read(self.case, receipt.source))
         self.stage_derivatives()
 
         receipt.source.refresh_from_db()
@@ -275,9 +337,71 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         lifecycle.prepare_window(self.case, receipt.source)
         receipt.refresh_from_db()
         self.assertEqual(receipt.status, "delete")
+        self.assertTrue(receipt.source.unavailable_since_indexing)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+        self.assertEqual(counts["unavailable"], 0)
 
-    def test_archiving_a_screenshot_keeps_its_message_with_an_alternate_image(self):
-        message = self.message("Synthetic message from either screenshot.")
+        self.archive(document, "document", archived=False)
+        self.stage_derivatives()
+        self.stage_receipt("original", "text-message", message)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 4)
+        self.assertEqual(counts["unavailable"], 0)
+
+    @override_settings(PANDECT_GEOCODER_LOCAL=False)
+    def test_trip_coverage_follows_the_source_export(self):
+        common = {"case": self.case, "uploaded_by": self.owner}
+        document = DocumentEvidence.objects.create(
+            **common,
+            title="Synthetic export",
+            file=ContentFile(
+                b"Address\n10 First Street\n20 Other Street\n", name="locations.csv"
+            ),
+        )
+        batch = VehicleLocationImport.objects.create(
+            **common, document=document, timezone="UTC"
+        )
+        start = timezone.now() - timedelta(hours=1)
+        for index, address in enumerate(("10 First Street", "20 Other Street")):
+            VehicleLocationEvidence.objects.create(
+                **common,
+                title="Imported observation",
+                vehicle=self.vehicle,
+                address=address,
+                observed_at=start + timedelta(minutes=index),
+                import_batch=batch,
+                source_row=index + 2,
+                raw_row={"Address": address},
+            )
+        (generation,) = prepare_case_trips(self.owner, self.case.pk)
+        for _ in range(3):
+            if generation.status != "queued":
+                break
+            process_trips(generation.pk, generation.token)
+            generation.refresh_from_db()
+        trip = generation.trips.get(kind="trip")
+        receipt = self.stage_receipt("trip", "possible-trip", trip)
+
+        self.archive(document, "document")
+        self.stage_derivatives()
+        receipt.source.refresh_from_db()
+        lifecycle.prepare_window(self.case, receipt.source)
+        self.assertTrue(receipt.source.unavailable_since_indexing)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["unavailable"], 0)
+
+        self.archive(document, "document", archived=False)
+        self.stage_derivatives()
+        self.stage_receipt("trip", "possible-trip", trip)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+
+    def test_screenshot_message_coverage_needs_one_image_and_its_time_source(self):
+        clock = self.text()
+        message = self.message(
+            "Synthetic message from either screenshot.", occurred_at=timezone.now()
+        )
         ScreenshotMessageContext.objects.create(
             case=self.case,
             message=message,
@@ -285,7 +409,9 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             position=0,
             app="messenger",
             method_version="1",
-            estimated_date=date(2026, 1, 1),
+            time_source_kind="text",
+            time_source_id=clock.pk,
+            time_source_sha256=clock.sha256,
             time_set_by=self.owner,
             time_set_at=timezone.now(),
         )
@@ -312,6 +438,8 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             )
         receipt = self.stage_receipt("original", "text-message", message)
         offset = receipt.source.offset
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
 
         self.archive(pictures[0], "image")
         self.stage_derivatives()
@@ -321,6 +449,26 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         lifecycle.prepare_window(self.case, receipt.source)
         self.assert_preserved(receipt, offset)
         self.assertEqual(receipt.source.hostedsearchitem_set.count(), 1)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+
+        for item, kind in ((pictures[1], "image"), (clock, "text")):
+            with self.subTest(kind=kind):
+                self.archive(item, kind)
+                self.assertIsNone(material.read(self.case, receipt.source))
+                self.stage_derivatives()
+                receipt.source.refresh_from_db()
+                lifecycle.prepare_window(self.case, receipt.source)
+                self.assertTrue(receipt.source.unavailable_since_indexing)
+                with self.assertNumQueries(1):
+                    counts, _ = material.source_coverage(self.case, self.index)
+                self.assertEqual(counts["unavailable"], 0)
+
+            self.archive(item, kind, archived=False)
+            self.stage_derivatives()
+            receipt = self.stage_receipt("original", "text-message", message)
+            counts, _ = material.source_coverage(self.case, self.index)
+            self.assertEqual(counts["indexed"], 1)
 
     @patch("core.case_search.archive.REFRESH_LIMIT", 1)
     def test_workers_resume_one_page_and_recheck_after_a_rapid_restore(self):

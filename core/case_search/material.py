@@ -4,16 +4,18 @@ from collections import Counter, defaultdict
 from datetime import datetime
 
 from django.contrib.postgres.aggregates import BoolOr
-from django.db.models import Case, Count, OuterRef, Q, Subquery, Value, When
-from django.db.models.functions import Coalesce
+from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, When
+from django.db.models.functions import Coalesce, Now
 from django.urls import reverse
 
 from core.analysis.published import archived_result_ids
-from core.evidence.queries import active_at_cutoff, scoped_evidence
+from core.evidence.queries import IMPORT_DOCUMENT, active_at_cutoff, scoped_evidence
 from core.evidence.source_clocks import message_event_clock
-from core.evidence.types import KIND_LABELS
+from core.evidence.types import KIND_LABELS, KINDS
 from core.evidence_chat import corpus
 from core.models import HostedSearchSource
+from geo.trip_models import VehicleTripSource
+from phone.models import ScreenshotMessageContext, ScreenshotMessageSource
 from socialmedia.models import SocialAccount
 
 from .cloudflare import HostedSearchError
@@ -103,6 +105,31 @@ def rows(case, surface, kind, through=None):
     return qs
 
 
+def _archived_screenshot_messages(case):
+    """Any verified image can supply the message, but its time source is fixed."""
+    regions = ScreenshotMessageSource.objects.filter(
+        case=case,
+        message_id=OuterRef("message_id"),
+        image__case=case,
+        source_sha256=F("image__sha256"),
+    )
+    contexts = ScreenshotMessageContext.objects.filter(case=case).values("message_id")
+    last_image = contexts.filter(
+        Exists(regions.filter(image__is_archived=True)),
+        ~Exists(regions.filter(image__is_archived=False)),
+    )
+    # Separate branches let PostgreSQL use semi-joins for each clock type.
+    clocks = []
+    for kind in KINDS:
+        clock = scoped_evidence(case, kind).filter(
+            pk=OuterRef("time_source_id"),
+            sha256=OuterRef("time_source_sha256"),
+            is_archived=True,
+        )
+        clocks.append(contexts.filter(Exists(clock), time_source_kind=kind))
+    return last_image.union(*clocks, all=True)
+
+
 def source_coverage(case, index):
     """Count each eligible source once, independent of ranked hits or old receipts."""
     sources = HostedSearchSource.objects.filter(
@@ -123,9 +150,53 @@ def source_coverage(case, index):
             default=Value("omitted"),
         ),
     )
+
+    archived_exports = {
+        kind: Q(**{document + "__is_archived": True})
+        for kind, document in IMPORT_DOCUMENT.items()
+    }
+    # The reader uses only the verified primary export as a dependency.
+    archived_exports["text-message"] &= Q(
+        communication_context__case=case,
+        communication_context__source_document__case=case,
+        communication_context__source_sha256=F(
+            "communication_context__source_document__sha256"
+        ),
+    )
+    imported_results = archived_result_ids(case, archived_inputs=archived_exports)
+
+    def inventory(surface, kind):
+        if surface == "attachment":
+            # The cutoff query checks the call's export as well as the call itself.
+            return rows(case, surface, kind, through=Now())
+        qs = rows(case, surface, kind)
+        if surface == "report":
+            return qs.exclude(pk__in=archived_result_ids(case)).exclude(
+                pk__in=imported_results
+            )
+        if surface in ("finding", "passage"):
+            return qs.exclude(result_id__in=imported_results)
+        if surface == "trip":
+            archived = scoped_evidence(case, "vehicle-location").filter(
+                Q(is_archived=True) | archived_exports["vehicle-location"]
+            )
+            links = VehicleTripSource.objects.filter(
+                case=case,
+                input__case=case,
+                input__generation_id=F("trip__generation_id"),
+                input__sha256=F("input__observation__sha256"),
+                input__observation__in=archived,
+            )
+            return qs.exclude(pk__in=links.values("trip_id"))
+        if surface == "original" and kind in archived_exports:
+            qs = qs.exclude(archived_exports[kind])
+            if kind == "text-message":
+                return qs.exclude(pk__in=_archived_screenshot_messages(case))
+        return qs
+
     # Group in PostgreSQL, including sources still awaiting initial discovery.
     first, *others = (
-        rows(case, surface, kind)
+        inventory(surface, kind)
         .order_by()
         .values(
             category=Value(
