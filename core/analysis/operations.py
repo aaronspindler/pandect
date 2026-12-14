@@ -13,6 +13,7 @@ from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
+from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
@@ -92,6 +93,12 @@ INPUT_GUIDANCE = {
         "can separately read PDF pages without a text layer. Inspect "
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
+    ),
+    "document_comparison": (
+        "Choose one saved text extraction from each of two unencrypted PDFs. "
+        f"Compare up to {passages.MAX_CHARACTERS:,} characters in total and up to "
+        f"{pdf_comparison.MAX_TOKENS:,} words or numbers and "
+        f"{pdf_comparison.MAX_PASSAGES} passages per PDF. Scans need separate review."
     ),
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
@@ -189,6 +196,13 @@ OPERATIONS = {
     ),
     "native_text": Operation(
         "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "document_comparison": Operation(
+        "Compare PDF text",
+        pdf_comparison.compare,
+        ("document",),
+        context_required=True,
+        max_text_characters=passages.MAX_CHARACTERS,
     ),
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
@@ -447,6 +461,10 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "document_comparison": (
+            "Choose two saved PDF text extractions to check wording and order "
+            "against the original pages."
+        ),
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
         ),

@@ -335,6 +335,85 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 page.emulate_media(forced_colors="active")
                 self.capture(page, engine, "pdf-forced-colors-390")
 
+    def test_compare_pdf_text_and_return_from_exact_sources_without_javascript(self):
+        from core.analysis.worker import process_run
+        from document.tests.test_comparison import extract
+
+        first, _ = extract(
+            self.case, "Dock notice", "Safety notice.", "Bay 4 is shut at 8 am."
+        )
+        extract(
+            self.case, "Crew notice", "Safety notice.", "Bay 4 is shut at 9 am.", None
+        )
+        chooser = self.url("core:analysis:create", case_id=self.case.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(f"{chooser}?source=document:{first.pk}")
+                page.get_by_role("link", name="Compare PDF text", exact=True).press(
+                    "Enter"
+                )
+                dock = page.get_by_role("checkbox", name="Dock notice")
+                dock.focus()
+                expect(dock).to_be_focused()
+                dock.press("Space")
+                start = page.get_by_role("button", name="Start analysis")
+                start.press("Enter")
+                expect(
+                    page.get_by_text("Choose text from two different PDFs.").first
+                ).to_be_visible()
+                expect(dock).to_be_checked()
+                page.get_by_role("checkbox", name="Crew notice").press("Space")
+                start.press("Enter")
+                refresh = page.get_by_role("link", name="Refresh status")
+                expect(refresh).to_be_visible()
+                self.db(process_run, urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                refresh.press("Enter")
+                changed = page.get_by_role("article", name="Possible wording change")
+                expect(changed).to_be_visible()
+                expect(changed).to_contain_text("Bay 4 is shut at 8 am.")
+                expect(changed).to_contain_text("Bay 4 is shut at 9 am.")
+                expect(changed.locator("mark")).to_have_text(["9", "8"])
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    self.capture(page, engine, f"comparison-{width}x{height}")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "comparison-dark")
+                page.emulate_media(forced_colors="active")
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 321
+                )
+                self.capture(page, engine, "comparison-zoom-forced-colors")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                changed.get_by_role("link", name="Open original").first.press("Enter")
+                expect(page.get_by_text("Page 2 of 3", exact=True)).to_be_visible()
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(
+                    changed.get_by_role("link", name="Possible wording change")
+                ).to_be_focused()
+                gap = page.get_by_role("article", name="Page without native text")
+                gap.get_by_role("link", name="Crew notice", exact=True).press("Enter")
+                expect(
+                    page.get_by_role("heading", name="Page 3 · no native text")
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to comparison").press("Enter")
+                expect(
+                    gap.get_by_role("link", name="Page without native text")
+                ).to_be_focused()
+
     def test_viewer_loses_subsequent_preview_access(self):
         viewer = self.make_user("original-preview-viewer")
         CaseMembership.objects.create(case=self.case, user=viewer)

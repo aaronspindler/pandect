@@ -81,6 +81,8 @@ def check_operation_source_limits(case, operation, parameters, selections):
                 )
     if operation == OPERATION:
         validate_selection(parameters, selections)
+    if operation == "document_comparison" and len(selections) != 2:
+        raise ValidationError("Choose text from two different PDFs.")
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":
         # The section reader bounds its substring and verifies one source.
         if len(selections) != 1:

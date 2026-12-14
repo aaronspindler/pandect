@@ -282,7 +282,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     choose_retained = _needs_retained_choice(case, operation, origin, call_recording)
     fixed = (
         origin.direct
-        or choose_retained
+        or (choose_retained and operation != "document_comparison")
         or (call_recording and origin.evidence is not None and not origin.all_sources)
     )
     exact_source = (
@@ -320,7 +320,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
             args=[case.pk],
             query=chooser_params | {"operation": operation, "all_sources": "1"},
         )
-        if choose_retained
+        if choose_retained and fixed
         else "",
         "choose_call_recording": choose_retained and call_recording,
     }

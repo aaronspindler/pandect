@@ -214,6 +214,23 @@ ANALYSES = {
         ),
         "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
     },
+    "document_comparison": {
+        "label": "Compare PDF text",
+        "description": (
+            "Check shared, changed and reordered wording side by side. "
+            "Open each passage on its original page."
+        ),
+        "example": (
+            "One notice says Bay 4 opens at 8 and the other says 9. "
+            "Compare the times separately from the shared safety instructions."
+        ),
+        "setup": "Included. Choose saved text from two unencrypted PDFs.",
+        "limit": (
+            "The comparison uses native text. Scans can leave gaps and page "
+            "layout can affect reading order. Revision order remains unknown."
+        ),
+        "walkthrough": PUBLIC_SOURCES_WALKTHROUGH,
+    },
     "image_metadata": {
         "label": "Inspect an image’s recorded details",
         "description": (

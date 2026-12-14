@@ -413,6 +413,8 @@ def source_choices(
 ):
     if operation == "plate_ocr" or operation in CALL_RECORDING_OPERATIONS:
         extractions_by_kind = {}
+    elif operation == "document_comparison":
+        extractions_by_kind = {"document": ("native_text",)}
     choices = list(
         islice(
             _source_choices(

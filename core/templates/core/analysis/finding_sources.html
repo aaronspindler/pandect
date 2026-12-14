@@ -27,6 +27,9 @@
     {% if source.anchors %}<div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=source.anchors locators_only=focused_finding import_row=source.import_row %}</div>{% endif %}
     {% if focused_finding and run.operation == 'claim_comparison' and item.text %}
       <blockquote class="analysis-source-excerpt">{{ item.text }}</blockquote>
+    {% elif source.difference %}
+      {% load search_matches %}
+      <blockquote class="analysis-source-excerpt analysis-occurrence">{% highlight_match source.excerpt source.difference_start source.difference %}</blockquote>
     {% elif source.excerpt and source.excerpt != item.text or source.excerpt and focused_finding and run.operation == 'message_leads' %}
       <blockquote class="analysis-source-excerpt">{{ source.excerpt }}</blockquote>
     {% endif %}
