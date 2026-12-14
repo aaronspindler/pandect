@@ -91,14 +91,37 @@ def jpeg_recompression(kind, seed):
         return original, {"JPEG recompression": encoded(jpeg, quality=35)}
 
 
-def evaluate(generate=trials):
+def crop_trials(kind, seed):
+    source = scene(kind, seed)
+    other = scene(kind, seed + 100)
+    rng = random.Random(seed)
+    width, height = rng.randint(240, 320), rng.randint(160, 220)
+    x, y = rng.randint(0, 720 - width), rng.randint(0, 480 - height)
+    box = (x, y, x + width, y + height)
+    crop = source.crop(box)
+    corner = other.crop((0, 0, 280, 190))
+    # Only the right-hand 180 pixels align. A convincing fit over that strip
+    # cannot account for the rest of this composite.
+    composite = corner.copy()
+    composite.paste(source.crop((0, 0, 180, 190)), (100, 0))
+    return encoded(source, "PNG"), {
+        "off-centre crop": encoded(crop, quality=55),
+        "enlarged crop": encoded(crop.resize((width * 2, height * 2)), quality=65),
+        "rotated crop": encoded(crop.transpose(Image.Transpose.ROTATE_90), quality=65),
+        "other design": encoded(other.crop(box), quality=55),
+        "shared heading": encoded(corner, quality=55),
+        "partial overlap": encoded(composite, quality=60),
+    }
+
+
+def evaluate(generate=trials, *, seeds=range(3000, 3020)):
     """Run the longer synthetic control set manually, outside routine CI."""
     from core.parsers import run_parser
     from image.analysis.similarity import _inconclusive_reason
 
     candidates = Counter()
     for kind in ("rectangles", "circles", "lines", "text", "textures", "frame"):
-        for seed in range(3000, 3020):
+        for seed in seeds:
             left, variants = generate(kind, seed)
             for label, right in variants.items():
                 parsed = run_parser(

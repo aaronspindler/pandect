@@ -9,7 +9,7 @@ from PIL import Image
 
 from image.parsers import _image
 
-MAX_FEATURES = 1200
+MAX_FEATURES = 2000
 MAX_SIDE = 1024
 
 
@@ -22,7 +22,8 @@ def _hash(gray):
 def _matches(first, second):
     if min(*first.shape, *second.shape) < 64:
         return []
-    detector = cv2.ORB_create(nfeatures=MAX_FEATURES)
+    # Keep features closer to the edges of a small crop.
+    detector = cv2.ORB_create(nfeatures=MAX_FEATURES, edgeThreshold=20)
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     a, b = (detector.detectAndCompute(gray, None) for gray in (first, second))
     if min(len(a[0]), len(b[0])) < 2:
@@ -54,21 +55,57 @@ def _spread(points, gray):
     }
 
 
-def _detail_agreement(first, second, transform):
-    # Common headers and footers can surround a completely different design.
-    # Compare detail throughout the overlap, excluding the warped boundary.
+def _alignment(first, second, transform):
     size = second.shape[::-1]
     aligned = cv2.warpAffine(first, transform, size)
     mask = cv2.warpAffine(np.ones_like(first), transform, size)
+    # Either image can be the crop, including a crop enlarged before saving.
+    projected_area = first.size * np.linalg.det(transform[:, :2])
+    smaller_area = min(projected_area, second.size)
+    if smaller_area <= 0:
+        return {}
+    overlap = cv2.countNonZero(mask) / smaller_area
     inside = cv2.erode(mask, np.ones((17, 17), np.uint8)) > 0
 
     def detail(gray):
         fine = cv2.GaussianBlur(gray, (5, 5), 1).astype("float32")
-        return (fine - cv2.GaussianBlur(gray, (17, 17), 3))[inside]
+        return fine - cv2.GaussianBlur(gray, (17, 17), 3)
 
     left, right = detail(aligned), detail(second)
-    norm = np.linalg.norm(left) * np.linalg.norm(right)
-    return round(float(np.dot(left, right) / norm), 5) if norm else None
+
+    def correlation(region):
+        keep = inside[region]
+        a, b = left[region][keep], right[region][keep]
+        norm = np.linalg.norm(a) * np.linalg.norm(b)
+        return round(float(np.dot(a, b) / norm), 5) if norm else None
+
+    # A detailed shared banner can dominate the overall correlation.
+    x, y, width, height = cv2.boundingRect(mask)
+    middle_x, middle_y = x + width // 2, y + height // 2
+    scores = []
+    flat = 0
+    for rows in (slice(None, middle_y), slice(middle_y, None)):
+        for columns in (slice(None, middle_x), slice(middle_x, None)):
+            region = rows, columns
+            keep = inside[region]
+            if not keep.any():
+                continue
+            a, b = aligned[region][keep], second[region][keep]
+            # Allow a one-level grayscale tolerance for JPEG and warping noise.
+            # A shared flat fill has no detail correlation to report.
+            variation = a.std(), b.std()
+            if min(variation) <= 1:
+                if max(variation) <= 1 and abs(a.mean() - b.mean()) <= 1:
+                    flat += 1
+            elif (score := correlation(region)) is not None:
+                scores.append(score)
+    return {
+        "overlap": round(min(100.0, 100 * float(overlap)), 3),
+        "agreement": correlation(slice(None)),
+        "measured_quarters": len(scores),
+        "flat_quarters": flat,
+        "weakest_quarter": min(scores, default=None),
+    }
 
 
 def _compare(first, second):
@@ -95,7 +132,7 @@ def _compare(first, second):
             _spread(left[consistent], first),
             _spread(right[consistent], second),
         ]
-        result["agreement"] = _detail_agreement(first, second, transform)
+        result.update(_alignment(first, second, transform))
     return result
 
 

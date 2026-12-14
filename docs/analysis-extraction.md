@@ -486,47 +486,119 @@ apply. Multi-picture JPEGs give partial coverage of the primary picture only.
 reuse** marks aligned detail in different files. Each outline encloses the
 consistent points on that image. The enclosed pixels can still differ.
 Follow either title to the original. **Finding details** includes the checksums,
-software versions and measurements. Common templates can match. Small crops and
-images with little detail can give **Image comparison inconclusive** even when
-pixels were reused. Similarity establishes neither origin, identity nor alteration.
+software versions and measurements. A shared template can match even when the
+text differs. Small crops, repeated patterns and images with little detail can
+give **Image comparison inconclusive** even when pixels were reused. Similarity
+establishes neither origin, identity nor alteration.
 
-Version 1 applies EXIF orientation, composites transparency on white and uses
+Version 2 applies EXIF orientation, composites transparency on white and uses
 grayscale from quality-90 JPEG previews up to 1,024 pixels per side. The 64-bit
 hash compares the low 8 × 8 DCT coefficients of a 32 × 32 sample to their
 median. Its Hamming distance is for reference. A candidate requires all of
 the following.
 
-- Up to 1,200 ORB features per image yield mutual matches with a nearest-to-next
-  Hamming distance ratio below 0.75 in both directions. A RANSAC fit of rotation,
-  uniform scale and translation must align at least 24 matches and half the
-  pairs within three pixels on the smaller preview.
-- The convex hull of consistent points covers at least 8% of each preview.
-- Overlapping detail has cosine similarity of at least 0.90. Detail is the
-  difference between Gaussian blurs with standard deviations of one and three
-  pixels. The overlap mask excludes an eight-pixel rim at the warped boundary.
+- Up to 2,000 ORB features per preview, with a 20-pixel edge threshold, yield
+  mutual matches with a nearest-to-next Hamming distance ratio below 0.75 in
+  both directions. A RANSAC fit of rotation, uniform scale and translation must
+  align at least 24 pairs and half the matches within three pixels on the
+  smaller preview.
+- The convex hull of consistent points covers at least 2% of each preview
+  and at least 16% of one. A crop can occupy a small part of the original.
+  At least 95% of one image must overlap the other at the aligned scale.
+  Either image can be the crop, even if enlarged before saving.
+- Detail has cosine similarity of at least 0.90 across the overlap and 0.80
+  in each measured quadrant of its bounding rectangle. Detail is the difference
+  between Gaussian blurs with standard deviations of one and three pixels.
+  The comparison excludes the eight-pixel rim along the warped boundary.
+- At least three quadrants must have measurable detail on both sides. One
+  quadrant may instead have matching flat tones. On the 0–255 grayscale,
+  both standard deviations and the difference between means must each be
+  at most one level. **Finding details** counts matching flat quadrants
+  separately and reports the lowest correlation among measured quadrants.
 
-On the [synthetic controls](../image/tests/similarity_scenes.py), the circles
-example at seed 1003 had a worse hash distance for the genuine crop (40 bits)
-than the shared-banner lookalike (26). Its 229 consistent pairs covered 25.3%
-of the original and 56.2% of the crop. The lookalike covered under 5% of each.
+Saved version 1 results retain their original rule. They used up to 1,200 ORB
+features, required 8% point coverage on both previews and checked detail across
+the overlap without a minimum overlap or separate quadrant checks. Start a new
+comparison to apply version 2.
 
-The 840 comparisons used 720 × 480 PNG originals across six generated designs
-and 20 held-out seeds (3000–3019). The method flagged 120/120 resizes,
-120/120 PNG-to-JPEG conversions at quality 35, 104/120 crops at 488 × 318
-and 0/120 crops at 280 × 190. It flagged 0/120 similar layouts, 0/120
-redesigned images sharing a banner and 0/120 unrelated images.
+### Generated image comparisons
 
-A separate trial saved the same 120 designs as quality-85 JPEGs, reopened
-each JPEG and saved it again at quality 35. The method flagged 120/120
-recompressed pairs. Neither trial measures accuracy on case photographs.
-To repeat both trials, run these commands in the
-[validation environment](validation.md#local-checks). Both runs used Pillow
-13.0.0, OpenCV 5.1.0 and NumPy 2.5.4 on macOS.
+In the [circles example](../image/tests/similarity_scenes.py) at seed 1003,
+the shared-banner lookalike scored better by hash distance (26 bits) than the
+genuine 488 × 318 crop (40). Version 2 found 519 aligned pairs on the
+lookalike, but their hull covered under 7% of each image. The genuine crop
+had 390 aligned pairs covering 27.9% of the original and 62.2% of the crop.
+
+The replay used six generated designs at 720 × 480 and seeds 3000–3019.
+Each count is the number flagged as possible reuse.
+
+| Comparison | Version 1 | Version 2 |
+| --- | ---: | ---: |
+| Crop to 280 × 190 | 0/120 | 96/120 |
+| Crop to 488 × 318 | 104/120 | 108/120 |
+| Resize to 420 × 280 | 120/120 | 120/120 |
+| PNG to quality-35 JPEG | 120/120 | 120/120 |
+| Quality-85 JPEG saved again at quality 35 | 120/120 | 120/120 |
+| Similar layout, changed design with the same banner, or unrelated image | 0/360 | 0/360 |
+
+Repeated text accounted for 17 of the 24 missed small crops. For larger
+crops, version 2 gained five matches and lost one. On the text example at
+seed 3014, 82 of 166 pairs aligned, one short of half.
+
+Another 720 comparisons used seeds 7000–7019. Version 2
+found 95/120 randomly positioned crops (240–320 × 160–220), 64/120 after a
+90° rotation and 20/120 after doubling each dimension. It flagged 0/120 crops
+from another design, 0/120 sharing a heading and 0/120 composites in which
+only 180 of 280 columns came from the original.
+
+For seeds 3000–3004, each design had its lower-right quarter painted white.
+Version 2 flagged all 30 JPEG copies and 30 resizes. It left all 90 controls
+inconclusive when one copy added a small **ID** in that quarter, one changed
+the fill to black, or both had two blank quarters. In a separate check of
+seven flat gray tones, one JPEG copy was missed. Its aligned mean of 190.99
+differed from the original 192 by just over one level.
+
+In 15 further pairs, a centred illustration and heading appeared on both
+pages but the decision changed from **approved** to **rejected**. Four pairs
+matched, all with a shared illustration covering 25% or 36% of the page.
+Check the wording before treating a visual match as corroboration.
+
+To repeat the version 2 replay and random crops, use the
+[validation environment](validation.md#local-checks). The local trials used
+Pillow 13.0.0, OpenCV 5.1.0 and NumPy 2.5.4.
 
 ```sh
-uv run --locked --env-file .env python manage.py shell --settings=config.tests.settings -c 'from image.tests.similarity_scenes import evaluate; print(evaluate())'
-uv run --locked --env-file .env python manage.py shell --settings=config.tests.settings -c 'from image.tests.similarity_scenes import evaluate, jpeg_recompression; print(evaluate(jpeg_recompression))'
+uv run --locked --env-file .env python manage.py shell --settings=config.tests.settings <<'PY'
+from image.tests.similarity_scenes import crop_trials, evaluate, jpeg_recompression
+print(evaluate())
+print(evaluate(jpeg_recompression))
+print(evaluate(crop_trials, seeds=range(7000, 7020)))
+PY
 ```
+
+### Photograph comparisons
+
+An independent check used 18 photographs chosen before scoring. Seven came
+from the [scikit-image collection](https://scikit-image.org/docs/0.26.x/api/skimage.data.html)
+at [revision ee0a7a3](https://github.com/scikit-image/scikit-image/tree/ee0a7a3ebd9ac8c2602f40e55bc015a3c8a81ae8/src/skimage/data)
+(brick, Chelsea, clock, coffee, grass, gravel and Hubble deep field).
+The other 11 were [Wikimedia Commons photographs](https://imageloadlab.com/image-credits/)
+verified against the [Image Load Lab checksums](https://imageloadlab.com/wp-content/uploads/2026/10/photos-corpus.csv)
+(animal-fur, architecture, bird, car, city-night, coffee, flower, food,
+landscape, market and street-sign).
+
+The small crop used box `(220, 190, 500, 380)` at 720 × 480 and the same
+proportions on each oriented original. Version 2 flagged 14/18 at native
+size and 16/18 after centre-fitting to 720 × 480. Version 1 flagged none
+in either set. Both versions flagged 17/18 each for larger crops, resizes
+and recompression, and 0/18 for crops after heavy blur.
+
+Both versions left all 55 controls inconclusive, including 18 pairs of
+disjoint regions, 18 unrelated pairs, 18 pairs sharing a banner and one pair
+of different coffee photographs. Reversing all 163 pairs preserved decisions,
+measurements and regions. All 47 version 2 crop matches outlined points inside
+the known source crop. These related variants cannot establish accuracy on
+case material.
 
 ## Resource and privacy bounds
 

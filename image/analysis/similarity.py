@@ -33,10 +33,16 @@ def _inconclusive_reason(parsed):
     count = parsed["consistent"]
     if count < 24 or count * 2 < parsed["pairs"]:
         return "Too few distinctive points line up reliably across both images."
-    if min(side["area"] for side in parsed["spread"]) < 8:
+    areas = [side["area"] for side in parsed["spread"]]
+    if min(areas) < 2 or max(areas) < 16:
         return "Too little of the image matches. A shared banner can do this."
-    if (parsed["agreement"] or 0) < 0.90:
-        return "Detail differs across the overlap. The layout may be common."
+    if parsed.get("overlap", 0) < 95:
+        return "Only part of each image overlaps after alignment."
+    measured = parsed["measured_quarters"]
+    if measured < 3 or measured + parsed["flat_quarters"] < 4:
+        return "Too few areas have comparable detail across both images."
+    if (parsed["agreement"] or 0) < 0.90 or (parsed["weakest_quarter"] or 0) < 0.80:
+        return "Some areas lack matching detail. The layout may be common."
     return ""
 
 
@@ -84,17 +90,25 @@ def compare(sources, parameters):
                 "Perceptual hash distance (bits out of 64)": parsed["distance"],
                 "Distinctive point pairs": parsed["pairs"],
                 "Consistent point pairs": parsed["consistent"],
+                "Overlap (% of smaller aligned image)": parsed.get("overlap"),
                 "Aligned detail correlation": parsed.get("agreement"),
+                "Quarters with measured detail": parsed.get("measured_quarters"),
+                "Quarters with matching flat tones": parsed.get("flat_quarters"),
+                "Lowest quarter detail correlation": parsed.get("weakest_quarter"),
                 "Method": (
                     "Oriented grayscale previews up to 1,024 pixels. Up to "
-                    "1,200 ORB features per image. The 64-bit DCT hash is "
+                    "2,000 ORB features per image. The 64-bit DCT hash is "
                     "shown for reference only."
                 ),
                 "Candidate rule": (
                     "A fit using scale, rotation and translation must align "
                     "at least 24 pairs and half the distinctive pairs within "
-                    "3 pixels. Their convex hull must cover at least 8% of "
-                    "each image. Aligned detail correlation must reach 0.90."
+                    "3 pixels. Their convex hull must cover at least 2% of "
+                    "both images and 16% of one. At least 95% of one image "
+                    "must overlap the other. Detail correlation must reach "
+                    "0.90 overall and 0.80 in each quarter of the overlap. "
+                    "One quarter may instead be flat with the same gray tone "
+                    "in both images."
                 ),
             }
         )
@@ -109,8 +123,8 @@ def compare(sources, parameters):
             item["label"] = "Possible visual reuse"
             summary = "The files differ but share aligned detail."
             values["Reason"] = (
-                f"{parsed['consistent']} point pairs align across both images. "
-                "Outlines enclose these points. A shared template can also match."
+                f"The outlines enclose {parsed['consistent']} aligned point pairs. "
+                "A shared template can match even when the text differs."
             )
             item["anchors"] = [
                 source.anchor(region=side["region"], coordinate_space="oriented_image")
