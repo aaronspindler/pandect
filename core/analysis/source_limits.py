@@ -82,7 +82,18 @@ def check_operation_source_limits(case, operation, parameters, selections):
         if len(selections) != 1:
             raise ValidationError("A document brief section requires one original.")
         return
+    if operation == "qr_codes" and (
+        len(selections) != 1
+        or selections[0]["kind"] != "image"
+        or selections[0].get("result_id")
+        or selections[0].get("attachment_id")
+    ):
+        raise ValidationError("Choose one original image to read QR codes.")
     specification = OPERATIONS.get(operation)
+    if operation == "image_similarity":
+        from image.analysis import similarity
+
+        similarity.validate_selection(case, selections)
     text_ids = (
         parameters.get("text_source_ids", [])
         if operation == "question_synthesis"

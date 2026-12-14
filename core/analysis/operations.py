@@ -18,7 +18,9 @@ from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
 from image.analysis import metadata as image_metadata
+from image.analysis import similarity
 from image.analysis.plates import plate_ocr
+from image.analysis.qr import qr_codes
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
@@ -77,6 +79,10 @@ INPUT_GUIDANCE = {
     "travel_discrepancies": (
         "Choose at least two timed positions for the same person or vehicle."
     ),
+    "qr_codes": (
+        "Choose one JPEG or PNG. Check up to eight QR regions locally. "
+        "Links stay as text. Small, damaged or blurred codes can be missed."
+    ),
     "plate_ocr": (
         "One retained JPEG or PNG image. Geometric detection searches for "
         "possible plates. The model reads the central line. Misses and false "
@@ -91,6 +97,10 @@ INPUT_GUIDANCE = {
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
         "claims and is kept separate from supplied details."
+    ),
+    "image_similarity": (
+        "Choose two JPEG or single-frame PNG originals, up to 16 MiB together. "
+        "Only the primary picture of a multi-picture JPEG is compared."
     ),
     "audio_metadata": (
         "Uncompressed 16-bit PCM WAV or AAC M4A, including retained call additions. "
@@ -193,6 +203,9 @@ OPERATIONS = {
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
     ),
+    "image_similarity": Operation(
+        "Compare two images", similarity.compare, ("image",), context_required=True
+    ),
     "audio_metadata": Operation(
         "Inspect audio metadata",
         audio_metadata.audio_metadata,
@@ -206,6 +219,13 @@ OPERATIONS = {
         version="7",
         inference="vision",
         authorize_worker=True,
+    ),
+    "qr_codes": Operation(
+        "Read QR codes",
+        qr_codes,
+        ("image",),
+        additional_on_evidence=True,
+        context_required=True,
     ),
     "plate_ocr": Operation(
         "Find vehicle plates",
@@ -449,10 +469,14 @@ OPERATION_GROUPS = {
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
         ),
+        "image_similarity": (
+            "Check two originals locally for identical bytes or possible visual reuse."
+        ),
         "audio_metadata": (
             "Inspect recording properties and numerical signal intervals."
         ),
         "ocr": "Compare suggested text with the original image or scanned page.",
+        "qr_codes": "Read exhibit labels beside their marked QR regions.",
         "plate_ocr": "Compare possible plate readings and their source regions.",
         "transcription": (
             "Read candidate speech with recording timestamps and coverage gaps."

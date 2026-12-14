@@ -73,7 +73,7 @@
   </div>
   {% endif %}
   {% if not assignment_options %}{% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}{% endif %}
-  {% if not fixed_source %}
+  {% if allow_source_search %}
   {% if search_permitted %}
   <p class="help-text">Cloudflare AI Search uses your keywords to rank up to 50 passages from active evidence. Clear the search to browse all eligible sources.</p>
   <div class="analysis-picker" role="group" aria-label="Find evidence">

@@ -298,7 +298,8 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     )
     posted, browse = _posted_selection(request, assignments)
     navigation = posted if posted is not None else request.GET
-    query = "" if fixed else navigation.get("q", "")[:200]
+    allow_search = not fixed and operation != "image_similarity"
+    query = navigation.get("q", "")[:200] if allow_search else ""
     form, reset_source_page = _source_form(
         posted,
         browse,
@@ -322,6 +323,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         "form": form,
         "query": query,
         "fixed_source": fixed,
+        "allow_source_search": allow_search,
         "source_page_reset": reset_source_page and source_update,
         "case_sources_url": reverse(
             "core:analysis:create",

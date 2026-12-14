@@ -42,6 +42,7 @@ RUN_DETAIL_OPERATIONS = (
     "image_metadata",
     "native_text",
     "ocr",
+    "qr_codes",
     "sessions",
 )
 RUN_DETAIL_LABELS = {
@@ -57,6 +58,7 @@ RUN_DETAIL_LABELS = {
         "Map reference coverage",
     ),
     "location_quality": ("Source-row ordering discrepancy",),
+    "image_similarity": ("Image comparison inconclusive",),
     "movement_routines": (
         "Period A observation coverage",
         "Period B observation coverage",

@@ -24,18 +24,21 @@ evidence cannot leak through retrieval or generated answers.
 Visual or entity-linking additions to [sighting groups](analysis.md#sighting-groups)
 need exact source anchors and reviewable comparisons.
 
-- **Images and plates:** improve supported plate conditions and evaluate
-  near-duplicate comparison. Retain ambiguous readings, source regions and
-  alternatives; similarity establishes neither the same capture nor owner/driver.
+- **Images and plates:** improve supported plate conditions and qualify
+  [pair comparison](analysis-extraction.md#comparing-two-images) on representative
+  photographs, shared templates and small crops. Retain ambiguous readings,
+  source regions and alternatives. Similarity establishes neither the same
+  capture nor owner/driver.
 - **Structured documents:** define formats before adding tables, forms and
   transactions. Preserve units, headers, row/column meaning, subtotals and document
   type before aggregation.
 - **Face grouping/reference comparison:** require quality screening, attributed
   references, false-match evaluation, no-match outcomes, review and a compatible
   configured inference route.
-- **Demand-led additions:** translation, speaker separation, QR/barcode decoding,
-  document classification and object/scene labels. Prioritize these only for a
-  concrete supported workflow.
+- **Demand-led additions:** translation, speaker separation, barcode formats
+  beyond [QR exhibit labels](analysis-extraction.md#qr-exhibit-labels), document
+  classification and object/scene labels. Prioritize these only for a concrete
+  supported workflow.
 
 **Complete when:** representative material needs less review work while exposing
 errors, alternatives and source anchors. Evaluate negatives and resource limits
