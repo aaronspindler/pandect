@@ -7,7 +7,8 @@ from core.analysis.presentation import group_by_source, prioritize_measurements
 from core.analysis.published import published_passages
 from core.analysis.sources import source_id
 from core.parser_contract import valid_region
-from document.statement import COLUMNS
+from document.analysis.transactions import add_transactions
+from document.statement import COLUMNS, TITLE, UNITS
 
 
 def _statement_cells(layout):
@@ -46,6 +47,52 @@ def _statement_cells(layout):
         return {}
 
 
+def _verified_pages(saved):
+    """Rebuild comparisons once, including targets outside the current page."""
+    pages = []
+    try:
+        for item in saved:
+            layout = item.get("statement")
+            if layout and (
+                not _statement_cells(layout)
+                or layout["heading"]["text"] != TITLE
+                or [c["text"] for c in layout["columns"][:-1]] != COLUMNS
+                or UNITS.get(layout["columns"][-1]["text"]) != layout["unit"]
+            ):
+                return None
+            pages.append(
+                {
+                    "statement": layout,
+                    "values": item["values"],
+                    "source_ids": item["source_ids"],
+                }
+            )
+        if add_transactions(pages):
+            return None
+        if all(
+            page.get("transactions") == item.get("transactions")
+            for page, item in zip(pages, saved, strict=True)
+        ):
+            return pages
+    except AttributeError, IndexError, KeyError, TypeError, ValueError:
+        pass
+    return None
+
+
+def verify_statement_reviews(items, saved):
+    if not any("transactions" in item for item in items):
+        return
+    pages = _verified_pages(saved)
+    for item in items:
+        if item.pop("transactions", None) is not None:
+            if pages:
+                item["transactions"] = pages[item["index"]]["transactions"]
+            else:
+                item["measurement_note"] = (
+                    "The saved transaction review is unavailable."
+                )
+
+
 def present(operation, items, formatter):
     for item in items:
         prioritize_measurements(item, "Coverage", "Status", "Reason")
@@ -55,8 +102,18 @@ def present(operation, items, formatter):
                 item["measurement_note"] = "The saved statement layout is unavailable."
                 continue
             item["short_value"] = ""
+            rows = layout["rows"]
+            if reviews := item.get("transactions"):
+                entries = reviews["entries"]
+                item["review_count"] = sum(
+                    bool(entry["issues"] or entry.get("comparisons"))
+                    for entry in entries
+                )
+            else:
+                entries = [None] * len(rows)
             item["statement_rows"] = [
-                list(zip(layout["columns"], row, strict=True)) for row in layout["rows"]
+                (list(zip(layout["columns"], row, strict=True)), entry)
+                for row, entry in zip(rows, entries, strict=True)
             ]
     return group_by_source(items)
 

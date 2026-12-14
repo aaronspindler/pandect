@@ -6,6 +6,7 @@ from core.analysis.errors import AnalysisError
 from core.analysis.sources import output, source_item
 from core.parser_contract import MAX_TEXT
 from core.parsers import read_source, run_parser
+from document.analysis.transactions import add_transactions
 from document.email_parser import is_email_filename
 from document.statement import MAX_LAYOUT_BYTES
 
@@ -143,6 +144,9 @@ def native_text(sources, parameters):
         warnings.append(
             "Pages without native text need the approved image recognition check."
         )
+    transaction_gap = add_transactions(items)
+    if transaction_gap:
+        warnings.append(transaction_gap)
     if layout_gaps:
         warnings.append(
             "Some statement rows or fields could not be verified. "
@@ -163,6 +167,7 @@ def native_text(sources, parameters):
         if incomplete_pages
         or incomplete_email
         or layout_gaps
+        or transaction_gap
         or (has_text and unsupported)
         else "complete"
         if has_text

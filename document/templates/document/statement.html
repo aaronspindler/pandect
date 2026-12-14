@@ -1,6 +1,19 @@
 {% load document_reader %}
 {% for issue in statement.issues %}<p class="notice">{{ issue }}</p>{% endfor %}
+{% if item.transactions %}
+  {% if item.transactions.duplicate_document %}<p class="notice">Another selected document has the same checksum. Check for a copy.</p>{% endif %}
+  {% if item.review_count %}<p><strong>{{ item.review_count }} line{{ item.review_count|pluralize }} to review.</strong> Totals withheld.</p>{% endif %}
+{% endif %}
 {% if focused_finding %}
+  {% if item.transactions %}
+    {% if not item.review_count %}<p>Reported amounts only. No total calculated.</p>{% endif %}
+    <details class="disclosure">
+      <summary>How to review transactions</summary>
+      <p>Only rows in this run are compared. Check the same account and reference across pages. Purchases, replacements and refunds stay separate. Dates use year-month-day. Merchant labels alone cannot establish location or app use.</p>
+      {% if can_edit %}<p>{% if not important_marked %}Choose <strong>Mark important</strong> on this page. {% endif %}Use <strong>Add note</strong> with the line number and reference to record a correction or reconciliation.</p>{% endif %}
+      {% if important_note_count %}<p>Open <strong>Notes</strong> on this page to read earlier decisions.</p>{% endif %}
+    </details>
+  {% endif %}
   <p class="muted">Select a heading or value to see it on the original page.</p>
   <div class="actions">
     {% for field in statement.fields %}
@@ -11,13 +24,25 @@
     <caption>{% with cell=statement.heading %}{% partial cell_link %}{% endwith %}</caption>
     <thead role="rowgroup"><tr role="row">
       {% for cell in statement.columns %}<th role="columnheader" scope="col">{% partial cell_link %}</th>{% endfor %}
+      {% if item.transactions %}<th class="statement-review" role="columnheader" scope="col">Review</th>{% endif %}
     </tr></thead>
     <tbody role="rowgroup">
-      {% for row in item.statement_rows %}
+      {% for row,entry in item.statement_rows %}
         <tr role="row">
           {% for column,cell in row %}
             <td role="cell"><span aria-hidden="true">{{ column.text }}</span>{% partial cell_link %}</td>
           {% endfor %}
+          {% if entry %}
+            <td role="cell">
+              <span aria-hidden="true">Review</span>
+              {% if entry.context %}{{ entry.context }}{% elif not entry.issues and not entry.comparisons %}Reported{% endif %}
+              {% for issue in entry.issues %}<div>{{ issue }}</div>{% endfor %}
+              {% for reason,match in entry.comparisons.items %}
+                <div>{{ reason }}</div>
+                <a class="record-link" href="{% querystring run_query finding=match.item %}#statement-cell-{{ match.object }}">Compare item {{ match.item }}, line {{ match.line }}</a>
+              {% endfor %}
+            </td>
+          {% endif %}
         </tr>
       {% endfor %}
     </tbody>

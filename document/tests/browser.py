@@ -14,7 +14,7 @@ from core.analysis.tests.testing import wav_bytes
 from core.analysis.worker import process_run
 from document.models import DocumentEvidence
 from document.tests.test_analysis import pdf_bytes
-from document.tests.test_statement import two_page_statement
+from document.tests.test_transactions import reviewed_statement
 
 
 class OriginalPreviewBrowserTests(BrowserTestCase):
@@ -65,7 +65,7 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             case=self.case,
             uploaded_by=self.owner,
             title="Synthetic account statement",
-            file=ContentFile(two_page_statement(), name="statement.pdf"),
+            file=ContentFile(reviewed_statement(), name="statement.pdf"),
         )
         run, _ = start_run(
             self.owner,
@@ -82,12 +82,15 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
             ):
                 self.authenticate(page)
                 page.goto(url)
-                page.get_by_role("link", name="Review 2 statement rows").last.press(
-                    "Enter"
-                )
+                page.get_by_role("link", name="Review 7 statement rows").press("Enter")
                 capture = engine if javascript else f"{engine}-no-js"
                 table = page.get_by_role("table", name="Statement activity")
                 expect(table).to_be_visible()
+                expect(
+                    page.get_by_text("Totals withheld.", exact=False)
+                ).to_be_visible()
+                expect(table.get_by_text("Unclear posting date")).to_be_visible()
+                expect(table.get_by_text("Payment unconfirmed")).to_be_visible()
                 amount = table.get_by_role("link", name="+2.00", exact=True)
                 for width, height in (
                     (1440, 900),
@@ -130,6 +133,15 @@ class OriginalPreviewBrowserTests(BrowserTestCase):
                 page.get_by_role("link", name="Back to statement").press("Enter")
                 expect(amount).to_be_focused()
                 expect(table.get_by_role("link", name="Amount (CAD)")).to_be_visible()
+                duplicate = table.get_by_role("row").filter(
+                    has_text="Possible duplicate"
+                )
+                compare = duplicate.get_by_role("link", name="Compare item 1, line 1")
+                compare.press("Enter")
+                purchase = table.get_by_role("link", name="1", exact=True)
+                expect(purchase).to_be_focused()
+                expect(table.get_by_role("link", name="-12.30")).to_be_visible()
+                self.capture(page, capture, "statement-compare")
 
     def test_pdf_text_and_recording_readers_without_javascript(self):
         for engine in self.engines:
