@@ -740,6 +740,106 @@ class AnalysisBrowserTests(BrowserTestCase):
         self._complete(run.pk)
         return run.pk
 
+    def test_identifier_links_keyboard_and_record_return(self):
+        for name in ("Alex", "Sam"):
+            Person.objects.create(
+                case=self.case, first_name=name, phone_number="+1 (555) 123-4567"
+            )
+        originals = [
+            TextEvidence.objects.create(
+                case=self.case, uploaded_by=self.owner, title=title, body=body
+            )
+            for title, body in (
+                ("First message", "Reach me at +1 555 123 4567."),
+                ("Correction", "The shared number +15551234567 was reassigned."),
+            )
+        ]
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "entities",
+            [{"kind": "text", "id": str(note.pk)} for note in originals],
+        )
+        self._complete(run.pk)
+        url = self.url("core:analysis:connections", case_id=self.case.pk)
+        for engine in self.engines:
+            for scripts in (False, True):
+                with (
+                    self.subTest(engine=engine, scripts=scripts),
+                    self.browser_page(engine, java_script_enabled=scripts) as (_, page),
+                ):
+                    self.authenticate(page)
+                    page.goto(f"{url}?identifier_type=phone&kind=text")
+                    page.get_by_role("link", name=re.compile("Phone candidate")).press(
+                        "Enter"
+                    )
+                    expect(
+                        page.get_by_text("2 records share this value.")
+                    ).to_be_visible()
+                    comparison = page.url
+                    first = page.locator(".analysis-finding-rows > li").first
+                    record = first.get_by_role("link", name=re.compile("^Alex"))
+                    form = first.get_by_role("form", name=re.compile("^Review Alex"))
+                    action, status = (
+                        ("Reject link", "Rejected")
+                        if scripts
+                        else ("Mark unresolved", "Unresolved")
+                    )
+                    button = form.get_by_role("button", name=action)
+                    expect(record).to_be_visible()
+                    record.press("Enter")
+                    page.get_by_role("link", name="Back to comparison").press("Enter")
+                    expect(first).to_be_focused()
+                    expect(page).to_have_url(
+                        comparison + "#" + first.get_attribute("id")
+                    )
+                    if scripts:
+                        for width, height, scheme, size in (
+                            (1440, 900, "light", 100),
+                            (1440, 1024, "dark", 100),
+                            (768, 1024, "dark", 100),
+                            (390, 844, "light", 100),
+                            (320, 844, "light", 100),
+                            (320, 844, "dark", 200),
+                        ):
+                            page.set_viewport_size({"width": width, "height": height})
+                            page.emulate_media(
+                                color_scheme=scheme,
+                                reduced_motion="reduce",
+                                forced_colors="active" if size == 200 else "none",
+                            )
+                            page.evaluate(
+                                "s => document.documentElement.style.fontSize = s",
+                                f"{size}%",
+                            )
+                            self._assert_reflow(page)
+                            button.focus()
+                            expect(button).to_be_focused()
+                            for control in (record, button):
+                                box = control.bounding_box()
+                                self.assertGreaterEqual(box["width"], 44)
+                                self.assertGreaterEqual(box["height"], 44)
+                            if width in (390, 1440):
+                                self.capture(page, engine, f"link-{width}-{scheme}")
+                        page.evaluate("document.documentElement.style.fontSize='100%'")
+                    button.press("Enter")
+                    expect(
+                        page.get_by_role("status").filter(
+                            has_text="Identifier link review saved."
+                        )
+                    ).to_be_visible()
+                    expect(first).to_be_focused()
+                    expect(first.get_by_text(status, exact=True)).to_be_visible()
+                    page.locator("#identifier-history summary").press("Enter")
+                    page.get_by_role(
+                        "link", name=re.compile("View saved support")
+                    ).first.press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Link review history")
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to comparison").press("Enter")
+                    expect(page.locator("#identifier-history li").first).to_be_focused()
+
     def test_identifier_list_position_and_standalone_source_targets(self):
         body = "\n".join(f"contact{n}@example.test" for n in range(26))
         notes = [

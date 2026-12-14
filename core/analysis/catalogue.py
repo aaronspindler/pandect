@@ -40,8 +40,10 @@ from core.analysis.published import (
     SUCCESSFUL,
     archived_result_ids,
     earlier_identifier_rules,
+    earlier_plate_warning,
     latest_successful_run_id,
     latest_successful_run_ids,
+    unqualified_identifiers,
 )
 from core.analysis.ranking import rank_findings
 from core.analysis.sources import original_text_range
@@ -218,7 +220,7 @@ class CatalogueForm(FindingScopeForm):
         ]
         methods = set(
             AnalysisRun.objects.filter(case=case)
-            .exclude(operation__in=OPERATIONS)
+            .exclude(operation__in=(*OPERATIONS, "identifier_link"))
             .order_by()
             .values_list("operation", flat=True)
             .distinct()
@@ -234,6 +236,15 @@ class CatalogueForm(FindingScopeForm):
                 key=lambda choice: choice[1],
             ),
         ]
+
+
+def identifier_queryset(case, filters):
+    """Apply the same exclusions to comparison, ranking and link review."""
+    return (
+        finding_queryset(case, filters)
+        .exclude(match_kind="")
+        .exclude(unqualified_identifiers(case))
+    )
 
 
 def finding_queryset(
@@ -369,6 +380,8 @@ def resolved_findings(case, findings, *, with_content=False):
         sources, warning = checked[run.pk]
         if not warning and earlier_identifier_rules(run):
             warning = IDENTIFIER_WARNINGS.get(finding.label, "")
+        if not warning:
+            warning = earlier_plate_warning(run)
         cited = references.get(finding.pk, {})
         unavailable = sources is None or not cited or not cited.keys() <= sources.keys()
         if not unavailable:
@@ -554,6 +567,13 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None, comparison
                     add_passage_link(
                         row, finding, run, cited_sources[0], comparison=comparison
                     )
+                    if comparison and run.operation == "entities":
+                        row["identifier_run"] = run
+                        row["identifier_input"] = next(
+                            entry
+                            for entry in run.inputs
+                            if entry["id"] == cited_sources[0].id
+                        )
         rows.append(row)
     if single_citations:
         context_links = citation_context_links(

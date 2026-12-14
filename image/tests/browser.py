@@ -27,6 +27,8 @@ class PlateBrowserTests(BrowserTestCase):
     artifact_subdirectory = "plate-browser"
 
     def setUp(self):
+        from image.tests.testing import plate_reply
+
         super().setUp()
         self.owner = self.make_user("plate-browser-owner")
         self.case = Case.objects.create(owner=self.owner, name="Synthetic plate case")
@@ -40,10 +42,91 @@ class PlateBrowserTests(BrowserTestCase):
         )
         self.gateway = self.enterContext(
             patch(
-                "core.analysis.gateway.GatewayClient.read_image",
-                return_value=("TEST 482", False),
+                "core.analysis.gateway.GatewayClient.image_json",
+                return_value=plate_reply(),
             )
         )
+
+    def test_uncertain_reading_stays_beside_its_marked_region(self):
+        from image.tests.testing import plate_fixture, plate_reply
+
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Fictional plate",
+            file=ContentFile(plate_fixture("ambiguous"), name="unclear.png"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "plate_ocr",
+            [{"kind": "image", "id": str(image.pk)}],
+            **external_grant_kwargs(self.case, "plate_ocr"),
+        )
+        self.gateway.return_value = plate_reply(
+            "TEST 4?2",
+            partial=True,
+            alternatives=("TEST 4B2", "TEST 482"),
+            clue="NORTH",
+        )
+        process_run(run.pk)
+        detail = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(detail + "?finding=1")
+                reading = page.get_by_text("Partial or uncertain reading · review only")
+                expect(reading).to_be_visible()
+                for text in ("TEST 4?2", "TEST 4B2, TEST 482", "NORTH"):
+                    expect(page.get_by_text(text, exact=True)).to_be_visible()
+                expect(page.get_by_text("Derived comparison key")).to_have_count(0)
+                region = page.get_by_role(
+                    "img", name="Source image with the possible plate region marked"
+                )
+                expect(region).to_be_visible()
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    page.get_by_text("Recognition status", exact=True).evaluate(
+                        "node => node.scrollIntoView({block: 'start'})"
+                    )
+                    self.capture(page, engine, f"plate-uncertain-{width}x{height}")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 1441
+                )
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "plate-uncertain-dark")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "plate-uncertain-forced-colors")
+                source = page.locator(".analysis-finding-sources").get_by_role(
+                    "link", name=re.compile(image.title)
+                )
+                source.focus()
+                expect(source).to_be_focused()
+                source.press("Enter")
+                expect(
+                    page.get_by_role("heading", name=image.title, exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                expect(reading).to_be_visible()
+                expect(region).to_be_visible()
 
     def test_queue_hosted_plate_search_inspect_crops_and_original_region(self):
         for engine in self.engines:

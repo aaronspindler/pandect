@@ -83,9 +83,9 @@ INPUT_GUIDANCE = {
         "Choose at least two timed positions for the same person or vehicle."
     ),
     "plate_ocr": (
-        "One retained JPEG or PNG image. Geometric detection searches for "
-        "possible plates. The model reads the central line. Misses and false "
-        "candidates are possible; review every reading against the original."
+        "Choose one JPEG or PNG. The model reads prepared crops of possible "
+        "plates with one short, roughly horizontal Latin line. Check the "
+        "original for missed plates, uncertain characters and false matches."
     ),
     "native_text": (
         "UTF-8 text, .eml email, or unencrypted PDF, up to 16 MiB. Cloudflare OCR "
@@ -212,7 +212,7 @@ OPERATIONS = {
         plate_ocr,
         ("image",),
         additional_on_evidence=True,
-        version="3",
+        version="4",
         inference="vision",
         authorize_worker=True,
     ),

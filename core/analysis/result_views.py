@@ -39,6 +39,7 @@ RESULT_VIEWS = {
     **dict.fromkeys(
         (
             "entities",
+            "identifier_link",
             "style_profiles",
             "style_change",
             "pair_authorship",

@@ -25,6 +25,11 @@ urlpatterns = [
         relationship_views.review,
         name="relationship_review",
     ),
+    path(
+        "connections/<uuid:finding_id>/review/",
+        connections.review,
+        name="identifier_review",
+    ),
     path("connections/", connections.connections, name="connections"),
     path("sightings/", sighting_views.index, name="sighting_groups"),
     path("sightings/new/", sighting_views.create, name="sighting_create"),

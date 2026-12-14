@@ -560,6 +560,8 @@ def _label_work(case, runs, reports):
     for run in runs:
         operation = OPERATIONS.get(run.operation)
         run.label = operation.label if operation else "Retained analysis"
+        if run.operation == "identifier_link":
+            run.label = "Identifier link review"
         if run.operation == "imessage_import" and run.import_phase == "preview":
             run.label = "Prepare message review"
         run.failure_message = error_message(run.error_code) if run.error_code else ""

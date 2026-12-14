@@ -269,6 +269,10 @@ ERROR_MESSAGES = {
     "chat_literal_review_retired": (
         "This review used earlier literal matching rules. Ask the question again."
     ),
+    "sighting_plate_uncertain": (
+        "An earlier plate reading is uncertain. Check the original and run "
+        "Find vehicle plates again before creating a new sighting group."
+    ),
     "sighting_comparison_superseded": (
         "A newer result replaced a selected comparison. Review the current "
         "evidence and start a new sighting group."

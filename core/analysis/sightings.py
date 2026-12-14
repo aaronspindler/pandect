@@ -14,6 +14,7 @@ from django.utils.dateparse import parse_datetime
 from cases.permissions import get_case
 from core.analysis.errors import AnalysisError
 from core.analysis.projection import identifier_key
+from core.analysis.published import UNQUALIFIED_PLATES
 from core.analysis.sources import Source, output, source_id
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.evidence.types import KINDS, LOCATION_KINDS
@@ -67,6 +68,18 @@ def validate_current_sighting(run, case, sources=None):
     result_ids = {ref["result_id"] for ref in run.parameters.get("finding_refs", [])}
     if not result_ids:
         return
+    if any(source.kind == "image" for source in sources):
+        selected = Q(pk__in=[])
+        for ref in run.parameters["finding_refs"]:
+            selected |= Q(result_id=ref["result_id"], item_index=ref["item_index"])
+        if AnalysisFinding.objects.filter(
+            selected,
+            UNQUALIFIED_PLATES,
+            case=case,
+            result__case=case,
+            result__run__case=case,
+        ).exists():
+            raise AnalysisError("sighting_plate_uncertain")
     newer = (
         AnalysisRun.objects.filter(
             case=case,
@@ -532,8 +545,12 @@ def candidate_links(case, anchor):
                 selection.association(anchor, Source(key, anchor.kind, other))
             )
     if anchor.kind == "image":
-        plates = finding_queryset(case, {"method": "plate_ocr"}).filter(
-            match_kind="plate", match_version="identifier-strings.v1", weak=False
+        plates = (
+            finding_queryset(case, {"method": "plate_ocr"})
+            .filter(
+                match_kind="plate", match_version="identifier-strings.v1", weak=False
+            )
+            .exclude(UNQUALIFIED_PLATES)
         )
         seen = set()
         for result_id, index, match_key, digest in plates.filter(

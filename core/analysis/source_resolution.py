@@ -212,8 +212,12 @@ def resolve_inputs(
         source.item.is_archived for source in sources
     ):
         raise AnalysisError("source_archived")
-    if run.operation in {"question_synthesis", "sighting_group"}:
+    if run.operation in {"question_synthesis", "sighting_group", "identifier_link"}:
         validate_references(run, sources, case, cache=cache, depth=finding_depth)
+        if run.operation == "identifier_link" and cache.with_content:
+            from core.analysis.identifier_links import require_anchor
+
+            require_anchor(case, run, sources)
     elif run.operation == "journey_claims":
         from geo.journey_claim_checks import check_comparison_inputs
 

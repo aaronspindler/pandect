@@ -41,7 +41,7 @@ from core.analysis.navigation import (
 )
 from core.analysis.operations import OPERATIONS, TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import measurement_formatter
-from core.analysis.published import earlier_identifier_rules
+from core.analysis.published import earlier_identifier_rules, earlier_plate_warning
 from core.analysis.result_reader import ResultReader
 from core.analysis.retries import (
     acknowledge_failure,
@@ -455,6 +455,7 @@ def _add_run_actions(request, context):
         and finished
     )
     context["older_identifier_rules"] = earlier_identifier_rules(run)
+    context["earlier_plate_warning"] = earlier_plate_warning(run)
     if (
         run.operation == TRANSCRIPTION_COMPARISON
         and run.previous_run_id
@@ -540,6 +541,16 @@ def _detail(request, case, run, *, review_form=None, status=200):
     _add_source_details(request, context)
     if inputs.result is not None:
         _add_result(request, context, inputs, writing, history, finding_history)
+        if run.operation == "identifier_link":
+            context["operation_label"] = "Identifier link review"
+            reviews = inputs.result.reviews.filter(case=case).select_related(
+                "reviewed_by__historical_attribution"
+            )
+            if context.get("focused_finding"):
+                reviews = reviews.filter(item_index=context["items"][0]["index"])
+            context["identifier_reviews"] = Paginator(reviews, 25).get_page(
+                request.GET.get("reviews")
+            )
     else:
         context.update(citation_navigation_context(request))
     _add_run_actions(request, context)
