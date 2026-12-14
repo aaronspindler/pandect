@@ -11,7 +11,8 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
-from core.evidence.queries import scoped_evidence
+from core.analysis.published import archived_result_ids
+from core.evidence.queries import IMPORT_DOCUMENT, scoped_evidence
 from core.evidence.types import CALL_KINDS
 from core.evidence_chat.search_budget import timed_query
 from core.models import (
@@ -50,7 +51,8 @@ class RefreshPage:
     ids: tuple[UUID, ...] = ()
 
 
-def _linked_messages(case, kind, item_id):
+def _linked_inputs(case, kind, item_id):
+    imports = {}
     # A different screenshot region can supply the same text after an archive.
     # Let the canonical reader decide which region is current at delivery.
     linked = Q(
@@ -65,19 +67,22 @@ def _linked_messages(case, kind, item_id):
             screenshot_sources__source_sha256=F("screenshot_sources__image__sha256"),
         )
     elif kind == "document":
-        linked |= Q(
-            communication_context__case=case,
-            communication_context__source_document_id=item_id,
-            communication_context__source_sha256=F(
-                "communication_context__source_document__sha256"
-            ),
-        )
-    return scoped_evidence(case, "text-message").filter(linked)
+        imports = material.imported_inputs(case, document_id=item_id)
+        linked |= imports["text-message"]
+        for clock_kind, imported in imports.items():
+            linked |= Q(pk__in=material.messages_timed_by(case, clock_kind, imported))
+    return imports | {"text-message": linked}
 
 
 def _affected_results(case, kind, item_id, trips):
     """Resolve saved-run dependencies within PostgreSQL, without loading the graph."""
     direct = Q(run__inputs__contains=[{"kind": kind, "evidence_id": str(item_id)}])
+    linked = _linked_inputs(case, kind, item_id)
+    # Include both the input manifest and links kept only on legacy findings
+    # before following references to results copied by later runs.
+    if kind in IMPORT_DOCUMENT:
+        linked[kind] = linked.get(kind, Q()) | Q(pk=item_id)
+    direct |= Q(pk__in=archived_result_ids(case, archived_inputs=linked))
     results = AnalysisResult.objects.filter(case=case, run__case=case)
     sessions = ConversationSessionMember.objects.filter(
         case=case, session__case=case, message__case=case
@@ -163,6 +168,12 @@ def _prepare_analysis(case, refresh, trips):
             sql, params = affected.order_by().values("pk").query.sql_with_params()
             table = connection.ops.quote_name(HostedSearchRefreshResult._meta.db_table)
             with connection.cursor() as cursor:
+                # JIT compilation can take seconds even for one affected result.
+                # On failure timed_query rolls back the local setting too.
+                cursor.execute("SHOW jit")
+                jit_enabled = cursor.fetchone()[0] == "on"
+                if jit_enabled:
+                    cursor.execute("SET LOCAL jit = off")
                 cursor.execute(
                     f"""
                     INSERT INTO {table} (id, refresh_id, result_id)
@@ -172,6 +183,8 @@ def _prepare_analysis(case, refresh, trips):
                     """,
                     (refresh.pk, *params),
                 )
+                if jit_enabled:
+                    cursor.execute("SET LOCAL jit = on")
             current.update(analysis_prepared=True)
     except AnalysisError as error:
         raise cloudflare.HostedSearchError(error.code) from None
@@ -213,19 +226,26 @@ def _affected_analysis(case, refresh, trips):
     yield "passage", "", passages
 
 
+def _attachments(case, kind, calls):
+    parent = "phone_call" if kind == "phone-call" else "facetime"
+    return CallEvidenceAttachment.objects.filter(case=case, **{parent + "__in": calls})
+
+
 def _affected_derivatives(case, refresh):
     kind, item_id = refresh.kind, refresh.source_key
-    yield "original", "text-message", _linked_messages(case, kind, item_id)
+    imports = _linked_inputs(case, kind, item_id)
+    messages = scoped_evidence(case, "text-message").filter(imports["text-message"])
+    yield "original", "text-message", messages
     trips = VehicleTrip.objects.none()
+    imported_calls = {}
     if kind in {"document", "vehicle-location"}:
         observations = scoped_evidence(case, "vehicle-location")
         if kind == "document":
-            observations = observations.filter(import_batch__document_id=item_id)
+            observations = observations.filter(imports["vehicle-location"])
             yield "original", "vehicle-location", observations
             for call_kind in CALL_KINDS:
-                calls = scoped_evidence(case, call_kind).filter(
-                    import_row__batch__document_id=item_id
-                )
+                calls = scoped_evidence(case, call_kind).filter(imports[call_kind])
+                imported_calls[call_kind] = calls
                 yield "original", call_kind, calls
         else:
             observations = observations.filter(pk=item_id)
@@ -239,13 +259,11 @@ def _affected_derivatives(case, refresh):
         )
         yield "trip", "possible-trip", trips
     if kind in CALL_KINDS:
-        parent = "phone_call_id" if kind == "phone-call" else "facetime_id"
-        yield (
-            "attachment",
-            kind,
-            CallEvidenceAttachment.objects.filter(case=case, **{parent: item_id}),
-        )
+        yield "attachment", kind, _attachments(case, kind, [item_id])
     yield from _affected_analysis(case, refresh, trips)
+    # Append phases so a stored document cursor still refers to the same surface.
+    for call_kind, calls in imported_calls.items():
+        yield "attachment", call_kind, _attachments(case, call_kind, calls)
 
 
 def plan_refresh(index_id, token):

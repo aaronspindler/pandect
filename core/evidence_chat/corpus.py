@@ -4,10 +4,13 @@ import hashlib
 import json
 import re
 from dataclasses import dataclass
+from itertools import batched, chain
 from uuid import UUID
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db.models import Case, CharField, Exists, F, OuterRef, Q, Value, When
+from django.db.models.expressions import RawSQL
 from django.db.models.functions import Length, Substr
 from django.http import Http404
 from django.urls import reverse
@@ -18,14 +21,20 @@ from core.analysis.important import has_available_citations
 from core.analysis.navigation import finding_url
 from core.analysis.passages import needs_passage_content
 from core.analysis.projection import is_ai_suggestion
-from core.analysis.published import PASSAGE_OPERATIONS
+from core.analysis.published import PASSAGE_OPERATIONS, successful_results
+from core.analysis.source_limits import payload_bytes
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 from core.case_search.retained import (
     passage_identity,
     resolved_source_identity,
     retained_passages,
 )
-from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
+from core.evidence.queries import (
+    IMPORT_DOCUMENT,
+    active_at_cutoff,
+    scoped_evidence,
+    text_sha256,
+)
 from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN, message_event_time
 from core.evidence.types import (
     CALL_KINDS,
@@ -34,10 +43,14 @@ from core.evidence.types import (
     KIND_LABELS,
     KINDS,
 )
-from core.models import AnalysisFindingSource
+from core.models import AnalysisFinding, AnalysisFindingSource
 from core.storage import original_exists, private_file
 from phone.conversations import message_url
-from phone.models import CallEvidenceAttachment
+from phone.models import (
+    CallEvidenceAttachment,
+    ScreenshotMessageContext,
+    ScreenshotMessageSource,
+)
 from phone.presentation import call_party_labels, message_destination
 from text.analysis.synthesis import finding_text
 from ui.navigation import call_attachment_url
@@ -249,6 +262,25 @@ def lines(fields, *, value_ranges=None):
     return "\n".join(rendered)
 
 
+def screenshot_regions(case, message_id, through=None):
+    regions = ScreenshotMessageSource.objects.filter(
+        case=case,
+        message_id=message_id,
+        image__case=case,
+        source_sha256=F("image__sha256"),
+    )
+    if through:
+        regions = regions.filter(
+            image__in=active_at_cutoff(scoped_evidence(case, "image"), "image", through)
+        )
+    return regions
+
+
+def _screenshot_clock(case, kind, key, checksum, through):
+    clock = scoped_evidence(case, kind).filter(pk=key, sha256=checksum)
+    return active_at_cutoff(clock, kind, through) if through else clock
+
+
 def original_metadata(
     item,
     kind,
@@ -342,19 +374,7 @@ def original_metadata(
                 deps.append(dependency("document", context.source_document_id))
             screenshot = getattr(item, "screenshot_context", None)
             if screenshot and screenshot.case_id == item.case_id:
-                regions = item.screenshot_sources.filter(
-                    case_id=item.case_id,
-                    image__case_id=item.case_id,
-                    source_sha256=F("image__sha256"),
-                )
-                if active_through:
-                    regions = regions.filter(
-                        image__in=active_at_cutoff(
-                            scoped_evidence(item.case_id, "image"),
-                            "image",
-                            active_through,
-                        )
-                    )
+                regions = screenshot_regions(item.case_id, item.pk, active_through)
                 region = regions.order_by(
                     "image__is_archived", "position", "pk"
                 ).first()
@@ -365,16 +385,13 @@ def original_metadata(
                     fields.append(("Screenshot app", screenshot.get_app_display()))
                     deps.append(dependency("image", region.image_id))
                 if screenshot.time_source_kind in KINDS and screenshot.time_source_id:
-                    clock = scoped_evidence(
-                        item.case_id, screenshot.time_source_kind
-                    ).filter(
-                        pk=screenshot.time_source_id,
-                        sha256=screenshot.time_source_sha256,
+                    clock = _screenshot_clock(
+                        item.case_id,
+                        screenshot.time_source_kind,
+                        screenshot.time_source_id,
+                        screenshot.time_source_sha256,
+                        active_through,
                     )
-                    if active_through:
-                        clock = active_at_cutoff(
-                            clock, screenshot.time_source_kind, active_through
-                        )
                     if clock.exists():
                         reference = dependency(
                             screenshot.time_source_kind, screenshot.time_source_id
@@ -605,6 +622,177 @@ def _original_material(
     return found
 
 
+def inactive_import_links(case, through):
+    """Older findings can cite imports missing from their run's input manifest."""
+    inactive = Q()
+    for kind in IMPORT_DOCUMENT:
+        original = scoped_evidence(case, kind).filter(pk=OuterRef("evidence_id"))
+        inactive |= Q(kind=kind) & ~Exists(active_at_cutoff(original, kind, through))
+    return AnalysisFindingSource.objects.filter(inactive, case=case, finding__case=case)
+
+
+def inactive_screenshot_inputs(case, through, result_ids):
+    """Check all selected messages, even when a report cites only a sample."""
+    ids = list(result_ids)
+    messages = RawSQL(
+        """
+        SELECT CASE WHEN pg_input_is_valid(member->>'evidence_id', 'uuid')
+                    THEN (member->>'evidence_id')::uuid END
+          FROM core_analysisresult result
+          JOIN core_analysisrun run
+            ON run.id = result.run_id AND run.case_id = result.case_id
+          CROSS JOIN LATERAL jsonb_array_elements(
+              CASE WHEN jsonb_typeof(run.inputs) = 'array' THEN run.inputs END
+          ) AS member
+         WHERE result.case_id = %s AND result.id = ANY(%s::uuid[])
+           AND member->>'kind' = 'text-message'
+        UNION ALL
+        SELECT source.evidence_id
+          FROM core_analysisfinding finding
+          JOIN core_analysisfindingsource source ON source.finding_id = finding.id
+              AND source.case_id = finding.case_id AND source.kind = 'text-message'
+         WHERE finding.case_id = %s AND finding.result_id = ANY(%s::uuid[])
+        """,
+        (case.pk, ids, case.pk, ids),
+    )
+    regions = screenshot_regions(case, OuterRef("message_id"), through)
+    active_clock = Q(time_source_id__isnull=True)
+    for kind in KINDS:
+        clock = _screenshot_clock(
+            case,
+            kind,
+            OuterRef("time_source_id"),
+            OuterRef("time_source_sha256"),
+            through,
+        )
+        active_clock |= Q(time_source_kind=kind) & Exists(clock)
+    return ScreenshotMessageContext.objects.filter(
+        ~Exists(regions) | ~active_clock, case=case, message_id__in=messages
+    ).exists()
+
+
+def _prior_references(inputs, parameters):
+    refs = parameters.get("finding_refs", [])
+    if not isinstance(inputs, list) or not isinstance(refs, list) or len(refs) > 500:
+        raise AnalysisError("invalid_source_chain")
+    parents = {
+        UUID(str(entry["result_id"]))
+        for entry in inputs
+        if entry.get("result_id") is not None
+    }
+    for ref in refs:
+        if type(ref["item_index"]) is not int or ref["item_index"] < 0:
+            raise AnalysisError("invalid_source_chain")
+        parents.add(UUID(str(ref["result_id"])))
+    return parents
+
+
+def _matching_prior_sources(cache, manifests):
+    """Apply the direct resolver's source and finding checks to each copied link."""
+
+    def identity(entry):
+        return (
+            entry["kind"],
+            entry["evidence_id"],
+            entry.get("attachment_id"),
+            entry["sha256"],
+        )
+
+    originals = {}
+    needed = set()
+    for inputs, parameters in manifests.values():
+        for entry in inputs:
+            if entry.get("result_id") is None:
+                continue
+            parent = UUID(str(entry["result_id"]))
+            if parent not in originals:
+                originals[parent] = {
+                    identity(source) for source in manifests[parent][0]
+                }
+            if identity(entry) not in originals[parent]:
+                return False
+        if refs := parameters.get("finding_refs"):
+            snapshots = {entry["id"]: entry for entry in inputs}
+            grouped = {}
+            for ref in refs:
+                grouped.setdefault(UUID(str(ref["result_id"])), set()).add(
+                    ref["item_index"]
+                )
+            for parent, indices in grouped.items():
+                if any(
+                    snapshots.get(source["id"]) != source
+                    for source in manifests[parent][0]
+                ):
+                    return False
+                if cached := cache.finding_results.get(str(parent)):
+                    if not indices <= cached[1]:
+                        return False
+                else:
+                    needed.update((parent, index) for index in indices)
+    for page in batched(needed, 500, strict=False):
+        pairs = Q()
+        for pk, index in page:
+            pairs |= Q(result_id=pk, item_index=index)
+        if AnalysisFinding.objects.filter(pairs, case=cache.case).count() != len(page):
+            return False
+    return True
+
+
+def _active_prior_results(cache):
+    """Recheck earlier imports, including inputs omitted from copied results."""
+    manifests = {}
+    for result in chain(
+        cache.prior_results.values(), (r for r, _ in cache.finding_results.values())
+    ):
+        if result.created_at > cache.through:
+            return False
+        manifests[result.pk] = result.run.inputs, result.run.parameters
+    if not manifests:
+        return True
+    parents = {pk: _prior_references(*manifest) for pk, manifest in manifests.items()}
+    level = set(parents)
+    remaining = settings.PANDECT_ANALYSIS_MAX_BYTES
+    inputs = []
+    # Reuse loaded manifests. Only fetch missing ones, one level at a time.
+    # Follow shared paths at every depth so cycles and long paths fail closed.
+    for _ in range(8):
+        if not level:
+            break
+        if len(level | parents.keys()) > settings.PANDECT_ANALYSIS_MAX_SOURCES:
+            return False
+        if missing := level - parents.keys():
+            rows = successful_results(cache.case).filter(
+                pk__in=missing, created_at__lte=cache.through
+            )
+            remaining -= payload_bytes(rows, "run__inputs", "run__parameters")
+            if remaining < 0:
+                return False
+            for pk, entries, parameters in rows.values_list(
+                "pk", "run__inputs", "run__parameters"
+            ):
+                parents[pk] = _prior_references(entries, parameters)
+                manifests[pk] = entries, parameters
+                inputs.extend(entries)
+            if missing - parents.keys():
+                return False
+        level = {parent for pk in level for parent in parents[pk]}
+    if level or not _matching_prior_sources(cache, manifests):
+        return False
+    if inputs:
+        earlier = SourceResolutionCache(
+            cache.case, active_only=True, through=cache.through, with_content=False
+        )
+        earlier.prepare(inputs)
+        for entry in inputs:
+            item, attachment = earlier.original(entry)
+            if (attachment or item).sha256 != entry["sha256"]:
+                return False
+    links = inactive_import_links(cache.case, cache.through)
+    if links.filter(finding__result_id__in=parents).exists():
+        return False
+    return not inactive_screenshot_inputs(cache.case, cache.through, parents)
+
+
 def result_sources(
     case,
     run,
@@ -617,19 +805,26 @@ def result_sources(
     if with_content is None:
         # Discovery can share one resolution across every finding in this run.
         with_content = needs_passage_content(run.operation)
+    cache = SourceResolutionCache(
+        case,
+        with_content=with_content,
+        active_only=not include_archived,
+        through=through,
+        strict_storage=strict_storage,
+    )
     try:
-        sources = resolve_inputs(
-            run,
-            case,
-            cache=SourceResolutionCache(
-                case,
-                with_content=with_content,
-                active_only=not include_archived,
-                through=through,
-                strict_storage=strict_storage,
-            ),
-        )
-    except AnalysisError, Http404, ValidationError, TypeError, KeyError, ValueError:
+        sources = resolve_inputs(run, case, cache=cache)
+        if through and not include_archived and not _active_prior_results(cache):
+            return []
+    except (
+        AnalysisError,
+        Http404,
+        ValidationError,
+        TypeError,
+        KeyError,
+        ValueError,
+        AttributeError,
+    ):
         return []
     if not include_archived and any(s.item.is_archived for s in sources):
         return []
