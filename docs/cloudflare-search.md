@@ -307,8 +307,10 @@ check cannot confirm that Cloudflare removed an existing copy.
 If the inventory takes longer than one second to check, the page reports the
 incomplete check and keeps verified results. Reload Processing to try again.
 
-If Pandect cannot check storage for an original or a contributor to a passage,
-the worker keeps its receipt and retries after 15, 60 and 240 seconds.
+An archived source triggers withdrawal of dependent passages even if storage
+for another input is unavailable. If Pandect cannot check storage for an
+otherwise eligible passage, the worker keeps its receipt and retries after
+15, 60 and 240 seconds.
 Processing shows incomplete coverage if those retries fail. Restore access to
 the files and select **Resume indexing**. A confirmed missing original still
 retires the affected passage.

@@ -202,7 +202,7 @@ def _derived(case, kind, key, extra, through, saved, sources_by_run):
         raise ValidationError(TOO_LARGE)
     if run.pk not in sources_by_run:
         sources_by_run[run.pk] = corpus.result_sources(
-            case, run, False, through=through
+            case, item.result, False, through=through
         )
     sources = sources_by_run[run.pk]
     locators = []

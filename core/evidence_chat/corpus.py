@@ -14,6 +14,7 @@ from django.db.models.expressions import RawSQL
 from django.db.models.functions import Length, Substr
 from django.http import Http404
 from django.urls import reverse
+from django.utils import timezone
 
 from core.analysis.catalogue import finding_queryset, raw_finding_item
 from core.analysis.errors import AnalysisError
@@ -622,16 +623,36 @@ def _original_material(
     return found
 
 
-def inactive_import_links(case, through):
-    """Older findings can cite imports missing from their run's input manifest."""
+def active_result_links(case, through, result_ids):
+    """Cover finding-only imports and unsampled screenshot messages together."""
+    links = AnalysisFindingSource.objects.filter(
+        case=case,
+        finding__case=case,
+        finding__result_id__in=result_ids,
+        kind__in=IMPORT_DOCUMENT,
+    )
+    # Avoid expanding manifests or joining original rows for unrelated results.
+    candidates = successful_results(case).filter(
+        Exists(ScreenshotMessageContext.objects.filter(case=case)),
+        pk__in=result_ids,
+        run__inputs__contains=[{"kind": "text-message"}],
+    )
+    if not links.values("pk").union(candidates.values("pk"), all=True).exists():
+        return True
     inactive = Q()
     for kind in IMPORT_DOCUMENT:
         original = scoped_evidence(case, kind).filter(pk=OuterRef("evidence_id"))
         inactive |= Q(kind=kind) & ~Exists(active_at_cutoff(original, kind, through))
-    return AnalysisFindingSource.objects.filter(inactive, case=case, finding__case=case)
+    screenshots = _inactive_screenshots(case, through, result_ids)
+    return (
+        not links.filter(inactive)
+        .values("pk")
+        .union(screenshots.values("pk"), all=True)
+        .exists()
+    )
 
 
-def inactive_screenshot_inputs(case, through, result_ids):
+def _inactive_screenshots(case, through, result_ids):
     """Check all selected messages, even when a report cites only a sample."""
     ids = list(result_ids)
     messages = RawSQL(
@@ -668,7 +689,7 @@ def inactive_screenshot_inputs(case, through, result_ids):
         active_clock |= Q(time_source_kind=kind) & Exists(clock)
     return ScreenshotMessageContext.objects.filter(
         ~Exists(regions) | ~active_clock, case=case, message_id__in=messages
-    ).exists()
+    )
 
 
 def _prior_references(inputs, parameters):
@@ -787,21 +808,20 @@ def _active_prior_results(cache):
             item, attachment = earlier.original(entry)
             if (attachment or item).sha256 != entry["sha256"]:
                 return False
-    links = inactive_import_links(cache.case, cache.through)
-    if links.filter(finding__result_id__in=parents).exists():
-        return False
-    return not inactive_screenshot_inputs(cache.case, cache.through, parents)
+    return active_result_links(cache.case, cache.through, parents)
 
 
 def result_sources(
     case,
-    run,
+    result,
     include_archived,
     *,
     through=None,
     strict_storage=False,
     with_content=None,
 ):
+    run = result.run
+    active = through is not None and not include_archived
     if with_content is None:
         # Discovery can share one resolution across every finding in this run.
         with_content = needs_passage_content(run.operation)
@@ -809,13 +829,20 @@ def result_sources(
         case,
         with_content=with_content,
         active_only=not include_archived,
+        defer_files=active,
         through=through,
         strict_storage=strict_storage,
     )
     try:
-        sources = resolve_inputs(run, case, cache=cache)
-        if through and not include_archived and not _active_prior_results(cache):
+        if active and not active_result_links(case, through, [result.pk]):
             return []
+        sources = resolve_inputs(run, case, cache=cache)
+        if active:
+            # An unrelated storage outage must not block withdrawal when an
+            # earlier result is inactive. Include nested originals in source order.
+            if not _active_prior_results(cache):
+                return []
+            cache.check_deferred_files()
     except (
         AnalysisError,
         Http404,
@@ -855,7 +882,7 @@ def _has_usable_passage(case, kind, original, attachment_id, include_archived, t
     )
     return any(
         _passage_original(
-            p, result_sources(case, p.result.run, include_archived, through=through)
+            p, result_sources(case, p.result, include_archived, through=through)
         )
         is not None
         for p in versions.iterator(chunk_size=25)
@@ -895,7 +922,10 @@ def material(
     hosted_metadata=False,
     legacy_message_clock=False,
     strict_storage=False,
+    historical=False,
 ):
+    if through is None and not include_archived and not historical:
+        through = timezone.now()
     value_ranges = [] if literal else None
     if surface in ("original", "attachment"):
         return _original_material(
@@ -916,7 +946,7 @@ def material(
     if sources is None:
         sources = result_sources(
             case,
-            run,
+            item.result,
             include_archived,
             through=through,
             strict_storage=strict_storage,
@@ -1025,6 +1055,8 @@ def discover(
     """Stream the evidence inventory without loading whole text bodies or recordings."""
     from .search_scope import dependencies_in_scope
 
+    if not include_archived and through is None:
+        through = timezone.now()
     if selected_rows is None:
         selected_rows = candidate_rows(
             case, include_archived, through, filters, original_kinds, count_filters
@@ -1039,7 +1071,7 @@ def discover(
             if getattr(item, "result_id", None) != last_result:
                 last_result = item.result_id
                 sources = result_sources(
-                    case, item.result.run, include_archived, through=through
+                    case, item.result, include_archived, through=through
                 )
                 scoped = None
             found = material(
@@ -1072,6 +1104,8 @@ def read_window(
     through=None,
     approved_run=None,
 ):
+    if not include_archived and through is None:
+        through = timezone.now()
     return _read_window(
         case,
         locator,
@@ -1131,7 +1165,9 @@ def _read_window(
     elif surface == "report":
         from .analysis_reports import read_analysis_material
 
-        found = read_analysis_material(case, pk, start, size, through=through)
+        found = read_analysis_material(
+            case, pk, start, size, through=through, historical=saved or include_archived
+        )
     else:
         if (surface, kind) not in surfaces():
             return None
@@ -1159,6 +1195,7 @@ def _read_window(
             "literal": literal,
             "hosted_metadata": locator.get("hosted_metadata") is True,
             "through": through,
+            "historical": saved,
         }
         found = material(
             case, surface, kind, item, include_archived, start, size, **options

@@ -249,10 +249,6 @@ def _read(
 ):
     surface, kind = source.surface, source.kind
     qs = rows(case, surface, kind, through).filter(pk=source.source_key)
-    if surface in ("report", "finding", "passage"):
-        result_field = "pk" if surface == "report" else "result_id"
-        links = corpus.inactive_import_links(case, through)
-        qs = qs.exclude(Exists(links.filter(finding__result_id=OuterRef(result_field))))
     if surface == "report":
         from core.evidence_chat.analysis_reports import read_analysis_material
 
@@ -473,10 +469,6 @@ def read(
         # Only a conclusive negative read may retire a passage receipt.
         raise HostedSearchError("search_storage_unavailable") from None
     if found:
-        if source.surface in ("report", "finding", "passage"):
-            result_id = found.locator["result_id"]
-            if corpus.inactive_screenshot_inputs(case, through, [result_id]):
-                return None
         dependencies = defaultdict(set)
         for ref in found.locator.get("dependencies", []):
             dependencies[ref["kind"]].add(ref["id"])

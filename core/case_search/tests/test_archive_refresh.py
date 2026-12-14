@@ -3,6 +3,7 @@ from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
 
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
 from django.db import IntegrityError, connection
 from django.test import TestCase, override_settings
@@ -17,6 +18,9 @@ from core.case_search import archive, cloudflare, hosted, lifecycle, material
 from core.case_search.index_hooks import EVIDENCE_KINDS
 from core.case_search.tests.fixtures import CONFIG
 from core.evidence.retention import set_evidence_archive
+from core.evidence_chat import corpus, hosted_agent, jobs, selected, services
+from core.evidence_chat.analysis_reports import read_analysis_material
+from core.evidence_chat.tests.test_hosted_agent import GATEWAY, WORKER
 from core.models import (
     AnalysisFindingSource,
     AnalysisResult,
@@ -331,8 +335,8 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual((self.index.phase, self.index.cursor), (phase, cursor))
         self.assert_preserved(kept, kept_offset)
 
-    def legacy_result(self, kind, changing):
-        original, sibling = self.text(), self.text()
+    def legacy_result(self, kind, changing, *, original=None):
+        original, sibling = original or self.text(), self.text()
         result = self.result(original, sibling)
         receipts = [
             self.stage_receipt("finding", "", finding)
@@ -410,10 +414,40 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
 
     def test_export_archive_withdraws_legacy_links_absent_from_run_inputs(self):
         document, message = self.imported_message()
-        result, receipts = self.legacy_result("text-message", message)
+        sibling = DocumentEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Separate source",
+            file=ContentFile(b"Retained text", name="note.txt"),
+        )
+        result, receipts = self.legacy_result("text-message", message, original=sibling)
+        choices = [f"finding:{result.findings.get(item_index=1).pk}"]
+        selection = selected.resolve(self.case, choices)
         receipts.append(self.stage_receipt("report", "", result))
-        self.withdraw_source(document, receipts)
+        copy = self.empty_report(result.run.inputs, finding=result)
+        copied = self.stage_receipt("report", "", copy)
+        receipts.append(copied)
+        warnings = set()
+        with patch.object(sibling.file.storage, "exists", side_effect=OSError) as probe:
+            with self.assertRaisesMessage(
+                cloudflare.HostedSearchError, "search_storage_unavailable"
+            ):
+                material.current_upload(self.case, copied)
+            probe.assert_called_once_with(sibling.file.name)
+            probe.reset_mock()
+            self.withdraw_source(document, receipts)
+            with self.assertRaisesMessage(ValidationError, selected.UNAVAILABLE):
+                selected.resolve(self.case, choices, saved=True)
+            for receipt in receipts:
+                self.assertIsNone(
+                    material.read(self.case, receipt.source, warnings=warnings)
+                )
+            probe.assert_not_called()
+            self.assertFalse(warnings)
         self.restore_source(document, receipts)
+        self.assertEqual(
+            selected.resolve(self.case, choices).snapshot, selection.snapshot
+        )
 
     def test_individual_archive_withdraws_legacy_report_and_copy(self):
         _, message = self.imported_message()
@@ -762,6 +796,56 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 1)
 
+    @override_settings(PANDECT_CLOUDFLARE_AGENT=WORKER, PANDECT_AI_GATEWAY=GATEWAY)
+    def test_selected_finding_requires_a_remaining_screenshot_at_dispatch(self):
+        message, pictures = self.screenshot_message()
+        finding = self.result(message).findings.get()
+        choices = [f"finding:{finding.pk}"]
+        selection = selected.resolve(self.case, choices)
+        self.archive(pictures[0], "image")
+        with patch("core.evidence_chat.checkpoints.enqueue_turn"):
+            turn = services.submit_turn(
+                self.owner,
+                self.case.pk,
+                "Which identifier appeared?",
+                submission_id=uuid4(),
+                selected_evidence=selection.snapshot,
+            )
+        self.archive(pictures[1], "image")
+        with patch.object(hosted_agent, "build_opener") as network:
+            jobs.process_turn(turn.pk, turn.delivery_token)
+            network.assert_not_called()
+        turn.refresh_from_db()
+        self.assertEqual((turn.status, turn.error_code), ("failed", "source_changed"))
+        self.archive(pictures[1], "image", archived=False)
+        with self.assertRaisesMessage(ValidationError, selected.UNAVAILABLE):
+            selected.resolve(self.case, choices, through=turn.created_at)
+        self.assertEqual(
+            selected.checked(turn, saved=True).snapshot, selection.snapshot
+        )
+
+    def test_selected_finding_requires_its_verified_clock_and_export(self):
+        document, clock = self.imported_message()
+        message, _ = self.screenshot_message(clock, "text-message")
+        finding = self.result(message).findings.get()
+        choices = [f"finding:{finding.pk}"]
+        (locator,) = selected.resolve(self.case, choices).locators
+        self.archive(document, "document")
+        self.assertIsNone(corpus.read_window(self.case, locator))
+        self.assertIsNotNone(corpus.read_saved_window(self.case, locator, 0, 100))
+        self.assertIsNotNone(
+            corpus.read_window(self.case, locator, include_archived=True)
+        )
+        with self.assertRaisesMessage(ValidationError, selected.UNAVAILABLE):
+            selected.resolve(self.case, choices)
+        self.archive(document, "document", archived=False)
+        selected.resolve(self.case, choices)
+        ScreenshotMessageContext.objects.filter(message=message).update(
+            time_source_sha256="0" * 64
+        )
+        with self.assertRaisesMessage(ValidationError, selected.UNAVAILABLE):
+            selected.resolve(self.case, choices)
+
     def timing_receipt(self, *messages):
         run, _ = start_run(
             self.owner,
@@ -779,6 +863,16 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         others = [self.message(f"Synthetic {number}") for number in range(64)]
         receipts = [self.timing_receipt(message), self.timing_receipt(*others, message)]
         self.withdraw_source(document, receipts)
+        for receipt in receipts:
+            self.assertIsNone(
+                read_analysis_material(
+                    self.case,
+                    receipt.source.source_key,
+                    0,
+                    1600,
+                    through=timezone.now(),
+                )
+            )
         with self.assertNumQueries(1):
             counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 0)

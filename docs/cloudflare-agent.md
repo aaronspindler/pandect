@@ -76,10 +76,12 @@ selection, the review stops. **Retry question** rebuilds the pending manifest
 at the original cutoff. Review and counts begin only after selection finishes.
 Pandect checks the cutoff when selecting and rereading evidence. This
 excludes records restored after submission, including call parents, retained
-exports and contributors to derived findings and passages. Ordinary turns also
-check every selected message behind timing and writing reports, including
-members outside the citation sample. Ask a new question to include restored
-evidence.
+exports and contributors to derived findings and passages. These checks cover
+imports cited only by older findings and every message behind timing and
+writing reports, including messages outside the citation sample. A screenshot
+message needs at least one active, verified image. If evidence confirmed its
+time, that evidence and its source export must also remain active. An estimated
+date needs no separate source. Ask a new question to include restored evidence.
 For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect verifies
 the first four eligible Unicode offsets per window, including a report of zero
