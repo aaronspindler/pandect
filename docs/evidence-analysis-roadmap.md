@@ -14,7 +14,8 @@ quotation agreement. Mocked tests alone cannot establish quality.
 Evaluate paraphrases, negation, ambiguous references and irrelevant hits on
 representative sanitized cases. Current [search](cloudflare-search.md) retrieves
 source-linked passages per case, including on the All cases page. Future work
-includes broader event-date inference, entity resolution and graph exploration.
+includes broader event-date inference, entity resolution and extending the
+[Investigation graph](analysis.md#investigation-graph) beyond saved citations.
 
 **Complete when:** investigators can inspect sources for every candidate link or
 summary claim and reject suggestions without changing originals. Unavailable

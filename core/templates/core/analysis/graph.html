@@ -1,0 +1,99 @@
+{% extends 'core/analysis/base.html' %}
+{% load static evidence_links %}
+{% block title %}Investigation graph · {{ case.name }}{% endblock %}
+{% block extra_head %}{{ block.super }}<link rel="stylesheet" href="{% static 'core/investigation-graph.css' %}">{% endblock %}
+{% block content %}
+<header class="page-header">
+  <h1>Investigation graph</h1>
+  <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
+</header>
+<div id="graph" data-workspace-region class="graph-workspace{% if reader %} graph-with-reader{% endif %}">
+  <section aria-labelledby="graph-heading">
+    <h2 id="graph-heading">Originals and findings</h2>
+    {% if groups %}
+    <p class="muted">Select a finding to inspect its citation. Findings can cite the same original.</p>
+    <ul class="graph-groups" role="list">
+    {% for group in groups %}
+      <li class="graph-group">
+        <h3 id="original-{{ forloop.counter }}" class="graph-original{% if group.neighbor %} graph-selected{% endif %}">
+          <small>{{ group.kind }}{% if group.attachment %} · {{ group.attachment }}{% endif %}</small>
+          <span>{{ group.title }}</span>
+          <small>{% if group.neighbor %}Cited by selected finding{% else %}{{ group.edges|length }} citation{{ group.edges|length|pluralize }} on this page{% endif %}</small>
+        </h3>
+        <ul aria-labelledby="original-{{ forloop.counter }}" role="list">
+        {% for edge in group.edges %}
+          <li{% if edge.active %} class="graph-connected"{% endif %}>
+            <a id="{{ edge.id }}" data-workspace-anchor-focus data-workspace-link href="{{ edge.url }}"{% if edge.active %} class="graph-selected"{% endif %}{% if edge.current %} aria-current="true"{% endif %}>
+              {% if edge.row.ai_suggestion %}<small>AI suggestion</small>{% endif %}
+              <strong>{% firstof edge.row.summary_text edge.row.label %}</strong>
+              {% if edge.row.summary_text %}<small>{{ edge.row.label }}</small>{% endif %}
+              {% if edge.row.low_ocr_score %}<small>Low OCR score</small>{% endif %}
+              <span class="sr-only">Cites {{ group.title }}</span>
+              {% if edge.total > 1 %}<small>Source {{ edge.number }} of {{ edge.total }}</small>{% endif %}
+              {% if edge.current %}<small>Selected</small>{% endif %}
+            </a>
+          </li>
+        {% endfor %}
+        </ul>
+      </li>
+    {% endfor %}
+    </ul>
+    {% elif not unavailable %}
+    <p>No current findings with citations yet. <a href="{% url 'core:evidence:list' case.pk %}">Browse evidence</a></p>
+    {% endif %}
+    {% if unavailable %}<p role="status">{{ unavailable }} finding{{ unavailable|pluralize }} unavailable on this page. A saved source or citation could not be verified.</p>{% endif %}
+    {% include 'ui/components/pagination.html' with page=page label='Graph pages' query=pages_query only %}
+  </section>
+  {% if reader %}
+  <section class="graph-reader" aria-labelledby="citation">
+    <h2 id="citation" data-workspace-anchor-focus tabindex="-1">{{ reader.source_title }}</h2>
+    {% if reader.attachment_label %}<p>{{ reader.attachment_label }}</p>{% endif %}
+    <div class="actions">
+      {% if not reader.unavailable %}
+        <a class="button button-primary" href="{% citation_link reader.original_url|default:reader.source_url origin case.pk 'Back to graph' %}">Open original</a>
+        {% if reader.original_url %}<a class="record-link" href="{% citation_link reader.source_url origin case.pk 'Back to graph' %}">Open cited version</a>{% endif %}
+      {% endif %}
+      <a class="record-link" href="#{{ reader.edge.id }}">Back to graph</a>
+    </div>
+    {% if reader.unavailable %}
+    <div class="notice">
+      <p role="status">Source unavailable. The saved citation is still here.</p>
+      <a class="record-link" href="{{ reader.retry_url }}">Retry source</a>
+    </div>
+    {% elif reader.oversized %}
+    <p class="muted">This file exceeds the graph’s {{ reader.oversized|filesizeformat }} preview limit. Its bytes have not been checked here.</p>
+    {% elif reader.unsupported %}
+    <p class="muted">This image cannot be previewed. Open the original to download the file.</p>
+    {% elif reader.image %}
+    <figure class="evidence-image-preview">
+      {% if reader.marked_preview %}
+        {% include 'image/preview_region.html' with marked_preview=reader.marked_preview description='Cited region on the original image' only %}
+      {% else %}
+        <img src="{{ reader.image }}" alt="Preview of {{ reader.source_title }}">
+      {% endif %}
+    </figure>
+    {% endif %}
+    <h3>{% if reader.ai_suggestion %}AI suggestion · {% endif %}{{ reader.label }}</h3>
+    {% if reader.text %}<p>{{ reader.text }}</p>{% endif %}
+    {% if reader.low_ocr_score %}<p class="analysis-finding-limit"><strong>Low OCR score</strong></p>{% endif %}
+    {% if reader.excerpt and reader.excerpt != reader.text %}<blockquote class="analysis-source-excerpt">{{ reader.excerpt }}</blockquote>{% endif %}
+    {% if reader.partial %}<p class="badge">Partial coverage</p>{% endif %}
+    {% if reader.warning %}<p>{{ reader.warning }}</p>{% endif %}
+    {% if reader.anchors %}<div class="analysis-source-anchors">{% include 'core/analysis/anchors.html' with anchors=reader.anchors only %}</div>{% endif %}
+    {% if reader.edge.total > 1 %}
+    <nav class="pagination" aria-label="Cited sources">
+      {% if reader.previous %}<a class="button button-secondary" data-workspace-document href="{{ reader.previous }}">Previous source</a>{% endif %}
+      <span>Source {{ reader.edge.number }} of {{ reader.edge.total }}</span>
+      {% if reader.next %}<a class="button button-secondary" data-workspace-document href="{{ reader.next }}">Next source</a>{% endif %}
+    </nav>
+    {% endif %}
+    <a class="record-link" href="{% citation_link reader.url origin case.pk 'Back to graph' %}">View full finding</a>
+    <details class="disclosure">
+      <summary>Saved checksum</summary>
+      {% if reader.audio_checksum %}<p>Recording SHA-256 · <code>{{ reader.audio_checksum }}</code></p>{% endif %}
+      <p>{% if reader.audio_checksum %}Attachment record {% endif %}SHA-256 · <code>{{ reader.checksum }}</code></p>
+    </details>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
