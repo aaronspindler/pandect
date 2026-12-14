@@ -26,7 +26,7 @@ CLAIM_LABELS = {
 }
 
 
-def _citations(operation, item, by_id):
+def claim_citations(operation, item, by_id):
     """Reproduce every exact quotation against the pinned extraction or original."""
     source_ids = item.get("source_ids")
     anchors = item.get("anchors")
@@ -81,7 +81,9 @@ def unavailable_time_claim(operation, item, by_id):
     label = item.get("label")
     if not isinstance(label, str):
         return True
-    return is_time_claim(operation, label) and not _citations(operation, item, by_id)
+    return is_time_claim(operation, label) and not claim_citations(
+        operation, item, by_id
+    )
 
 
 def _claim_row(case, finding, run, sources):
@@ -97,7 +99,7 @@ def _claim_row(case, finding, run, sources):
     ):
         return {"unavailable": True}
     by_id = {source.id: source for source in sources}
-    citations = _citations(run.operation, item, by_id)
+    citations = claim_citations(run.operation, item, by_id)
     if not citations or set(item["source_ids"]) != by_id.keys():
         return {"unavailable": True}
     ai = run.operation == "content_events"
