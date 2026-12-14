@@ -115,6 +115,7 @@ the locked dependencies and a [validation configuration](validation.md#local-che
 The comparison code was evaluated at revision `c1b4b928`.
 Keep the archive, manifests and reports private. This recipe reads only
 the original tokenized `ctok` text. Corrected versions are excluded.
+Redirect one JSON manifest of at most 2 MiB to the evaluator's standard input.
 
 ```sh
 umask 077
@@ -165,7 +166,7 @@ for name, panel in [("first", writers[:12]), ("repeat", writers[12:24])]:
 PY
 for panel in first repeat; do
   uv run --locked --offline --env-file .env python -m scripts.evaluate_confirmed_writers \
-    "$d/$panel.json" > "$d/$panel-report.json"
+    < "$d/$panel.json" > "$d/$panel-report.json"
   python3 - "$d/$panel-report.json" <<'PY'
 import json, sys
 report = json.load(open(sys.argv[1]))

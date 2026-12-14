@@ -1,15 +1,25 @@
-"""Replay local comparisons on a separate, independently documented writer panel."""
+"""Replay local writing comparisons from one JSON manifest on standard input."""
 
 import argparse
 import hashlib
 import json
 import os
+import sys
 from collections import Counter, defaultdict
 from dataclasses import replace
 from pathlib import Path
 
 from scripts.evaluate_conversation_writer_ranking import score_roster
 from text.analysis.shared import WORD
+
+MAX_CORPUS_BYTES = 2 * 1024 * 1024
+
+
+def _read_corpus(stream):
+    data = stream.read(MAX_CORPUS_BYTES + 1)
+    if len(data) > MAX_CORPUS_BYTES:
+        raise ValueError("The JSON manifest exceeds 2 MiB.")
+    return json.loads(data)
 
 
 def _panel(corpus):
@@ -281,16 +291,13 @@ def main():
     import django
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("corpus")
-    args = parser.parse_args()
+    parser.parse_args()
     os.environ.update(
         DJANGO_SETTINGS_MODULE="config.tests.settings", PANDECT_AIRGAP="true"
     )
     django.setup()
-    from text.analysis.pair_training import load_json
-
     try:
-        report = evaluate(load_json(args.corpus, 2 * 1024 * 1024))
+        report = evaluate(_read_corpus(sys.stdin.buffer))
     except (ValueError, RecursionError, OSError) as error:
         parser.error(str(error))
     print(json.dumps(report, sort_keys=True, allow_nan=False))

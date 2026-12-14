@@ -1,9 +1,10 @@
 import hashlib
 import json
+from io import BytesIO
 
 from django.test import SimpleTestCase
 
-from scripts.evaluate_confirmed_writers import _pair, evaluate
+from scripts.evaluate_confirmed_writers import _pair, _read_corpus, evaluate
 from text.analysis.pair_linguistics import prepare_document
 from text.tests.test_writing_match import message
 
@@ -42,6 +43,19 @@ def panel():
 
 
 class ConfirmedWriterTests(SimpleTestCase):
+    def test_reads_one_json_manifest_with_a_two_mib_limit(self):
+        corpus = panel()
+        limit = 2 * 1024 * 1024
+        data = json.dumps(corpus).encode().ljust(limit)
+        self.assertEqual(_read_corpus(BytesIO(data)), corpus)
+        oversized = BytesIO(data + b"  ")
+        with self.assertRaisesMessage(ValueError, "exceeds 2 MiB"):
+            _read_corpus(oversized)
+        self.assertEqual(oversized.tell(), limit + 1)
+        for invalid in (b"", b"{", b"{} {}"):
+            with self.assertRaises(json.JSONDecodeError):
+                _read_corpus(BytesIO(invalid))
+
     def test_alternative_form_label_and_example_role_survive_without_prose(self):
         left = prepare_document("a", "I cannot visit Northbridge.")
         for form, occurred in (("cannot", True), ("can't", False)):
