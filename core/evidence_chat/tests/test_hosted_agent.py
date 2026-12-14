@@ -1168,7 +1168,10 @@ class InvestigationTests(EvidenceViewTestMixin, TestCase):
         def model(_, authorize, prompt, schema):
             authorize()
             if "records" in schema["properties"]:
-                windows = json.loads(prompt.split("\n", 1)[1])["records"]
+                instructions, payload = prompt.split("\n", 1)
+                self.assertNotIn("competing identities", instructions)
+                self.assertIn("Cite only words supporting", instructions)
+                windows = json.loads(payload)["records"]
                 records = []
                 for record in windows:
                     start = record["text"].find(quote)

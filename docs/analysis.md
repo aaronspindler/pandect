@@ -236,6 +236,9 @@ summary** for an editable draft. Check the source links, versions, ranges,
 partial coverage and model destination. **Send** starts a shared chat. The
 Agent reviews the selected text in batches. The narrative uses up to eight
 representative quotations. Open the reply for the cited matches and gaps.
+A match can support, contradict or qualify an answer. For example, a later
+message can change an earlier plan, and two accounts can mention the same
+name while leaving the person's identity unresolved.
 Findings remain attributed to their analysis and can share an original with
 other selected items.
 
