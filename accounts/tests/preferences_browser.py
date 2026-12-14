@@ -163,7 +163,10 @@ class AccountPreferencesBrowserTests(CaseBrowserTestCase):
                     "America/Toronto"
                 )
                 page.get_by_role("button", name="Save changes").press("Enter")
-                expect(page.locator("main")).to_contain_text("America/Toronto")
+                expect(page.get_by_role("status")).to_have_text("Timezone saved.")
+                expect(page.locator("main")).to_contain_text(
+                    "Times are currently shown in America/Toronto"
+                )
                 page.goto(
                     self.url("core:evidence:create", case_id=self.case.pk)
                     + "?kind=text"
