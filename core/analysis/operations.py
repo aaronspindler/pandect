@@ -235,7 +235,7 @@ OPERATIONS = {
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="4",
+        version="5",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "pair_authorship": Operation(

@@ -49,6 +49,7 @@ def citation_link(url, origin, case_id, label):
             "core:analysis:report",
             "core:chat:reply",
             "core:evidence:chronology",
+            "core:evidence:date_review",
             "core:important:list",
             "core:search:results",
             "geo:case_map",

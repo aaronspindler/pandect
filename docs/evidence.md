@@ -598,6 +598,8 @@ their own limits.
 Deletion removes original/call content, every selecting run (including attachment
 sources), results, linked historical decisions, search text, files, and dependent analysis. Multi-source
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
+Deleting either source of a [date review](chronology.md#review-possible-event-dates)
+removes the dependent decision. An earlier decision stays historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
 The inventory includes evidence chat turns that used a deleted source or

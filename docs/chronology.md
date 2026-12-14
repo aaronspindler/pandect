@@ -106,3 +106,60 @@ The lists use the latest eligible equivalent result, label partial coverage,
 and link to the exact finding and active original. Missing or invalid citations
 withhold the interpretation. Timeline browsing requires current case access
 and runs locally without initiating processing.
+
+## Review possible event dates
+
+Open **Review possible dates** beside a phrase such as “next Tuesday” in
+**Unplaced evidence and time claims** or **Extracted date references**.
+The quotation shows nearby words. Open the source title for the original or
+**Exact reference** for the saved occurrence and its extraction. Version 5 of
+[Extract identifiers and dates](analysis-communications.md#supported-text-operations)
+finds “next” followed by a full English weekday in retained Text, messages and
+native document text. Older results keep their existing coverage.
+
+The first reading uses the first matching weekday strictly after the reference
+day. The other uses the same weekday one week later. Neither reading has
+priority. A decoded `.eml` needs one readable Date header with an offset.
+Its reference day follows that offset, even if UTC has already crossed midnight.
+A message uses its reported time in the displayed timezone. Without either
+clock, Pandect leaves the relative date open. An upload, acquisition, date-only
+message or date quoted in the email body cannot supply that clock.
+
+**Compare a dated correction** lists statements in other originals, ten at a time.
+The local rule looks for “Correction” followed by a colon, comma or hyphen and
+a valid YYYY-MM-DD date within 120 characters in the same sentence. Choose a
+statement about the same event. Its explicit date joins the alternatives even
+if the original phrase has no reference clock. **Use claim alone** removes it
+from the comparison. The source remains intact.
+
+- A date alone gives day precision. A trailing 24-hour clock such as
+  “at 01:30” can give minute precision. Each statement supplies its own clock.
+- **Timezone and method** lets you update the readings. Local times use the
+  displayed timezone, initially the reader's timezone. A repeated minute shows
+  both offsets and UTC times. A skipped minute leaves only the day.
+- Owners and editors choose a reading and **Save decision**. Choose another
+  reading or **Clear the accepted date** and save again to revise it.
+  The decision records the reviewer, time, source versions, quoted ranges,
+  timezone, rule version and alternatives. A conflicting save requires review.
+  Viewers can inspect the decision and eligible **Earlier decisions**.
+- A decision dates the statement's subject. It cannot establish that the
+  event happened and never moves an entry on either timeline. Reopening the
+  review checks both sources and the exact extraction versions. Archived,
+  changed, missing or superseded references withhold dependent readings.
+  The review runs locally and sends no material to a model.
+
+### Synthetic date checks
+
+The [generated fixtures](../core/evidence/tests/test_date_review.py) check the
+following examples. The expected dates and UTC times are fixed independently
+of the calculation. These checks cover the stated rules only. They do not
+measure accuracy on investigators’ cases or establish that a correction
+concerns the same event.
+
+| Fixture | Expected readings |
+| --- | --- |
+| Email dated 8 June 2026 at 23:45 −0400, “next Tuesday”, then a separate correction | 9, 16 and 17 June, all day precision. Verify the email wording, Date header and correction against their exact offsets. |
+| “Next Sunday at 01:30” from 30 October 2026 in America/Toronto | 1 November at both 05:30 and 06:30 UTC, plus 8 November at 06:30 UTC. |
+| “Next Sunday at 02:30” from 6 March 2026 in America/Toronto | 8 March at day precision because 02:30 is skipped, plus 15 March at 06:30 UTC. |
+| Undated attachment, email with only a quoted Date line, unknown email offset and date-only message | No relative date in all four cases. |
+| Invalid correction, unrelated date and 2,001 explicit corrections in one text | Only 1,998 eligible corrections within the first 2,000 extracted occurrences. The review shows partial coverage. |

@@ -79,6 +79,9 @@ original is included, including archived originals.
 Saved writing comparisons preserve their private pasted samples in the encrypted
 package. Packages with passage author assignments require a destination release
 that supports those assignments.
+Packages with [event date decisions](chronology.md#review-possible-event-dates)
+require a destination release that supports those decisions. They retain both
+source references, competing readings and decision history.
 Packages with Sherlock history require a destination release that supports
 [Sherlock scans](people.md#find-accounts-with-sherlock). Expired scans travel
 as interrupted attempts, with the deadline recorded as their finish time.

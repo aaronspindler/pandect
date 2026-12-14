@@ -1,5 +1,7 @@
 """Read retained mentions and interpretations whose occurrence time is unknown."""
 
+from hashlib import sha256
+
 from django.core.paginator import Paginator
 from django.db.models import F, Q
 from django.db.models.functions import Lower, Trim
@@ -12,6 +14,8 @@ from core.analysis.catalogue import (
 )
 from core.analysis.navigation import finding_url
 from core.analysis.operations import OPERATIONS
+from core.analysis.published import latest_successful_run_id, successful_results
+from text.analysis.event_dates import NEXT_WEEKDAY
 
 CLAIM_LABELS = {
     "plan": "Planned event",
@@ -124,13 +128,13 @@ def _claim_row(case, finding, run, sources):
     }
 
 
-def time_claims_page(case, filters, number, *, dates_only=False):
+def claim_findings(case, filters, *, dates_only=False):
     eligible = Q(result__run__operation="entities", label="Date candidate")
     if not dates_only:
         eligible |= Q(
             result__run__operation="content_events", claim_kind__in=CLAIM_LABELS
         )
-    findings = (
+    return (
         finding_queryset(
             case,
             {"kind": filters.get("type"), "person": filters.get("person")},
@@ -141,11 +145,53 @@ def time_claims_page(case, filters, number, *, dates_only=False):
         .annotate(run_id=F("result__run_id"), raw_item=raw_finding_item())
         .only("pk", "label", "item_index", "result_id")
     )
-    page = Paginator(findings, PER_PAGE).get_page(number)
-    page.object_list = [
-        _claim_row(case, finding, run, sources)
-        for finding, run, sources, _ in resolved_findings(
-            case, page.object_list, with_content=True
+
+
+def resolved_claims(case, findings):
+    """Share current source checks between the chronology and date review."""
+    hashes = {}
+    page = list(resolved_findings(case, findings, with_content=True))
+    versions = {
+        source.derived_result_id
+        for _, _, sources, _ in page
+        for source in sources
+        if source.derived_result_id
+    }
+    extractions = {
+        str(pk): status
+        for pk, status in successful_results(case)
+        .filter(
+            pk__in=versions,
+            run_id=latest_successful_run_id(case, "run__equivalence_key"),
+            run__operation="native_text",
         )
-    ]
+        .values_list("pk", "run__status")
+    }
+    for finding, run, sources, _ in page:
+        row = _claim_row(case, finding, run, sources)
+        review_source = None
+        if not row.get("unavailable") and run.operation == "entities":
+            source = sources[0]
+            expected = finding.raw_item["values"].get("text_sha256")
+            if expected and source.kind in {"text", "text-message", "document"}:
+                if source.id not in hashes:
+                    hashes[source.id] = sha256(source.text.encode()).hexdigest()
+                if expected != hashes[source.id]:
+                    row = {"unavailable": True}
+                elif (
+                    not source.derived_result_id
+                    or source.derived_result_id in extractions
+                ):
+                    review_source = source
+                    if NEXT_WEEKDAY.fullmatch(finding.raw_item["text"]):
+                        row["date_review"] = finding.pk
+                    if extractions.get(source.derived_result_id) == "partial":
+                        row["partial"] = True
+        yield finding, row, review_source
+
+
+def time_claims_page(case, filters, number, *, dates_only=False):
+    findings = claim_findings(case, filters, dates_only=dates_only)
+    page = Paginator(findings, PER_PAGE).get_page(number)
+    page.object_list = [row for _, row, _ in resolved_claims(case, page.object_list)]
     return page
