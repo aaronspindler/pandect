@@ -1,14 +1,15 @@
 from copy import deepcopy
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from cases.deletion import case_deletion_review
+from cases.deletion import CaseDeletionBlocked, case_deletion_review, delete_case_record
 from cases.models import CaseMembership
 from cases.transfer_graph import capture
+from cases.transfer_large_records import DiskRecords
 from cases.transfer_publication import insert
 from cases.transfer_records import GraphError
 from cases.transfer_validation import validate
@@ -29,7 +30,11 @@ class DeviceAssociationTests(EvidenceViewTestMixin, TestCase):
         self.vehicle.license_plate = "SHARED"
         self.vehicle.save()
         self.alternative = Vehicle.objects.create(
-            case=self.case, model="Blue van", license_plate="SHARED", vin="VIN-1"
+            pk=UUID("abcdef01-2345-4678-9012-3456789abcde"),
+            case=self.case,
+            model="Blue van",
+            license_plate="SHARED",
+            vin="VIN-1",
         )
         self.first = publish_locations(self.vehicle, self.editor, "first.csv")
         self.second = publish_locations(self.alternative, self.owner, "second.csv")
@@ -244,6 +249,61 @@ class DeviceAssociationTests(EvidenceViewTestMixin, TestCase):
             self.client.get(self.overview(self.first)), "Foreign van"
         )
         self.assertEqual(self.client.get(self.detail).status_code, 404)
+        self.assertEqual(self.decide("accepted", revision).status_code, 404)
+        self.assertFalse(DeviceAssociationReview.objects.exists())
+
+    def capture_skipped_assignment(self):
+        self.assertFalse(self.second.observations.exists())
+        self.assertIsNone(self.second.selected_vehicle_id)
+        graph, _ = capture(self.case)
+        return graph, next(
+            row
+            for row in graph["records"]["geo.vehiclelocationimport"]
+            if row["id"] == str(self.second.pk)
+        )
+
+    def test_transfer_rejects_changed_spelling_of_reviewed_skipped_assignment(self):
+        self.assertEqual(self.decide("accepted").status_code, 302)
+        graph, skipped = self.capture_skipped_assignment()
+        skipped["vehicle_mapping"]["0"] = str(self.alternative.pk).upper()
+        with self.assertRaisesMessage(GraphError, "vehicle import"):
+            validate(graph)
+        with DiskRecords.open(1024**2) as records:
+            large, _ = capture(self.case, records=records)
+            records.replace("geo.vehiclelocationimport", skipped)
+            with self.assertRaisesMessage(GraphError, "vehicle import"):
+                validate(large)
+        self.alternative.delete()
+        with self.assertRaisesMessage(GraphError, "case vehicle"):
+            capture(self.case)
+
+    def test_transfer_keeps_skipped_assignments_to_previously_deleted_vehicles(self):
+        # Older releases allowed deletion when all rows were skipped.
+        vehicle_id = str(self.alternative.pk)
+        self.alternative.delete()
+        graph, skipped = self.capture_skipped_assignment()
+        self.assertEqual(skipped["vehicle_mapping"], {"0": vehicle_id})
+        for mapping in (
+            {},
+            {"0": vehicle_id.upper()},
+            {"0": vehicle_id.replace("-", "", 1) + "-"},
+            {"1": vehicle_id},
+            {"0": vehicle_id, "1": vehicle_id},
+        ):
+            with (
+                self.subTest(mapping=mapping),
+                self.assertRaisesMessage(GraphError, "vehicle import"),
+            ):
+                skipped["vehicle_mapping"] = mapping
+                validate(graph)
+
+    def test_old_mixed_case_assignment_blocks_deletion_but_cannot_support_review(self):
+        revision = self.client.get(self.detail).context["revision"]
+        VehicleLocationImport.objects.filter(pk=self.second.pk).update(
+            vehicle_mapping={"0": str(self.alternative.pk).capitalize()}
+        )
+        with self.assertRaises(CaseDeletionBlocked):
+            delete_case_record(self.alternative, self.case.pk)
         self.assertEqual(self.decide("accepted", revision).status_code, 404)
         self.assertFalse(DeviceAssociationReview.objects.exists())
 

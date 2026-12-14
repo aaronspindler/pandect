@@ -19,7 +19,7 @@ WEEKDAYS = (
     "sunday",
 )
 NEXT_WEEKDAY = re.compile(rf"next[ \t]{{1,8}}({'|'.join(WEEKDAYS)})", re.I | re.ASCII)
-CORRECTION = re.compile(r"\bcorrection[ \t]*[:,-][^.!?\r\n]{0,120}$", re.I)
+CORRECTION = re.compile(r"\bcorrection[ \t]*[:,-][^.!?\r\n]{0,120}\Z", re.I)
 CLOCK = re.compile(
     r"[ \t]+at[ \t]+([01]\d:[0-5]\d|2[0-3]:[0-5]\d)(?=[.!?,;]|\s*$)", re.I | re.ASCII
 )

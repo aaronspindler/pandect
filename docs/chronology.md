@@ -127,10 +127,10 @@ message or date quoted in the email body cannot supply that clock.
 
 **Compare a dated correction** lists statements in other originals, ten at a time.
 The local rule looks for “Correction” followed by a colon, comma or hyphen and
-a valid YYYY-MM-DD date within 120 characters in the same sentence. Choose a
-statement about the same event. Its explicit date joins the alternatives even
-if the original phrase has no reference clock. **Use claim alone** removes it
-from the comparison. The source remains intact.
+a valid YYYY-MM-DD date within 120 characters in the same sentence and on the
+same line. Choose a statement about the same event. Its explicit date joins
+the alternatives even if the original phrase has no reference clock.
+**Use claim alone** removes it from the comparison. The source remains intact.
 
 - A date alone gives day precision. A trailing 24-hour clock such as
   “at 01:30” can give minute precision. Each statement supplies its own clock.
@@ -147,6 +147,13 @@ from the comparison. The source remains intact.
   review checks both sources and the exact extraction versions. Archived,
   changed, missing or superseded references withhold dependent readings.
   The review runs locally and sends no material to a model.
+
+[Case transfer](cases.md#transfer-a-case) checks each quoted date against the
+saved occurrence, source checksums and extraction version. When the cited text
+is in the package, transfer checks the full quotation, including any adjoining
+time and quoted email Date header. A correction must retain its own source.
+Transfers preserve earlier decisions and archived references without
+recalculating dates in the destination timezone.
 
 ### Synthetic date checks
 

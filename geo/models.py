@@ -244,12 +244,13 @@ class VehicleLocationImport(models.Model):
 
     def assigned_vehicle_id(self, index):
         value = self.vehicle_mapping.get(str(index))
-        if isinstance(value, str) and len(value) == 36:
-            try:
-                return UUID(value)
-            except ValueError:
-                pass
-        return None
+        if not isinstance(value, str) or len(value) != 36:
+            return None
+        try:
+            vehicle_id = UUID(value)
+        except ValueError:
+            return None
+        return vehicle_id if str(vehicle_id) == value else None
 
     def confirmed_devices(self):
         """Match only complete labels, preserving exact cell spelling and order."""
@@ -277,22 +278,16 @@ class VehicleLocationImport(models.Model):
 
     @classmethod
     def referencing_vehicle(cls, vehicle):
-        # Reviewed assignments map group numbers to UUID strings. Even an
-        # all-skipped import retains those links without any observations.
-        return (
-            cls.objects.filter(case_id=vehicle.case_id)
-            .alias(
-                reviewed_ids=models.Func(
-                    "vehicle_mapping",
-                    models.Value("$.*"),
-                    function="jsonb_path_query_array",
-                    output_field=models.JSONField(),
-                )
-            )
-            .filter(
-                models.Q(selected_vehicle=vehicle)
-                | models.Q(reviewed_ids__contains=[str(vehicle.pk)])
-            )
+        # Older transfers accepted mixed-case IDs. Keep those links even
+        # when all rows were skipped and no observation protects the vehicle.
+        assigned = models.Func(
+            "vehicle_mapping",
+            models.Value(f'$.* ? (@ like_regex "^{vehicle.pk}$" flag "i")'),
+            function="jsonb_path_exists",
+            output_field=models.BooleanField(),
+        )
+        return cls.objects.filter(case_id=vehicle.case_id).filter(
+            models.Q(selected_vehicle=vehicle) | assigned
         )
 
     def clean(self, *, using=None):

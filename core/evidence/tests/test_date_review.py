@@ -1,6 +1,7 @@
 """Synthetic date readings with independent expected calendar and UTC values."""
 
 from datetime import UTC, datetime
+from unittest.mock import patch
 
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -10,6 +11,7 @@ from django.urls import reverse
 
 from cases.models import CaseMembership
 from cases.transfer_graph import capture
+from cases.transfer_large_records import DiskRecords
 from cases.transfer_publication import insert
 from cases.transfer_records import GraphError
 from cases.transfer_validation import validate
@@ -20,6 +22,7 @@ from core.evidence.retention import set_evidence_archive
 from core.models import AnalysisResult, AnalysisRun
 from core.tests.testing import EvidenceViewTestMixin
 from document.models import DocumentEvidence
+from document.tests.test_analysis import pdf_bytes
 from phone.models import CommunicationContext, TextMessageEvidence
 from text.models import EventDateReview, TextEvidence
 
@@ -79,6 +82,11 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(response.status_code, status)
         return response
+
+    def assert_invalid_review(self, graph, record, **changes):
+        with self.subTest(changes=changes), patch.dict(record, changes):
+            with self.assertRaisesMessage(GraphError, "Invalid event date review"):
+                validate(graph)
 
     def test_email_date_preserves_sender_day_correction_and_review_history(self):
         mail = self.document()
@@ -235,6 +243,18 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
         AnalysisResult.objects.create(case=self.case, run=later, data={"items": []})
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertNotContains(self.client.get(refs), "Review possible dates")
+        graph, _ = capture(self.case)
+        snapshot = graph["records"]["text.eventdatereview"][0]["snapshot"]
+        clock = snapshot["clock"]
+        self.assert_invalid_review(
+            graph, clock, quote=clock["quote"].replace("08 Jun", "10 Jun")
+        )
+        for key in ("claim", "clock"):
+            anchor = snapshot[key]["anchor"]
+            self.assert_invalid_review(
+                graph, anchor, derived_result_id=str(later.result.pk)
+            )
+            self.assert_invalid_review(graph, anchor, extraction_ranges=[])
 
     def test_corrections_page_excludes_invalid_dates_and_labels_partial_coverage(self):
         message = self.message(
@@ -256,6 +276,32 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
         correction = page.context["options"][0]["finding"]
         url = self.reference_url(claim, correction=correction.pk)
         self.assertContains(self.client.get(url), "Partial coverage")
+
+    def test_correction_marker_must_be_on_the_date_line(self):
+        _, _, claim, split_line = self.pair("Correction:\n2026-06-17.")
+        split_page = self.document(pdf_bytes("Correction:", "2026-06-17."), "split.pdf")
+        for finding in (split_line, extract(self.case, "document", split_page)):
+            with self.subTest(finding=finding.pk):
+                item = finding.result.data["items"][finding.item_index]
+                self.assertEqual(item["text"], "2026-06-17")
+                self.assertNotIn("dated_correction", item["values"])
+                url = self.reference_url(claim, correction=finding.pk)
+                self.assertEqual(self.client.get(url).status_code, 404)
+
+        wording = "Correction: 2026-06-17 at 13:30"
+        same_line = self.document(pdf_bytes("Pickup", wording), "same-line.pdf")
+        correction = extract(self.case, "document", same_line)
+        self.submit(self.reference_url(claim, correction=correction.pk), "2")
+        with DiskRecords.open(1024**2) as records:
+            graph, _ = capture(self.case, records=records)
+            label = "text.eventdatereview"
+            review = next(iter(records[label]))
+            citation = review["snapshot"]["correction"]
+            self.assertEqual(citation["quote"], wording)
+            citation["quote"] = wording.replace("13:30", "14:30")
+            records.replace(label, review)
+            with self.assertRaisesMessage(GraphError, "Invalid event date review"):
+                validate(graph)
 
     def test_ambiguous_and_missing_local_minutes_keep_precision(self):
         for at, expected in (
@@ -301,7 +347,7 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(candidates[0]["date"], "2026-03-08")
                 self.assertContains(page, "02:30 does not occur here")
 
-    def pair(self):
+    def pair(self, body="Correction: 2026-06-17."):
         message = self.message(
             "Meet next Tuesday.", datetime(2026, 6, 8, 12, tzinfo=UTC)
         )
@@ -309,7 +355,7 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
             case=self.case,
             uploaded_by=self.case.owner,
             title="Revised pickup",
-            body="Correction: 2026-06-17.",
+            body=body,
         )
         claim = extract(self.case, "text-message", message)
         correction = extract(self.case, "text", note)
@@ -428,3 +474,62 @@ class EventDateReviewTests(EvidenceViewTestMixin, TestCase):
         execute_deletion(plan, actor)
         self.assertFalse(EventDateReview.objects.get().current)
         self.assertNotContains(self.client.get(self.reference_url(claim)), "Accepted ·")
+
+    def test_transfer_rejects_detached_or_retargeted_date_reviews(self):
+        message, note, claim, correction = self.pair("Correction: 2026-06-17.\n" * 2)
+        repeated = correction.result.findings.exclude(pk=correction.pk).get()
+        other = extract(self.case, "text-message", self.message(note.body))
+        self.submit(self.reference_url(claim, correction=correction.pk), "2")
+        set_evidence_archive(
+            self.case.owner, self.case.pk, "text", note.pk, archived=True
+        )
+        graph, _ = capture(self.case)
+        review = graph["records"]["text.eventdatereview"][0]
+        snapshot = review["snapshot"]
+        with self.assertNumQueries(0):
+            validate(graph)
+        for target in (claim, other, repeated):
+            self.assert_invalid_review(
+                graph,
+                review,
+                reference_result_id=str(target.result_id),
+                reference_index=target.item_index,
+            )
+        original, comparison = snapshot["claim"], snapshot["correction"]
+        self.assert_invalid_review(graph, snapshot, correction=None)
+        self.assert_invalid_review(graph, original, source_sha256=note.sha256)
+        self.assert_invalid_review(graph, comparison, text_sha256=message.sha256)
+        self.assert_invalid_review(
+            graph, original["anchor"], source_id=comparison["anchor"]["source_id"]
+        )
+        self.assert_invalid_review(graph, comparison, quote="Correction: 2026-06-18")
+        self.assert_invalid_review(graph, comparison, quote="Collection: 2026-06-17")
+        self.assert_invalid_review(graph, original, date_text="next Friday")
+        self.assert_invalid_review(graph, comparison["anchor"], start=1)
+
+        # Retained history can explicitly declare an original unavailable.
+        del graph["records"]["text.textevidence"]
+        graph["summary"]["records"] -= 1
+        graph["summary"]["archived_evidence"] -= 1
+        graph["unavailable"].append({"model": "text.textevidence", "id": str(note.pk)})
+        with self.assertNumQueries(0):
+            validate(graph)
+
+    def test_transfer_rejects_a_correction_clock_without_its_source(self):
+        _, _, claim, _ = self.pair()
+        correction = extract(
+            self.case,
+            "document",
+            self.document(EMAIL.replace(b"next Tuesday", b"Correction: 2026-06-17")),
+        )
+        self.submit(self.reference_url(claim, correction=correction.pk), "2")
+        self.submit(self.reference_url(claim, correction="", timezone="UTC"), "0")
+        graph, _ = capture(self.case)
+        reviews = graph["records"]["text.eventdatereview"]
+        earlier = next(row["snapshot"] for row in reviews if not row["current"])
+        current = next(row["snapshot"] for row in reviews if row["current"])
+        clock = earlier["correction_clock"]
+        self.assert_invalid_review(
+            graph, clock["anchor"], source_id=current["claim"]["anchor"]["source_id"]
+        )
+        self.assert_invalid_review(graph, current, correction_clock=clock)
