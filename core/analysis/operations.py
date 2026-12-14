@@ -8,6 +8,7 @@ from django.core.exceptions import ValidationError
 from audio.analysis import ai as audio_ai
 from audio.analysis import comparison as audio_comparison
 from audio.analysis import metadata as audio_metadata
+from audio.analysis.recordings import compare_recordings
 from core.analysis.sightings import build_sighting_group
 from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
@@ -19,7 +20,9 @@ from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
 from image.analysis import metadata as image_metadata
+from image.analysis import similarity
 from image.analysis.plates import plate_ocr
+from image.analysis.qr import qr_codes
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
@@ -83,6 +86,10 @@ INPUT_GUIDANCE = {
     "travel_discrepancies": (
         "Choose at least two timed positions for the same person or vehicle."
     ),
+    "qr_codes": (
+        "Choose one JPEG or PNG. Check up to eight QR regions locally. "
+        "Links stay as text. Small, damaged or blurred codes can be missed."
+    ),
     "plate_ocr": (
         "Choose one JPEG or PNG. The model reads prepared crops of possible "
         "plates with one short, roughly horizontal Latin line. Check the "
@@ -103,6 +110,10 @@ INPUT_GUIDANCE = {
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
         "claims and is kept separate from supplied details."
+    ),
+    "image_similarity": (
+        "Choose two JPEG or single-frame PNG originals, up to 16 MiB together. "
+        "Only the primary picture of a multi-picture JPEG is compared."
     ),
     "audio_metadata": (
         "Uncompressed 16-bit PCM WAV or AAC M4A, including retained call additions. "
@@ -126,6 +137,11 @@ INPUT_GUIDANCE = {
         "and 64 MiB per original. Larger decoded recordings use a mono "
         "copy at up to 16 kHz. Supplied transcripts remain separate. Review "
         "automatic text and coverage against the original."
+    ),
+    "recording_comparison": (
+        "Choose two recordings to check for an exact copy, or two saved "
+        "transcripts of one recording to compare wording at matching times. "
+        "Supplied transcripts have no verified timing."
     ),
     "sessions": (
         "Retained text messages, grouped by reported participants and message "
@@ -207,6 +223,9 @@ OPERATIONS = {
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
     ),
+    "image_similarity": Operation(
+        "Compare two images", similarity.compare, ("image",), context_required=True
+    ),
     "audio_metadata": Operation(
         "Inspect audio metadata",
         audio_metadata.audio_metadata,
@@ -220,6 +239,13 @@ OPERATIONS = {
         version="7",
         inference="vision",
         authorize_worker=True,
+    ),
+    "qr_codes": Operation(
+        "Read QR codes",
+        qr_codes,
+        ("image",),
+        additional_on_evidence=True,
+        context_required=True,
     ),
     "plate_ocr": Operation(
         "Find vehicle plates",
@@ -243,6 +269,12 @@ OPERATIONS = {
         audio_comparison.compare_transcription,
         ("audio", "phone-call", "facetime"),
         inference="transcription",
+        context_required=True,
+    ),
+    "recording_comparison": Operation(
+        "Compare recordings and transcripts",
+        compare_recordings,
+        ("audio", "phone-call", "facetime"),
         context_required=True,
     ),
     "entities": Operation(
@@ -468,13 +500,20 @@ OPERATION_GROUPS = {
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
         ),
+        "image_similarity": (
+            "Check two originals locally for identical bytes or possible visual reuse."
+        ),
         "audio_metadata": (
             "Inspect recording properties and numerical signal intervals."
         ),
         "ocr": "Compare suggested text with the original image or scanned page.",
+        "qr_codes": "Read exhibit labels beside their marked QR regions.",
         "plate_ocr": "Compare possible plate readings and their source regions.",
         "transcription": (
             "Read candidate speech with recording timestamps and coverage gaps."
+        ),
+        "recording_comparison": (
+            "Check for an exact audio copy or replay disputed transcript passages."
         ),
     },
     "What does the writing show?": {

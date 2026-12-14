@@ -43,9 +43,11 @@ COORDINATE_OPERATIONS = {
 FILE_OPERATIONS = {
     "native_text",
     "image_metadata",
+    "qr_codes",
     "audio_metadata",
     "ocr",
     "plate_ocr",
+    "image_similarity",
     "transcription",
     "imessage_import",
 }
@@ -98,6 +100,8 @@ def configuration_readiness(operation, parameters=None, *, case=None):
 def _inspections(case, operation, selected, records, attachments):
     if operation not in FILE_OPERATIONS:
         return {}
+    if operation == "image_similarity":
+        operation = "image_metadata"
     identities = Q(pk__in=[])
     snapshots = set()
     for entry in selected.values():

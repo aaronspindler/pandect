@@ -249,6 +249,22 @@ ANALYSES = {
         ),
         "walkthrough": CHRONOLOGY_WALKTHROUGH,
     },
+    "image_similarity": {
+        "label": "Compare two images",
+        "description": (
+            "Check for identical file bytes or review a possible crop, resize or "
+            "recompressed copy beside the two originals."
+        ),
+        "example": (
+            "A listing shows part of a delivery photo. Open both images and "
+            "inspect the points that line up around the loading bay."
+        ),
+        "setup": "Included for two JPEG or single-frame PNG files up to 16 MiB total.",
+        "limit": (
+            "Shared designs can match and small crops can be missed. Similarity "
+            "cannot establish origin or alteration."
+        ),
+    },
     "audio_metadata": {
         "label": "Inspect a recording",
         "description": (
@@ -284,6 +300,19 @@ ANALYSES = {
         "limit": (
             "Characters can be misread. The result cites the source image or page, "
             "and records omitted pages."
+        ),
+    },
+    "qr_codes": {
+        "label": "Read QR codes",
+        "description": "Read a QR label locally beside its marked region.",
+        "example": (
+            "A photograph shows an exhibit tag with no printed number. Compare "
+            "the decoded tag with the inventory entry."
+        ),
+        "setup": "Choose one JPEG or single-frame PNG. No AI setup is needed.",
+        "limit": (
+            "Checks up to eight QR regions. Small or damaged codes may be missed. "
+            "Links stay as text."
         ),
     },
     "plate_ocr": {
@@ -322,6 +351,25 @@ ANALYSES = {
         "limit": (
             "The recording can contain gaps or indistinct speech. Speaker identity "
             "remains unknown."
+        ),
+    },
+    "recording_comparison": {
+        "label": "Compare recordings and transcripts",
+        "description": (
+            "Check whether two recordings are exact copies or replay an interval "
+            "where two saved transcripts give different wording."
+        ),
+        "example": (
+            "Two transcripts of a tenant’s voicemail disagree on “Tuesday” and "
+            "“Thursday”. Listen to the disputed seconds before dating the report."
+        ),
+        "setup": (
+            "Included for two audio files, including call recordings, or two "
+            "saved transcripts of the same recording."
+        ),
+        "limit": (
+            "Different file bytes leave excerpt reuse unresolved. Wording "
+            "comparisons require matching, unambiguous segment times."
         ),
     },
     "narrative_relationships": {

@@ -88,8 +88,10 @@ links to its Audio evidence reader for these tools.
 **Follow transcript** highlights the current saved passage and keeps it in view.
 Scroll to read elsewhere while the highlight continues updating, then use
 **Resume follow** to return to the current passage. Select a saved version to
-review its timing and suggestions together. The reader labels coarse timing and
-unresolved passages. Supplied transcripts remain readable alongside the recording.
+review its timing and suggestions together. With two or more versions, owners
+and editors can [compare the saved wording](analysis-extraction.md#compare-recordings-and-transcripts)
+and replay a disputed passage. The reader labels coarse timing and unresolved
+passages. Supplied transcripts remain readable alongside the recording.
 
 **Key moments** shows AI suggestions such as a claim, commitment, or correction,
 with links to the supporting recorded passages. Suggestions come from the

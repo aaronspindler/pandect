@@ -273,6 +273,9 @@ The preview, metadata disclosures, and gallery links work without JavaScript.
 Owners and editors can choose **Extract messages** from the gallery to select
 an ordered set of retained screenshots, or from the reader of an active image
 to start with that image. See [screenshot review](analysis-communications.md#message-screenshot-imports).
+Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
+from the gallery or from **Analyze evidence** in the reader to review an exact
+byte match or possible visual reuse with both originals side by side.
 
 ## Case Tools, Processing, and additional analysis
 

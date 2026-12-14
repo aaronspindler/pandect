@@ -10,8 +10,10 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 | --- | --- | --- |
 | Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate approved OCR operation. Office formats are unsupported. |
 | Image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
+| [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
 | Audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
+| Read QR codes | One retained JPEG or single-frame PNG | Local decoding of up to eight QR regions. [Check the value against the marked source](#qr-exhibit-labels). |
 | Find vehicle plates | One retained JPEG/PNG image | Geometric detection and a model reading of a prepared crop for each possible plate. Crops, source rectangles, preparation details and detection scores remain reviewable. This is a bounded heuristic for roughly horizontal rectangular plates with a central Latin text line; other shapes, scripts and layouts can be missed. |
 | Transcription | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings), English input | Candidate text with source recording intervals and original-timeline chunk offsets. No speaker identity or diarization. |
 
@@ -322,6 +324,44 @@ The local baseline used OpenCV 5.1.0 and Pillow 13.0.0. The responses were
 mocked. These checks measure neither live transcription accuracy nor performance
 on real plates. A model can return a plausible but incorrect complete line.
 
+### QR exhibit labels
+
+To match a photographed exhibit tag to an inventory entry when the tag has
+no printed number, open the image and choose **Analyze evidence → Read QR
+codes**. Owners and editors can start this local check. Case members can open
+the saved result in **Processing** or **Analysis history**. Choose a region to
+see its value, the outlined area and the link to the original. Use **Back to
+finding** to return. A match alone cannot verify the tag or its contents.
+
+The reader displays printable UTF-8 as literal text. Blank values, control
+characters and other unsupported bytes appear in hexadecimal. Links and instructions
+stay inert. **Finding details** includes any [identifier spans](analysis-communications.md#supported-text-operations)
+within the decoded value. **Download results** keeps the exact value, QR
+symbology, original checksum and normalized rectangle. QR results stay out
+of hosted search and Evidence chat.
+
+The isolated parser checks the primary picture once. It flattens transparency
+on white and uses a JPEG copy up to 1,024 pixels on the longest side, in
+original pixel orientation before EXIF rotation. OpenCV locates possible codes
+in grayscale and checks up to eight regions from left to right. The saved
+preview marks the same pixels used for decoding. The original stays unchanged.
+The result lists unreadable regions and discloses omitted regions or pictures.
+Small, blurred or damaged symbols can escape detection entirely. **No QR code
+detected** cannot rule them out. Linear barcodes are outside this check.
+
+In the [synthetic evaluation](../image/tests/test_qr.py), none of six labels
+had a printed identifier. The local check recovered all six values
+exactly across clear, quarter-turned, enlarged, paired and simulated camera
+images. The camera fixture added perspective, blur and JPEG compression.
+Each rectangle edge fell within 1% of the expected image dimension. A damaged
+region beside a readable code returned no value. A more heavily damaged
+code escaped detection in the pilot. A blank image had no detections and
+a GIF was unsupported. A nine-code grid reported one omission.
+This saves an export to a separate reader for this specific task. It supports
+checking a selected exhibit on demand, with no scan of every upload. These
+fixtures do not establish accuracy on real photographs or investigator time
+savings.
+
 ### Other extraction anchors
 
 PDF findings open the original at the cited one-based page. Native content-stream
@@ -372,6 +412,34 @@ The recording reader keeps spoken suggestions tied to the exact saved
 transcript and offers each cited interval on the same original time scale.
 See [reviewing a recording](original-previews.md#review-a-recording).
 
+### Compare recordings and transcripts
+
+Choose **Compare recordings and transcripts** under **All analysis methods**.
+Select two Audio originals or recordings attached to Phone calls or FaceTime
+calls. The local worker checks both original files against their retained
+sizes and SHA-256 checksums. As in the duplicate report, it compares the
+recording bytes, excluding call and attachment record hashes. A match can
+indicate shared material. Different bytes leave excerpt reuse, overlap and
+re-encoding unresolved. Both originals and their attribution stay separate.
+
+For a wording dispute, open a recording with at least two saved transcripts
+and choose **Compare versions**. Keep the version you were reading checked and
+choose another. Open a difference to review both quoted passages. Each
+transcript link opens its saved entry. **Open original** opens the
+[recording reader](original-previews.md#review-a-recording) at that version
+and interval. Listen before relying on either candidate.
+
+The comparison pairs unique, non-overlapping segments with identical start
+and end times on that exact recording. It ignores surrounding whitespace
+and keeps case, internal spacing and punctuation. The first 500 differing
+intervals have individual links. The summary counts all aligned intervals
+and differences. Gaps, coarse timing and ambiguous or unmatched intervals
+remain unaligned. Supplied transcripts lack verified recording times and are
+excluded. Missing or changed originals prevent a new result. The comparison
+retains a checksum of each selected transcript's ordered entries. If an entry
+changes, moves or disappears, the saved comparison is withheld. This check
+uses retained versions locally and makes no new transcription request.
+
 ### Compare transcription on selected intervals
 
 From a saved transcription, choose **Compare transcription**. Select up to six
@@ -403,6 +471,62 @@ New transcription results retain validated word timings when the model provides
 them. Result measurements distinguish affected chunks, uncovered intervals and
 uncovered seconds. A gap between timed text can include a pause or an uncertain
 timestamp as well as missed speech.
+
+## Comparing two images
+
+In **Images**, choose **Compare two images**. Owners and editors can also
+start from **Analyze evidence** on an active image to preselect it. Choose two
+different active originals from this case. The worker verifies each file and
+compares just this pair locally. The comparison stays out of hosted search and
+Evidence chat. The files together must fit the 16 MiB standard limit or the
+configured lower limit. The [isolated parser limits](#resource-and-privacy-bounds)
+apply. Multi-picture JPEGs give partial coverage of the primary picture only.
+
+**Exact byte match** means both files have identical bytes. **Possible visual
+reuse** marks aligned detail in different files. Each outline encloses the
+consistent points on that image. The enclosed pixels can still differ.
+Follow either title to the original. **Finding details** includes the checksums,
+software versions and measurements. Common templates can match. Small crops and
+images with little detail can give **Image comparison inconclusive** even when
+pixels were reused. Similarity establishes neither origin, identity nor alteration.
+
+Version 1 applies EXIF orientation, composites transparency on white and uses
+grayscale from quality-90 JPEG previews up to 1,024 pixels per side. The 64-bit
+hash compares the low 8 × 8 DCT coefficients of a 32 × 32 sample to their
+median. Its Hamming distance is for reference. A candidate requires all of
+the following.
+
+- Up to 1,200 ORB features per image yield mutual matches with a nearest-to-next
+  Hamming distance ratio below 0.75 in both directions. A RANSAC fit of rotation,
+  uniform scale and translation must align at least 24 matches and half the
+  pairs within three pixels on the smaller preview.
+- The convex hull of consistent points covers at least 8% of each preview.
+- Overlapping detail has cosine similarity of at least 0.90. Detail is the
+  difference between Gaussian blurs with standard deviations of one and three
+  pixels. The overlap mask excludes an eight-pixel rim at the warped boundary.
+
+On the [synthetic controls](../image/tests/similarity_scenes.py), the circles
+example at seed 1003 had a worse hash distance for the genuine crop (40 bits)
+than the shared-banner lookalike (26). Its 229 consistent pairs covered 25.3%
+of the original and 56.2% of the crop. The lookalike covered under 5% of each.
+
+The 840 comparisons used 720 × 480 PNG originals across six generated designs
+and 20 held-out seeds (3000–3019). The method flagged 120/120 resizes,
+120/120 PNG-to-JPEG conversions at quality 35, 104/120 crops at 488 × 318
+and 0/120 crops at 280 × 190. It flagged 0/120 similar layouts, 0/120
+redesigned images sharing a banner and 0/120 unrelated images.
+
+A separate trial saved the same 120 designs as quality-85 JPEGs, reopened
+each JPEG and saved it again at quality 35. The method flagged 120/120
+recompressed pairs. Neither trial measures accuracy on case photographs.
+To repeat both trials, run these commands in the
+[validation environment](validation.md#local-checks). Both runs used Pillow
+13.0.0, OpenCV 5.1.0 and NumPy 2.5.4 on macOS.
+
+```sh
+uv run --locked --env-file .env python manage.py shell --settings=config.tests.settings -c 'from image.tests.similarity_scenes import evaluate; print(evaluate())'
+uv run --locked --env-file .env python manage.py shell --settings=config.tests.settings -c 'from image.tests.similarity_scenes import evaluate, jpeg_recompression; print(evaluate(jpeg_recompression))'
+```
 
 ## Resource and privacy bounds
 

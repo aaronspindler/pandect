@@ -43,6 +43,7 @@ from image.analysis.presentation import (
     previews_by_result,
     visible_structure,
 )
+from image.previews import marked_preview_region
 from phone.analysis import presentation as phone_presentation
 from phone.models import CommunicationContext
 
@@ -295,7 +296,8 @@ class ResultReader:
         artifacts = self.result.artifacts.filter(case=self.case)
         self.previews = (
             previews_by_result(self.case, artifacts).get(self.result.pk, {})
-            if self.run.operation in {"ocr", "plate_ocr"} or self.selection.focused
+            if self.run.operation in {"ocr", "plate_ocr", "qr_codes"}
+            or self.selection.focused
             else {}
         )
         self.snapshots = list(
@@ -425,6 +427,7 @@ class ResultReader:
             "message_leads",
             "session_summaries",
             "conversation_link",
+            "recording_comparison",
         } or (self.selection.focused and self.run.operation == "question_synthesis")
         links = [
             self._source_link(item, source_id, values, show_excerpt)
@@ -496,6 +499,9 @@ class ResultReader:
             ),
             "observed_at": getattr(source.item, "observed_at", None),
         }
+        if self.run.operation == "recording_comparison" and source.derived_result_id:
+            link["label"] = f"Transcript {source.derived_result_id[:8]}"
+            link["derived_label"] = source.item.title
         if (
             self.selection.focused
             and self.run.operation == "message_leads"
@@ -511,6 +517,17 @@ class ResultReader:
                 sent_at=sent_at,
                 reported_day=None if sent_at else reported_message_day(message),
             )
+        if (
+            self.run.operation == "image_similarity"
+            and self.run.status != "unsupported"
+        ):
+            preview = reverse(
+                "core:evidence:preview", args=[self.case.pk, "image", source.item.pk]
+            )
+            region = anchors[0].get("region") if anchors else None
+            link["image_preview"] = marked_preview_region(preview, region) or {
+                "url": preview
+            }
         self._add_recording(item, source, source_id, interval, values)
         return link
 

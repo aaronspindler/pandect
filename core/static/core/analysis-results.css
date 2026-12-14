@@ -468,6 +468,10 @@
   gap: 1rem;
 }
 
+.analysis-media-pair .marked-image-preview svg {
+  filter: drop-shadow(1px 1px var(--accent-ink)) drop-shadow(-1px -1px var(--accent-ink));
+}
+
 .analysis-run-details .disclosure {
   margin-block: .5rem;
 }

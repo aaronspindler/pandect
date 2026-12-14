@@ -132,6 +132,7 @@ def rows(
                 .exclude(
                     result__run__operation__in=(
                         "evidence_chat",
+                        "image_similarity",
                         "narrative_relationships",
                     )
                 )

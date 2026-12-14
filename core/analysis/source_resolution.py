@@ -212,6 +212,7 @@ def resolve_inputs(
         run_id=run.pk,
         require_current_review=require_current_review,
         cache=cache,
+        check_transcripts=run.operation == "recording_comparison",
     )
     if run.operation == "document_comparison" and cache.with_content:
         from document.analysis.comparison import validate_selection
@@ -229,6 +230,10 @@ def resolve_inputs(
         for source in sources
     ):
         raise AnalysisError("direct_messages_required")
+    if run.operation == "recording_comparison":
+        from audio.analysis.recordings import prepare_recordings
+
+        prepare_recordings(sources, cache.prior_results)
     if (
         run.operation == "session_summaries"
         and "_saved_session_range" in run.parameters
@@ -282,7 +287,13 @@ def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):
 
 
 def resolve_snapshots(
-    inputs, case, *, run_id=None, require_current_review=True, cache=None
+    inputs,
+    case,
+    *,
+    run_id=None,
+    require_current_review=True,
+    cache=None,
+    check_transcripts=False,
 ):
     """Resolve exact retained references without constructing a fictitious run."""
     sources = []
@@ -369,19 +380,23 @@ def resolve_snapshots(
         segments = []
         if selected.get("result_id"):
             result_id = selected["result_id"]
-            if result_id not in prior_results:
+            if result_id not in prior_results or (
+                check_transcripts
+                and not hasattr(prior_results[result_id], "transcript_sha256")
+            ):
                 try:
-                    prior = (
-                        AnalysisResult.objects.select_related("run")
-                        .defer(
-                            "provenance", *(["data"] if not cache.with_content else [])
-                        )
-                        .get(
-                            pk=result_id,
-                            case=case,
-                            run__case=case,
-                            run__status__in=("complete", "partial", "empty"),
-                        )
+                    results = AnalysisResult.objects.select_related("run").defer(
+                        "provenance", *(["data"] if not cache.with_content else [])
+                    )
+                    if check_transcripts:
+                        from audio.analysis.recordings import with_transcript_digest
+
+                        results = with_transcript_digest(results)
+                    prior = results.get(
+                        pk=result_id,
+                        case=case,
+                        run__case=case,
+                        run__status__in=("complete", "partial", "empty"),
                     )
                     if prior.run.pk == run_id:
                         raise AnalysisError("invalid_source_chain")
@@ -404,6 +419,11 @@ def resolve_snapshots(
                     raise AnalysisError("source_unavailable") from None
                 prior_results[result_id] = prior
             prior = prior_results[result_id]
+            if check_transcripts and (
+                not prior.transcript_sha256
+                or prior.transcript_sha256 != selected.get("transcript_sha256")
+            ):
+                raise AnalysisError("source_changed")
             if prior.run.pk == run_id:
                 raise AnalysisError("invalid_source_chain")
             matching = {
