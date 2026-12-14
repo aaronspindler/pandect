@@ -35,6 +35,7 @@ class SourceResolutionCache:
         check_files=True,
         through=None,
         strict_storage=False,
+        defer_files=False,
     ):
         self.case = case
         self.with_content = with_content
@@ -42,6 +43,7 @@ class SourceResolutionCache:
         self.check_files = check_files
         self.through = through
         self.strict_storage = strict_storage
+        self.deferred_files = [] if defer_files else None
         self.originals = {}
         self.attachments = {}
         self.prior_results = {}
@@ -144,6 +146,9 @@ class SourceResolutionCache:
     def require_file(self, record, *, check_storage=True):
         if not getattr(record, "file", None):
             return
+        if check_storage and self.deferred_files is not None:
+            self.deferred_files.append(record)
+            return
         try:
             original = private_file(record, self.case.pk)
             if not check_storage:
@@ -157,6 +162,11 @@ class SourceResolutionCache:
             raise AnalysisError("source_unavailable") from None
         if not self.file_availability[key]:
             raise AnalysisError("source_unavailable")
+
+    def check_deferred_files(self):
+        records, self.deferred_files = self.deferred_files, None
+        for record in records:
+            self.require_file(record)
 
 
 def _check_claim_extractions(case, sources, prior_results):
