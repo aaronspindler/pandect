@@ -1,7 +1,10 @@
 {% extends "ui/base.html" %}
 {% block title %}{% if batch.completed_at %}Vehicle locations imported{% else %}Import vehicle locations{% endif %} · {{ case.name }}{% endblock %}
 {% block content %}
-{% load import_checks tz evidence_processing %}
+{% load import_checks tz evidence_processing history_actors %}
+{% partialdef original_cells %}
+  <dl class="metadata-grid">{% for label,value in row.raw.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}<div><dt>Interpreted observation time</dt><dd>{% if row.values.observed_at %}{{ row.values.observed_at|date:"d M Y, H:i:s T" }}{% else %}Unavailable{% endif %}</dd></div><div><dt>Interpreted receipt time</dt><dd>{% if row.values.received_at %}{{ row.values.received_at|date:"d M Y, H:i:s T" }}{% else %}Not supplied or invalid{% endif %}</dd></div></dl>
+{% endpartialdef %}
 {% if not batch.completed_at %}{% include 'ui/components/live_updates.html' %}{% endif %}
 {% partialdef import_pages %}
   {% include 'ui/components/pagination.html' with page=page_obj label='Vehicle location import pages' query=request.GET anchor=anchor only %}
@@ -24,6 +27,43 @@
       <a class="record-link" href="{% url 'core:evidence:detail' case_id=case.pk kind='document' evidence_id=batch.document_id %}">View source CSV</a>
       {% if trips_url %}<a class="record-link" href="{{ trips_url }}">Open Trips</a>{% endif %}
     </div>
+    {% if assignments %}
+    <section aria-labelledby="device-assignments">
+      <h2 id="device-assignments" tabindex="-1" data-workspace-anchor-focus>Device assignments</h2>
+      {% if disputes %}
+        <p>The same Asset and Serial Number appear against different vehicles.</p>
+        <ul class="record-list">
+          {% for other,index,pair,current,alternative in disputes %}
+          <li class="record-row"><div>
+            <a class="record-link" id="dispute-{{ index }}-{{ other.pk }}" data-workspace-anchor-focus href="{% url 'geo:device_association' case.pk batch.pk index other.pk %}{% querystring %}">Compare {{ current }} and {{ alternative }}<span class="sr-only"> for {{ pair.0 }} · Serial {{ pair.1 }} · {{ other.document.original_filename }}</span></a>
+            <small>{{ pair.0 }} · Serial {{ pair.1 }} · {{ other.document.original_filename }}{% if other.document.is_archived %} · Archived{% endif %}</small>
+          </div></li>
+          {% endfor %}
+        </ul>
+        {% include 'ui/components/pagination.html' with page=disputes label='Device disputes' parameter='disputes' query=request.GET item_label='disputes' anchor='device-assignments' only %}
+      {% elif comparisons %}
+        <p>No different assignments for matching labels in the imports checked here.</p>
+      {% endif %}
+      {% if comparisons.has_other_pages %}
+        <p class="muted">Compared with imports {{ comparisons.start_index }}–{{ comparisons.end_index }} of {{ comparisons.paginator.count }}. Other pages may have more matches.</p>
+        {% include 'ui/components/pagination.html' with page=comparisons label='Imports compared' parameter='comparisons' query=comparison_query item_label='imports' anchor='device-assignments' only %}
+      {% endif %}
+      {% if incomplete_devices %}<p>{{ incomplete_devices }} assignment{{ incomplete_devices|pluralize }} excluded from comparison because an Asset, Serial Number or confirmation is missing.</p>{% endif %}
+      <details class="disclosure"{% if request.GET.assignment %} open{% endif %}>
+        <summary>Confirmed vehicle assignments · {{ batch.document.original_filename }}</summary>
+        <div class="disclosure-body">
+          {% if batch.requested_by %}<p>Confirmed by {{ batch.requested_by|history_name:case }} · Import completed <time datetime="{{ batch.completed_at|date:'c' }}">{{ batch.completed_at|date:'j M Y, H:i T' }}</time>.</p>{% endif %}
+          <ul class="record-list">
+            {% for labels,vehicle in assignments %}
+            <li class="record-row" id="assignment-{{ forloop.counter0 }}" tabindex="-1" data-workspace-anchor-focus><div>
+              {% if labels.0.strip %}{{ labels.0 }}{% else %}Asset missing{% endif %} · {% if labels.1.strip %}Serial {{ labels.1 }}{% else %}Serial Number missing{% endif %} · {{ vehicle|default:"Vehicle unavailable" }}
+            </div></li>
+            {% endfor %}
+          </ul>
+        </div>
+      </details>
+    </section>
+    {% endif %}
     {% if observations %}
     <section aria-labelledby="imported-observations">
       <h2 id="imported-observations" tabindex="-1">Imported observations</h2>
@@ -102,7 +142,7 @@
         {% elif not row.match %}<p>The earlier match is no longer available.</p>{% endif %}
       </div>
       {% endif %}
-      <dl class="metadata-grid">{% for label,value in row.raw.items %}<div><dt>{{ label }}</dt><dd>{{ value|default:"Not supplied"|linebreaksbr }}</dd></div>{% endfor %}<div><dt>Interpreted observation time</dt><dd>{% if row.values.observed_at %}{{ row.values.observed_at|date:"d M Y, H:i:s T" }}{% else %}Unavailable{% endif %}</dd></div><div><dt>Interpreted receipt time</dt><dd>{% if row.values.received_at %}{{ row.values.received_at|date:"d M Y, H:i:s T" }}{% else %}Not supplied or invalid{% endif %}</dd></div></dl>
+      {% partial original_cells %}
     </details>{% endfor %}
     {% if correction_only %}</section>{% else %}</details>{% endif %}
     {% endif %}

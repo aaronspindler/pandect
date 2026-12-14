@@ -10,10 +10,11 @@ from django.urls import reverse
 from cases.external import external_services_allowed
 from core.analysis.execution import configured_executions
 from core.analysis.operations import get_operation
+from core.analysis.published import published_passages
 from core.analysis.sources import selection
 from core.evidence.queries import scoped_evidence
 from core.evidence.types import CALL_KINDS, LOCATION_KINDS
-from core.models import AnalysisRun, ExtractedPassage
+from core.models import AnalysisRun
 from core.parser_contract import MAX_AUDIO_SECONDS, MAX_BYTES
 from phone.models import CallEvidenceAttachment
 
@@ -27,6 +28,7 @@ TEXT_OPERATIONS = {
     "style_change",
     "pair_authorship",
     "session_summaries",
+    "document_comparison",
 }
 COORDINATE_OPERATIONS = {
     "spatial_groups",
@@ -41,9 +43,11 @@ COORDINATE_OPERATIONS = {
 FILE_OPERATIONS = {
     "native_text",
     "image_metadata",
+    "qr_codes",
     "audio_metadata",
     "ocr",
     "plate_ocr",
+    "image_similarity",
     "transcription",
     "imessage_import",
 }
@@ -96,6 +100,8 @@ def configuration_readiness(operation, parameters=None, *, case=None):
 def _inspections(case, operation, selected, records, attachments):
     if operation not in FILE_OPERATIONS:
         return {}
+    if operation == "image_similarity":
+        operation = "image_metadata"
     identities = Q(pk__in=[])
     snapshots = set()
     for entry in selected.values():
@@ -229,22 +235,19 @@ def source_readiness(case, operation, choices):
             "byte_size",
         )
     }
+    passages = published_passages(case).filter(
+        result_id__in=[x["result_id"] for x in selected.values() if x.get("result_id")],
+        text__regex=r"\S",
+    )
+    if operation == "document_comparison":
+        passages = passages.filter(
+            result__run__operation="native_text", anchors__0__page__isnull=False
+        )
     extracted = {
         (str(r), kind, str(e), str(a) if a else None, checksum)
-        for r, kind, e, a, checksum in ExtractedPassage.objects.filter(
-            case=case,
-            result__case=case,
-            result__run__case=case,
-            result__run__status__in=("complete", "partial"),
-            result_id__in=[
-                x["result_id"] for x in selected.values() if x.get("result_id")
-            ],
-            text__regex=r"\S",
-        )
-        .values_list(
+        for r, kind, e, a, checksum in passages.values_list(
             "result_id", "kind", "evidence_id", "attachment_id", "evidence_sha256"
-        )
-        .distinct()
+        ).distinct()
     }
     text_versions = {}
     supplied_versions = {}
@@ -298,6 +301,8 @@ def source_readiness(case, operation, choices):
             state, blocking = "Source unavailable", True
         elif item.is_archived:
             state, blocking = "Archived source", True
+        elif operation == "source_dependence" and kind in CALL_KINDS and not addition:
+            state, blocking = "Choose a recording or supplied transcript", True
         elif operation in TEXT_OPERATIONS:
             identity = (kind, entry["id"], entry.get("attachment_id"))
             has_text = (
@@ -305,9 +310,13 @@ def source_readiness(case, operation, choices):
                 if entry.get("result_id")
                 else getattr(addition or item, "has_text", False)
             )
+            if has_text and operation == "document_comparison":
+                state = f"Ready · Extraction {entry['result_id'][:8]}"
             if not has_text:
                 blocking = True
-                if identity in text_versions:
+                if operation == "document_comparison" and entry.get("result_id"):
+                    state = "No usable native PDF text"
+                elif identity in text_versions:
                     state, action_label = (
                         "Choose extracted text",
                         "Choose exact extraction",

@@ -73,7 +73,7 @@
   </div>
   {% endif %}
   {% if not assignment_options %}{% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}{% endif %}
-  {% if not fixed_source %}
+  {% if allow_source_search %}
   {% if search_permitted %}
   <p class="help-text">Cloudflare AI Search uses your keywords to rank up to 50 passages from active evidence. Clear the search to browse all eligible sources.</p>
   <div class="analysis-picker" role="group" aria-label="Find evidence">
@@ -87,10 +87,10 @@
   {% endif %}
   {% endif %}
   {% if form.retained_sources and not assignment_options %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}
-  <h2 id="analysis-source-heading" tabindex="-1">{% if choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
+  <h2 id="analysis-source-heading" tabindex="-1">{% if operation == 'recording_comparison' %}Choose two recordings or two transcripts of one recording{% elif choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
   {% if operation == 'claim_comparison' %}<p>Choose the message or call transcript with the claim and up to five sources to compare with it.</p>{% endif %}
   {% if case_sources_url %}<p class="muted">Showing material for this record. <a href="{{ case_sources_url }}">Choose from all case evidence</a>.</p>{% endif %}
-  {% if input_guidance %}<details class="disclosure"{% if not source_options %} open{% endif %}><summary>Supported sources</summary><p>{{ input_guidance }}</p></details>{% endif %}
+  {% if input_guidance %}<details class="disclosure"{% if not source_options or operation == 'source_dependence' %} open{% endif %}><summary>Supported sources</summary><p>{{ input_guidance }}</p></details>{% endif %}
 
   <fieldset class="analysis-sources{% if form.sources.errors %} field-error{% endif %}" id="{{ form.sources.auto_id }}_group"{% if source_options or form.sources.aria_describedby %} aria-describedby="{% if source_options %}analysis-source-guidance{% endif %}{% if source_options and form.sources.aria_describedby %} {% endif %}{{ form.sources.aria_describedby }}"{% endif %} tabindex="-1">
     <legend class="sr-only">{{ form.sources.label }}</legend>

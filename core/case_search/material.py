@@ -105,7 +105,7 @@ def rows(case, surface, kind, through=None):
     return qs
 
 
-def _archived_screenshot_messages(case):
+def _archived_screenshot_messages(case, archived_exports):
     """Any verified image can supply the message, but its time source is fixed."""
     regions = ScreenshotMessageSource.objects.filter(
         case=case,
@@ -122,9 +122,9 @@ def _archived_screenshot_messages(case):
     clocks = []
     for kind in KINDS:
         clock = scoped_evidence(case, kind).filter(
+            Q(is_archived=True) | archived_exports.get(kind, Q()),
             pk=OuterRef("time_source_id"),
             sha256=OuterRef("time_source_sha256"),
-            is_archived=True,
         )
         clocks.append(contexts.filter(Exists(clock), time_source_kind=kind))
     return last_image.union(*clocks, all=True)
@@ -191,7 +191,9 @@ def source_coverage(case, index):
         if surface == "original" and kind in archived_exports:
             qs = qs.exclude(archived_exports[kind])
             if kind == "text-message":
-                return qs.exclude(pk__in=_archived_screenshot_messages(case))
+                return qs.exclude(
+                    pk__in=_archived_screenshot_messages(case, archived_exports)
+                )
         return qs
 
     # Group in PostgreSQL, including sources still awaiting initial discovery.

@@ -7,6 +7,7 @@ from uuid import UUID
 
 from django.urls import reverse
 
+from audio.navigation import audio_reader_params
 from core.evidence.citation_navigation import citation_link
 from core.evidence.navigation import collection_params
 from core.evidence.queries import scoped_evidence
@@ -157,6 +158,7 @@ def evidence_return_url(case_id, query):
     if kind not in KIND_LABELS:
         return ""
     params = collection_params(selection)
+    params.update(audio_reader_params(selection))
     for key in ("findings_page", "results_page"):
         if key in selection:
             params[key] = selection[key]

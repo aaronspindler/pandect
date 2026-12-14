@@ -7,6 +7,13 @@ additional relationship to avoid affecting records outside that boundary.
 CASE_PATHS = {
     "core.analysisreportindex": ("result__case_id", "result__run__case_id"),
     "cases.case": ("pk",),
+    "text.eventdatereview": (
+        "case_id",
+        "result__case_id",
+        "result__run__case_id",
+        "reference_result__case_id",
+        "reference_result__run__case_id",
+    ),
     "text.writtenattribution": ("case_id", "person__case_id"),
     "core.chatanalysisproposal": (
         "parent__case_id",
@@ -47,6 +54,13 @@ CASE_PATHS = {
         "observation__import_batch__document__case_id",
     ),
     "geo.vehiclelocationimportrow": ("batch__case_id",),
+    "geo.deviceassociationreview": (
+        "case_id",
+        "first_row__batch__case_id",
+        "first_row__batch__document__case_id",
+        "second_row__batch__case_id",
+        "second_row__batch__document__case_id",
+    ),
     "phone.callhistoryimport": ("case_id", "source__case_id", "document__case_id"),
     "phone.callhistoryrow": (
         "batch__case_id",

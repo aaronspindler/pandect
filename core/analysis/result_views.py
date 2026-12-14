@@ -4,6 +4,7 @@ from audio.analysis import presentation as audio
 from core.analysis.operations import TRANSCRIPTION_COMPARISON
 from core.analysis.presentation import prioritize_measurements
 from core.analysis.review_signals import REVIEW_SIGNALS
+from document.analysis import comparison as pdf_comparison
 from document.analysis import presentation as document
 from geo.analysis import presentation as geo
 from image.analysis import presentation as image
@@ -27,24 +28,29 @@ METHOD_WARNINGS = (
 
 GROUPED_RESULTS = "core/analysis/result_groups.html"
 RESULT_VIEWS = {
+    "image_similarity": (image.present, GROUPED_RESULTS),
     **dict.fromkeys(
-        ("image_metadata", "ocr", "plate_ocr"),
+        ("image_metadata", "ocr", "plate_ocr", "qr_codes"),
         (image.present, "image/analysis/results.html"),
     ),
     "native_text": (document.present, GROUPED_RESULTS),
+    "document_comparison": (pdf_comparison.present, GROUPED_RESULTS),
     **dict.fromkeys(
         ("audio_metadata", "transcription", TRANSCRIPTION_COMPARISON),
         (audio.present, "audio/analysis/results.html"),
     ),
+    "recording_comparison": (audio.present, GROUPED_RESULTS),
     **dict.fromkeys(
         (
             "entities",
+            "identifier_link",
             "style_profiles",
             "style_change",
             "pair_authorship",
             "contact_writing_search",
             "full_writing_search",
             "copied_text",
+            "source_dependence",
             "text_topics",
             "content_events",
             "narrative_relationships",

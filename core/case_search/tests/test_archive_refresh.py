@@ -292,9 +292,7 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         passage_receipt.refresh_from_db()
         self.assertEqual(passage_receipt.status, "queued")
 
-    def test_document_archive_refreshes_its_imported_message(self):
-        standalone = self.message("Message without an export.")
-        self.stage_receipt("original", "text-message", standalone)
+    def imported_message(self):
         message = self.message("Contact example@example.test")
         document = DocumentEvidence.objects.create(
             case=self.case,
@@ -317,6 +315,12 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             timezone="UTC",
             raw_sender="Synthetic",
         )
+        return document, message
+
+    def test_document_archive_refreshes_its_imported_message(self):
+        standalone = self.message("Message without an export.")
+        self.stage_receipt("original", "text-message", standalone)
+        document, message = self.imported_message()
         receipt = self.stage_receipt("original", "text-message", message)
         run, _ = start_run(
             self.owner,
@@ -397,8 +401,7 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 1)
 
-    def test_screenshot_message_coverage_needs_one_image_and_its_time_source(self):
-        clock = self.text()
+    def screenshot_message(self, clock, kind):
         message = self.message(
             "Synthetic message from either screenshot.", occurred_at=timezone.now()
         )
@@ -409,7 +412,7 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             position=0,
             app="messenger",
             method_version="1",
-            time_source_kind="text",
+            time_source_kind=kind,
             time_source_id=clock.pk,
             time_source_sha256=clock.sha256,
             time_set_by=self.owner,
@@ -436,6 +439,28 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
                 raw_text=message.body,
                 side="right",
             )
+        return message, pictures
+
+    def test_screenshot_clock_requires_its_active_export(self):
+        document, clock = self.imported_message()
+        message, _ = self.screenshot_message(clock, "text-message")
+        receipt = self.stage_receipt("original", "text-message", message)
+
+        self.archive(document, "document")
+        self.assertIsNone(
+            material.read(self.case, receipt.source, through=timezone.now())
+        )
+        with self.assertNumQueries(1):
+            counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 0)
+
+        self.archive(document, "document", archived=False)
+        counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 1)
+
+    def test_screenshot_message_coverage_needs_one_image_and_its_time_source(self):
+        clock = self.text()
+        message, pictures = self.screenshot_message(clock, "text")
         receipt = self.stage_receipt("original", "text-message", message)
         offset = receipt.source.offset
         counts, _ = material.source_coverage(self.case, self.index)

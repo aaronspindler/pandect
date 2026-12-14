@@ -363,8 +363,8 @@ def _moments(case, snapshot, result, cues, reader_url, playable, editor, params)
         }
         if editor and any(cue["text"].strip() for cue in cues):
             if selected_ai_executions(case, "content_events", {}):
-                context["moments_analysis_url"] = _moments_analysis_url(
-                    case, snapshot, result, params
+                context["moments_analysis_url"] = _transcript_analysis_url(
+                    case, snapshot, result, params, "content_events"
                 )
             else:
                 context["moments_message"] += (
@@ -429,7 +429,7 @@ def _moments(case, snapshot, result, cues, reader_url, playable, editor, params)
     }
 
 
-def _moments_analysis_url(case, snapshot, result, params):
+def _transcript_analysis_url(case, snapshot, result, params, operation):
     source = ":".join(
         (
             snapshot["kind"],
@@ -442,9 +442,11 @@ def _moments_analysis_url(case, snapshot, result, params):
         "core:analysis:create",
         args=[case.pk],
         query={
-            "operation": "content_events",
+            "operation": operation,
             "source": source,
             "return_collection": collection_params(params).urlencode(),
+            **audio_reader_params(params),
+            "audio_transcript": str(result.pk),
         },
     )
 
@@ -552,6 +554,10 @@ def recording_review(
         return context | {
             "moments_message": "Key moments are unavailable while evidence is archived."
         }
+    if editor and len(options) > 1:
+        context["compare_versions_url"] = _transcript_analysis_url(
+            case, snapshot, result, params, "recording_comparison"
+        )
     return context | _moments(
         case, snapshot, result, cues, reader_url, duration is not None, editor, params
     )

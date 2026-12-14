@@ -25,6 +25,11 @@ urlpatterns = [
         relationship_views.review,
         name="relationship_review",
     ),
+    path(
+        "connections/<uuid:finding_id>/review/",
+        connections.review,
+        name="identifier_review",
+    ),
     path("connections/", connections.connections, name="connections"),
     path("sightings/", sighting_views.index, name="sighting_groups"),
     path("sightings/new/", sighting_views.create, name="sighting_create"),
@@ -85,6 +90,11 @@ urlpatterns = [
         name="select_estimate",
     ),
     path("<uuid:run_id>/download/", output_views.download, name="download"),
+    path(
+        "<uuid:run_id>/source-review/",
+        run_views.source_review,
+        name="source_review",
+    ),
     path(
         "<uuid:run_id>/sources/<uuid:source_id>/audio/",
         output_views.audio,

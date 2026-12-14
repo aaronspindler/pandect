@@ -10,16 +10,18 @@ from django.test import SimpleTestCase
 from PIL import Image, ImageDraw
 
 from core.analysis.errors import AnalysisError
+from core.analysis.projection import identifier_key
 from core.analysis.tests.testing import file_source
 from image.analysis.plate_parser import MAX_CANDIDATES, candidate_quads, plate_likeness
 from image.analysis.plate_parser import parse as parse_plates
+from image.analysis.plates import _read_plate
 from image.analysis.plates import plate_ocr as hosted_plate_ocr
-from image.tests.testing import plate_scene
+from image.tests.testing import plate_fixture, plate_reply, plate_scene
 
 
 def plate_ocr(sources, parameters, *, authorize):
     client = Mock()
-    client.read_image.return_value = ("TEST 482", False)
+    client.image_json.return_value = plate_reply()
     return hosted_plate_ocr(
         sources,
         parameters | {"_execution": {"model": "test"}},
@@ -73,49 +75,174 @@ class PlateTests(SimpleTestCase):
         self.assertLess(score["plate_score"], 50)
         self.assertEqual(score["score_details"]["Character row points (0–60)"], 0)
 
-    def test_real_local_detection_reads_straight_and_angled_synthetic_plate(self):
-        for angle in (0, 8):
-            with self.subTest(angle=angle):
-                original = plate_scene(angle=angle)
+    def test_generated_regions_and_scripted_readings_are_measured_separately(self):
+        uncertain = plate_reply(
+            "TEST 4?2",
+            partial=True,
+            alternatives=("TEST 4B2", "TEST 482"),
+            clue="NORTH",
+        )
+        # The last three scenes are negatives, including a sign that passes geometry.
+        # No response is attempted for a scene with no detected rectangle.
+        for kind, regions, strong, reply, expected in (
+            ("straight", 1, 1, plate_reply(), "TEST 482"),
+            ("tilted", 1, 1, plate_reply(), "TEST 482"),
+            ("steep", 0, 0, None, ""),
+            ("cropped", 0, 0, None, ""),
+            ("blurred", 0, 0, None, ""),
+            ("partial", 1, 1, plate_reply("TEST", partial=True), ""),
+            ("ambiguous", 1, 1, uncertain, ""),
+            ("unreadable", 1, 1, plate_reply("", partial=True), ""),
+            ("no plate", 0, 0, None, ""),
+            ("blank panel", 1, 0, plate_reply(), ""),
+            ("sign", 1, 1, plate_reply(""), ""),
+        ):
+            with self.subTest(kind=kind):
+                original = plate_fixture(kind)
                 source = file_source(original, "image")
                 authorize = Mock()
-                with patch("core.analysis.gateway.GatewayClient.request") as gateway:
-                    result = plate_ocr([source], {}, authorize=authorize)
-                gateway.assert_not_called()
+                client = Mock()
+                client.image_json.return_value = reply
+                result = hosted_plate_ocr(
+                    [source],
+                    {"_execution": {"model": "mock"}},
+                    authorize=authorize,
+                    client=client,
+                )
                 self.assertEqual(authorize.call_count, 2)
                 self.assertEqual(result["outcome"], "partial")
-                self.assertEqual(result["metrics"]["Possible plate regions"], 1)
-                self.assertTrue(
-                    any("TEST 482" in item["text"] for item in result["items"])
+                metrics = result["metrics"]
+                self.assertEqual(metrics["Possible plate regions"], regions)
+                self.assertEqual(metrics["Plate regions above filter"], strong)
+                self.assertEqual(metrics["Weak plate regions"], regions - strong)
+                self.assertEqual(metrics["Crops submitted"], regions)
+                self.assertEqual(client.image_json.call_count, regions)
+                self.assertEqual(metrics["Text candidates"], int(bool(expected)))
+                self.assertEqual(
+                    metrics["Review-only readings"],
+                    int(kind in ("partial", "ambiguous", "blank panel")),
                 )
-                self.assertEqual(len(result["items"]), 1)
+                self.assertEqual(
+                    metrics["Crops without readable plate text"],
+                    int(kind in ("unreadable", "sign")),
+                )
+                (item,) = result["items"]
+                self.assertEqual(item["text"], expected)
                 self.assertEqual(source.item.file.storage.content, original)
-                for artifact in result["artifacts"]:
-                    index = artifact.get("metadata", {}).get("finding_index")
-                    if index is None:
-                        continue
-                    item = result["items"][index]
-                    raw = base64.b64decode(artifact["data_base64"])
+                if not regions:
                     self.assertEqual(
-                        hashlib.sha256(raw).hexdigest(),
-                        item["values"]["Recognition JPEG SHA-256"],
+                        metrics["Processing location"], "Local detection only"
                     )
+                    self.assertEqual(item["label"], "Plate search coverage")
+                    self.assertNotIn("region", item["anchors"][0])
+                    continue
+                _, artifact = result["artifacts"]
+                self.assertEqual(artifact["metadata"]["finding_index"], 0)
+                self.assertEqual(
+                    client.image_json.call_args.args[0], artifact["data_base64"]
+                )
+                raw = base64.b64decode(artifact["data_base64"])
+                values = item["values"]
+                self.assertEqual(
+                    hashlib.sha256(raw).hexdigest(), values["Recognition JPEG SHA-256"]
+                )
+                self.assertEqual(values["Input SHA-256"], source.item.sha256)
+                with Image.open(io.BytesIO(raw)) as crop:
+                    self.assertFalse(crop.getexif())
+                    self.assertEqual(crop.size, (artifact["width"], artifact["height"]))
+                (anchor,) = item["anchors"]
+                self.assertEqual(anchor["source_id"], source.id)
+                self.assertEqual(
+                    anchor["coordinate_space"], "original_unoriented_pixels"
+                )
+                actual = [
+                    coord * size
+                    for coord, size in zip(
+                        anchor["region"], (2400, 1600, 2400, 1600), strict=True
+                    )
+                ]
+                box = (
+                    (1000, 750, 1460, 989)
+                    if kind == "tilted"
+                    else (1000, 750, 1440, 930)
+                )
+                for measured, target in zip(actual, box, strict=True):
+                    self.assertAlmostEqual(measured, target, delta=4)
+                if kind == "ambiguous":
+                    self.assertEqual(values["Model reading"], uncertain["text"])
                     self.assertEqual(
-                        item["values"]["Input SHA-256"], source.item.sha256
+                        values["Alternative readings"], uncertain["alternatives"]
                     )
-                    self.assertEqual(
-                        item["anchors"][0]["coordinate_space"],
-                        "original_unoriented_pixels",
-                    )
-                    left, top, right, bottom = item["anchors"][0]["region"]
-                    self.assertTrue(0 < left < right < 1 and 0 < top < bottom < 1)
-                    self.assertLess(left * 2400, 1010)
-                    self.assertGreater(right * 2400, 1400)
-                    with Image.open(io.BytesIO(raw)) as crop:
-                        self.assertFalse(crop.getexif())
-                        self.assertEqual(
-                            crop.size, (artifact["width"], artifact["height"])
-                        )
+                    self.assertEqual(item["jurisdiction_clue"], "NORTH")
+
+    def test_only_a_complete_single_line_can_supply_a_comparison_key(self):
+        source = file_source(plate_scene(), "image")
+        parsed = parse_plates("plate_ocr", source.item.file.storage.content, {})
+        client = Mock()
+        for reply in (
+            plate_reply("AB123", partial=True),
+            plate_reply("AB123", alternatives=["A8123"]),
+            *(
+                plate_reply(line)
+                for line in (
+                    "A[B/8]123",
+                    "AB or A8",
+                    "AB-or-A8",
+                    "A?123",
+                    "AB123\nNORTH",
+                    "ÅB123",
+                    "AB",
+                    "1234567890123",
+                )
+            ),
+        ):
+            with (
+                self.subTest(reply=reply),
+                patch("image.analysis.plates.run_parser", return_value=parsed),
+            ):
+                client.image_json.return_value = reply
+                result = hosted_plate_ocr(
+                    [source],
+                    {"_execution": {"model": "mock"}},
+                    authorize=Mock(),
+                    client=client,
+                )
+                (item,) = result["items"]
+                self.assertEqual(item["text"], "")
+                self.assertEqual(item["values"]["Model reading"], reply["text"])
+                self.assertEqual(
+                    item["values"].get("Alternative readings", []),
+                    reply["alternatives"],
+                )
+                self.assertNotIn("Derived comparison key", item["values"])
+                # A saved earlier result may still carry the literal reading in text.
+                self.assertEqual(
+                    identifier_key("plate_ocr", item | {"text": reply["text"]}),
+                    ("", ""),
+                )
+
+    def test_plate_response_shape_and_combined_output_limit(self):
+        client = Mock()
+        for malformed in (
+            {"partial": "false"},
+            {"alternatives": "B/8"},
+            {"alternatives": [""]},
+            {"alternatives": ["x"] * 5},
+            {"alternatives": [8]},
+            {"jurisdiction_clue": 2},
+            {"text": "A\x00B"},
+            {"text": "A\ud800B"},
+            {"unexpected": True},
+        ):
+            client.image_json.return_value = plate_reply() | malformed
+            with (
+                self.subTest(malformed=malformed),
+                self.assertRaisesMessage(AnalysisError, "gateway_invalid_response"),
+            ):
+                _read_plate(client, "image")
+        client.image_json.return_value = plate_reply(alternatives=["Å" * 256])
+        with self.assertRaisesMessage(AnalysisError, "gateway_output_limit"):
+            _read_plate(client, "image")
 
     def test_blank_and_unsupported_images_are_not_proof_of_no_plate(self):
         stream = io.BytesIO()

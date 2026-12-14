@@ -7,6 +7,7 @@ from core.analysis.address_estimates import require_current_geocode_reviews
 from core.analysis.errors import AnalysisError
 from core.analysis.findings import finding_row
 from core.analysis.navigation import retained_finding_url
+from core.analysis.passages import unavailable_passage
 from core.analysis.projection import is_timing_only
 from core.analysis.sightings import (
     review_outcome,
@@ -15,7 +16,6 @@ from core.analysis.sightings import (
     validate_current_sighting,
 )
 from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
-from core.evidence.time_claims import unavailable_time_claim
 from core.evidence.types import KIND_LABELS
 from text.analysis.attributed_sources import (
     result_batches,
@@ -38,7 +38,7 @@ def has_available_citations(operation, finding, source_map):
         isinstance(cited, list)
         and bool(cited)
         and all(isinstance(key, str) and key in source_map for key in cited)
-        and not unavailable_time_claim(operation, finding, source_map)
+        and not unavailable_passage(operation, finding, source_map)
     )
 
 

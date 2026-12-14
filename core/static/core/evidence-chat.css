@@ -332,3 +332,32 @@
   .chat-main-conversation { display: grid; grid-template-rows: auto minmax(12rem, 1fr) auto; }
   .chat-transcript { overflow-y: auto; scrollbar-gutter: stable both-edges; }
 }
+
+.chat-picker, .chat-selected { overflow-wrap: anywhere; }
+.chat-picker fieldset { min-inline-size: 0; margin-block: 1.5rem; }
+.chat-selected .record-row { padding-block: .5rem; }
+.chat-choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .25rem .75rem;
+  padding-block: .5rem;
+  border-block-end: 1px solid var(--divider);
+}
+.chat-option {
+  display: flex;
+  flex: 1 1 13rem;
+  min-width: 0;
+  align-items: center;
+  gap: .75rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.chat-option small { display: block; font-weight: 400; color: var(--secondary); }
+.chat-range { display: flex; flex-wrap: wrap; gap: .5rem 1rem; flex-basis: 100%; }
+.chat-picker .chat-range label {
+  display: grid;
+  gap: .25rem;
+  width: min(7rem, 100%);
+  font-size: .875rem;
+}

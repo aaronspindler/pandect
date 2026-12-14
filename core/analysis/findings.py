@@ -26,12 +26,13 @@ from core.analysis.errors import AnalysisError
 from core.analysis.forms import EvidenceAnalysisForm
 from core.analysis.navigation import finding_url
 from core.analysis.operations import OPERATIONS, PAIR_MESSAGE_OPERATIONS
+from core.analysis.passages import unavailable_passage
 from core.analysis.presentation import (
     measurement_formatter,
     participant_names,
     participant_text,
 )
-from core.analysis.projection import is_ai_suggestion, is_timing_only
+from core.analysis.projection import identifier_key, is_ai_suggestion, is_timing_only
 from core.analysis.published import archived_result_ids, latest_successful_run_id
 from core.analysis.ranking import rank_findings
 from core.analysis.source_resolution import (
@@ -457,8 +458,11 @@ def result_highlights(result, case, *, allowed, hidden_indices):
             reverse=True,
         )
     plate_readings = set()
+    source_map = {str(source.id): source for source in sources}
     for index, finding in findings:
-        if index in hidden_indices:
+        if index in hidden_indices or unavailable_passage(
+            operation, finding, source_map
+        ):
             continue
         row = _highlight_row(finding, index, run, case, sources, selected_sources)
         if row is None:
@@ -495,6 +499,7 @@ def _highlight_row(finding, index, run, case, sources, selected_sources):
         or is_result_detail(operation, finding)
         or is_run_detail(operation, finding)
         or is_timing_only(operation, finding)
+        or (operation == "plate_ocr" and not identifier_key(operation, finding)[1])
     ):
         return None
     row = source_reading(finding, index, run, case, sources, source)

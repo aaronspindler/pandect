@@ -275,6 +275,9 @@ The preview, metadata disclosures, and gallery links work without JavaScript.
 Owners and editors can choose **Extract messages** from the gallery to select
 an ordered set of retained screenshots, or from the reader of an active image
 to start with that image. See [screenshot review](analysis-communications.md#message-screenshot-imports).
+Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
+from the gallery or from **Analyze evidence** in the reader to review an exact
+byte match or possible visual reuse with both originals side by side.
 
 ## Case Tools, Processing, and additional analysis
 
@@ -302,6 +305,12 @@ messages for a wider review. A clarification can prefill the draft and scope.
 **Send** submits it. Show case sharing and the configured
 processing destination beside the composer. Viewers open saved chats from the
 same entry point.
+
+For a new chat, **Choose evidence** opens a paged list of document extractions,
+saved sessions and findings. Keep checked items, message ranges and the draft
+question across pages. Show the selected versions, gaps and destination before
+**Send**. Keep the selection visible on each turn and offer a new chat for a
+different selection.
 
 Show the ten most recent chats beside the wide transcript and highlight the
 open chat. **All saved chats** opens the paginated list. On narrow screens,

@@ -52,6 +52,12 @@ def check_operation_source_limits(case, operation, parameters, selections):
     from core.analysis.operations import OPERATIONS
     from phone.analysis.screenshot_messages import OPERATION, validate_selection
 
+    if operation == "source_dependence":
+        from core.analysis.source_dependence import MAX_ORIGINALS
+
+        if not 2 <= len(selections) <= MAX_ORIGINALS:
+            raise ValidationError(f"Choose 2–{MAX_ORIGINALS} different originals.")
+
     if operation == "pair_authorship":
         from text.analysis.pair_comparison import selected_groups
         from text.analysis.pair_methods import MAX_DOCUMENT_CHARS
@@ -73,14 +79,29 @@ def check_operation_source_limits(case, operation, parameters, selections):
                 raise ValidationError(
                     f"Each original can have up to {MAX_DOCUMENT_CHARS:,} characters."
                 )
+    if operation == "recording_comparison" and len(selections) != 2:
+        raise ValidationError("Choose exactly two recordings or two saved transcripts.")
     if operation == OPERATION:
         validate_selection(parameters, selections)
+    if operation == "document_comparison" and len(selections) != 2:
+        raise ValidationError("Choose text from two different PDFs.")
     if operation == "text_topics" and parameters.get("_search_generation") == "briefs":
         # The section reader bounds its substring and verifies one source.
         if len(selections) != 1:
             raise ValidationError("A document brief section requires one original.")
         return
+    if operation == "qr_codes" and (
+        len(selections) != 1
+        or selections[0]["kind"] != "image"
+        or selections[0].get("result_id")
+        or selections[0].get("attachment_id")
+    ):
+        raise ValidationError("Choose one original image to read QR codes.")
     specification = OPERATIONS.get(operation)
+    if operation == "image_similarity":
+        from image.analysis import similarity
+
+        similarity.validate_selection(case, selections)
     text_ids = (
         parameters.get("text_source_ids", [])
         if operation == "question_synthesis"

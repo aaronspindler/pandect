@@ -1,15 +1,22 @@
-{% load evidence_links %}
+{% load evidence_links history_actors %}
 {% if sources %}
 <ul class="source-list analysis-finding-sources">
   {% for source in sources %}
   <li>
     <div class="analysis-source-links">
-      <a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{% if focused_finding and source.import_row %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
+      <a href="{% citation_link source.url finding_citation_origin case.pk 'Back to finding' %}">{% if focused_finding and source.import_row and not source.original %}Imported message · Export row {{ source.import_row }}{% else %}{{ source.label }}{% endif %}</a>
       {% if source.attachment_label %}<span class="muted">{{ source.attachment_label }}</span>{% endif %}
       {% if source.derived %}<span class="muted">{{ source.derived_label }}</span><a href="{% citation_link source.original_url finding_citation_origin case.pk 'Back to finding' %}">Open original</a>{% endif %}
       {% for passage in source.audio_passages %}{% if not forloop.first %}<a href="{% citation_link passage.url finding_citation_origin case.pk 'Back to finding' %}">Open recording at {{ passage.start }}–{{ passage.end }} seconds</a>{% endif %}{% endfor %}
       {% include 'core/analysis/citation_context_link.html' with link=source.context_link only %}
     </div>
+    {% if source.original %}
+      <p class="muted">{{ source.kind_label }}{% if source.original.original_filename and source.original.original_filename != source.attachment_label %} · {{ source.original.original_filename }}{% endif %}{% if source.reported_source and source.reported_source != source.label %} · {{ source.reported_source }}{% endif %}</p>
+      {% if source.partial_extraction %}<p>Partial extraction</p>{% endif %}
+      {% if source.imported %}<p>Imported from {{ source.imported.source_document.title }} · Export row {{ source.imported.source_row }}</p>{% endif %}
+      {% if source.collected %}<p>Collected {{ source.collected|date:'j M Y, H:i T' }}</p>{% endif %}
+      <p class="muted">Added by {{ source.original.uploaded_by|history_name:case }} · {{ source.original.created_at|date:'j M Y, H:i T' }}</p>
+    {% endif %}
     {% if source.reported_sender %}<p class="muted">{{ source.reported_sender }}{% if source.reported_destination %} to {{ source.reported_destination }}{% endif %}{% if source.sent_at %} · {{ source.sent_at|date:'d M Y, H:i:s T' }}{% elif source.reported_day %} · Date only · <time datetime="{{ source.reported_day|date:'Y-m-d' }}">{{ source.reported_day|date:'d M Y' }}</time>{% endif %}</p>{% endif %}
     {% if source.coordinates %}
     <p class="muted">{{ source.coordinate_label }} · {{ source.coordinates.0 }}, {{ source.coordinates.1 }}{% if source.observed_at %} · {{ source.observed_at|date:'d M Y, H:i:s T' }}{% endif %}</p>
@@ -20,6 +27,9 @@
     {% if source.anchors %}<div class="analysis-source-anchors muted">{% include 'core/analysis/anchors.html' with anchors=source.anchors locators_only=focused_finding import_row=source.import_row %}</div>{% endif %}
     {% if focused_finding and run.operation == 'claim_comparison' and item.text %}
       <blockquote class="analysis-source-excerpt">{{ item.text }}</blockquote>
+    {% elif source.difference %}
+      {% load search_matches %}
+      <blockquote class="analysis-source-excerpt analysis-occurrence">{% highlight_match source.excerpt source.difference_start source.difference %}</blockquote>
     {% elif source.excerpt and source.excerpt != item.text or source.excerpt and focused_finding and run.operation == 'message_leads' %}
       <blockquote class="analysis-source-excerpt">{{ source.excerpt }}</blockquote>
     {% endif %}

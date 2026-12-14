@@ -1,0 +1,36 @@
+{% load history_actors %}
+<section class="analysis-section" aria-labelledby="source-review-heading">
+  <h2 id="source-review-heading">Shared source review</h2>
+  {% if item.source_review %}
+    {% with decision=item.source_review %}{% partial review %}{% endwith %}
+  {% else %}
+    <p>No investigator decision yet.</p>
+  {% endif %}
+  {% if earlier_reviews %}
+    <details class="disclosure" id="source-review-history"{% if request.GET.review_page %} open{% endif %}>
+      <summary>Earlier decisions · {{ earlier_reviews.paginator.count }}</summary>
+      <ul class="source-list">
+        {% for decision in earlier_reviews %}<li>{% partial review %}</li>{% endfor %}
+      </ul>
+      {% include 'ui/components/pagination.html' with page=earlier_reviews label='Earlier decision pages' query=request.GET parameter='review_page' anchor='source-review-history' only %}
+    </details>
+  {% endif %}
+  {% if historical_comparison %}
+    <p>Review closed for this earlier comparison. Open the latest version in Processing.</p>
+  {% elif can_edit %}
+    <form class="form-layout" method="post" action="{% url 'core:analysis:source_review' case.pk run.pk %}{% querystring run_query finding=item.number %}" novalidate data-unsaved-form>
+      {% csrf_token %}
+      <input type="hidden" name="revision" value="{{ item.source_review.pk }}">
+      {% include 'ui/components/form_fields.html' with form=review_form %}
+      <div class="form-actions">
+        <button class="button button-primary" type="submit">Save decision</button>
+        <a class="record-link" href="{{ item.url }}">Cancel</a>
+      </div>
+    </form>
+  {% endif %}
+</section>
+
+{% partialdef review %}
+  <p><strong>{{ decision.get_decision_display }}</strong> · {{ decision.reviewed_by|history_name:case }} · <time datetime="{{ decision.created_at|date:'c' }}">{{ decision.created_at|date:'j M Y, H:i:s T' }}</time></p>
+  <p>{{ decision.comment|linebreaksbr }}</p>
+{% endpartialdef %}

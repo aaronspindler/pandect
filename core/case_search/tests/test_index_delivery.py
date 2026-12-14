@@ -1,4 +1,3 @@
-import json
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
@@ -1303,18 +1302,12 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             endpoint = urlsplit(path)
             if endpoint.path == "/items":
                 filters = parse_qs(endpoint.query)
-                self.assertEqual(filters.get("source"), ["builtin"])
-                self.assertEqual(filters.get("per_page"), ["50"])
                 self.assertEqual(
-                    json.loads(filters["metadata_filter"][0]),
+                    filters,
                     {
-                        "filename": {
-                            "$in": [
-                                first.filename,
-                                second.filename,
-                                *(item.filename for item in missing),
-                            ]
-                        }
+                        "source": ["builtin"],
+                        "per_page": ["50"],
+                        "sort_by": ["modified_at"],
                     },
                 )
                 return [self.response(second), self.response(first)]
@@ -1332,9 +1325,7 @@ class HostedIndexDeliveryTests(TransactionTestCase):
         self.assertEqual(request.call_count, 4)
 
     @patch("core.case_search.cloudflare.request")
-    def test_status_listing_targets_old_due_receipts_missing_from_recent_page(
-        self, request
-    ):
+    def test_old_due_receipts_missing_from_recent_page_drain_by_id(self, request):
         items = self.stage_passages(12)
         old, recent = items[:10], items[10:]
         now = timezone.now()
@@ -1346,25 +1337,29 @@ class HostedIndexDeliveryTests(TransactionTestCase):
             items, ["status", "remote_id", "checked_at"]
         )
 
+        by_path = {cloudflare.item_path(item.remote_id): item for item in old}
+
         def inspect(current, method, path, **kwargs):
             self.assertEqual(current.pk, self.index.pk)
+            self.assertEqual(method, "GET")
             endpoint = urlsplit(path)
-            self.assertEqual((method, endpoint.path), ("GET", "/items"))
-            filters = parse_qs(endpoint.query)
-            if "metadata_filter" not in filters:
+            if endpoint.path == "/items":
+                filters = parse_qs(endpoint.query)
+                self.assertNotIn("metadata_filter", filters)
                 self.assertEqual(filters["sort_by"], ["modified_at"])
                 return [self.response(item) for item in recent]
-            self.assertEqual(
-                json.loads(filters["metadata_filter"][0]),
-                {"filename": {"$in": [item.filename for item in old]}},
-            )
-            return [self.response(item) for item in old]
+            self.assertTrue(kwargs["missing_ok"])
+            return self.response(by_path.pop(path))
 
         request.side_effect = inspect
+        for completed in range(4, 13, 2):
+            self.deliver()
+            self.assertEqual(self.items.filter(status="completed").count(), completed)
+            self.assertEqual(self.items.filter(status="poll").count(), 12 - completed)
+        self.assertFalse(by_path)
+        self.assertEqual(request.call_count, 15)
         self.deliver()
-
-        self.assertEqual(request.call_count, 2)
-        self.assertEqual(self.items.filter(status="completed").count(), 12)
+        self.assertEqual(self.index.status, "ready")
 
     @patch("core.case_search.cloudflare.request")
     def test_absent_recent_poll_receipt_waits_for_its_own_due_time(self, request):

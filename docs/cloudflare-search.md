@@ -185,9 +185,10 @@ receipt IDs and byte counts. Indexing can continue independently. The retry
 contains no query or passage text and never sends another provider request.
 
 With built-in storage, each case can upload four receipts at once, with privacy
-and external service policy checked per upload. The worker can check 50 recent
-item statuses, up to ten exact receipt filenames, and up to two additional
-items individually. Increasing
+and external service policy checked per upload. For multiple passages, the
+worker checks up to 50 recently modified items. Each delivery checks up to two
+due passages missing from that page by item ID. Other missing passages stay
+pending until checked. Increasing
 [local worker concurrency](background-tasks.md#local-worker-concurrency) can
 reduce queue wait for independent work. The per-case limit still applies.
 
@@ -271,11 +272,11 @@ available. A file may contribute only metadata.
 Reports that use an archived original stay out of the coverage totals until
 the original is restored. Archiving an export also excludes the messages,
 calls and vehicle locations it supplied, along with their call attachments,
-trips and analysis results. A message from
-overlapping screenshots counts once while at least one verified screenshot
-remains active. Archiving the evidence used to confirm its sent time also
-excludes the message until that evidence is restored. The imported records
-keep their own archive status in Evidence.
+trips and analysis results. A message from overlapping screenshots counts
+once while at least one verified screenshot remains active. The evidence
+used to confirm its sent time and any export that supplied that evidence
+must also be active. The imported records keep their own archive status in
+Evidence.
 
 If the inventory takes longer than one second to check, the page reports the
 incomplete check and keeps verified results. Refresh Processing to try again.

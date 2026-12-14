@@ -16,6 +16,8 @@ from image.analysis import MIN_OCR_WORD_SCORE
 
 
 def present(operation, items, formatter):
+    if operation == "image_similarity":
+        return [{"items": items}]
     groups = group_by_source(items)
     if operation == "image_metadata":
         for item in items:
@@ -61,9 +63,16 @@ def present(operation, items, formatter):
                 )
             ]
         for item in items:
+            if item.get("jurisdiction_clue"):
+                item["measurements"].extend(
+                    formatter({"Jurisdiction clue": item["jurisdiction_clue"]})
+                )
             prioritize_measurements(
                 item,
                 "Recognition status",
+                "Model reading",
+                "Alternative readings",
+                "Jurisdiction clue",
                 "Minimum word confidence (0–100)",
                 "Short OCR output",
             )

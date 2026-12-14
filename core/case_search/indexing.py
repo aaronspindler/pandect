@@ -97,7 +97,12 @@ def refresh_vehicle_trips(case, vehicle_ids):
 
 
 def result_published(result):
-    if result.run.operation in ("evidence_chat", "narrative_relationships"):
+    if result.run.operation in (
+        "evidence_chat",
+        "narrative_relationships",
+        "qr_codes",
+        "image_similarity",
+    ):
         return
     index_id = (
         HostedSearchIndex.objects.filter(case_key=result.case_id, retired=False)
@@ -174,7 +179,7 @@ def search_index_state(case):
     return index, status, code
 
 
-def search_index_status(case, *, count_passages=True, count_sources=False):
+def search_index_status(case, *, count_passages=True):
     index, status, code = search_index_state(case)
     recheck = getattr(index, "recheck", None)
     if code == "search_unavailable":
@@ -188,21 +193,20 @@ def search_index_status(case, *, count_passages=True, count_sources=False):
     counts = {"documents": 0, "passages": 0}
     sources_in_scope = None
     if index:
-        items = HostedSearchItem.objects.filter(source__index=index)
-        indexed = Q(status__in=("completed", "check"))
-        if count_passages or count_sources:
-            try:
-                with timed_query(seconds=1, error_code="search_coverage_timeout"):
-                    coverage, categories = source_coverage(case, index)
-            except AnalysisError:
-                counts["coverage_incomplete"] = True
-            else:
-                sources_in_scope = coverage.total()
-                counts["coverage"] = coverage
-                counts["categories"] = categories
-                counts["documents"] = coverage["indexed"] + coverage["partial"]
+        try:
+            with timed_query(seconds=1, error_code="search_coverage_timeout"):
+                coverage, categories = source_coverage(case, index)
+        except AnalysisError:
+            counts["coverage_incomplete"] = True
+        else:
+            sources_in_scope = coverage.total()
+            counts["coverage"] = coverage
+            counts["categories"] = categories
+            counts["documents"] = coverage["indexed"] + coverage["partial"]
         if count_passages:
             # These are local passage receipts. Discovery may still add to them.
+            items = HostedSearchItem.objects.filter(source__index=index)
+            indexed = Q(status__in=("completed", "check"))
             counts.update(
                 items.aggregate(
                     passages=Count("pk", filter=indexed),
@@ -223,8 +227,6 @@ def search_index_status(case, *, count_passages=True, count_sources=False):
                 or HostedSearchSource.objects.filter(index=index, dirty=True).exists()
                 or HostedSearchRefresh.objects.filter(index=index).exists()
             )
-        elif not count_sources:
-            counts["passages"] = int(items.filter(indexed).exists())
     return {
         "status": status,
         "label": {

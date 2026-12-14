@@ -32,7 +32,11 @@ from core.analysis.errors import AnalysisError
 from core.analysis.execution import requires_inference
 from core.analysis.navigation import citation_context_links, retained_finding_url
 from core.analysis.operations import OPERATIONS
-from core.analysis.passages import add_passage_link, with_cited_original_text
+from core.analysis.passages import (
+    add_passage_link,
+    needs_passage_content,
+    with_cited_original_text,
+)
 from core.analysis.presentation import participant_names, participant_text
 from core.analysis.projection import finding_values, is_timing_only
 from core.analysis.published import (
@@ -40,8 +44,10 @@ from core.analysis.published import (
     SUCCESSFUL,
     archived_result_ids,
     earlier_identifier_rules,
+    earlier_plate_warning,
     latest_successful_run_id,
     latest_successful_run_ids,
+    unqualified_identifiers,
 )
 from core.analysis.ranking import rank_findings
 from core.analysis.sources import original_text_range
@@ -80,6 +86,22 @@ def raw_finding_item(data_field="result__data"):
         function="jsonb_extract_path",
         output_field=JSONField(),
     )
+
+
+def _passage_items(case, findings, runs):
+    """Fetch only missing canonical items that need an exact quotation check."""
+    items = {
+        finding.pk: getattr(finding, "raw_item", None)
+        for finding in findings
+        if needs_passage_content(runs[finding.run_id].operation, finding.label)
+    }
+    if missing := [key for key, item in items.items() if item is None]:
+        items.update(
+            AnalysisFinding.objects.filter(
+                case=case, result__case=case, result__run__case=case, pk__in=missing
+            ).values_list("pk", raw_finding_item())
+        )
+    return items
 
 
 @transaction.atomic
@@ -218,7 +240,7 @@ class CatalogueForm(FindingScopeForm):
         ]
         methods = set(
             AnalysisRun.objects.filter(case=case)
-            .exclude(operation__in=OPERATIONS)
+            .exclude(operation__in=(*OPERATIONS, "identifier_link"))
             .order_by()
             .values_list("operation", flat=True)
             .distinct()
@@ -234,6 +256,15 @@ class CatalogueForm(FindingScopeForm):
                 key=lambda choice: choice[1],
             ),
         ]
+
+
+def identifier_queryset(case, filters):
+    """Apply the same exclusions to comparison, ranking and link review."""
+    return (
+        finding_queryset(case, filters)
+        .exclude(match_kind="")
+        .exclude(unqualified_identifiers(case))
+    )
 
 
 def finding_queryset(
@@ -309,6 +340,7 @@ def finding_queryset(
 def resolved_findings(case, findings, *, with_content=False):
     """Resolve one page of citations; request content only for exact passage readers."""
     from core.analysis.address_estimates import require_current_geocode_reviews
+    from core.analysis.important import has_available_citations
     from core.analysis.source_resolution import SourceResolutionCache, resolve_inputs
 
     findings = list(findings)
@@ -327,17 +359,31 @@ def resolved_findings(case, findings, *, with_content=False):
             "created_at",
         )
     }
+    passages = _passage_items(case, findings, runs)
+    passage_runs = {
+        finding.run_id
+        for finding in findings
+        if not with_content and finding.pk in passages
+    }
     cache_options = {
         "with_content": with_content,
         "active_only": True,
         "check_files": with_content,
     }
-    cache = SourceResolutionCache(case, **cache_options)
+    page_cache = SourceResolutionCache(case, **cache_options)
+    passage_cache = SourceResolutionCache(case, active_only=True, check_files=False)
     try:
-        cache.prepare([source for run in runs.values() for source in run.inputs])
+        page_cache.prepare(
+            [
+                source
+                for run in runs.values()
+                if run.pk not in passage_runs
+                for source in run.inputs
+            ]
+        )
     except Http404, ValueError, TypeError, KeyError, forms.ValidationError:
         # A corrupt historical reference must not prevent valid neighbouring rows.
-        cache = SourceResolutionCache(case, **cache_options)
+        page_cache = SourceResolutionCache(case, **cache_options)
     references = {}
     for reference in AnalysisFindingSource.objects.filter(
         case=case, finding__in=findings
@@ -348,6 +394,7 @@ def resolved_findings(case, findings, *, with_content=False):
     checked = {}
     for finding in findings:
         run = runs[finding.run_id]
+        cache = passage_cache if run.pk in passage_runs else page_cache
         if run.pk not in checked:
             try:
                 sources = resolve_inputs(
@@ -369,6 +416,8 @@ def resolved_findings(case, findings, *, with_content=False):
         sources, warning = checked[run.pk]
         if not warning and earlier_identifier_rules(run):
             warning = IDENTIFIER_WARNINGS.get(finding.label, "")
+        if not warning:
+            warning = earlier_plate_warning(run)
         cited = references.get(finding.pk, {})
         unavailable = sources is None or not cited or not cited.keys() <= sources.keys()
         if not unavailable:
@@ -386,6 +435,13 @@ def resolved_findings(case, findings, *, with_content=False):
                     (sources[key].attachment or sources[key].item).sha256,
                 )
                 for key, reference in cited.items()
+            )
+        if not unavailable and finding.pk in passages:
+            item = passages[finding.pk]
+            unavailable = (
+                not has_available_citations(run.operation, item, sources)
+                or item["label"] != finding.label
+                or set(item["source_ids"]) != cited.keys()
             )
         cited_sources = (
             []
@@ -449,7 +505,7 @@ def marked_finding(case):
 
 
 def finding_rows(case, findings, *, show_weak=False, navigation=None, comparison=False):
-    """Resolve only the page, without fetching canonical result payloads."""
+    """Present a page of verified previews without loading entire finding results."""
     rows = []
     single_citations = []
     resolved = resolved_findings(case, findings)
@@ -554,6 +610,13 @@ def finding_rows(case, findings, *, show_weak=False, navigation=None, comparison
                     add_passage_link(
                         row, finding, run, cited_sources[0], comparison=comparison
                     )
+                    if comparison and run.operation == "entities":
+                        row["identifier_run"] = run
+                        row["identifier_input"] = next(
+                            entry
+                            for entry in run.inputs
+                            if entry["id"] == cited_sources[0].id
+                        )
         rows.append(row)
     if single_citations:
         context_links = citation_context_links(

@@ -201,7 +201,7 @@ def results(request, case_id):
     if incomplete:
         context["notice"] = NOTICES["search_storage_unavailable"]
     elif not context.get("notice") and valid:
-        index = search_index_status(case, count_passages=False, count_sources=True)
+        index = search_index_status(case, count_passages=False)
         context["notice"] = coverage_notice(index)
         incomplete = index.get("coverage_incomplete") or index["reason"]
     if incomplete and not context.get("rows"):

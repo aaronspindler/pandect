@@ -1469,6 +1469,8 @@ class InvestigationMapBrowserTests(BrowserLiveServerTestCase):
             page.get_by_role(
                 "link", name="Show address-only observations", exact=True
             ).click()
+            # The map appears above the lookup links on window load.
+            page.wait_for_url(trip_url + "?view=estimates#trip-list")
             expect(
                 page.get_by_role(
                     "heading", name="Address-only observations", exact=True

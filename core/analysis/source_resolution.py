@@ -12,6 +12,7 @@ from core.analysis.batch_progress import preparation_error_code
 from core.analysis.dependencies import validate_references
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import PAIR_MESSAGE_OPERATIONS, SCREENSHOT_MESSAGES
+from core.analysis.published import published_passages
 from core.analysis.source_limits import check_operation_source_limits
 from core.analysis.sources import Source
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
@@ -158,6 +159,22 @@ class SourceResolutionCache:
             raise AnalysisError("source_unavailable")
 
 
+def _check_claim_extractions(case, sources, prior_results):
+    # Claims store an interpretation and ranges, not the quoted text. Compare
+    # any separately retained passages without reading a second copy of them.
+    versions = {s.derived_result_id for s in sources if s.derived_result_id}
+    passages = published_passages(case).filter(result_id__in=versions)
+    hashes = passages.values_list("result_id", "item_index", text_sha256("text"))
+    for result_id, index, digest in hashes.iterator(chunk_size=500):
+        items = prior_results[str(result_id)].data.get("items", [])
+        text = items[index].get("text") if index < len(items) else None
+        if (
+            not isinstance(text, str)
+            or hashlib.sha256(text.encode()).hexdigest() != digest
+        ):
+            raise AnalysisError("source_changed")
+
+
 def resolve_inputs(
     run,
     case,
@@ -195,12 +212,28 @@ def resolve_inputs(
         run_id=run.pk,
         require_current_review=require_current_review,
         cache=cache,
+        check_transcripts=run.operation == "recording_comparison",
     )
+    if run.operation == "document_comparison" and cache.with_content:
+        from document.analysis.comparison import validate_selection
+
+        try:
+            validate_selection(sources, cache.prior_results)
+        except ValidationError as error:
+            if run._state.adding:
+                raise
+            raise AnalysisError(preparation_error_code(error)) from error
+    if run.operation == "content_events" and cache.with_content:
+        _check_claim_extractions(case, sources, cache.prior_results)
     if run.operation in PAIR_MESSAGE_OPERATIONS and any(
         source.kind == "text-message" and source.item.recipient_id is None
         for source in sources
     ):
         raise AnalysisError("direct_messages_required")
+    if run.operation == "recording_comparison":
+        from audio.analysis.recordings import prepare_recordings
+
+        prepare_recordings(sources, cache.prior_results)
     if (
         run.operation == "session_summaries"
         and "_saved_session_range" in run.parameters
@@ -212,8 +245,12 @@ def resolve_inputs(
         source.item.is_archived for source in sources
     ):
         raise AnalysisError("source_archived")
-    if run.operation in {"question_synthesis", "sighting_group"}:
+    if run.operation in {"question_synthesis", "sighting_group", "identifier_link"}:
         validate_references(run, sources, case, cache=cache, depth=finding_depth)
+        if run.operation == "identifier_link" and cache.with_content:
+            from core.analysis.identifier_links import require_anchor
+
+            require_anchor(case, run, sources)
     elif run.operation == "journey_claims":
         from geo.journey_claim_checks import check_comparison_inputs
 
@@ -250,7 +287,13 @@ def resolve_processing_inputs(run, case, *, material_checked=False, cache=None):
 
 
 def resolve_snapshots(
-    inputs, case, *, run_id=None, require_current_review=True, cache=None
+    inputs,
+    case,
+    *,
+    run_id=None,
+    require_current_review=True,
+    cache=None,
+    check_transcripts=False,
 ):
     """Resolve exact retained references without constructing a fictitious run."""
     sources = []
@@ -337,19 +380,23 @@ def resolve_snapshots(
         segments = []
         if selected.get("result_id"):
             result_id = selected["result_id"]
-            if result_id not in prior_results:
+            if result_id not in prior_results or (
+                check_transcripts
+                and not hasattr(prior_results[result_id], "transcript_sha256")
+            ):
                 try:
-                    prior = (
-                        AnalysisResult.objects.select_related("run")
-                        .defer(
-                            "provenance", *(["data"] if not cache.with_content else [])
-                        )
-                        .get(
-                            pk=result_id,
-                            case=case,
-                            run__case=case,
-                            run__status__in=("complete", "partial", "empty"),
-                        )
+                    results = AnalysisResult.objects.select_related("run").defer(
+                        "provenance", *(["data"] if not cache.with_content else [])
+                    )
+                    if check_transcripts:
+                        from audio.analysis.recordings import with_transcript_digest
+
+                        results = with_transcript_digest(results)
+                    prior = results.get(
+                        pk=result_id,
+                        case=case,
+                        run__case=case,
+                        run__status__in=("complete", "partial", "empty"),
                     )
                     if prior.run.pk == run_id:
                         raise AnalysisError("invalid_source_chain")
@@ -372,6 +419,11 @@ def resolve_snapshots(
                     raise AnalysisError("source_unavailable") from None
                 prior_results[result_id] = prior
             prior = prior_results[result_id]
+            if check_transcripts and (
+                not prior.transcript_sha256
+                or prior.transcript_sha256 != selected.get("transcript_sha256")
+            ):
+                raise AnalysisError("source_changed")
             if prior.run.pk == run_id:
                 raise AnalysisError("invalid_source_chain")
             matching = {
