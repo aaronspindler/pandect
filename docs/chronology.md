@@ -30,8 +30,8 @@ evidence. A **Collected** entry dates acquisition. Its original also appears und
 
 | Entry | How to read it |
 | --- | --- |
-| Conversation instance | Opens the exact saved inferred session for the reported people. The first message on the selected day determines its position. Multi-day instances distinguish the day's messages from the full session. Summary previews label full or partial coverage. Without a saved summary the preview quotes the first message on that day. Distinct overlapping instances retain a **Multiple groupings** label. |
-| Message or call | A timed message outside a valid saved instance has its own row. Phone calls and FaceTime show the reported start and a calculated end when the original supplies a duration. |
+| Inferred session | Opens the exact saved inferred session for the reported people. The first message on the selected day determines its position. Multi-day sessions distinguish the day's messages from the full session. Summary previews label full or partial coverage. Without a saved summary the preview quotes the first message on that day. Distinct overlapping sessions retain a **Multiple groupings** label. |
+| Message or call | A timed message outside a valid saved session has its own row. Phone calls and FaceTime show the reported start and a calculated end when the original supplies a duration. |
 | Possible trip | Shows the vehicle, first and last reported places and times, and the number of supporting observations. Overnight trips appear on each day they overlap. Open the trip to inspect its observations. |
 | Location observation | Shows the reported place and any person or vehicle explicitly linked to it. Individual vehicle observations remain visible when a current trip does not cover them. |
 | Collected | Shows the source's recorded collection time. For example, a photo collected on Tuesday appears as **Collected** on Tuesday. A source with both an event time and a collection time can have two entries. |
@@ -42,7 +42,7 @@ People filters use the explicit investigator links. Calls held in import review
 for an unresolved timestamp do not appear in the dated timeline.
 
 Only timed originals and their saved [conversation
-instances](evidence.md#reading-conversations) or [possible
+sessions](evidence.md#sessions-and-summaries) or [possible
 trips](analysis-locations.md#automatic-vehicle-trips) place events on the timeline.
 Upload times and extracted date strings cannot establish when an event occurred.
 

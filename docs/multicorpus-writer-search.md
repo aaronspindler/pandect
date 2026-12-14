@@ -1,5 +1,11 @@
 # Leave-one-dataset-out writer searches
 
+This experiment tests a filter and a new ranking against the
+[version 4 rule used in the case workspace](analysis-communications.md#reading-the-result).
+The experimental results below do not change how Pandect chooses a lead.
+
+## Results across four datasets
+
 Filtering the current rule's lead retained **12 of 14 correct leads** and
 removed **12 of 31 absent-writer false leads**. The filter introduced zero
 new leads. Across 672 held-out searches per condition, the absent-writer

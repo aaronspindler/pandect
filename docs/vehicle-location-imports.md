@@ -136,11 +136,14 @@ Completed-batch retries add no rows.
 
 ## Link a miTrail Detailed History export
 
-In miTrail, run **Asset Location - Detailed History** for the relevant devices
-and dates. Enable **Latitude** and **Longitude** under **Select columns** and
-download the CSV. Leave **Serial Number**, **Created Time**, and **Received
-Time** enabled. Use the displayed report timezone for this export.
-**Gps Age** and **Time Summary** are optional.
+Use this separate operator workflow to add reported positions to observations
+already imported from the nine-column Asset Location CSV. In miTrail, run
+**Asset Location - Detailed History** for the relevant devices and dates.
+Under **Select columns**, include **Asset**, **Serial Number**, **Address**,
+**Speed**, **Heading**, **Trigger**, **Longitude**, **Latitude**, **Created
+Time** and **Received Time**. Only **Gps Age** and **Time Summary** are
+optional. Download the CSV with each selected header exactly once and use the
+displayed report timezone.
 
 The local operator command previews matches and reports aggregate counts.
 Supply the case UUID and an active, verified owner or editor's account UUID.
@@ -159,16 +162,17 @@ and 100 MiB in total, subject to the installation's file-size limit.
 A match requires one active, address-only import observation in the same
 case with the same device serial, Created Time, Received Time, address,
 speed, heading, and trigger. Both timestamps must resolve unambiguously in
-the supplied timezone. The command skips missing or invalid coordinates,
+the supplied timezone. Coordinates must be exactly representable at six
+decimal places. The command skips missing or invalid coordinates,
 conflicting points, unmatched rows, and ambiguous observations. Repeat
 deliveries of the same point reuse the existing link. Each link records the
 retained CSV row and original observation checksum.
 
 If the case owner has verified a fixed discrepancy between the export and
 retained timestamps, use `--observation-time-offset-minutes` with the signed
-number of minutes to add to both new CSV timestamps for comparison. Preview
-only the affected exports together. Pandect records the offset on each link.
-Both originals retain their timestamps and checksums.
+number of minutes (−1,440 to +1,440) to add to both new CSV timestamps for
+comparison. Preview only the affected exports together. Pandect records the
+offset on each link. Both originals retain their timestamps and checksums.
 
 The observation's **Info** and the linked trip source show the reported miTrail
 position and its CSV source. Trips can plot these coordinates in place of a

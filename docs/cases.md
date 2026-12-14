@@ -6,7 +6,9 @@ collaboration, invitations, and settings.
 ## Investigator workflow
 
 With a verified account, choose **All cases → Create case** and enter a name.
-You become the owner. Opening, creating or joining a case leads to **Case Tools**,
+You become the owner. Before adding material, review the
+[external services setting](#external-ai-and-hosted-search).
+Opening, creating or joining a case leads to **Case Tools**,
 with links to pending reviews, failed work, **Review top findings**,
 case workspaces, reports and **Latest records**. The case list
 shows your role and any saved description alongside each name. **Cancel** on
@@ -17,13 +19,13 @@ case dates and any saved description.
 
 **Search this case** uses the private Cloudflare AI Search index when enabled.
 Results link back to current case sources. Browsing and structured filters
-remain available with external AI disabled. See the [investigator
+remain available with external services disabled. See the [investigator
 interface](interface-design.md) for navigation and shortcuts.
 
 Viewers inspect material and download originals. Editors also add/edit records
 and archive/restore evidence. Owners manage access and delete people, vehicles,
 or the case, subject to retained-evidence protections. Product users need no staff
-status or model permissions. See [maps](maps.md) for Map coverage and privacy.
+status or model permissions. See [maps](maps.md) for map coverage and privacy.
 
 Private pages are served without caching. Back and Forward recheck access
 before displaying a private page. When the workspace detects a session or role
@@ -32,7 +34,7 @@ change, it clears the previous contents and offers **All cases**.
 ### Transfer a case
 
 On an [installation with case transfer enabled](operations.md#case-transfer),
-the verified owner opens **Case settings → Export case**. Review the inventory
+the verified owner opens **Case settings → Case data → Export case**. Review the inventory
 and any unfinished work that will stay on the source, then choose **Prepare
 export**. Save the recovery code separately from the encrypted `.pandect`
 package. Pandect shows the code once. Use **Copy recovery code** where
@@ -44,8 +46,9 @@ case and unsubmitted work remain available.
 Large cases use a newer encrypted package format. Check that the destination
 supports version 2 and has enough capacity for the package and its expanded
 metadata. Packages with investigator-confirmed conversation matches require
-a destination that supports those matches. They carry retained memberships and
-decision attribution. See [case transfer limits](operations.md#case-transfer).
+a destination that supports those matches. The package records which
+messages were matched and who confirmed each match. See
+[case transfer limits](operations.md#case-transfer).
 
 On the destination, sign in to a verified account and choose **All cases →
 Import case**. Check the receiving hostname and upload limit. Upload the
@@ -141,7 +144,7 @@ case** opens a named confirmation listing affected records, including archived
 evidence, linked social accounts and points of interest, chats and Important
 item notes. Counts for unfinished Instagram imports and staged files appear
 without exposing draft contents. Pandect rechecks the reviewed inventory at
-confirmation. If they have changed, review the updated inventory and confirm
+confirmation. If it has changed, review the updated inventory and confirm
 again. Larger deletions continue in the background. The worker rechecks
 the same inventory before removal. If it changed or an older request lacks
 a review signature, Pandect stops deletion and restores access for a new review.
@@ -155,25 +158,35 @@ limits.
 
 ## External AI and hosted search
 
-New cases can use configured external services. Existing cases keep their
-previous on or off setting, and imported cases start with external services off.
-Case owners can change the setting under **Case settings → External services**.
-That section shows configured destinations and what they may receive. Use
-**Models by task** to choose AI models and reasoning effort. When Cloudflare AI
-Search is configured, Pandect prepares one private index per enabled case.
+**External services** starts **on** for new cases and **off** for
+[imported cases](#transfer-a-case). Upgrades preserve an existing switch
+setting. The operator's [air-gap setting](operations.md#air-gap-mode) overrides
+every case without changing that preference.
+
+Owners can open **Case settings → External services → Configured destinations**
+to review recipients and what they may receive. The case switch applies to
+all optional external services together. Use **Models by task** to choose AI
+models and reasoning effort. When Cloudflare AI Search is configured, Pandect
+prepares one private index per enabled case.
 For [R2-backed search](cloudflare-search.md#use-r2-for-bulk-indexing), the
 destinations list also shows where the derived passages are staged.
 See [indexed material](cloudflare-search.md) and
 [Evidence chat context](cloudflare-agent.md#investigation-and-recovery).
 
-**Disable external services** stops new case transfers for model processing,
+**Disable external services** stops new requests for model processing,
 hosted search, Evidence chat, external geographic lookups, browser map tiles,
-public account scans, and invitation email. Pending work from the previous
-setting cannot resume against the new one. Saved results, chats, original
-evidence, and local processing remain usable. Data already sent stays subject
-to the provider's retention. Cloudflare index cleanup pauses until transfers
-are enabled again. The operator's [air-gap setting](operations.md#air-gap-mode)
-overrides every case.
+public account scans, and invitation email. Re-enabling services creates a
+new settings revision. Requests tied to the old revision need a fresh check
+before any further transfer. Saved results, chats, originals and local
+processing remain usable. The provider's retention rules still apply to data
+already sent. [Index cleanup](cloudflare-search.md#recovery-and-withdrawal)
+pauses while external services are off for that case.
+
+The installation keeps using its configured
+[private media storage](operations.md#private-cloudflare-r2-media-storage),
+including R2 reads and writes. The operator controls account verification
+mail and the optional [request audit](request-activity.md) separately.
+That audit can retain uploaded files even after the case is deleted.
 
 On upgrade, Pandect retains earlier destination approvals as history. Resubmit
 unfinished external work if its old approval no longer matches the current
@@ -192,6 +205,14 @@ reported sender identifiers and source references through that route.
 Turning off automatic reports stops new daily requests. Case members keep
 access to counts and current saved reports. Turning off external services also
 stops new requests. See [Daily breakdown](evidence.md#daily-breakdown).
+
+**Automatically look for message leads** is a separate choice in the same
+form. It can send existing and new message text, reported times and participant
+references to the configured model. Both automatic options start off for new
+cases. When upgrading from per-destination approvals, the
+[case settings migration](../cases/migrations/0019_case_external_services.py)
+preserves automatic message leads for enabled cases with a matching grant
+from the current owner. See [automatic message leads](analysis-communications.md#automatic-message-leads).
 
 ## Account settings
 
@@ -226,8 +247,8 @@ timestamps; analysis grouped explicitly by UTC hour/weekday keeps that basis.
 
 ## Invitations
 
-In **Settings → Invite collaborator**, enter an email and choose Viewer (default)
-or Editor. Recipients need an account with the invited email verified.
+In **Case settings → Case access → Invite collaborator**, enter an email and
+choose Viewer (default) or Editor. Recipients need an account with the invited email verified.
 `PANDECT_ALLOW_SIGNUPS` defaults to `true`; closed registration requires an
 operator-provisioned account. Invitations do not bypass registration. Acceptance
 requires POST and resumes after sign-in/verification; opening a link grants no access.
@@ -237,8 +258,10 @@ Links expire after seven days. **Edit role** changes a current member's access.
 invalidates the previous token. Owners can also resend or revoke an invitation.
 Invite mail uses shared owner, case, recipient, and installation limits, with a
 one-minute resend cooldown. A limited action keeps the pending link and access
-role. Mail failure keeps an actionable pending invitation. Check SMTP before
-resending.
+role. If delivery fails, the invitation stays pending. Check
+[external services](#external-ai-and-hosted-search) and the installation's
+[mail configuration](operations.md#invitations-mail-and-private-logs) before
+choosing **Resend invitation**.
 Sent invitations show that acceptance is still outstanding. Delivery failures
 and expired links remain visible. Accepted and revoked records appear under
 **Invitation history**, 25 per page. `PANDECT_PUBLIC_ORIGIN` supplies email link origins.
@@ -381,4 +404,4 @@ user model. Follow the [upgrade procedure](operations.md#upgrades-and-hosted-dep
 
 `cases.permissions` scopes product requests independently of staff/model
 permissions. Requests and [background analysis](analysis.md) must check current
-access. Public APIs and ownership transfer remain planned.
+access. Pandect provides no public case API or in-place ownership transfer.

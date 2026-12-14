@@ -95,8 +95,9 @@ Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
 
 People and Vehicles use whole-row links. Link directly to related evidence
 from a person’s profile. Group writing actions together. After a Sherlock
-decision keep the filter and focus the next undecided candidate when available. Their forms pair short fields when
-space permits and give long fields and the linked error summary full width.
+decision keep the filter and focus the next undecided candidate when available.
+On person and vehicle forms, pair short fields when space permits and give
+long fields and the linked error summary full width.
 Long single-choice lists in standard fields have a local filter. Typing keeps
 the current choice, even when it falls outside the matches. Enter moves focus
 to the list. Choosing a record restores all choices. Without JavaScript the
@@ -131,7 +132,8 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   and **Download original**. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
   **Analysis history**, and the Evidence list page independently.
-- **Info** holds supporting provenance, integrity, saved descriptions, notes, and history.
+- **Info** holds provenance, integrity, saved descriptions and history.
+  Keep [dated notes](cases.md#important-items) with the Important controls.
   Announce the result of **Copy checksum** even after in-place navigation.
   Give it a named keyboard focus stop for long content. For active evidence,
   owners and editors can **Edit details**, **Analyze evidence**, and **Mark
@@ -253,7 +255,9 @@ For assisted HTML and Instagram imports, allow ten seconds for a manifest
 and three minutes for each upload, including its receipt. On timeout, restore
 the retry controls. Reuse the submission identity and check staged attachments
 again so confirmed files can be skipped.
-Keep an investigator’s staged imports and failures private to that editor.
+Limit [Instagram reviews](analysis-communications.md#instagram-message-imports)
+and their failures to the account that started them. Other workflows use
+case access. For example, another owner or editor can finish a vehicle import.
 See the [vehicle](vehicle-location-imports.md),
 [message](analysis-communications.md#message-csv-imports), and
 [call](evidence.md#call-history-csv-import) workflows.
@@ -441,6 +445,8 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
   **About this report**. Totals cover the full filtered scope. Paginate grouped
   and long structured lists independently and keep complete downloads available.
 
+### Trips and maps
+
 **Trips** keeps **Vehicle** and **Jump to date** visible above the trip map and
 history. A date jump previews the first overlapping trip in the displayed
 timezone. If there are no matches, the investigator can preview another trip
@@ -452,8 +458,9 @@ history, coverage gaps and POIs paginate separately.
 **By day** pairs a stationary map with a chronological list for one local date.
 Match each trip’s number and color on both surfaces. Keep the current map area
 while the reader changes dates or filters, provide **Only this trip** for shared
-routes and **Fit day** to bring the selection into view. On small screens pin
-the map above the list only when the reader still has room to use both. See
+routes and **Fit selected trips** to bring the selection into view. On small
+screens pin the map above the list only when the reader still has room to use
+both. See
 [Trips and the investigation map](maps.md).
 
 ## Collaboration and request behavior

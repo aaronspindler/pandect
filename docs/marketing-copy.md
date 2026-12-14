@@ -42,8 +42,10 @@ cited answers into one private workspace. [Explore Pandect](https://openpandect.
 
 ## Investigation workflows
 
-Use the scenario notes and source links for incident, OSINT, communications,
-and vehicle/location copy. [Investigation workflows](marketing.md#investigation-workflows)
+Use the [scenario notes and source links](marketing.md#investigation-workflows)
+for the North Quay warehouse, vehicle locations, messages and photos, and
+public procurement. The [topic guides](marketing.md#topic-guides) cover
+additional fictional cases.
 
 ## Editorial boundaries
 

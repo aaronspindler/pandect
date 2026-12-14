@@ -1,8 +1,9 @@
 # Local inference qualification — 29 October 2026
 
 Historical trial only; it does not qualify current code, runtimes, or deployment.
-The [local inference guide](../local-analysis.md) owns current procedures. Named
-local artifacts are outside the repository.
+For current behavior, see [analysis on the host](../local-analysis.md) and
+[external model configuration](../analysis.md#external-ai-configuration).
+Named local artifacts are outside the repository.
 
 Four text paths and transcription completed with real pinned engines and
 verified models; question synthesis was not yet implemented or qualified.

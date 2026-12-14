@@ -68,9 +68,10 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - `/health/` checks database connectivity without returning secrets or case data.
 - `core/` owns abstract evidence/file models, the evidence workspace, durable
   analysis runs and results, artifacts, shared source resolution, inference
-  adapters, and job orchestration. `core.evidence`, `core.analysis`, and
-  `core.evidence_chat` organize this code within the same Django app. The
-  `SavedSelection` table preserves references from retired selection records.
+  adapters, and job orchestration. The same Django app owns the `core.evidence`,
+  `core.important`, `core.analysis`, `core.case_search` and `core.evidence_chat`
+  packages. The `SavedSelection` table preserves references from retired
+  selection records.
   Operational task records lack case authorization, so Core disables global
   queue administration.
 - `text/`, `image/`, `audio/`, and `document/` own their concrete evidence models,
@@ -78,7 +79,8 @@ See [background workers](background-tasks.md) for queue routing and recovery.
 - `geo/` owns location/person-location/vehicle-location evidence, points of
   interest, maps, geocoding, geographic analysis, and vehicle-location CSV imports.
 - `phone/` owns message and call evidence, call additions, communication
-  context, CSV imports, conversation grouping, and communication analysis.
+  context, call history CSV imports, message imports from CSV, HTML, Instagram
+  and screenshots, conversation grouping, and communication analysis.
 - `people/` and `vehicle/` own case-scoped person and vehicle records. These are
   investigator-maintained entities, not evidence subclasses. `socialmedia/` owns
   reported social accounts linked to people. `video/` is a registered
@@ -113,7 +115,7 @@ and empty Redis broker. The baseline offers no in-place data conversion or
 until an operator authorizes replacement or removal. For existing domain-app
 databases, follow the [in-place upgrade procedure](operations.md#upgrades-and-hosted-deployment).
 
-### Dependency boundaries
+## Dependency boundaries
 
 Domain models inherit from `core.models` and reference `cases.Case`. Core model,
 form, storage, and parser contracts do not import domain registries. Explicit
@@ -121,7 +123,7 @@ registries compose domain models/forms/readers and processing callables at the
 application layer; there is no plugin autodiscovery. Shared file cleanup runs
 only after transaction commit, with receivers registered by the owning apps.
 
-### Application services
+## Application services
 
 Keep multi-step domain workflows in focused modules in the owning app. Views,
 admin hooks, task functions, and management commands adapt requests, model
@@ -145,18 +147,23 @@ stay with its entry point.
 | Batch submission, preparation and checkpoints | `core.analysis.batch_submission`, `core.analysis.bulk`, `core.analysis.batch_progress` |
 | Analysis input snapshots, source resolution, and result validation | `core.analysis.source_selection`, `core.analysis.source_resolution`, `core.analysis.result_validation` |
 | Sighting review and address estimate selection | `core.analysis.sightings`, `core.analysis.address_estimates` |
-| Evidence Chat submission, retry, and recovery | `core.evidence_chat.services` |
-| Evidence Chat delivery, saved progress, and exhaustive review | `core.evidence_chat.jobs`, `core.evidence_chat.checkpoints`, `core.evidence_chat.full_review` |
+| Evidence chat submission, retry, and recovery | `core.evidence_chat.services` |
+| Evidence chat delivery, saved progress, and exhaustive review | `core.evidence_chat.jobs`, `core.evidence_chat.checkpoints`, `core.evidence_chat.full_review` |
 | Vehicle CSV retention, preparation, and publication | `geo.vehicle_import_jobs` |
 | Plan comparison source review and submission | `geo.journey_claim_requests` |
 | Call additions and conversation summary requests | `phone.call_attachments`, `phone.instance_summaries` |
-| Message export intake and atomic publication | `phone.imessage_imports`, `phone.message_import_publication` |
+| Call history CSV preparation and publication | `phone.call_history_jobs` |
+| Message CSV and HTML intake and publication | `phone.imessage_imports`, `phone.message_import_publication` |
+| Instagram thread review and publication | `phone.instagram_imports`, `phone.instagram_publication` |
+| Screenshot message review and publication | `phone.screenshot_imports` |
+| Evidence packet selection, preview and download | `core.evidence.packet` |
 | Writing samples, full-search requests and retained analysis | `text.analysis.writing_samples`, `text.writing_requests`, `text.analysis.writing_runs` |
 | Text claim source review and quotation matching | `text.claim_comparison_requests` |
 
-Case routes are owned by the investigation list and lifecycle, settings,
-search settings, and collaboration modules in `cases`. Evidence routes
-live in `core.evidence.intake_views`, `workspace_views`, and `record_views`.
+[Case routes](../cases/urls.py) cover the investigation lifecycle, transfers,
+settings, collaboration and activity. Cross-case search delegates to
+`core.case_search.views`. Evidence intake, workspace and record views live
+in `core.evidence`.
 The analysis URL configuration points to the adapters for submission,
 reprocessing, saved runs, reports, and private outputs.
 `core.analysis.submission_views` carries source selections and unfinished
@@ -182,7 +189,7 @@ case. Analysis batches and vehicle imports use separate record IDs for links and
 queued deliveries. See [upgrade and rollback](operations.md#upgrades-and-hosted-deployment)
 for schema compatibility.
 
-### Search and processing
+## Search and processing
 
 `core.case_search.policy` checks access to the current index before interactive
 and background searches. `core.case_search.notices` owns the messages readers see.
@@ -230,11 +237,13 @@ Geographic services keep their independently configured destinations. Domain
 or parameters. Core dispatches reports; phone owns call calculations and geo
 owns vehicle-location calculations.
 
-## Interface delivery and migrations
+## Interface delivery and live updates
 
-The case shell follows [DESIGN.md](../DESIGN.md). Django owns the canonical
-page, permissions, forms, and fragments. Locally served htmx enhances same-case
-navigation and paging. Private HTML is fetched again on history navigation.
+The case shell follows [DESIGN.md](../DESIGN.md) and uses the
+[shared icons](../ui/static/ui/icons/README.md). Django owns the canonical
+page, permissions, forms and fragments. Locally served
+[htmx](../ui/static/ui/vendor/htmx/README.md) enhances same-case navigation
+and paging. Private HTML is fetched again on history navigation.
 The workspace script cancels pending visits on every history traversal, even
 when Forward returns to the page already on screen. While Back loads a page,
 scroll and focus events from the old view cannot rewrite the destination.
@@ -264,7 +273,9 @@ a paused tab checks the session and case role using the activity endpoint
 without resuming progress requests. The ordinary status link remains available
 without JavaScript.
 
-Other private tabs check a session marker on return through a dedicated
+## Session and access checks
+
+Private tabs outside the case workspace check a session marker on return through a dedicated
 account, product or admin endpoint. These requests omit the page URL and
 referrer so a visibility change cannot repeat a search or invitation action.
 Product checks require a verified account. Admin checks also bind the marker

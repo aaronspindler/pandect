@@ -50,16 +50,20 @@ other matches. The warning appears before the next indexing pass.
    with AI Search Edit and Run permissions. Set the same
    `PANDECT_CLOUDFLARE_SEARCH_NAMESPACE` on both services. The
    [OpenPandect Dokploy example](../.env.dokploy.example) sets it to `openpandect`.
-   In the OpenPandect production deployment, both services reference the shared
-   Dokploy project variable. Set `PANDECT_CLOUDFLARE_ACCOUNT_ID` if it differs
+   For the shared Dokploy setup, reference the same project variable on
+   both services. Set `PANDECT_CLOUDFLARE_ACCOUNT_ID` if it differs
    from `PANDECT_AI_ACCOUNT_ID`.
 3. Review retention and logging. Pandect checks namespace and instance privacy
    and the current external services policy before uploads and queries. Requests set Gateway
    headers to skip logging and caching. Service retention terms still apply.
-4. For a case with external services enabled, Pandect queues a private opaque
-   instance and the eligible inventory. An unrelated model change keeps the
-   index. Changing the search destination or re-enabling a disabled case
-   creates a replacement.
+4. Creating a case or enabling [external services](cases.md#external-ai-and-hosted-search)
+   queues its private index when search is configured. If search was added
+   later, the first query can start preparation. To prepare an existing
+   enabled case in advance, run `python manage.py prepare_case_search --case CASE_UUID`
+   in the application environment. Preparation checks the case owner's access
+   and verified email. It can also recheck a ready index. An unrelated model
+   change keeps the index. Changing the search destination or re-enabling
+   the case creates a replacement.
 
 See the [instance API](https://developers.cloudflare.com/ai-search/api/instances/rest-api/),
 [Items API](https://developers.cloudflare.com/ai-search/api/items/rest-api/),
@@ -103,11 +107,13 @@ python manage.py prepare_case_search --case CASE_UUID --use-r2
 
 This retires the existing index, stages current eligible passages in R2, and
 builds a separate private index. Search coverage returns as the new passages
-are verified. The replacement uses the case's current external services approval.
+are verified. The replacement uses the case's current external services setting.
 
-For an existing prefix-only R2 index, use the owner's External AI withdrawal
-and reapproval workflow to retire it and build a fresh index. A filter update
-on the existing instance cannot establish which objects were already indexed.
+For an existing prefix-only R2 index, a filter change cannot establish which
+objects were already indexed. The case owner can disable and re-enable
+**External services** to retire the index and build a fresh one. This also
+interrupts [other external work](cases.md#external-ai-and-hosted-search).
+Verify [cleanup of the retired index](#recovery-and-withdrawal).
 
 Before migrating a case, qualify the provider in an isolated AI Search
 namespace using two disposable cases with generated text and distinct
@@ -172,7 +178,7 @@ metadata supplies record kind, surface, availability time and event date
 interval. Filters use the observed or occurred
 time, then collection or creation time as available. Date-only message text
 preserves the source calendar date. Its search date uses the collection or
-creation time. Evidence Chat date filters that require an occurrence time
+creation time. Evidence chat date filters that require an occurrence time
 exclude these messages. A trip uses its saved interval. Pandect keeps locators,
 hashes and delivery state to verify the match and reopen the exact original
 passage, attachment, record or finding.
@@ -235,7 +241,7 @@ Pandect checks current case permissions before requesting a sync. It checks
 that indexing is paused before staging and reapplies the pause after verifying
 a batch because Cloudflare can resume indexing when a manual job starts.
 During that interval the provider may still read passages already staged in
-R2, including if the local worker is interrupted or case approval is withdrawn.
+R2, even if the worker stops or the owner disables external services.
 See [AI Search sync jobs](https://developers.cloudflare.com/ai-search/configuration/indexing/syncing/).
 
 Web and workers share a PostgreSQL request budget of 3.5 requests per second
@@ -412,25 +418,35 @@ records. The recheck confirms the source and index inventories before
 reporting completion.
 
 Search and upload usage records contain transferred byte counts and status.
-A lost worker delivery retains its cursor and token. Inspect and recover a
-single delivery from the application environment with:
+To inspect one case, start with the read-only status command.
 
 ```sh
 python manage.py prepare_case_search --case CASE_UUID --status
-python manage.py prepare_case_search --case CASE_UUID --retry
+```
+
+Read the status label first. A ready index also has a delivery token.
+**Private instance cleanup** lines refer to retired indexes. If the case is
+disabled, the command omits its active status line. Check the
+[case and installation settings](cases.md#external-ai-and-hosted-search)
+before attempting recovery.
+
+- **Awaiting preparation.** Follow the [setup steps](#configure-the-production-namespace).
+- **Ready** or **needs attention.** To run a full reconciliation, use
+  `python manage.py prepare_case_search --case CASE_UUID --retry`. Pandect
+  checks or recreates the private instance, reconciles outdated receipts and
+  restores missing items.
+- **Cloudflare search indexing is in progress.** Let active work finish.
+  `--retry` skips queued work. Only after confirming the worker stopped,
+  use the current delivery token from `--status` to replace the interrupted
+  delivery.
+
+```sh
 python manage.py prepare_case_search --case CASE_UUID --confirm-interrupted DELIVERY_TOKEN
 ```
 
-The command with `--retry` performs a full reconciliation. Use it if the private
-instance was removed outside Pandect, or after upgrading a case with previously
-indexed date-only messages or findings now treated as run diagnostics. Wait for
-any current delivery to settle first. Pandect checks or recreates the instance,
-reconciles outdated receipts, and restores missing items.
-
-Use `--confirm-interrupted` after confirming the worker stopped. A superseded
-delivery cannot publish against a later case revision. Upload retries keep the
-receipt key and availability time. The one-day polling limit starts when an upload
-is attempted. A recovered receipt without a recorded attempt gets its polling
+A superseded delivery cannot publish against a later case revision.
+Upload retries keep the receipt key and availability time. The one-day polling
+limit starts when an upload is attempted. A recovered receipt without a recorded attempt gets its polling
 deadline when the worker first confirms its remote status. Unavailable responses
 retry after 15, 60 and 240 seconds and then require recovery. HTTP 429 uses the
 same retry limit and waits at least until the shared cooldown ends. Workers
@@ -452,7 +468,9 @@ interrupted or failed cleanup, run:
 python manage.py prepare_case_search --cleanup --case CASE_UUID
 ```
 
-Omit `--case` to resume all pending private instance deletions, including deleted cases.
+Omit `--case` to resume cleanup for all eligible retired indexes, including
+those of deleted cases. The command skips existing cases with external services
+off or deletion pending. Air-gap mode blocks cleanup for the whole installation.
 Retain credentials for the original account and R2 source until cleanup
 succeeds. If the installation has moved accounts, run cleanup with credentials
 configured for the original account and bucket.

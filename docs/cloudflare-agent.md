@@ -59,8 +59,8 @@ Unquoted `type:`, `on:`, `from:` and `through:` filters apply to context,
 lookups and citations. Invalid or conflicting filters prompt a clarification
 before Pandect reads prior replies, searches or calls a model. A filtered turn
 leaves out prior reply prose and aggregate reports
-whose full scope cannot be verified. Legacy entity notes stay out of new Chat
-context. Previously published replies retain their saved provenance.
+whose full scope cannot be verified. Legacy entity notes stay out of new
+Evidence chat context. Previously published replies retain their saved provenance.
 Each claim in an ordinary reply or a population review's representative summary
 is checked against its quoted passages and assessed separately for support.
 Claims that fail verification are withheld. The population review still retains
@@ -86,11 +86,11 @@ For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect verifies
 the first four eligible Unicode offsets per window, including a report of zero
 matches, against the frozen source. A missing or inconsistent offset stops the
-review. Unreadable entries appear as gaps. New Chat context identifies a
-date-only message by its source calendar
-date and shows that no time was supplied. Structured counts include it in
-undated totals and disclose uncertainty when a count requires an event time. A proposed PDF extraction requires
-investigator approval and resumes the same question using the original
+review. Unreadable entries appear as gaps. New Evidence chat context identifies a
+date-only message by its source calendar date and shows that no time was
+supplied. Structured counts include it in undated totals and disclose
+uncertainty when a count requires an event time. A proposed PDF extraction
+requires investigator approval and resumes the same question using the original
 cutoff plus that separately dated result.
 
 For [selected evidence](analysis.md#choose-evidence-for-a-new-chat), the
@@ -108,15 +108,20 @@ cutoff and consumed budget. Inspect the delivery in the application environment.
 
 ```sh
 python manage.py recover_evidence_chat TURN_UUID
+```
+
+For a queued or running turn, the command displays a delivery token. Only
+after confirming that the worker stopped, queue a replacement with that token.
+
+```sh
 python manage.py recover_evidence_chat TURN_UUID --confirm-interrupted DELIVERY_TOKEN
 ```
 
-Use the second command after confirming that worker stopped. Stale callbacks
-cannot advance a replacement delivery. Revoked case access or disabled external services stop
-further transfers. Ask again if an interrupted review lacks recorded
-investigator intent, used earlier literal matching rules or interpreted a
-labeled count or quoted search using a model. Published reviews retain
-their saved provenance.
+Stale callbacks cannot advance a replacement delivery. Revoking case access
+or disabling external services stops further transfers. Ask again if an
+interrupted review lacks recorded investigator intent, used earlier literal
+matching rules or interpreted a labeled count or quoted search using a model.
+Published reviews retain their saved provenance.
 
 See [Cloudflare Agent routing](https://developers.cloudflare.com/agents/agent-class/routing/).
 

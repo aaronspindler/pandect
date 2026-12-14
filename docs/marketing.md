@@ -39,10 +39,33 @@ and the bookmarks used in guides and external links.
 
 ## Investigation workflows
 
-- **North Quay warehouse** brings together the crew booking, Safety’s conditional reply, and the written hold on Bay 4 after a forklift strike. The conversation comparison and screenshot overlap preserve message context. The PDF reader and sample packet show how to cite the reopening condition. The signed release and dispatch record would establish whether and when the hold was lifted.
-- **Vehicle locations** follows two readings of the North Quay contractor’s van to their source rows. The north gate reading leaves access to Bay 4 unresolved. The separately labeled fictional Glasswater Harbour case illustrates a map of estimated locations near a closed lane. Arrows follow observation order. The line colour and pattern encode the speed reported at the next point. An unresolved address breaks the line.
-- **Messages and photos** places the report of a barrier across Bay 4 and the photo’s collection time in Chronology. The photo metadata leaves capture time unknown. The walkthrough links to published HSE findings from a separate forklift investigation.
-- **Public procurement** traces a shared estimating-service address to the exact pages of two bids for a flood-pump contract. The auditor requests the original submissions and bidder declarations to check who prepared and approved each bid. The walkthrough links to a published U.S. Department of Justice contracting case.
+| Walkthrough | Public route |
+| --- | --- |
+| North Quay warehouse | `/investigations/communications/` |
+| Vehicle locations | `/investigations/vehicle-location/` |
+| Messages and photos | `/investigations/incidents/` |
+| Public procurement | `/investigations/osint/` |
+
+- **North Quay warehouse** brings together the crew booking, Safety’s conditional
+  reply and the written hold on Bay 4 after a forklift strike. The conversation
+  comparison and screenshot overlap preserve message context. The PDF reader
+  and sample packet show how to cite the reopening condition. The signed
+  release and dispatch record would establish whether and when the hold was lifted.
+- **Vehicle locations** traces two readings of the contractor’s van to their
+  source rows. The north gate reading leaves access to Bay 4 unresolved. A
+  separate fictional case at Glasswater Harbour maps estimated locations near
+  a closed lane. Arrows follow observation order. The line colour and pattern
+  encode the speed reported at the next point. An unresolved address breaks
+  the line.
+- **Messages and photos** places the report of a barrier across Bay 4 and the
+  photo’s collection time in Chronology. The photo metadata leaves capture
+  time unknown. The walkthrough links to published HSE findings from a
+  separate forklift investigation.
+- **Public procurement** traces a shared estimating-service address to the
+  exact pages of two bids for a flood-pump contract. The auditor requests the
+  original submissions and bidder declarations to check who prepared and
+  approved each bid. The walkthrough links to a published U.S. Department of
+  Justice contracting case.
 
 ## Topic guides
 
@@ -118,7 +141,7 @@ Preserve method and evidence-kind anchors on the complete catalogue.
 Cover each **Add evidence → Import records** option, including Instagram
 messages and call history. Message CSV and HTML share one catalogue entry.
 Use the parser limits for [audio metadata](original-previews.md#recordings)
-and [English transcription](analysis-extraction.md#other-extraction-anchors)
+and [English transcription](analysis-extraction.md#transcription-and-audio-measurements)
 separately.
 
 Use **Included**, **AI optional**, **Requires AI setup**, and **Geographic setup**
@@ -133,7 +156,9 @@ can turn off the case's optional external services and how operators can block
 those services across the installation.
 Case Search uses a private Cloudflare index per enabled case. **Search evidence
 across cases** queries eligible cases the investigator can access. Describe
-coverage and link to the original sources. [Cloudflare AI Search](cloudflare-search.md)
+coverage and link to the original sources. See [Cloudflare AI Search](cloudflare-search.md).
+Public pages use **Case Chat** for the workspace's [Evidence chat](analysis.md#evidence-chat).
+Use the workspace label when giving navigation instructions.
 
 Preserve uncertainty in descriptions of candidate trips, plate readings,
 identifier matches, inferred sessions, and model suggestions. See the owning
@@ -145,7 +170,8 @@ public roadmap and [reusable copy](marketing-copy.md) aligned with the
 
 ## Validation
 
-Run sequentially against the [development PostgreSQL test setup](development.md).
+Use the [disposable PostgreSQL setup](validation.md#local-checks) and
+[browser prerequisites](validation.md#browser-checks). Run the suites sequentially.
 
 ```sh
 uv run --locked --env-file .env python manage.py test --settings=config.tests.settings marketing.tests config.tests.test_product_access --noinput

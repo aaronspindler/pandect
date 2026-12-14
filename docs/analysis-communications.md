@@ -1,14 +1,28 @@
 # Text, writing, and conversation analysis
 
-These methods use shared case-scoped runs, selections, parameters, results and
-reviews. Originals/transcripts stay unchanged. Rerunning/reviewing inferred output
-never changes source-native relationships.
+Pandect keeps analysis runs, source selections, parameters, results and reviews
+in the case. Rerunning a method or reviewing a suggestion leaves originals,
+transcripts and links recorded in the source unchanged.
+
+- Start an import from [CSV](#message-csv-imports), [HTML](#message-html-imports),
+  [Instagram](#instagram-message-imports) or [screenshots](#message-screenshot-imports).
+  For call records, see [call history CSV](evidence.md#call-history-csv-import).
+- [Read a conversation](evidence.md#reading-conversations), review
+  [daily reports](#daily-conversation-analysis) or inspect
+  [sessions and interaction](#conversation-sessions-and-interaction).
+- Check [suggested relationships](#suggest-narrative-relationships) or
+  [automatic message leads](#automatic-message-leads),
+  [compare a claim](#compare-a-claim) or [describe writing](#descriptive-writing-profiles).
+- [Compare two writing samples](#pairwise-authorship-comparison),
+  [compare two writers](#compare-two-writers) or
+  [find similar writers](#find-similar-writers). See the
+  [benchmark index](README.md#writing-analysis-and-benchmarks) for evaluation limits.
 
 ## Supported text operations
 
-`entities` retains explicit email, phone, HTTP(S) URL, bare domain, date,
-currency-marked amount, patterned identifier and coordinate strings with original
-spans. Phone country, ambiguous dates/currency symbols, ownership, names and free
+**Extract identifiers and dates** (`entities`) retains email addresses, phone
+numbers, HTTP(S) URLs, bare domains, dates, amounts with currency markers,
+patterned identifiers and coordinates with their original spans. Phone country, ambiguous dates/currency symbols, ownership, names and free
 addresses remain unresolved. Host/email-domain normalization preserves URL paths
 and email local parts. Version 2 also identifies the literal relative dates
 “today”, “yesterday” and “tomorrow” with exact offsets. Their reference date
@@ -40,8 +54,8 @@ do not count towards the cross-source ranking boost. On earlier runs,
 **Run again with current rules** starts a separate check. Earlier results and
 reviews stay in history.
 
-`copied_text` version 2 allows 50 sources, 100,000 total characters and 5,000
-tokens per source. Words and runs of digits count as tokens. Each of at least
+**Find repeated wording** (`copied_text` version 2) allows 50 sources,
+100,000 total characters and 5,000 tokens per source. Words and runs of digits count as tokens. Each of at least
 two sources must reach the minimum length, normally eight tokens
 (`minimum_words` accepts 5–30). The report counts eligible and compared pairs.
 The longest exact run ignores case, punctuation and whitespace. Equal-length
@@ -56,12 +70,15 @@ source order and marks the result partial if that limit leaves any eligible
 pairs unchecked. Quotations, templates and copied exports can explain matches.
 Review the passages before excluding them from style comparisons.
 
-`text_topics` supplies observed keywords with `include_summary: false`; otherwise
-it adds cited model topics/short summaries. English stop words impose a disclosed
-language limit. `content_events` proposes attributed claims, plans, commitments,
-cancellations, reported events, corrections, and candidate question/answer
-pairs through the same content path. Keyword and topic output is a saved report.
-Metadata-only calls provide no speech.
+**Inspect keywords and topics** (`text_topics`) counts keywords locally when
+`include_summary` is false. Otherwise it also requests cited topics and short
+summaries from a model. The saved report explains the language limits of
+English stop words.
+
+**Suggest claims and commitments** (`content_events`) uses a model to propose
+attributed claims, plans, commitments, cancellations, reported events,
+corrections and possible question-and-answer pairs. Calls with only metadata
+supply no speech.
 
 The shared cited model requests send the text, ID and type of each input, with a speaker
 attribution label. Message inputs also include reported sender and recipient
@@ -75,6 +92,19 @@ Topic and claim requests allow up to 128,000 selected characters. These checks
 use a [configured Cloudflare route](analysis.md#external-ai-configuration)
 when the case allows external services. Empty text yields insufficient evidence. See
 [citation validation](#conversation-sessions-and-interaction).
+
+### Suggest narrative relationships
+
+**Suggest narrative relationships** (`narrative_relationships`) sends a source
+ID and a passage to the configured text model. Pandect checks up to 24
+overlapping passages of at most 8,000 characters each. It verifies that the
+quotation matches the given position and contains both names or terms.
+A suggestion can describe a report, hearsay, a denial or an uncertain claim.
+Read the qualification before treating a connection as a lead.
+
+A passage limit or an invalid quotation can leave partial coverage.
+[Review the suggestions](analysis.md#narrative-relationships) alongside the
+originals. Matching words alone establish neither identity nor an event.
 
 ## Automatic message leads
 
@@ -173,8 +203,9 @@ requirements, local training, the example run and held-out benchmark.
 
 ## Descriptive writing profiles
 
-`style_profiles` uses original Text/messages, excluding derived OCR/transcription/
-translation formatting. It counts punctuation, capitals, vocabulary/function words,
+**Describe writing style** (`style_profiles`) uses original text records and
+messages. It excludes formatting introduced by OCR, transcription or
+translation. It counts punctuation, capitals, vocabulary, function words,
 spelling variants, message/sentence lengths, abbreviations, Unicode symbols,
 three-word phrases, greetings and sign-offs, with exact spans. Symbol counts use
 code points, not full emoji sequences, and include non-emoji. Spelling variants
@@ -232,13 +263,16 @@ reader keeps the original counts, eligibility decision and method version.
 On a person's report, owners and editors can choose **Compare writing over
 time** to select two periods from the currently available messages.
 
-`style_change` compares disjoint `group_a`/`group_b` source lists, reusing prepared
-text/counts/exclusions and exposing coverage. Feature examples show supporting,
-contrary or mixed/shared evidence against group aggregates. An absence of contrary
-examples does not prove a uniform writer. Spans never cross exclusions. Three-word comparisons retain
-counts/exact spans without artificial sequences across gaps. Insufficient groups
-produce no conclusions. Size, period, recipient, channel, language and topic
-confound comparison; no author ranking/new-writer conclusion is produced.
+**Compare writing over time** (`style_change`) compares two source lists
+(`group_a` and `group_b`) that cannot overlap. It reuses prepared text, counts
+and exclusions, and reports coverage. Examples show where features support,
+contradict or overlap the group patterns. A lack of contrary examples cannot
+establish that one person wrote everything. Three-word phrases keep their
+counts and exact spans without crossing excluded text.
+
+Insufficient samples yield no conclusion. Sample size, period, recipient,
+channel, language and topic can affect the comparison. This method neither
+ranks authors nor determines whether the writer changed.
 
 Groups disclose channel context and present/missing reported message times;
 upload/collection times never become writing times. An observed-style interval
@@ -246,6 +280,19 @@ requires adequate groups, timed usable samples, disjoint periods and differing
 features. It spans the last earlier-period message to first later-period message,
 without locating an actual change, filling gaps or establishing a new writer.
 Unknown/overlapping periods produce no interval.
+
+### Choosing a writing comparison
+
+| Question | Tool | What the case retains |
+| --- | --- | --- |
+| How does a passage compare with recent messages from selected senders? | [Quick comparison](#compare-a-pasted-writing-sample) | No saved sample or report. |
+| Which of two people writes more like a disputed sequence? | [Compare two writers](#compare-two-writers) | No saved comparison or change to recorded senders. |
+| How do two groups of originals compare? | [Compare two writing samples](pair-authorship.md) | A local report with measurements and cited examples. |
+| Whose writing in this case most resembles a sample? | [Find similar writers](#find-similar-writers) | A report with its source inventory and any pasted sample. |
+
+These comparisons run locally. The optional installation-wide
+[request audit](request-activity.md#headers-search-terms-and-bodies) can
+retain submitted text even when a tool saves no case report.
 
 ### Writing samples by person
 
@@ -507,10 +554,12 @@ Run the local pilot with wholly verified examples for two people from one
 case. An active, verified case owner or editor is required. Keep the JSON
 manifest and results in private storage outside the repository. The manifest
 has a `writers` list of two objects, each with a `person_id` and a list of
-confirmed `message_ids`. Use only originals whose author you can confirm.
+confirmed `message_ids`. Use distinct people and message UUIDs. Each writer
+can supply 1–500 messages, up to 2,048 characters each and 256,000 characters
+in total per writer. The manifest is limited to 128,000 bytes.
 
 ```sh
-python manage.py run_authorship_pilot --case CASE_UUID --actor ACTOR_UUID \
+uv run --locked --env-file .env python manage.py run_authorship_pilot --case CASE_UUID --actor ACTOR_UUID \
   --manifest /path/to/private-manifest.json --counts 2 5 10 25 50 all
 ```
 
@@ -618,11 +667,12 @@ motive or emotion. Self-addressing shows no other participant's response.
 denominators/coverage. Mid-session periods retain fragments, not new initiations.
 Untimed spans/export gaps remain unknown.
 
-`conversation_link` proposes adjacent message/call/FaceTime exchanges using
-participant/time context. Forms default to ten minutes, range 0–1,440, saved as
-`time_window_minutes`; omission uses 180 minutes. Internal `window_minutes`
-allows 0–10,080. Zero compares equal times only. Wording overlap is a separate weak
-cue, retained in the run. Optional `semantic_links` uses two-sided model
+**Compare exchanges across channels** (`conversation_link`) uses participants
+and timing to pair adjacent messages, phone calls and FaceTime calls. The form
+accepts 0–1,440 minutes and starts at 10 (`time_window_minutes`). Zero compares
+equal times only. Internal callers can set `window_minutes` to 0–10,080.
+When neither parameter is present, the method uses 180 minutes. The run keeps
+wording overlap as a separate weak cue. Optional `semantic_links` uses two-sided model
 quotations for specific references, reported events, corrections, and
 question/answer pairs. Standalone reference and event links require the same
 quoted target in substantive citations from different originals with different
@@ -759,14 +809,14 @@ message time. Reactions create no messages, markers recover no history, and
 attachments are never opened or fetched.
 
 Publication queues checks for newly created messages using the current
-configuration and approval. **Follow message analysis** shows progress, including
+case settings and configured routes. **Follow message analysis** shows progress, including
 insufficient inputs and stopped work. **Analysis details** opens individual
 checks and preparation. **Run import analysis again** starts a new batch under
 current settings. [Automatic message leads](#automatic-message-leads) also scan
 eligible historical messages. Other import checks retain their existing history.
 
 Applicable checks include identifiers, dates, keywords, reported writing
-profiles, repeated wording, and approved model topics and claims. Sessions,
+profiles, repeated wording, and model-generated topics and claims when enabled. Sessions,
 pair timing, summaries and cross-channel exchange comparisons require direct
 messages. Writing comparisons split timed samples by reported sender without
 dividing equal timestamps. Insufficient samples produce counts and coverage.
@@ -778,7 +828,7 @@ include neighboring messages that qualify for the four-hour continuation rule.
 Saved results disclose the actual scope. The separate local grouping job
 follows the complete active pair across pages.
 
-Preparation and execution verify current edit access and approval. Retrying a
+Preparation and execution verify current edit access and service settings. Retrying a
 failed preparation resumes without duplicating checks. Confirm the interrupted
 worker stopped before using recovery. See
 [Processing recovery](analysis.md#retained-processing).
@@ -873,7 +923,8 @@ arrived before resuming the upload.
 Open a failed attempt and choose **Retry import** while the files are available.
 **Completed imports** lists links to the conversations in reverse start order. Canceling an unconfirmed review or
 letting it expire after 24 hours clears the staged files. Start a fresh review
-and upload the files again. On installations with [Request activity](request-activity.md)
+and upload the files again. Each account can have up to 64 unexpired drafts
+per case. On installations with [Request activity](request-activity.md)
 enabled, request body copies follow that feature’s own retention policy.
 
 Each review accepts up to 64 numbered pages, 16 MiB per page and 64 MiB total,
@@ -939,7 +990,8 @@ original selection. Open **Processing → Needs review** to resume unfinished
 reviews.
 
 Screenshot extraction defaults to GPT-6 Luna. The case owner can choose a
-different vision model under **Settings → Models by task**.
+different vision model under
+[Case settings → Models by task](analysis.md#model-choices-for-case-owners).
 
 The review shows up to 40 authored message candidates per screenshot, with source
 regions and coverage notices. Check the highlights and any gaps in the visible

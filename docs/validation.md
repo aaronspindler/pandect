@@ -129,7 +129,7 @@ CI runs after upload. On failure, keep material local and remove it from every
 outgoing commit before pushing; later deletion is insufficient. Do not force-push
 or rewrite shared history as routine validation.
 
-## Evidence Chat qualification
+## Evidence chat qualification
 
 Use the [fictional retrieval and interpretation exercise](retrieval-qualification.md)
 to score private Case Search, Evidence chat and Compare a claim separately.
@@ -276,11 +276,15 @@ The release checks below cover public image scans. Set up GitHub-managed CodeQL
 for repositories that use it and verify it in security settings. GitHub
 [rejects advanced workflow uploads while default setup is enabled](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/two-codeql-workflows).
 
-Deployment and release helpers have offline mocked tests covering identity, ordering,
-failures and version conflicts:
+To reproduce the offline automation checks in the static CI job, run the
+following from the checkout. They cover change classification, deployment
+and release helpers, smoke-test setup, browser inventory and captured artifacts.
 
 ```sh
-uv run --locked python -m unittest config.tests.test_dokploy_deploy config.tests.test_github_release
+uv run --locked python -m unittest \
+  config.tests.test_ci_changes config.tests.test_dokploy_deploy \
+  config.tests.test_github_release config.tests.test_compose_smoke \
+  config.tests.test_browser_inventory config.tests.test_browser_artifacts
 ```
 
 Treat local checks, hosted CI and live deployment verification as separate evidence.

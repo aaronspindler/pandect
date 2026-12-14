@@ -8,10 +8,14 @@ parameters, open **Case Tools → Analyze evidence → Look up geographic contex
 
 ## From miTrail records to context
 
-Asset Location CSV imports retain addresses and timestamps, not coordinates.
-Forward-geocode an address, choose **Use this estimate** on a candidate, then select that
-interpretation for context lookup. Retained coordinates work directly; timestamps
-alone supply neither location nor reference geometry. No GeoJSON upload is needed.
+The [nine-column Asset Location CSV](vehicle-location-imports.md#supported-columns-and-interpretation)
+retains addresses and timestamps. Separate
+[Detailed History links](vehicle-location-imports.md#link-a-mitrail-detailed-history-export)
+supply GPS positions for trip maps. For a context lookup on an address-only
+original, [geocode the address](analysis-locations.md#geocoding-configuration-and-estimate-selection),
+choose **Use this estimate** on a candidate, then select that interpretation.
+Observations with reported coordinates work directly. Timestamps alone supply
+neither location nor reference geometry. No GeoJSON upload is needed.
 
 Choose observations or selected estimates, a grouping distance and search
 radius. The method shows whether the lookup is available before the evidence

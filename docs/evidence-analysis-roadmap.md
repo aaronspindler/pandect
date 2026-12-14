@@ -6,10 +6,12 @@ Future priorities. See [case analysis](analysis.md) and the
 ## Qualify interpretation and related-passage retrieval
 
 Extend the [fictional qualification](retrieval-qualification.md#results-from-13-december-2026)
-to representative sanitized selections with supporting and contrary passages,
-negation, cancellation, hearsay, ambiguous references, unknowns and abstention.
-Retain model and runtime identities. Measure interpretation separately from
-quotation agreement. Mocked tests alone cannot establish quality.
+to representative sanitized selections. Test [Evidence chat](analysis.md#evidence-chat)
+with supporting and contrary passages, negation, cancellation, hearsay,
+ambiguous references, unknowns and cases that call for abstention.
+Evaluate [retained synthesis results](synthesis.md) separately. Retain model
+and runtime identities. Measure interpretation separately from quotation
+agreement. Mocked tests alone cannot establish quality.
 
 Evaluate paraphrases, negation, ambiguous references and irrelevant hits on
 representative sanitized cases. Current [search](cloudflare-search.md) retrieves
@@ -61,7 +63,12 @@ the [SMS and controlled-chat benchmark](conversation-writer-ranking-benchmark.md
 measures how often the search names someone when the sending account is absent
 and how many correct leads survive the stricter rule. The
 [supervised classroom study](confirmed-writers-study.md) found false leads
-even with the writer present. Field accuracy remains unknown.
+even with the writer present. Field accuracy remains unknown. The
+[cross-dataset experiments](multicorpus-writer-search.md) test filters
+and alternative rankings. Confirm any proposed change on new populations,
+including verified writers and cases with the writer absent, before adopting
+it or estimating identification probabilities.
+
 Evaluate biometric false matches separately.
 Video also needs retention, decoding, frame/time provenance and operational
 bounds. Cross-case entity or biometric matching is out of scope.

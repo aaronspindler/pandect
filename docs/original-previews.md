@@ -13,6 +13,8 @@ original and storage before relying on a downloaded copy.
 Open **Images** from the case sidebar or **Case Tools** to browse the private
 image gallery. Photos and stickers imported from conversation HTML appear here
 as image evidence. Their readers link to the messages that carried them.
+[Instagram imports](analysis-communications.md#instagram-message-imports)
+also retain supplied photos as image evidence.
 Select a title or thumbnail to inspect the image. The Evidence reader offers
 the same zoom, pan and fit controls as the gallery reader. **Back to images** keeps the
 gallery filters, page, and selected thumbnail. The parser supports
@@ -145,10 +147,16 @@ per request. Up to four remote streams can be active per process. Concurrent
 listeners read independent byte ranges. Expired handles close on the next
 cache lookup or process exit. No recording becomes a public URL.
 
-The full audio metadata check accepts at most 16 MiB of original data and decoded
-PCM and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)
-has its own size and duration limits. Both decode in the isolated parser and
-retain the original-byte checksum and source timeline. Each transcription run
+### Which recordings can I review?
+
+| Task | Limits for a supported recording |
+| --- | --- |
+| Listen or prepare a local timeline | Up to the [retained file limit](evidence.md#investigator-workflow). No separate duration limit. Playback also depends on browser support. |
+| Run the full audio metadata check | Up to 16 MiB each for the original and decoded PCM, and up to 30 minutes. |
+| Request [transcription](analysis-extraction.md#transcription-and-audio-measurements) | Up to 64 MiB of original data and 45 minutes, subject to the decoded audio limit. Requires the configured external service. |
+
+All three workflows preserve the original time scale. A long recording can
+play even if the full metadata check cannot run. Each transcription run
 decodes a selected recording once and sends authorized chunks of at most 30
 seconds. M4A decoding uses PyAV with bundled FFmpeg libraries and requires
 continuous timestamps from zero.

@@ -168,6 +168,8 @@ and no protected evidence links. Existing case, notes, and timestamps are read-o
 ## Migration and scope
 
 `people` owns the person table. `socialmedia` owns reported accounts and
-`geo` owns POIs and person locations. Use the [fresh migration
-baseline](architecture.md#primary-keys-and-the-initial-schema). Jobs, exports
-and other ORM callers enforce current case access themselves.
+`geo` owns POIs and person locations. Jobs, exports and other ORM callers
+enforce current case access themselves. Follow the
+[in-place upgrade procedure](operations.md#upgrades-and-hosted-deployment)
+for existing domain-app databases. For older databases, check the
+[schema baseline](architecture.md#primary-keys-and-the-initial-schema).

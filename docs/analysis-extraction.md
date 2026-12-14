@@ -8,14 +8,14 @@ calls have nothing to decode/transcribe; supplied transcripts remain independent
 
 | Operation | Supported input | Output and important limits |
 | --- | --- | --- |
-| Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate approved OCR operation. Office formats are unsupported. |
-| Image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
+| Extract document text | UTF-8 with optional BOM, individual `.eml` files, or unencrypted PDF | Line/page anchors. UTF-8 BOM removal is recorded. PDF pages with usable text retain native text. Pages without native text are flagged for the separate OCR operation. Office formats are unsupported. |
+| Inspect image metadata | JPEG and single-frame PNG | Decoded dimensions, raw EXIF/XMP, orientation, device/software claims, capture-time and GPS candidates. An absent timezone is left absent. Raw values stay available alongside interpretations. Multi-picture JPEGs inspect only the primary image with explicitly partial coverage. |
 | [Compare two images](#comparing-two-images) | Two retained JPEG or single-frame PNG originals | Exact byte match, possible visual reuse with outlined regions, or an inconclusive comparison. |
-| Audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
+| Inspect audio metadata | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings) | Decoded duration, sample rate, channels and codec. Includes numerical RMS and one-second digital-zero/full-scale sample observations. Supplied values remain separate, with discrepancies disclosed. |
 | Read text in images | JPEG/PNG source or scanned PDF page, printed English | Candidate transcription with an exact source or one-based page reference. The model can miss or misread characters. |
 | Read QR codes | One retained JPEG or single-frame PNG | Local decoding of up to eight QR regions. [Check the value against the marked source](#qr-exhibit-labels). |
 | Find vehicle plates | One retained JPEG/PNG image | Geometric detection and a model reading of a prepared crop for each possible plate. Crops, source rectangles, preparation details and detection scores remain reviewable. This is a bounded heuristic for roughly horizontal rectangular plates with a central Latin text line; other shapes, scripts and layouts can be missed. |
-| Transcription | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings), English input | Candidate text with source recording intervals and original-timeline chunk offsets. No speaker identity or diarization. |
+| Transcribe recordings | [Supported WAV or AAC-in-M4A recording](original-previews.md#recordings), English input | Candidate text with source recording intervals and original-timeline chunk offsets. No speaker identity or diarization. |
 
 Uploads queue applicable deterministic file checks. Configured model checks
 also run when external services are on. Follow-up analysis and hosted search
@@ -137,7 +137,7 @@ The panel reads results from the exact image and its recorded checksum, even
 when a check covered several images. Archived images show the matching saved
 result as history. A missing, pending, or failed check is a separate status from
 a saved result that found no embedded metadata. Opening the panel reads saved
-results and works with External AI off.
+results and works with external services off.
 
 Open **Analysis history** on an image or document to review its saved
 **Inspect image metadata** or **Read text in images** results. You can also open
@@ -262,7 +262,9 @@ accuracy on case material.
 
 ### Visible structure in images
 
-Older OCR results with saved layout retain their word spans, reading orders, confidence scores and private previews. The current vision method returns candidate text anchored to the original image or PDF page.
+Older OCR results with saved layout retain their word spans, reading order,
+confidence scores and private previews. The current vision method anchors
+candidate text to the original image or PDF page.
 
 ### Vehicle plate candidates
 
@@ -278,7 +280,8 @@ can describe a sign. **Show weak regions** reveals candidates below 50/100.
 No detected region, a skipped crop and a crop with no readable plate text are
 separate outcomes. None rules out a plate.
 
-For each available crop, Pandect sends only the prepared central-line JPEG
+Pandect corrects the perspective and crops the central line of each region.
+For each available crop, Pandect sends only the prepared JPEG
 through the [configured vision route](analysis.md#external-ai-configuration).
 This includes weak regions. **Finding details** shows the corner positions,
 crop bounds, enhancement settings and model. **Download results** includes
@@ -289,8 +292,8 @@ byte limit.
 From method version 4, only a complete, single reading at or above the filter can
 enter extracted text. It must have 3–12 ASCII letters or digits with optional
 single spaces or hyphens between characters. The derived comparison key removes
-those separators and uppercases letters for [repeated identifiers and sighting
-groups](analysis.md#sighting-groups). A reading flagged partial, a question mark,
+those separators and uppercases letters for [repeated identifiers](analysis.md#repeated-identifiers)
+and [sighting groups](analysis.md#sighting-groups). A reading flagged partial, a question mark,
 other punctuation, competing readings such as B/8, or another line keeps the
 reading out of search and matching. Pandect shows up to four model alternatives
 without generating substitutions. Visible jurisdiction wording from the crop
@@ -364,12 +367,15 @@ savings.
 
 ### Other extraction anchors
 
-PDF findings open the original at the cited one-based page. Native content-stream
-order may differ from visual order. When a page already has usable native text,
-extraction preserves it and does not search separately for text inside images on
-that page. A separate approved OCR run renders only scanned pages, recording the PDFium version, source-page anchor, submitted JPEG checksum and model. The original remains in case storage.
+PDF findings open the original at the cited one-based page. Native text order
+can differ from visual order. When a page has usable native text, extraction
+preserves it and skips any text inside images on that page. A separate OCR
+run renders only scanned pages and records the PDFium version, source page,
+submitted JPEG checksum and model. The original remains in case storage.
 
-Image recognition prepares a JPEG up to 2,048 pixels on its longest side. Preparation strips EXIF/XMP and composites transparency on white. A check can read at most 16 images or scanned pages, and records omitted sources or pages as coverage gaps.
+Image recognition prepares a JPEG up to 2,048 pixels on its longest side.
+Preparation strips EXIF/XMP and composites transparency on white. A check can
+read at most 16 images or scanned pages and records omissions as coverage gaps.
 
 EXIF/XMP are unverified claims. Only `DateTimeOriginal` with its own optional
 `OffsetTimeOriginal` supplies a capture candidate. `DateTime` describes
@@ -380,6 +386,8 @@ Invalid GPS remains raw without coordinates.
 Metadata/geotags or agreement with supplied fields prove neither authenticity
 nor presence. Large/deep values show labelled prefixes/counts/omitted-depth markers;
 bounded views never replace original bytes.
+
+### Transcription and audio measurements
 
 Transcription prepares one validated PCM copy of each selection in the isolated
 parser. It supports originals up to 64 MiB and 45 minutes. The parser keeps the
@@ -443,11 +451,12 @@ uses retained versions locally and makes no new transcription request.
 ### Compare transcription on selected intervals
 
 From a saved transcription, choose **Compare transcription**. Select up to six
-gaps or control intervals on one original, enter custom times, or use the
-suggested sample. Choose some previously transcribed and quiet intervals to
+non-overlapping intervals on one original, each up to 30 seconds. Enter
+custom times or use the suggested sample. Choose some previously transcribed and quiet intervals to
 check both missed words and unsupported insertions. Listen to each target and
-its nearby context before viewing candidates. Record the words you can hear,
-no speech, unclear speech, or an indeterminate result. The listening copy uses
+its nearby context before viewing candidates. Record the words you can hear
+(up to 500 characters per interval), no speech, unclear speech, or an
+indeterminate result. The listening copy uses
 16 kHz mono. The original remains available for review.
 
 After confirmation, Pandect sends only prepared audio windows to the current

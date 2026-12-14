@@ -1,4 +1,14 @@
-# Compose operation and recovery
+# Pandect operations and recovery
+
+- For an existing installation, start with [backup and restoration](#database-backup-and-restoration)
+  and [upgrades](#upgrades-and-hosted-deployment).
+- For hosting, see [Dokploy setup](#first-dokploy-deployment),
+  [worker migrations](#hosted-migrations) and [continuous deployment](#continuous-deployment).
+- For data handling, see [case transfer](#case-transfer), [air-gap mode](#air-gap-mode),
+  [R2 media](#private-cloudflare-r2-media-storage), [upload limits](#upload-limits-and-request-handling)
+  and [mail and private logs](#invitations-mail-and-private-logs).
+
+## Local Compose services
 
 Use [local development](development.md#first-run) for setup and startup. Compose
 binds application and database ports to loopback. Its development settings, console
@@ -7,12 +17,11 @@ email, and debug configuration are for local use.
 ```sh
 docker compose ps
 docker compose logs --tail 100 web worker db redis
-docker compose stop
-docker compose down
 ```
 
-`stop` and `down` retain `postgres_data` (PostgreSQL), `app_data` (private
-evidence), and `redis_data` (the Celery broker). Never use `down --volumes`
+Use `docker compose stop` to stop the services or `docker compose down` to
+remove their containers and networks. Both retain `postgres_data` (PostgreSQL),
+`app_data` (private evidence) and `redis_data` (the Celery broker). Never use `down --volumes`
 on retained data.
 
 Docker restarts the local services that were running when the engine shut down.
@@ -21,13 +30,14 @@ restart policy to existing database and web containers without recreating them,
 run `docker update --restart unless-stopped $(docker compose ps -aq db web)`.
 
 `make run` waits for PostgreSQL and Redis, applies pending migrations in a
-one-off container, and queues discovery of cases with dedicated message lead
-approval before starting the ASGI web server. The singleton hosted worker
-checks schema readiness and queues discovery for eligible cases. For a
-host-native release, run `python manage.py queue_message_lead_scans` after
-`migrate`. Repeating the
-command resumes eligible work. `/health/` checks
-PostgreSQL. On startup failure, inspect the logs and configuration, then rerun
+one-off container, and queues discovery for
+[automatic message leads](analysis-communications.md#automatic-message-leads)
+before starting the ASGI web server. In Dokploy, the singleton
+[hosted worker](#hosted-migrations) runs migrations and queues discovery
+before starting Celery. For a host-native release, run
+`python manage.py queue_message_lead_scans` after `migrate`.
+Repeating the command resumes eligible work. `/health/` checks PostgreSQL.
+If local startup fails, check the logs and configuration before rerunning
 `make run`. Rotate existing database passwords in PostgreSQL before updating
 `.env`. After startup, run the [queue execution diagnostic](background-tasks.md#startup-and-diagnostics).
 
@@ -96,8 +106,11 @@ previous publisher had yet to send.
 
 Case transfer is off by default. Use a compatible Pandect release on each
 installation and confirm the source is on the supported
-[migration baseline](architecture.md#primary-keys-and-the-initial-schema). The web and
-worker need the same private filesystem, transfer settings, and app revision.
+[migration baseline](architecture.md#primary-keys-and-the-initial-schema).
+Case transfer requires `PANDECT_MEDIA_BACKEND=filesystem`. Web and worker
+must share private media storage, transfer settings and the same app revision.
+[R2-backed search](cloudflare-search.md#use-r2-for-bulk-indexing) can still
+use a separate prefix in R2.
 Apply the additive migrations through the regular release procedure before
 enabling either process. The application image includes `age` and
 `age-keygen`. For a host install, add these commands to the web and worker
@@ -166,17 +179,26 @@ space for request spooling, private staging, and final copies before upgrading.
 Server staging expires after 24 hours. A scheduled delivery clears staging
 after any active writer releases it. An account can reserve space for two
 unexpired attempts per direction. Verification and publication share one
-installation-wide processing slot with large case deletion. Verification
-allows up to 8 GiB per account and 32 GiB per installation per UTC day.
-Separate daily limits apply to transfer attempts, published cases, and
-published records. Keep both worker queues active. Preview additional
-recovery cleanup with
+installation-wide processing slot with large case deletion. Keep both worker
+queues active. The daily limits below apply when work is reserved. Retrying
+interrupted verification or publication reserves that work again.
+
+| Limit per UTC day | Per account | Per installation |
+| --- | ---: | ---: |
+| Attempts in each direction | 8 | 32 |
+| Verification attempts | 8 | 32 |
+| Bytes submitted for verification | 8 GiB | 32 GiB |
+| Publication attempts | 4 | 16 |
+| Records submitted for publication | 2,000,000 | 8,000,000 |
+
+Preview eligible cleanup with
 `python manage.py cleanup_case_transfers --dry-run` and run
 `python manage.py cleanup_case_transfers --limit 100` to clean eligible
 attempts and expired deletion fences. The command avoids live writers and
 preserves committed originals. Use it after upgrading to dispose of expired
-staging created before expiry deliveries were introduced. A deletion fence keeps only the case UUID and
-deletion time, long enough to stop earlier attempts from recreating the case.
+staging created before expiry deliveries were introduced. A deletion fence
+keeps only the case UUID and deletion time, long enough to stop earlier
+attempts from recreating the case.
 The worker processes transfers on the analysis queue and handles staging cleanup
 on the default queue. A package already downloaded remains
 decryptable with its recovery code after server cleanup.
@@ -190,9 +212,10 @@ off-host. Record the application revision, PostgreSQL and Redis versions, and
 private storage roots with the snapshot. PostgreSQL holds accounts, case and
 evidence metadata, captured text, and private task arguments and results.
 With default Compose storage, `app_data` holds originals and derived files,
-and `redis_data` holds Celery messages already published to the broker. When
-request capture is enabled, the default PostgreSQL backup also includes audit
-history and deletion markers, and `app_data` includes private request bodies.
+and `redis_data` holds Celery messages already published to the broker.
+If the installation has used the default request audit, PostgreSQL also
+holds its history and deletion markers. Private request bodies stay on
+`app_data` even after capture is turned off.
 Include any dedicated audit database or body mount in the same backup. Preserve
 the fingerprint key and version in the secret backup. Keep a recoverable copy
 of the deletion ledger through the most recent confirmed deletion.
@@ -246,19 +269,26 @@ off-host and test restoration to qualify recovery.
 Use a trusted completed snapshot and matching application, PostgreSQL, and Redis
 versions. The example restores the default Compose volume layout. Restore every
 other recorded private storage root and preserve its storage keys before starting
-web. Follow [local setup](development.md) for a separate owner-only recovery
-environment with fresh secrets, closed signups, and external services unset.
+web. For this filesystem restore drill, use a separate owner-only environment
+file. Generate it in an isolated checkout using [local setup](development.md#first-run)
+and stop before `make run`. Set `recovery_env` below to that file's absolute
+path. Keep the fresh secrets, set `PANDECT_ALLOW_SIGNUPS=false` and
+`PANDECT_AIRGAP=true`, leave provider credentials blank and keep request
+capture off. Set `PANDECT_WEB_PORT` to an unused loopback port such as
+`18000`. Leave `PANDECT_PUBLIC_ORIGIN` unset so Compose uses that port for
+account links. For a permanent recovery, preserve the
+[request fingerprint key and version](request-activity.md#restore-request-history).
 Clear production Django, PostgreSQL, Pandect, and Compose shell overrides. Use
 a new project name with fresh volumes and its own isolated Redis service.
 Run the following steps in the same shell so the recovery helper stays available.
 
 ```sh
 snapshot=/absolute/path/to/completed-snapshot
-recovery_env=/absolute/path/to/recovery.env
+recovery_env=/absolute/path/to/recovery-checkout/.env
 recovery_project=pandect-recovery-$(date -u +%Y%m%d%H%M%S)
 
 recovery() {
-  POSTGRES_PORT=0 PANDECT_WEB_PORT=0 \
+  POSTGRES_PORT=0 \
     docker compose -f compose.yaml --env-file "$recovery_env" -p "$recovery_project" "$@"
 }
 
@@ -284,8 +314,9 @@ recovery() {
 Keep web stopped after the archive restore. If the installation has request
 history, follow [Restore request history](request-activity.md#restore-request-history)
 to merge later deletions and reconcile the restored body volume. This applies to
-paused capture and metadata-only histories too. Once recovery succeeds, start
-web for review on a random loopback port.
+paused capture and metadata-only histories too. Check the permissions on
+the [local mail directory](#air-gap-mode) before starting web. Once recovery
+succeeds, start web and confirm its loopback port.
 
 ```sh
 recovery up -d --wait web && recovery port web 8000
@@ -294,10 +325,12 @@ recovery up -d --wait web && recovery port web 8000
 Redis and workers remain stopped during verification. Verify records and original
 checksums. On failure, inspect the isolated project and retry in a fresh one.
 Retain the original project and volumes until recovery is qualified. To stop
-recovery, repeat its Compose flags with `stop`.
+recovery, run `recovery stop` in the same shell.
 
-Before enabling workers or resuming use, inspect queued/running tasks for replay
-of external effects. Follow [dispatch recovery](background-tasks.md#recover-dispatch-to-redis)
+Before enabling workers or resuming use, inspect queued and running tasks for
+possible repeated external effects. Review the [air-gap setting](#air-gap-mode)
+and restore the intended service settings on web and workers together. Follow
+[dispatch recovery](background-tasks.md#recover-dispatch-to-redis)
 for work saved during the outage and run the worker diagnostic after startup.
 External storage needs coordinated snapshots, restoration, and preserved storage
 keys. See [evidence lifecycle and cleanup recovery](evidence.md#private-storage-and-deletion).
@@ -318,8 +351,8 @@ build, check whether an invalid index remains before retrying. Earlier
 application images may be incompatible after a migration. If reversing the
 full migration plan would remove retained data or cannot be done safely,
 qualify restoration from the matching backup in a separate environment.
-For rollback to a worker that predates case approval, cancel queued external
-work or disable outbound analysis before starting that worker.
+For rollback to a worker that predates the case controls, cancel queued
+external work or block outbound analysis before starting that worker.
 
 Before applying `geo.0015_attempt_progress` and `phone.0033_attempt_progress`,
 drain older workers. Connect replacement workers directly to PostgreSQL or
@@ -348,19 +381,23 @@ the running app and database images and the retained evidence, findings, reviews
 and chat inventory. Restore the paired database and media backup in isolation
 with those images. Compare inventory and original checksums, and reopen saved
 citations before proceeding. The hosted-search migration removes rebuildable
-search data, disables External AI, and preserves evidence, findings, reviews,
-and saved chat. Verify the retained inventory and citations before the owner
-reviews and enables the new destinations. For rollback, restore the same paired
-backup with the previous app and database images. If other
+search data and initially disables external processing for those cases.
+The later [external services migration](../cases/migrations/0019_case_external_services.py)
+preserves existing switch values and enables the default for new cases.
+Verify the retained evidence, findings, reviews and saved chat citations
+before the owner reviews the destinations and enables external services.
+For rollback, restore the same paired backup with the previous app and database images. If other
 applications share the vector extension, keep a compatible database image or
 move those applications before switching to the standard image. For an older
 pre-release schema, follow the [fresh baseline](architecture.md#primary-keys-and-the-initial-schema).
 
-After reviewing dependency and runtime compatibility, run:
+After reviewing dependency and runtime compatibility, apply migrations from
+the updated Compose checkout with writers still stopped.
 
 ```sh
 docker compose build
-docker compose run --rm --no-deps web python manage.py migrate --noinput
+docker compose up -d --wait db
+docker compose run --rm --no-deps -T web python manage.py migrate --noinput
 ```
 
 Verify the migrated inventory and original checksums. With Redis ready, queue
@@ -603,7 +640,7 @@ depending on the previous release.
 
 Closed registration blocks new invitees from registering. Configure SMTP
 before account verification, password resets or invitations. When enabling
-[external AI](analysis.md#external-ai-configuration), give web and worker
+[model processing](analysis.md#external-ai-configuration), give web and worker
 matching provider settings.
 
 Set `DJANGO_TRUST_PROXY_HEADERS=true` only where the controlled ingress supplies
@@ -771,13 +808,15 @@ These application limits are defined in
 temporary storage, not file size. Call audio uses normal file limits/private
 storage; transcription is a separate [analysis operation](analysis.md).
 
-[Message HTML imports](analysis-communications.md#message-html-imports) send
-each conversation and each matched attachment in its own request. The selected
-folder's total size does not affect the request limit. Unpublished attachments
-have separate staging limits of 16 GiB per review and per uploader, 32 GiB per
-case, and 256 GiB per installation. Budget space for staging and the retained
-copy until publication commits and staged files are removed. The usual
-retained-evidence limits also apply to published records.
+[Message HTML imports](analysis-communications.md#message-html-imports) and
+[Instagram imports](analysis-communications.md#instagram-message-imports) send
+source files and matched attachments in separate requests. Apply request
+limits per file. Unpublished HTML attachments, Instagram JSON pages and
+Instagram attachments share a staging pool. Each review can stage up to
+16 GiB. The pool applies the same per-uploader, case and installation byte
+and file-count limits as [retained files](evidence.md#creating-and-editing-records),
+counted separately. Allow room for both copies until publication commits and
+staged files are removed.
 
 Multipart file parts require an active authorized account before temporary
 storage. Product uploads check account access before CSRF parses the body and
@@ -802,7 +841,8 @@ concurrency limits at ingress as well. Buffer public forms or enforce a short
 body-progress deadline and per-client concurrency at the trusted edge.
 
 Use the [vehicle CSV](vehicle-location-imports.md) and
-[message and call CSV](evidence.md) guides for specialized intake limits and
+[message CSV](analysis-communications.md#message-csv-imports) and
+[call history](evidence.md#call-history-csv-import) guides for specialized intake limits and
 review. Individual analysis methods apply their own parser bounds.
 Back up staged rows, interpretations and provenance with the database and
 private files.
@@ -824,8 +864,9 @@ invitation, password reset, and confirmation emails use that exact origin.
 Invitations require verified recipient email and expire after seven days.
 Delivery shares PostgreSQL-backed hourly budgets of 30 sends per owner or case,
 10 per recipient, and 300 per installation, with a one-minute resend cooldown.
-Case invitations stay pending when external services are off. After a delivery
-failure, check the case switch and SMTP before owner-initiated resend. Sign-in resumes
+Case invitations stay pending when external services are off, including in
+[air-gap mode](#air-gap-mode). After a delivery failure, check the case
+switch, installation policy and mail settings before the owner resends. Sign-in resumes
 valid invitations through a short-lived signed browser cookie or existing session.
 
 Configure [SMTP settings](development.md#configuration) before sending mail.
