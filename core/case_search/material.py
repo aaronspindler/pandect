@@ -7,6 +7,7 @@ from django.contrib.postgres.aggregates import BoolAnd, BoolOr
 from django.db.models import Case, Count, Exists, F, OuterRef, Q, Subquery, Value, When
 from django.db.models.functions import Coalesce, Now
 from django.urls import reverse
+from django.utils import timezone
 
 from core.analysis.published import archived_result_ids
 from core.evidence.queries import IMPORT_DOCUMENT, active_at_cutoff, scoped_evidence
@@ -16,7 +17,7 @@ from core.evidence_chat import corpus
 from core.models import HostedSearchSource
 from core.storage import MissingOriginal
 from geo.trip_models import VehicleTripSource
-from phone.models import ScreenshotMessageContext, ScreenshotMessageSource
+from phone.models import ScreenshotMessageContext
 from socialmedia.models import SocialAccount
 
 from .cloudflare import HostedSearchError
@@ -106,29 +107,50 @@ def rows(case, surface, kind, through=None):
     return qs
 
 
+def messages_timed_by(case, kind, condition):
+    clock = scoped_evidence(case, kind).filter(
+        condition, pk=OuterRef("time_source_id"), sha256=OuterRef("time_source_sha256")
+    )
+    return ScreenshotMessageContext.objects.filter(
+        Exists(clock), case=case, time_source_kind=kind
+    ).values("message_id")
+
+
 def _archived_screenshot_messages(case, archived_exports):
     """Any verified image can supply the message, but its time source is fixed."""
-    regions = ScreenshotMessageSource.objects.filter(
-        case=case,
-        message_id=OuterRef("message_id"),
-        image__case=case,
-        source_sha256=F("image__sha256"),
-    )
+    regions = corpus.screenshot_regions(case, OuterRef("message_id"))
     contexts = ScreenshotMessageContext.objects.filter(case=case).values("message_id")
     last_image = contexts.filter(
         Exists(regions.filter(image__is_archived=True)),
         ~Exists(regions.filter(image__is_archived=False)),
     )
     # Separate branches let PostgreSQL use semi-joins for each clock type.
-    clocks = []
-    for kind in KINDS:
-        clock = scoped_evidence(case, kind).filter(
-            Q(is_archived=True) | archived_exports.get(kind, Q()),
-            pk=OuterRef("time_source_id"),
-            sha256=OuterRef("time_source_sha256"),
+    clocks = (
+        messages_timed_by(
+            case, kind, Q(is_archived=True) | archived_exports.get(kind, Q())
         )
-        clocks.append(contexts.filter(Exists(clock), time_source_kind=kind))
+        for kind in KINDS
+    )
     return last_image.union(*clocks, all=True)
+
+
+def imported_inputs(case, *, document_id=None):
+    """Select rows from one export for refresh, or all archived exports for coverage."""
+    filters = {
+        kind: Q(**{document + "__is_archived": True})
+        if document_id is None
+        else Q(**{document + "_id": document_id})
+        for kind, document in IMPORT_DOCUMENT.items()
+    }
+    # The reader uses only the verified primary export as a dependency.
+    filters["text-message"] &= Q(
+        communication_context__case=case,
+        communication_context__source_document__case=case,
+        communication_context__source_sha256=F(
+            "communication_context__source_document__sha256"
+        ),
+    )
+    return filters
 
 
 def source_coverage(case, index):
@@ -152,17 +174,9 @@ def source_coverage(case, index):
         ),
     )
 
-    archived_exports = {
-        kind: Q(**{document + "__is_archived": True})
-        for kind, document in IMPORT_DOCUMENT.items()
-    }
-    # The reader uses only the verified primary export as a dependency.
-    archived_exports["text-message"] &= Q(
-        communication_context__case=case,
-        communication_context__source_document__case=case,
-        communication_context__source_sha256=F(
-            "communication_context__source_document__sha256"
-        ),
+    archived_exports = imported_inputs(case)
+    archived_exports["text-message"] |= Q(
+        pk__in=_archived_screenshot_messages(case, archived_exports)
     )
     imported_results = archived_result_ids(case, archived_inputs=archived_exports)
 
@@ -191,10 +205,6 @@ def source_coverage(case, index):
             return qs.exclude(pk__in=links.values("trip_id"))
         if surface == "original" and kind in archived_exports:
             qs = qs.exclude(archived_exports[kind])
-            if kind == "text-message":
-                return qs.exclude(
-                    pk__in=_archived_screenshot_messages(case, archived_exports)
-                )
         return qs
 
     # Group in PostgreSQL, including sources still awaiting initial discovery.
@@ -239,6 +249,10 @@ def _read(
 ):
     surface, kind = source.surface, source.kind
     qs = rows(case, surface, kind, through).filter(pk=source.source_key)
+    if surface in ("report", "finding", "passage"):
+        result_field = "pk" if surface == "report" else "result_id"
+        links = corpus.inactive_import_links(case, through)
+        qs = qs.exclude(Exists(links.filter(finding__result_id=OuterRef(result_field))))
     if surface == "report":
         from core.evidence_chat.analysis_reports import read_analysis_material
 
@@ -434,6 +448,13 @@ def read(
     chat_scope=False,
     warnings=None,
 ):
+    # Indexing has no question cutoff. Check the full set of inputs at delivery,
+    # including the export behind a call or an unsampled report member.
+    if through is None and (
+        source.kind == "text-message"
+        or source.surface in ("attachment", "report", "finding", "passage")
+    ):
+        through = timezone.now()
     try:
         found = _read(
             case,
@@ -452,6 +473,10 @@ def read(
         # Only a conclusive negative read may retire a passage receipt.
         raise HostedSearchError("search_storage_unavailable") from None
     if found:
+        if source.surface in ("report", "finding", "passage"):
+            result_id = found.locator["result_id"]
+            if corpus.inactive_screenshot_inputs(case, through, [result_id]):
+                return None
         dependencies = defaultdict(set)
         for ref in found.locator.get("dependencies", []):
             dependencies[ref["kind"]].add(ref["id"])

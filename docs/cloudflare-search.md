@@ -280,14 +280,29 @@ since indexing. These counts come from local indexing state. A finished index
 does not establish that every original has searchable content or is still
 available. A file may contribute only metadata.
 
-Reports that use an archived original stay out of the coverage totals until
-the original is restored. Archiving an export also excludes the messages,
-calls and vehicle locations it supplied, along with their call attachments,
-trips and analysis results. A message from overlapping screenshots counts
-once while at least one verified screenshot remains active. The evidence
-used to confirm its sent time and any export that supplied that evidence
-must also be active. The imported records keep their own archive status in
-Evidence.
+Coverage totals exclude results linked directly to an archived original
+through the run or a saved finding. Archiving an export excludes the
+messages, calls and vehicle locations it supplied, along with their call
+attachments, trips and analysis results that use those records directly.
+A message from overlapping screenshots counts once while at least one
+verified screenshot remains active. If evidence confirmed its sent time,
+that evidence and any export that supplied it must also be active. An
+estimated time needs no separate source. The same checks apply to analysis
+results that use the message, even when a report displays only a sample
+of its sources. Imported records keep their own archive status in Evidence.
+
+A result can still count in this inventory when only an earlier result
+depends on archived evidence. Before returning a report, finding or extracted
+passage, Pandect checks those indirect links at the search cutoff. The worker
+checks them against current evidence before upload. Each check follows up to
+eight levels and 500 distinct earlier results, excluding the selected result.
+Earlier results already loaded count toward those limits. A separate 16 MiB
+limit applies to the combined input lists and parameters the check fetches
+for additional earlier results.
+
+If the chain is invalid, exceeds any limit or cannot be verified, Pandect
+withholds the passage from search and blocks the upload. An incomplete
+check cannot confirm that Cloudflare removed an existing copy.
 
 If the inventory takes longer than one second to check, the page reports the
 incomplete check and keeps verified results. Reload Processing to try again.
@@ -349,11 +364,34 @@ Allow time for Cloudflare to finish indexing passages it has already received.
 Archiving evidence queues removal of its indexed passages in the archive
 transaction. The index worker resolves the affected analysis results once per
 archive or restore and rechecks their derivatives in pages before unrelated
-uploads. Restoring evidence queues the same background reconciliation
-against current case records. Archiving also restarts a failed active index.
-Canonical verification excludes archived originals during cleanup. Renaming a
-person or vehicle refreshes records that render that label. Saving unchanged
-record details preserves their existing search passages.
+uploads. For an archived export this includes messages, calls, call attachments,
+vehicle locations, trips and analysis based on those records. Archiving an
+individual imported record also triggers checks for reports that cite it
+only in an older finding and for later results that copied those reports.
+Before uploading a passage, the worker rechecks the sources, including
+screenshots, evidence used to confirm message times and their source exports.
+Restoring evidence queues the same checks against current case records.
+Archiving also restarts a failed active index.
+
+The worker skips PostgreSQL just-in-time compilation for the query that
+saves affected result IDs. Compilation alone can consume several seconds
+of the ten-second budget even when only one result changes. The worker
+preserves any shorter database timeout and restores the prior compilation
+setting after the query.
+
+Coverage totals describe eligible sources. They cannot confirm that Cloudflare
+has removed an older passage. If an export, individual imported record or
+screenshot source was archived before this fix, an earlier worker may have
+skipped call attachments, screenshot messages or analysis results, even
+if it had already prepared the refresh. After
+upgrading web and workers, a case owner or editor can select **Recheck and
+resync index** in **Processing** for each affected case. This rechecks
+completed passages too.
+Wait for the full recheck to finish and verify that no removals are pending.
+Upgrading alone does not start a full recheck.
+
+Renaming a person or vehicle refreshes records that render that label.
+Saving unchanged record details preserves their existing search passages.
 Publishing or invalidating saved trips refreshes only the affected vehicles'
 trip passages. Local address-lookup progress leaves the search index alone.
 

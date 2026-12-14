@@ -1,5 +1,6 @@
 """Chat windows resolve current same-case versions and quote the exact material."""
 
+from datetime import timedelta
 from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import UUID, uuid4
@@ -62,7 +63,7 @@ class CorpusTests(EvidenceTestMixin, TestCase):
                 side="right",
             )
         cutoff = timezone.now()
-        first.archive_changed_at = timezone.now()
+        first.archive_changed_at = cutoff + timedelta(microseconds=1)
         first.archive_changed_by = self.owner
         first.save()
         (locator,) = discover(
@@ -70,7 +71,7 @@ class CorpusTests(EvidenceTestMixin, TestCase):
         )
         self.assertIn(corpus.dependency("image", second.pk), locator["dependencies"])
         self.assertNotIn(corpus.dependency("image", first.pk), locator["dependencies"])
-        clock.archive_changed_at = timezone.now()
+        clock.archive_changed_at = cutoff + timedelta(microseconds=1)
         clock.archive_changed_by = self.owner
         clock.save()
         self.assertIsNone(read_window(self.case, locator, through=cutoff))
@@ -271,7 +272,7 @@ class CorpusTests(EvidenceTestMixin, TestCase):
 
         cutoff = timezone.now()
         second.is_archived = False
-        second.archive_changed_at = timezone.now()
+        second.archive_changed_at = cutoff + timedelta(microseconds=1)
         second.save()
         (active,) = discover(self.case, False, through=cutoff)
         self.assertEqual(active["pk"], str(first.pk))

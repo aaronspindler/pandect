@@ -4,6 +4,7 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from django.core.files.base import ContentFile
+from django.db import IntegrityError, connection
 from django.test import TestCase, override_settings
 from django.utils import timezone
 from PIL import Image
@@ -33,8 +34,12 @@ from geo.trip_jobs import process_trips
 from geo.trip_processing import prepare_case_trips
 from image.models import ImageEvidence
 from people.models import Person
+from phone import call_history_jobs
 from phone.models import (
+    CallEvidenceAttachment,
     CommunicationContext,
+    FaceTimeEvidence,
+    PhoneCallEvidence,
     ScreenshotMessageContext,
     ScreenshotMessageSource,
     TextMessageEvidence,
@@ -61,12 +66,14 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             cursor=uuid4(),
         )
 
-    def stage_receipt(self, surface, kind, item):
+    def stage_receipt(self, surface, kind, item, *, queued=False):
         source, _ = HostedSearchSource.objects.get_or_create(
             index=self.index, surface=surface, kind=kind, source_key=item.pk
         )
         lifecycle.prepare_window(self.case, source)
         receipt = HostedSearchItem.objects.get(source=source)
+        if queued:
+            return receipt
         receipt.status = "completed"
         receipt.remote_id = str(receipt.pk)
         receipt.save(update_fields=["status", "remote_id"])
@@ -86,6 +93,39 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             if not archive.apply_refresh(self.index, self.case, self.refresh_page()):
                 return
         self.fail("The derivative refresh did not finish.")
+
+    def withdraw_source(self, item, receipts, *, kind="document"):
+        self.archive(item, kind)
+        for receipt in receipts:
+            with self.subTest(upload=receipt.source.surface, kind=receipt.source.kind):
+                self.assertIsNone(material.current_upload(self.case, receipt))
+                if receipt.status == "queued":
+                    with patch.object(cloudflare, "request") as request:
+                        lifecycle.send_passages(self.index, [receipt])
+                    request.assert_not_called()
+        self.stage_derivatives()
+        for receipt in receipts:
+            with self.subTest(removal=receipt.source.surface, kind=receipt.source.kind):
+                receipt.source.refresh_from_db()
+                self.assertTrue(receipt.source.dirty)
+                lifecycle.prepare_window(self.case, receipt.source)
+                receipt.refresh_from_db()
+                self.assertEqual(receipt.status, "delete")
+
+    def restore_source(self, item, receipts, *, kind="document"):
+        earlier = timezone.now()
+        self.archive(item, kind, archived=False)
+        self.stage_derivatives()
+        for receipt in receipts:
+            receipt.source.refresh_from_db()
+            self.assertTrue(receipt.source.dirty)
+            lifecycle.prepare_window(self.case, receipt.source)
+            receipt.refresh_from_db()
+            self.assertEqual(receipt.status, "queued")
+            self.assertIsNotNone(material.current_upload(self.case, receipt))
+            self.assertIsNone(material.read(self.case, receipt.source, through=earlier))
+            receipt.status = "completed"
+            receipt.save(update_fields=["status"])
 
     def message(self, body, *, occurred_at=None):
         recipient = Person.objects.create(
@@ -291,8 +331,8 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual((self.index.phase, self.index.cursor), (phase, cursor))
         self.assert_preserved(kept, kept_offset)
 
-    def test_archive_tracks_legacy_finding_source_for_entire_result(self):
-        changing, original, sibling = self.text(), self.text(), self.text()
+    def legacy_result(self, kind, changing):
+        original, sibling = self.text(), self.text()
         result = self.result(original, sibling)
         receipts = [
             self.stage_receipt("finding", "", finding)
@@ -309,17 +349,21 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             item_index=2,
             text="Synthetic retained passage from the sibling original.",
         )
-        passage_receipt = self.stage_receipt("passage", "", passage)
-        receipts.append(passage_receipt)
+        receipts.append(self.stage_receipt("passage", "", passage))
         AnalysisFindingSource.objects.create(
             case=self.case,
             finding_id=receipts[0].source.source_key,
             source_id=uuid4(),
-            kind="text",
+            kind=kind,
             evidence_id=changing.pk,
             source_sha256=changing.sha256,
         )
+        return result, receipts
 
+    def test_archive_tracks_legacy_finding_source_for_entire_result(self):
+        changing = self.text()
+        _, receipts = self.legacy_result("text", changing)
+        passage_receipt = receipts[-1]
         self.archive(changing, "text")
         self.assertIsNone(material.read(self.case, passage_receipt.source))
         self.stage_derivatives()
@@ -364,6 +408,153 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         )
         return document, message
 
+    def test_export_archive_withdraws_legacy_links_absent_from_run_inputs(self):
+        document, message = self.imported_message()
+        result, receipts = self.legacy_result("text-message", message)
+        receipts.append(self.stage_receipt("report", "", result))
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+
+    def test_individual_archive_withdraws_legacy_report_and_copy(self):
+        _, message = self.imported_message()
+        result, _ = self.legacy_result("text-message", message)
+        copy = self.empty_report([result.run.inputs[1] | {"result_id": str(result.pk)}])
+        receipts = [self.stage_receipt("report", "", item) for item in (result, copy)]
+        self.withdraw_source(message, receipts, kind="text-message")
+        self.restore_source(message, receipts, kind="text-message")
+
+    def test_export_archive_withdraws_results_copying_legacy_siblings(self):
+        document, message = self.imported_message()
+        result, _ = self.legacy_result("text-message", message)
+        sibling = result.run.inputs[1]
+        receipts = []
+        for _ in range(2):
+            downstream, _ = start_run(
+                self.owner,
+                self.case.pk,
+                "entities",
+                [
+                    {
+                        "kind": "text",
+                        "id": sibling["evidence_id"],
+                        "result_id": str(result.pk),
+                    }
+                ],
+            )
+            process_run(downstream.pk)
+            result = downstream.result
+            receipts.append(self.stage_receipt("report", "", result))
+            receipts.append(self.stage_receipt("finding", "", result.findings.get()))
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+
+    def empty_report(self, inputs, *, finding=None):
+        run = AnalysisRun.objects.create(
+            case=self.case,
+            requested_by=self.owner,
+            operation="question_synthesis" if finding else "entities",
+            method_version="1",
+            inputs=inputs,
+            parameters={
+                "question": "What was extracted?",
+                "finding_refs": [{"result_id": str(finding.pk), "item_index": 1}],
+            }
+            if finding
+            else {},
+            status="empty",
+        )
+        report = AnalysisResult.objects.create(case=self.case, run=run, data={})
+        project_result(report)
+        return report
+
+    def test_export_archive_withdraws_synthesis_citing_legacy_finding(self):
+        document, message = self.imported_message()
+        result, _ = self.legacy_result("text-message", message)
+        report = self.empty_report(result.run.inputs, finding=result)
+        copied = self.empty_report(
+            [report.run.inputs[1] | {"result_id": str(report.pk)}]
+        )
+        receipts = [
+            self.stage_receipt("report", "", saved) for saved in (report, copied)
+        ]
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+
+    def test_export_archive_checks_earlier_inputs_without_findings(self):
+        document, message = self.imported_message()
+        inputs = snapshot_sources(
+            self.case,
+            [
+                {"kind": "text", "id": self.text().pk},
+                {"kind": "text-message", "id": message.pk},
+            ],
+        )
+        report = self.empty_report(inputs)
+        for _ in range(2):
+            report = self.empty_report([inputs[0] | {"result_id": str(report.pk)}])
+        receipts = [self.stage_receipt("report", "", report)]
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+
+    def test_cached_prior_results_must_exist_at_the_cutoff(self):
+        parent = self.result(self.text(), self.text())
+        inputs = parent.run.inputs
+        reports = (
+            self.empty_report([inputs[0] | {"result_id": str(parent.pk)}]),
+            self.empty_report(inputs, finding=parent),
+        )
+        cutoff = timezone.now()
+        later = cutoff + timedelta(seconds=1)
+        AnalysisResult.objects.filter(pk=parent.pk).update(created_at=later)
+        for report in reports:
+            with self.subTest(operation=report.run.operation):
+                source = HostedSearchSource(
+                    surface="report", kind="", source_key=report.pk
+                )
+                self.assertIsNotNone(material.read(self.case, source, through=later))
+                self.assertIsNone(material.read(self.case, source, through=cutoff))
+
+    def test_copied_synthesis_rechecks_the_exact_finding_and_its_inputs(self):
+        parent = self.result(self.text(), self.text())
+        other = self.result(self.text(), self.text())
+        inputs = parent.run.inputs
+        for cited, index in ((parent, 999), (other, 1)):
+            with self.subTest(index=index):
+                report = self.empty_report(inputs, finding=parent)
+                copied = self.empty_report([inputs[0] | {"result_id": str(report.pk)}])
+                direct = self.stage_receipt("report", "", report)
+                derived = self.stage_receipt("report", "", copied)
+                ref = {"result_id": str(cited.pk), "item_index": index}
+                AnalysisRun.objects.filter(pk=report.run_id).update(
+                    parameters=report.run.parameters | {"finding_refs": [ref]}
+                )
+                self.assertIsNone(material.current_upload(self.case, direct))
+                self.assertIsNone(material.current_upload(self.case, derived))
+
+    def test_prior_result_checks_reject_invalid_and_excessive_links(self):
+        (entry,) = snapshot_sources(self.case, [{"kind": "text", "id": self.text().pk}])
+        report = self.empty_report([entry])
+        for _ in range(8):
+            prior = report
+            report = self.empty_report([entry | {"result_id": str(prior.pk)}])
+        receipt = self.stage_receipt("report", "", report)
+        self.assertIsNotNone(material.current_upload(self.case, receipt))
+        with self.settings(PANDECT_ANALYSIS_MAX_SOURCES=7):
+            self.assertIsNone(material.current_upload(self.case, receipt))
+        with self.settings(PANDECT_ANALYSIS_MAX_BYTES=1):
+            self.assertIsNone(material.current_upload(self.case, receipt))
+
+        extra = self.empty_report([entry | {"result_id": str(report.pk)}])
+        source = HostedSearchSource(surface="report", kind="", source_key=extra.pk)
+        self.assertIsNone(material.read(self.case, source))
+        unrelated = self.result(self.text())
+        for invalid in ("malformed", str(prior.pk), str(uuid4()), str(unrelated.pk)):
+            with self.subTest(reference=invalid):
+                AnalysisRun.objects.filter(pk=prior.run_id).update(
+                    inputs=[entry | {"result_id": invalid}]
+                )
+                self.assertIsNone(material.current_upload(self.case, receipt))
+
     def test_document_archive_refreshes_its_imported_message(self):
         standalone = self.message("Message without an export.")
         self.stage_receipt("original", "text-message", standalone)
@@ -376,29 +567,87 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             [{"kind": "text-message", "id": str(message.pk)}],
         )
         process_run(run.pk)
-        self.stage_receipt("report", "", run.result)
-        self.stage_receipt("finding", "", run.result.findings.first())
-
-        self.archive(document, "document")
-        self.assertIsNone(material.read(self.case, receipt.source))
-        self.stage_derivatives()
-
-        receipt.source.refresh_from_db()
-        self.assertTrue(receipt.source.dirty)
-        lifecycle.prepare_window(self.case, receipt.source)
-        receipt.refresh_from_db()
-        self.assertEqual(receipt.status, "delete")
+        receipts = [
+            receipt,
+            self.stage_receipt("report", "", run.result),
+            self.stage_receipt("finding", "", run.result.findings.first()),
+        ]
+        self.withdraw_source(document, receipts)
         self.assertTrue(receipt.source.unavailable_since_indexing)
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 1)
         self.assertEqual(counts["unavailable"], 0)
 
-        self.archive(document, "document", archived=False)
-        self.stage_derivatives()
-        self.stage_receipt("original", "text-message", message)
+        self.restore_source(document, receipts)
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 4)
         self.assertEqual(counts["unavailable"], 0)
+
+    @patch("core.case_search.archive.REFRESH_LIMIT", 1)
+    def test_export_refresh_includes_call_attachments_and_their_analysis(self):
+        common = {"case": self.case, "uploaded_by": self.owner}
+        document = DocumentEvidence.objects.create(
+            **common,
+            title="Synthetic calls",
+            file=ContentFile(
+                b"Call type,Date,Duration,Number,Contact,Location,Service\n"
+                b"Incoming,2026-10-07 10:20:30,00:01:00,123,,,Phone\n"
+                b"Incoming,2026-10-07 11:20:30,00:02:00,456,,,FaceTime Audio\n",
+                name="calls.csv",
+            ),
+        )
+        batch = call_history_jobs.retain_call_history(
+            self.owner,
+            self.case.pk,
+            submission_id=uuid4(),
+            document=document,
+            source=None,
+            source_label="Synthetic line",
+            timezone="UTC",
+        )
+        process = call_history_jobs.process_call_history.call
+        self.assertEqual(process(str(batch.pk), str(batch.attempt_id)), "review")
+        batch.refresh_from_db()
+        other = Person.objects.create(case=self.case, first_name="Other caller")
+        batch = call_history_jobs.save_call_history_selection(
+            self.owner,
+            self.case.pk,
+            batch.pk,
+            reviewed_attempt=batch.attempt_id,
+            source_person=self.person.pk,
+            row_people={2: other.pk, 3: other.pk},
+        )
+        batch = call_history_jobs.confirm_call_history(
+            self.owner, self.case.pk, batch.pk, reviewed_attempt=batch.attempt_id
+        )
+        self.assertEqual(process(str(batch.pk), str(batch.attempt_id)), "completed")
+        receipts, inputs = [], []
+        for model, parent in (
+            (PhoneCallEvidence, "phone_call"),
+            (FaceTimeEvidence, "facetime"),
+        ):
+            call = model.objects.get(case=self.case)
+            kind = call.communication_kind
+            addition = CallEvidenceAttachment.objects.create(
+                **common, **{parent: call}, transcript="Contact example@example.test"
+            )
+            receipts.append(self.stage_receipt("original", kind, call))
+            receipts.append(
+                self.stage_receipt(
+                    "attachment", kind, addition, queued=kind == "facetime"
+                )
+            )
+            inputs.append(
+                {"kind": kind, "id": str(call.pk), "attachment_id": str(addition.pk)}
+            )
+        run, _ = start_run(self.owner, self.case.pk, "entities", inputs)
+        process_run(run.pk)
+        receipts.append(self.stage_receipt("report", "", run.result))
+        receipts.append(self.stage_receipt("finding", "", run.result.findings.first()))
+        unrelated = self.stage_receipt("report", "", self.result(self.text()))
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+        self.assert_preserved(unrelated, material.WINDOW)
 
     @override_settings(PANDECT_GEOCODER_LOCAL=False)
     def test_trip_coverage_follows_the_source_export(self):
@@ -434,23 +683,32 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         trip = generation.trips.get(kind="trip")
         receipt = self.stage_receipt("trip", "possible-trip", trip)
 
-        self.archive(document, "document")
-        self.stage_derivatives()
-        receipt.source.refresh_from_db()
-        lifecycle.prepare_window(self.case, receipt.source)
+        observation = batch.observations.first()
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "normalize_addresses",
+            [{"kind": "vehicle-location", "id": str(observation.pk)}],
+        )
+        process_run(run.pk)
+        receipts = [
+            receipt,
+            self.stage_receipt("original", "vehicle-location", observation),
+            self.stage_receipt("report", "", run.result),
+        ]
+        self.withdraw_source(document, receipts)
         self.assertTrue(receipt.source.unavailable_since_indexing)
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["unavailable"], 0)
 
-        self.archive(document, "document", archived=False)
-        self.stage_derivatives()
-        self.stage_receipt("trip", "possible-trip", trip)
+        self.restore_source(document, receipts)
         counts, _ = material.source_coverage(self.case, self.index)
-        self.assertEqual(counts["indexed"], 1)
+        self.assertEqual(counts["indexed"], 3)
 
-    def screenshot_message(self, clock, kind):
+    def screenshot_message(self, clock=None, kind=""):
         message = self.message(
-            "Synthetic message from either screenshot.", occurred_at=timezone.now()
+            "Synthetic message from either screenshot.",
+            occurred_at=timezone.now() if clock else None,
         )
         ScreenshotMessageContext.objects.create(
             case=self.case,
@@ -460,8 +718,9 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             app="messenger",
             method_version="1",
             time_source_kind=kind,
-            time_source_id=clock.pk,
-            time_source_sha256=clock.sha256,
+            time_source_id=clock.pk if clock else None,
+            time_source_sha256=clock.sha256 if clock else "",
+            estimated_date=None if clock else timezone.localdate(),
             time_set_by=self.owner,
             time_set_at=timezone.now(),
         )
@@ -493,17 +752,74 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
         message, _ = self.screenshot_message(clock, "text-message")
         receipt = self.stage_receipt("original", "text-message", message)
 
-        self.archive(document, "document")
-        self.assertIsNone(
-            material.read(self.case, receipt.source, through=timezone.now())
-        )
+        self.withdraw_source(document, [receipt])
         with self.assertNumQueries(1):
             counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 0)
+        self.assertEqual(counts["unavailable"], 0)
 
-        self.archive(document, "document", archived=False)
+        self.restore_source(document, [receipt])
         counts, _ = material.source_coverage(self.case, self.index)
         self.assertEqual(counts["indexed"], 1)
+
+    def timing_receipt(self, *messages):
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "comm_patterns",
+            [{"kind": "text-message", "id": str(message.pk)} for message in messages],
+        )
+        process_run(run.pk)
+        return self.stage_receipt("report", "", run.result)
+
+    def test_screenshot_timing_report_requires_its_clocks_export(self):
+        document, clock = self.imported_message()
+        message, _ = self.screenshot_message(clock, "text-message")
+        # Large timing reports expose only the first four citations.
+        others = [self.message(f"Synthetic {number}") for number in range(64)]
+        receipts = [self.timing_receipt(message), self.timing_receipt(*others, message)]
+        self.withdraw_source(document, receipts)
+        with self.assertNumQueries(1):
+            counts, _ = material.source_coverage(self.case, self.index)
+        self.assertEqual(counts["indexed"], 0)
+        self.assertEqual(counts["unavailable"], 0)
+        self.restore_source(document, receipts)
+
+    def test_screenshot_estimate_does_not_require_a_clock(self):
+        message, pictures = self.screenshot_message()
+        receipt = self.timing_receipt(message)
+        self.assertIsNotNone(material.current_upload(self.case, receipt))
+        self.archive(pictures[0], "image")
+        self.stage_derivatives()
+        self.withdraw_source(pictures[1], [receipt], kind="image")
+
+    def test_screenshot_archive_withdraws_legacy_findings_and_copies(self):
+        document, clock = self.imported_message()
+        message, _ = self.screenshot_message(clock, "text-message")
+        result, receipts = self.legacy_result("text-message", message)
+        copied = self.empty_report(result.run.inputs, finding=result)
+        receipts.append(self.stage_receipt("report", "", copied))
+        self.withdraw_source(document, receipts)
+        self.restore_source(document, receipts)
+
+    def test_screenshot_report_needs_one_image_and_its_fixed_clock(self):
+        clock = self.text()
+        message, pictures = self.screenshot_message(clock, "text")
+        receipt = self.timing_receipt(message)
+        self.archive(pictures[0], "image")
+        self.stage_derivatives()
+        receipt.source.refresh_from_db()
+        self.assertTrue(receipt.source.dirty)
+        lifecycle.prepare_window(self.case, receipt.source)
+        self.assert_preserved(receipt, material.WINDOW)
+        for item, kind in ((pictures[1], "image"), (clock, "text")):
+            with self.subTest(kind=kind):
+                self.withdraw_source(item, [receipt], kind=kind)
+                self.restore_source(item, [receipt], kind=kind)
+        ScreenshotMessageContext.objects.filter(message=message).update(
+            time_source_sha256="0" * 64
+        )
+        self.assertIsNone(material.current_upload(self.case, receipt))
 
     def test_screenshot_message_coverage_needs_one_image_and_its_time_source(self):
         clock = self.text()
@@ -541,6 +857,43 @@ class ArchiveSearchRefreshTests(EvidenceViewTestMixin, TestCase):
             receipt = self.stage_receipt("original", "text-message", message)
             counts, _ = material.source_coverage(self.case, self.index)
             self.assertEqual(counts["indexed"], 1)
+
+    def test_archive_query_restores_jit_after_failure_and_retry(self):
+        def settings():
+            cursor.execute(
+                "SELECT current_setting('jit'), current_setting('statement_timeout')"
+            )
+            return cursor.fetchone()
+
+        def fail_after_insert(execute, sql, params, many, context):
+            result = execute(sql, params, many, context)
+            if "WITH RECURSIVE affected" in sql:
+                self.assertEqual(settings(), ("off", "7s"))
+                raise IntegrityError
+            return result
+
+        for initial in ("on", "off"):
+            with self.subTest(jit=initial), connection.cursor() as cursor:
+                item = self.text()
+                result = self.result(item)
+                self.archive(item, "text")
+                refresh = HostedSearchRefresh.objects.get(
+                    index=self.index, source_key=item.pk
+                )
+                cursor.execute("SELECT set_config('jit', %s, true)", [initial])
+                cursor.execute("SET LOCAL statement_timeout = '7s'")
+                with (
+                    connection.execute_wrapper(fail_after_insert),
+                    self.assertRaises(IntegrityError),
+                ):
+                    archive._refresh_page(refresh, self.case)
+                self.assertEqual(settings(), (initial, "7s"))
+                refresh.refresh_from_db()
+                self.assertFalse(refresh.analysis_prepared)
+                self.assertFalse(refresh.analysis_results.exists())
+                archive._refresh_page(refresh, self.case)
+                self.assertEqual(settings(), (initial, "7s"))
+                self.assertEqual(refresh.analysis_results.get().result_id, result.pk)
 
     @patch("core.case_search.archive.REFRESH_LIMIT", 1)
     def test_workers_resume_one_page_and_recheck_after_a_rapid_restore(self):
