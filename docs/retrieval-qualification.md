@@ -39,8 +39,7 @@ passages appeared.
   unresolved. H was marked conflicting, although the plumber's attendance
   does not rule out the baker's. The three other responses parsed as
   objects but failed application validation, leaving eight labels unscored.
-  The specific failing fields are unknown. Diagnose those failures and
-  rerun A–F and I–J, including the unscored copy warning.
+  The specific failing fields are unknown. The copy warning was unscored.
 
 All six access checks passed on G across Search, Chat and comparison.
 G supplied Chat context only. Search withheld G after archival even while
@@ -80,6 +79,96 @@ was withheld after archiving B.
   and live provider calls. This excluded a deployed Worker, Durable Object,
   network queue, R2, external models, multimodal inputs and live cases.
   Operators confirmed removal of the disposable resources.
+
+## Follow-up on 13 December 2026 (Toronto time)
+
+Separate runs in disposable PostgreSQL databases used the same fictional
+`case-retrieval-v1` examples, [runtime and Workers AI settings](#builds-and-coverage).
+The Django tests exercised submission, confirmation, processing and saved
+results. The isolated Gateway had logging and caching off. No OpenAI or OCR
+model ran. These runs did not repeat Case Search or ordinary Evidence chat.
+The final variants tested the same prompt and engine changes as #340 and
+#341. The runs excluded later changes and the integrated build.
+
+### Compare a claim
+
+| Instructions | Original comparisons published | Labels matching the key |
+| --- | --- | --- |
+| v2 replay on `902b4589` | 1/4 | 1/2 scored, 8 unscored |
+| First v3 experiment | 4/4 | 8/10 |
+| Final v3, each of two consecutive runs | 4/4 | 10/10 |
+
+All v3 trials used local experimental builds with uncommitted changes. None
+ran on a deployed revision. Both final runs used the same prompt. Only the
+rerun included the message link fix. Its reviewed six-file patch matches
+[PR #341](https://github.com/aaronspindler/pandect/pull/341) at
+[`3b61c321`](https://github.com/aaronspindler/pandect/commit/3b61c321834ede363c68f2cccad75f264e842798).
+
+In the v2 replay, offsets missed the quotations in A, B, D and E. C, F and J
+included offsets without quotations. The earlier failures remain undiagnosed.
+The first v3 experiment treated a plan as an outcome and a namesake as a conflict.
+The final instructions ask the model to check the subject, event, period and
+outcome and omit offsets for empty or unique quotations. All comparison
+replies were metered.
+
+Both final runs also published two additional comparisons and matched all
+eight labels. The key was fixed before testing these fictional examples.
+
+- **Repair completed on a given date.** The schedule (K) and similar job
+  number (N) leave it unresolved. Completion (L) supports it and a denial
+  (M) conflicts.
+- **Ferry check-in.** A namesake in another occupation (O) and an uncertain
+  dock sighting (P) leave it unresolved. The copied denials (Q, R) conflict.
+
+In each final run, all 17 comparison links with quotations opened at the
+correct offsets (nine original, eight additional). Both copy pairs carried
+warnings. Revoking access hid the fair comparison from the viewer. Archiving
+G hid it from the owner. All six source claims had correct stored offsets
+in both runs. Only the rerun highlighted all six in the original messages.
+The original fixture informed development. Neither set estimates field accuracy.
+
+### Evidence chat with selected documents
+
+[Selected evidence](analysis.md#choose-evidence-for-a-new-chat) v1 excludes
+plain Text records, so the ten texts became native UTF-8 document extractions
+in two cases. Each question opened a new chat using interpretive review v4,
+Agent v1 with signed local callbacks and a live model. No deployed Worker or
+private search ran. Both input format and scope differed from ordinary chat.
+
+| Selected review | Replies published | Relevant sources found across eight questions | Whole replies correct |
+| --- | --- | --- | --- |
+| Baseline | 8/8 | 8/12 | 5/8 |
+| Revised relevance instructions | 8/8 | 12/12 | 6/8 |
+
+Each run reviewed 20 source and question pairs. None of the eight irrelevant
+pairs matched. Scoring included the lead as well as the cited claims.
+In both runs the literal booking reply called the dated updates conflicting
+and gave no cited conclusion. The baseline also missed both fair questions.
+Each reply reported one gap and missed the namesake ambiguity.
+Two discarded experiments published 6/8 and 2/8 replies. The remaining
+responses failed structure checks.
+
+The final variant changed only the [relevance instructions #340](https://github.com/aaronspindler/pandect/pull/340)
+([`7b88472f`](https://github.com/aaronspindler/pandect/commit/7b88472f5108c7dabfbf00df8ba1ab5bb3d085d6)).
+It kept the same answer prompt and reported no gaps. Both fair replies
+explained the identity uncertainty and different occupation. Both
+missing-record replies abstained.
+Both parcel replies supported the claim using two copies of one account.
+The paraphrased booking reply cited confirmation followed by cancellation,
+but its lead still called the reports conflicting. Both revised booking
+answers therefore failed the whole-reply check.
+
+With external services off, a viewer checked links against the source text.
+All five baseline claim citations and nine matches were exact, including a
+repeat for B. All ten revised claim citations and twelve matches opened at
+the correct offsets.
+
+The 6/8 score predates [PR #342](https://github.com/aaronspindler/pandect/pull/342)
+([`04206f6e`](https://github.com/aaronspindler/pandect/commit/04206f6ee1e6818bd10ac008af12eb5652c8e0d2)).
+Selected replies now withhold model leads and clarifications. Narrative
+claims must pass citation and support checks. Pandect supplies any guidance.
+Local scripted checks covered resumed and saved replies. Offline rendering
+checks used Chromium and WebKit. No live rerun measured the effect on answers.
 
 ## Run the exercise
 

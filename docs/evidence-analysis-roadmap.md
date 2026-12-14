@@ -76,10 +76,11 @@ originals, and failure recovery.
 
 ## Issue 61 review
 
+When this review began, 37 of the 68 original issues in
 [Evidence analysis #61](https://github.com/aaronspindler/pandect/issues/61)
-remains open for review. This index covers the 31 unchecked original issues
-and three priorities (#215, #204 and #223). Other proposals remain separate.
-Assessment does not imply acceptance, release or accuracy on case material.
+had already closed. This review covers the remaining 31 and three additional
+priorities (#215, #204 and #223). The studies below use controlled examples.
+Accuracy on case material remains unknown.
 
 ### Did the answer follow from the evidence?
 
@@ -88,21 +89,29 @@ For [retrieval and interpretation #215](https://github.com/aaronspindler/pandect
 used live services with fictional evidence. Search found all six expected
 passages within the first five results per query for both sets of questions.
 It also returned unrelated hits for both phrasings of the missing-record query.
-Evidence chat answered six of eight questions correctly but abstained twice
-on the namesakes. **Compare a claim** published only one of four comparisons.
+Ordinary Evidence chat answered six of eight questions correctly and abstained
+on both namesake questions. **Compare a claim** published one of four comparisons.
 It treated a plumber’s attendance as contradicting a report that a baker
 with the same name attended.
 
 The trial used the [search receipt fix #306](https://github.com/aaronspindler/pandect/pull/306)
 and [JSON reply fix #309](https://github.com/aaronspindler/pandect/pull/309).
-It covered ordinary Evidence chat. The proposed selection still needs live evaluation.
+In a [separate replay](retrieval-qualification.md#follow-up-on-13-december-2026-toronto-time),
+[Compare a claim v3 #341](https://github.com/aaronspindler/pandect/pull/341)
+matched all ten original labels and eight additional labels twice. The
+original examples informed the changes. With the
+[revised relevance instructions #340](https://github.com/aaronspindler/pandect/pull/340),
+chat with selected documents found all relevant passages but still missed
+both booking answers. The [later fix #342](https://github.com/aaronspindler/pandect/pull/342)
+withholds uncited model leads and clarifications in selected replies. Its
+effect on live answers remains unmeasured.
 
-### Proposed changes
+### Investigation tools
 
-| Investigator question | What to review |
+| Investigator question | Investigation workflow |
 | --- | --- |
-| [Which sources could search miss? #103](https://github.com/aaronspindler/pandect/issues/103) | [Show indexing gaps alongside verified hits #307](https://github.com/aaronspindler/pandect/pull/307) |
-| [Can I ask about only these records? #96](https://github.com/aaronspindler/pandect/issues/96) | [Pin selected text, message ranges and findings in Evidence chat #312](https://github.com/aaronspindler/pandect/pull/312) |
+| [Which sources could search miss? #103](https://github.com/aaronspindler/pandect/issues/103) | [Show indexing gaps alongside verified hits #307](https://github.com/aaronspindler/pandect/pull/307) and [withdraw passages that depend on archived evidence #343](https://github.com/aaronspindler/pandect/pull/343) |
+| [Can I ask about only these records? #96](https://github.com/aaronspindler/pandect/issues/96) | [Pin document extractions, message ranges and findings in Evidence chat #312](https://github.com/aaronspindler/pandect/pull/312) |
 | [Which findings share an original? #204](https://github.com/aaronspindler/pandect/issues/204) | [Trace citations in the Investigation graph #311](https://github.com/aaronspindler/pandect/pull/311) |
 | [Are these accounts independent? #101](https://github.com/aaronspindler/pandect/issues/101) | [Compare file checksums, shared wording and acquisition details #313](https://github.com/aaronspindler/pandect/pull/313) |
 | [Which wording changed? #105](https://github.com/aaronspindler/pandect/issues/105) | [Open both native PDF passages #318](https://github.com/aaronspindler/pandect/pull/318) |
@@ -114,16 +123,38 @@ It covered ordinary Evidence chat. The proposed selection still needs live evalu
 | [What does this exhibit label say? #107](https://github.com/aaronspindler/pandect/issues/107) | [Decode QR values locally and mark the source region #324](https://github.com/aaronspindler/pandect/pull/324) |
 | [Could these images share a source? #114](https://github.com/aaronspindler/pandect/issues/114) | [Compare two originals for visual reuse #333](https://github.com/aaronspindler/pandect/pull/333). The trial missed every small crop. |
 | [Which record fits this identifier? #102](https://github.com/aaronspindler/pandect/issues/102) | [Review competing matches for one occurrence #314](https://github.com/aaronspindler/pandect/pull/314) |
-| [Is the plate reading clear enough to match? #113](https://github.com/aaronspindler/pandect/issues/113) | [Exclude partial and ambiguous readings from new exact matches #327](https://github.com/aaronspindler/pandect/pull/327). Only scripted replies were tested. Plate transcription accuracy remains unknown. |
 | [Which imports assign one device to different vehicles? #104](https://github.com/aaronspindler/pandect/issues/104) | [Trace both decisions to the original import rows #315](https://github.com/aaronspindler/pandect/pull/315) |
 
-Start with the [shared browser tests #308](https://github.com/aaronspindler/pandect/pull/308).
-Review #316 before both #320 and #321, and #314 before #327. For media,
-follow #319 → #324 → #333. Check citations across PDF comparison (#318), the graph
-(#311) and Evidence chat (#312) together. Each link should open the correct
-source version and respect current access.
+Archiving queues removal of dependent search passages. The worker follows
+references kept only in older findings and checks copies of those results.
+It also checks reports that rely on evidence used to confirm when a message
+in a screenshot was sent.
 
-### Reasons to defer
+Upgrades do not start a bulk recheck. After upgrading the web app and workers,
+check each case with previously archived exports, individual imported records
+or screenshot sources. Finish or recover any
+[earlier recheck](cloudflare-search.md#recovery-and-withdrawal). A case owner
+or editor should then start a fresh run in
+**Processing → Recheck and resync index**. Wait for completion and verify that
+no removals remain pending.
+
+Check citations in PDF comparison, the graph and Evidence chat with the
+[shared browser tests #308](https://github.com/aaronspindler/pandect/pull/308).
+Each link should open the correct source version and respect current access.
+
+### Evaluations still needed
+
+- For [plate readings #113](https://github.com/aaronspindler/pandect/issues/113),
+  [the filter #327](https://github.com/aaronspindler/pandect/pull/327) excludes
+  partial and ambiguous readings from new exact matches. The
+  [generated checks](analysis-extraction.md#generated-plate-checks) used scripted
+  readings. Live transcription accuracy remains untested.
+- For [known writers #124](https://github.com/aaronspindler/pandect/issues/124),
+  the [writing controls](writing-comparisons-study.md#comparisons-with-references)
+  used formatting rules. Evaluation needs authorized samples with independently
+  verified authorship.
+
+### Reasons to defer 17 proposals
 
 | Investigator question | What the study found |
 | --- | --- |
@@ -139,5 +170,5 @@ source version and respect current access.
 | [Which receipt image is easier to read? #126](https://github.com/aaronspindler/pandect/issues/126) | [A near-white pixel warning #337](https://github.com/aaronspindler/pandect/pull/337) broke two ties but corrected no wrong choices. Giving it priority reversed 16 correct choices. |
 | [Which place resembles this photo? #128](https://github.com/aaronspindler/pandect/issues/128) | [Window spacing #338](https://github.com/aaronspindler/pandect/pull/338) added inspections without finding more matches. |
 | [Which road did the vehicle take? #122](https://github.com/aaronspindler/pandect/issues/122) | [Two routes #335](https://github.com/aaronspindler/pandect/pull/335) fit the same sparse observations. |
-| Can I [group similar writing #123](https://github.com/aaronspindler/pandect/issues/123) or [compare known writers #124](https://github.com/aaronspindler/pandect/issues/124)? | [Writing controls #332](https://github.com/aaronspindler/pandect/pull/332) produced false pairs. Assessing accuracy on human writing requires authorized samples with independently confirmed authorship. |
+| [Can I group similar writing? #123](https://github.com/aaronspindler/pandect/issues/123) | [Writing controls #332](https://github.com/aaronspindler/pandect/pull/332) produced two false pairs when no counterpart existed. |
 | [Which signature merits comparison? #125](https://github.com/aaronspindler/pandect/issues/125) | On [generated marks #336](https://github.com/aaronspindler/pandect/pull/336), copies matched more often than varied examples. |
