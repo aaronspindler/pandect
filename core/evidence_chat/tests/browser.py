@@ -12,6 +12,7 @@ from config.tests.browser_base import BrowserTestCase
 from core.evidence_chat import ai, investigation, jobs, services
 from core.evidence_chat.checkpoints import evidence_versions, source_row
 from core.evidence_chat.corpus import discover
+from core.evidence_chat.tests.selected_fixtures import mixed_choices
 from core.models import ChatTurn, EvidenceChat
 from phone.models import TextMessageEvidence
 from text.models import TextEvidence
@@ -84,6 +85,106 @@ class ChatBrowserTests(BrowserTestCase):
                 ),
             )
         )
+
+    def test_choose_evidence_review_and_send(self):
+        self.mock_question_route()
+        tokens = mixed_choices(self.case, self.owner)
+        for browser in self.engines:
+            for javascript in (True, False):
+                with (
+                    self.subTest(browser=browser, javascript=javascript),
+                    self.browser_page(browser, java_script_enabled=javascript) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(self.url("core:chat:list", case_id=self.case.pk))
+                    page.get_by_role("button", name="Choose evidence").press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Choose evidence")
+                    ).to_be_visible()
+                    page.get_by_role("button", name="Review selection").press("Enter")
+                    error = page.get_by_role("alert")
+                    expect(error).to_contain_text("Choose at least one")
+                    if javascript:
+                        expect(error).to_be_focused()
+                    page.goto(self.url("core:chat:choose", case_id=self.case.pk))
+                    for label in ("Harbour booking", "Harper", "Booking reference"):
+                        page.get_by_role("checkbox", name=re.compile(label)).press(
+                            "Space"
+                        )
+                    page.get_by_role("spinbutton", name="First message").fill("2")
+                    page.get_by_role("spinbutton", name="Last message").fill("2")
+                    if javascript:
+                        for width, height in (
+                            (1440, 900),
+                            (1440, 1024),
+                            (768, 1024),
+                            (390, 844),
+                            (320, 844),
+                        ):
+                            page.set_viewport_size({"width": width, "height": height})
+                            page.emulate_media(
+                                color_scheme="dark" if width == 390 else "light",
+                                reduced_motion="reduce",
+                            )
+                            self.assertTrue(
+                                page.evaluate(
+                                    "document.documentElement.scrollWidth <= innerWidth"
+                                )
+                            )
+                            self.assertTrue(
+                                page.locator(".chat-range label").evaluate_all(
+                                    """labels => labels.every(label => {
+                                       const text = document.createRange();
+                                       text.selectNodeContents(label.firstChild);
+                                       return text.getClientRects().length === 1;
+                                    })"""
+                                )
+                            )
+                            self.capture(page, browser, f"choose-{width}-{height}")
+                        page.emulate_media(forced_colors="active")
+                        page.evaluate(
+                            "document.documentElement.style.fontSize = '200%'"
+                        )
+                        self.assertTrue(
+                            page.evaluate(
+                                "document.documentElement.scrollWidth <= innerWidth"
+                            )
+                        )
+                        self.capture(page, browser, "choose-resized")
+                        page.emulate_media(forced_colors="none")
+                        page.set_viewport_size({"width": 390, "height": 844})
+                    page.get_by_role("button", name="Prepare a summary").press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Review selected evidence")
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_text("Message 2 of 3", exact=False)
+                    ).to_be_visible()
+                    expect(page.get_by_role("textbox", name="Question")).to_have_value(
+                        re.compile("Summarize the selected evidence")
+                    )
+                    if javascript:
+                        self.capture(page, browser, "review-mobile")
+                    else:
+                        self.capture(page, browser, "review-desktop")
+                    page.get_by_role("button", name="Send", exact=True).press("Enter")
+                    expect(page).to_have_url(re.compile(r"#turn-[a-f0-9-]+$"))
+                    scope = page.locator(".chat-sources").filter(
+                        has_text="Selected evidence"
+                    )
+                    scope.locator("summary").press("Enter")
+                    expect(
+                        scope.get_by_text("Message 2 of 3", exact=False)
+                    ).to_be_visible()
+                    self.assertEqual(
+                        self.db(ChatTurn.objects.order_by("-created_at").first).plan[
+                            "selected_evidence"
+                        ]["choices"],
+                        tokens,
+                    )
 
     def test_question_idea_is_editable_before_sending_with_or_without_javascript(self):
         self.mock_question_route()

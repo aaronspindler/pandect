@@ -8,6 +8,7 @@
   <div class="audio-transcript-version">
     {% for version in review.transcript_versions %}{% if version.selected %}<p class="muted">Saved {{ version.label }}</p>{% endif %}{% endfor %}
     {% if review.transcript_versions|length > 1 %}
+    {% if review.compare_versions_url %}<a class="record-link" href="{{ review.compare_versions_url }}">Compare versions</a>{% endif %}
     <details>
       <summary>Saved versions</summary>
       <ul>

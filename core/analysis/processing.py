@@ -428,7 +428,7 @@ def index(request, case_id):
     imports = vehicle_import_work(request, case, history_page)
     calls = call_import_work(request, case, history_page)
     trips = trip_work(case, history_page)
-    search_index = search_index_status(case)
+    search_index = search_index_status(case, processing_actor_id=request.user.pk)
     search_pending = search_index["status"] == "queued"
     run_counts, analysis_run_counts = _run_counts(case_runs)
     checks = _check_work(
@@ -560,6 +560,8 @@ def _label_work(case, runs, reports):
     for run in runs:
         operation = OPERATIONS.get(run.operation)
         run.label = operation.label if operation else "Retained analysis"
+        if run.operation == "identifier_link":
+            run.label = "Identifier link review"
         if run.operation == "imessage_import" and run.import_phase == "preview":
             run.label = "Prepare message review"
         run.failure_message = error_message(run.error_code) if run.error_code else ""

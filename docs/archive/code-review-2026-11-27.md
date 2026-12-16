@@ -1,5 +1,9 @@
 # Pandect code review, 27 November 2026
 
+This dated review preserves the findings and follow-up checks from November.
+See [architecture](../architecture.md) and [validation](../validation.md) for
+current ownership and procedures.
+
 Reviewed `main` at `3117b330098c3fca9fdf9f66f198adb3ed415491` with the
 starting working tree, including 73 modified tracked files and three untracked
 source or template files. The most detailed pass covered the pending changes and

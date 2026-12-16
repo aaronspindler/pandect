@@ -179,8 +179,8 @@ coordinates take precedence, followed by an investigator's explicit choice for
 that source. The observation list links to the original evidence and the address
 check, including the register point and its source when used. If the result is
 inconclusive, the map shows a flagged estimate where one plausible point exists.
-Otherwise it shows a gap. Open **Processing → Pending
-→ Needs review** to find these cases across a case. **Mark reviewed** clears the
+Otherwise it shows a gap. Open **Processing → Needs review → Trip addresses**
+and choose **Review address**. **Mark reviewed** clears the
 Processing item and preserves the map state and review history. Enter from a trip
 to return to its filters and exact observation. The estimate choice shows the
 current address conflict when one was retained. A changed result
@@ -244,7 +244,8 @@ prefetch, bulk download, retry loops, or cache-busting. Browser tests mock tiles
 
 ## Validation
 
-Use the documented local PostgreSQL setup:
+Use the [disposable PostgreSQL setup](validation.md#local-checks) and
+[install Chromium](validation.md#browser-checks) before running these checks.
 
 ```sh
 uv run --locked --env-file .env python manage.py test --settings=config.tests.settings geo.tests.test_map geo.tests.test_map_geocoding geo.tests.test_pois config.tests.test_product_access --noinput

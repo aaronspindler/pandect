@@ -168,6 +168,7 @@ def historical_fields(label, row):
                 "recalled_turn",
                 "review_kind",
                 "review_version",
+                "selected_evidence",
                 "claim_support",
                 "recorded_selection",
                 "saved_extraction",

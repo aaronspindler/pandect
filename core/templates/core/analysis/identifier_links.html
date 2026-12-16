@@ -1,0 +1,21 @@
+{% load history_actors evidence_links %}
+<details class="disclosure"{% if forloop.first or item.reviewed %} open{% endif %}>
+  <summary>Possible link{{ item.links|pluralize }} for {{ item.sources.0.title }} · {{ item.links|length }}</summary>
+  {% for link in item.links %}
+  <div class="actions">
+    <a class="record-link" href="{% citation_link link.url item.link_origin case.pk 'Back to comparison' %}">{{ link.label }}</a>
+    <span>{{ link.reason }} · {{ link.field }} · {{ link.raw }}</span>
+    <span class="badge">{{ link.review.get_decision_display|default:"Awaiting review" }}</span>
+    {% if link.review %}<small>{{ link.review.reviewed_by|history_name:case }} · {{ link.review.created_at|date:"j M Y, H:i:s T" }}</small>{% endif %}
+  </div>
+  {% if can_edit and history != "all" %}
+  <form class="actions" method="post" action="{% url 'core:analysis:identifier_review' case.pk item.id %}?{{ request.GET.urlencode }}" aria-label="Review {{ link.label }} for {{ item.sources.0.title }}">
+    {% csrf_token %}
+    <input type="hidden" name="revision" value="{{ link.revision }}">
+    <button class="button button-secondary" name="decision" value="accepted">Accept link</button>
+    <button class="button button-secondary" name="decision" value="rejected">Reject link</button>
+    <button class="button button-secondary" name="decision" value="unresolved">Mark unresolved</button>
+  </form>
+  {% endif %}
+  {% endfor %}
+</details>

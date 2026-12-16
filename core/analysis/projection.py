@@ -7,6 +7,7 @@ import re
 from urllib.parse import urlsplit, urlunsplit
 
 from core.analysis.review_signals import review_fields_v1
+from image.analysis import plate_key
 
 
 def is_timing_only(operation, item):
@@ -109,10 +110,14 @@ def identifier_key(operation, item):
     if not isinstance(raw, str):
         return "", ""
     if operation == "plate_ocr":
-        if values.get("Weak plate region") or not item.get("text"):
+        if (
+            values.get("Weak plate region")
+            or values.get("Incomplete recognition")
+            or values.get("Alternative readings")
+        ):
             return "", ""
-        key = "".join(c.upper() for c in raw if c.isascii() and c.isalnum())
-        return ("plate", key) if 3 <= len(key) <= 12 else ("", "")
+        key = plate_key(item.get("text"))
+        return ("plate", key) if key else ("", "")
     if operation != "entities":
         return "", ""
     if label == "Email" and "@" in raw:

@@ -13,6 +13,8 @@ original and storage before relying on a downloaded copy.
 Open **Images** from the case sidebar or **Case Tools** to browse the private
 image gallery. Photos and stickers imported from conversation HTML appear here
 as image evidence. Their readers link to the messages that carried them.
+[Instagram imports](analysis-communications.md#instagram-message-imports)
+also retain supplied photos as image evidence.
 Select a title or thumbnail to inspect the image. The Evidence reader offers
 the same zoom, pan and fit controls as the gallery reader. **Back to images** keeps the
 gallery filters, page, and selected thumbnail. The parser supports
@@ -42,8 +44,10 @@ It displays HTML-like text literally. Downloads serve the available stored bytes
 
 A `.eml` Document shows decoded headers and body text. The preview prefers the
 plain-text body and extracts literal text from an HTML-only body. The reader
-escapes the result and excludes attachments, links embedded as attributes,
-and remote content. **Download original** preserves the entire email file.
+escapes the result and excludes attachment contents, links embedded as
+attributes and remote content. **Skipped email parts** lists omissions and
+**Raw email headers** shows selected claims, including repeated values.
+Both work without JavaScript. **Download original** preserves the entire email file.
 See [email extraction](analysis-extraction.md#email-extraction) for coverage.
 
 PDFs render local page images with Previous/Next navigation and a **Page number**
@@ -51,6 +55,13 @@ field with **Go to page**, including without JavaScript. Page changes retain the
 evidence-list filters. Invalid page requests offer **Open first page**. PDFium
 renders in the isolated parser. The reader displays the rendered page image.
 Preview images stay local and are generated per request.
+
+Links from [statement rows](analysis-extraction.md#native-pdf-statement-rows)
+mark the selected text on the original page. The reader checks the saved
+extraction, current document checksum and page before drawing the outline.
+Changing pages clears the selection. **Back to statement** returns to the
+value in the saved extraction. A missing or mismatched reference leaves the
+page unmarked.
 
 Document previews allow up to 16 MiB per original, 2 MiB decoded text and
 100 PDF pages. Each PDF image request renders one page at up to 2,048 pixels
@@ -79,8 +90,10 @@ links to its Audio evidence reader for these tools.
 **Follow transcript** highlights the current saved passage and keeps it in view.
 Scroll to read elsewhere while the highlight continues updating, then use
 **Resume follow** to return to the current passage. Select a saved version to
-review its timing and suggestions together. The reader labels coarse timing and
-unresolved passages. Supplied transcripts remain readable alongside the recording.
+review its timing and suggestions together. With two or more versions, owners
+and editors can [compare the saved wording](analysis-extraction.md#compare-recordings-and-transcripts)
+and replay a disputed passage. The reader labels coarse timing and unresolved
+passages. Supplied transcripts remain readable alongside the recording.
 
 **Key moments** shows AI suggestions such as a claim, commitment, or correction,
 with links to the supporting recorded passages. Suggestions come from the
@@ -134,10 +147,16 @@ per request. Up to four remote streams can be active per process. Concurrent
 listeners read independent byte ranges. Expired handles close on the next
 cache lookup or process exit. No recording becomes a public URL.
 
-The full audio metadata check accepts at most 16 MiB of original data and decoded
-PCM and 30 minutes of audio. [Transcription](analysis-extraction.md#other-extraction-anchors)
-has its own size and duration limits. Both decode in the isolated parser and
-retain the original-byte checksum and source timeline. Each transcription run
+### Which recordings can I review?
+
+| Task | Limits for a supported recording |
+| --- | --- |
+| Listen or prepare a local timeline | Up to the [retained file limit](evidence.md#investigator-workflow). No separate duration limit. Playback also depends on browser support. |
+| Run the full audio metadata check | Up to 16 MiB each for the original and decoded PCM, and up to 30 minutes. |
+| Request [transcription](analysis-extraction.md#transcription-and-audio-measurements) | Up to 64 MiB of original data and 45 minutes, subject to the decoded audio limit. Requires the configured external service. |
+
+All three workflows preserve the original time scale. A long recording can
+play even if the full metadata check cannot run. Each transcription run
 decodes a selected recording once and sends authorized chunks of at most 30
 seconds. M4A decoding uses PyAV with bundled FFmpeg libraries and requires
 continuous timestamps from zero.

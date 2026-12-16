@@ -101,11 +101,12 @@ def _evidence_page(case, kinds, query, page, results):
 def _search_sources(case, actor, kinds, query, page, *, submit=False):
     matches = discover(case, actor, query)
     exact = _evidence_page(case, kinds, query, page, matches)
-    matches.load_excerpts(
-        case, actor, query, (f"{row['kind']}:{row['id']}" for row in exact)
-    )
-    for row in exact:
-        row["match"] = matches.excerpts.get((row["kind"], str(row["id"])))
+    if not matches.notice:
+        matches.load_excerpts(
+            case, actor, query, (f"{row['kind']}:{row['id']}" for row in exact)
+        )
+        for row in exact:
+            row["match"] = matches.excerpts.get((row["kind"], str(row["id"])))
     related = related_sources(case, actor, query) if submit else None
     additional = []
     if related and related.evidence:
@@ -115,7 +116,7 @@ def _search_sources(case, actor, kinds, query, page, *, submit=False):
                 row["related"] = True
                 row["match"] = related.excerpts.get((row["kind"], str(row["id"])))
                 additional.append(row)
-    return exact, additional, related
+    return exact, additional, related, matches.notice
 
 
 def _picker_row(source):
@@ -212,7 +213,7 @@ def create(request, case_id):
         if request.method == "POST":
             raise Http404("Observation not found.")
         query = literal_query(data.get("q", ""))
-        page, extra, context["related"] = _search_sources(
+        page, extra, related, notice = _search_sources(
             case,
             request.user,
             ANCHOR_KINDS,
@@ -224,7 +225,7 @@ def create(request, case_id):
             and "page" not in data
             and not context["local_only"],
         )
-        context["additional"] = extra
+        context.update(additional=extra, related=related, search_notice=notice)
         return render(
             request,
             "core/analysis/sighting_choose.html",
@@ -271,7 +272,7 @@ def create(request, case_id):
         if is_post and browse_context != "clear"
         else ""
     )
-    page, extra, context["related"] = _search_sources(
+    page, extra, related, notice = _search_sources(
         case,
         request.user,
         tuple(KIND_LABELS),
@@ -279,7 +280,7 @@ def create(request, case_id):
         browse_context,
         submit=browse_context == "search" and not context["local_only"],
     )
-    context["additional"] = extra
+    context.update(additional=extra, related=related, search_notice=notice)
     return render(
         request,
         "core/analysis/sighting_create.html",

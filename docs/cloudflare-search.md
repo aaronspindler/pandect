@@ -50,6 +50,18 @@ Independent records with identical wording each count. A source picker in
 a report or finding lets the investigator inspect and choose an eligible
 original. The server checks the selection again when saving.
 
+Counts in **Related results** cover verified passages for this query.
+The coverage notice below them describes the whole case, even when a filter
+narrows the query. **Check indexing status** opens Processing. If Pandect
+cannot check storage for an original, verification stops. The page keeps any
+passages verified so far and reports incomplete coverage. A confirmed missing
+original excludes that passage but allows the remaining checks to continue.
+
+Collection filters limit how much text they scan and how long they spend
+on a request. If the scan cannot finish, the notice explains that the
+list omits the text filter. Use **Search this case** to check all eligible
+text in batches.
+
 ## Material, provenance and counts
 
 Eligible text includes active evidence, supplied transcripts, retained
@@ -278,20 +290,76 @@ conflict, the worker checks the exact remote identity and file contents
 before accepting the upload. Unresolved collisions require review.
 
 **Processing → Cloudflare AI Search indexing** distinguishes eligible
-sources, usable passages, pending changes, failed work and removals. A source
-counts as indexed only after all current parts have usable chunks. A group
-counts each contributing message. Changes to case material also queue checks
-of notes on saved replies. If a reply loses its verified sources, its notes
-leave both the index and the coverage total when preparation checks them.
-Accepting an upload, polling an unchanged
-item or finishing a delivery does not advance the last confirmed progress
-time. Polling checks the most recently changed files first. If the page
-omits older uploads, Pandect narrows the lookup by publication time and
+sources, usable passages, pending changes, failed work and removals.
+Accepting an upload, polling an unchanged item or finishing a delivery
+does not advance the last confirmed progress time. Polling checks the
+most recently changed files first. If the page omits older uploads,
+Pandect narrows the lookup by publication time and
 checks the full item IDs and keys. Signed keys exceed Cloudflare's 64-byte
 string filter limit. An omitted item still needs an individual status check.
 
 Investigate pending uploads without progress for an hour. Available
 related results remain usable while other items are pending.
+
+### Source coverage
+
+Processing counts each eligible source once, regardless of its passage
+count. In a conversation, each message shares the status of its group.
+A source with an indexed passage can still have unfinished, failed or
+rechecking passages. Check the fully indexed total separately. Other
+sources may be pending their first passage, omitted with no passage pending,
+or unavailable since indexing. Counts are local and grouped by source type.
+A file can supply metadata alone. A finished index cannot establish that
+every file has searchable content or remains available.
+
+Changes to case material also queue checks of notes on saved replies.
+When preparation finds that a reply lost its verified sources, it removes
+the reply's notes from the index and coverage totals.
+
+Coverage totals exclude results linked directly to an archived original
+through the run or a saved finding. Archiving an export excludes the
+messages, calls and vehicle locations it supplied, along with their call
+attachments, trips and analysis results that use those records directly.
+A message from overlapping screenshots counts once while at least one
+verified screenshot remains active. If evidence confirmed its sent time,
+that evidence and any export that supplied it must also be active. An
+estimated time needs no separate source. The same checks apply to analysis
+results that use the message, even when a report displays only a sample
+of its sources. Imported records keep their own archive status in Evidence.
+
+A result can still count in this inventory when only an earlier result
+depends on archived evidence. Before returning a report, finding or extracted
+passage, Pandect checks those indirect links at the search cutoff. The worker
+checks them against current evidence before upload. Each check follows up to
+eight levels and 500 distinct earlier results, excluding the selected result.
+Earlier results already loaded count toward those limits. A separate 16 MiB
+limit applies to the combined input lists and parameters the check fetches
+for additional earlier results.
+
+If the chain is invalid, exceeds any limit or cannot be verified, Pandect
+withholds the passage from search and blocks the upload. An incomplete
+check cannot confirm that Cloudflare removed an existing copy.
+
+If the inventory takes longer than one second to check, the page reports the
+incomplete check and keeps verified results. Reload Processing to try again.
+
+An archived source triggers withdrawal of dependent passages even if storage
+for another input is unavailable. If Pandect cannot check storage for an
+otherwise eligible passage, the worker keeps its receipt and retries after
+15, 60 and 240 seconds.
+Processing shows incomplete coverage if those retries fail. Restore access to
+the files and select **Resume indexing**. A confirmed missing original still
+retires the affected passage.
+
+The worker remembers when a previously indexed source could no longer be
+verified, even after the last passage is removed. Restore access to the
+originals and use **Recheck and resync index** to prepare fresh passages.
+Older removals without that history appear as omissions. New checks clear
+the unavailable status when the worker can verify the source again.
+
+### Recovery controls
+
+Owners and editors can use these controls in Processing.
 
 - **Nudge indexing** checks a queued delivery. It leaves scheduled retries and
   active claims alone. Worker startup also checks for lost successors after
@@ -309,6 +377,46 @@ related results remain usable while other items are pending.
   removal. Unmanaged files and unconfirmed removals block verification.
   A routine inventory comparison cannot detect every same-length remote edit.
   Retrieval still verifies the returned excerpt against the local revision.
+
+Archiving or restoring evidence queues checks of dependent passages in the
+same transaction. The worker saves affected result IDs and checks their
+derivatives in pages before unrelated uploads. This includes reports that
+cite an imported record only in an older finding and later results that
+copied those reports. An archive can also restart a failed active index.
+The query that saves affected result IDs skips PostgreSQL just-in-time
+compilation. It has a ten-second limit, preserves any shorter database
+timeout and restores the prior compilation setting.
+
+If an earlier worker processed archives of exports, individual imported
+records or screenshot sources, finish or recover any existing recheck,
+then run **Recheck and resync index** on the current direct index. Verify
+that no removals remain pending. Upgrading alone cannot confirm removal of
+an old copy. Review legacy destinations separately.
+
+Renaming a person or vehicle refreshes records that display the label.
+Saving unchanged details preserves existing passages. Publishing or
+invalidating trips refreshes the affected vehicles' trip passages.
+Local address-lookup progress leaves the index unchanged.
+
+During a full recheck, the worker can remove up to four obsolete passages
+concurrently under the shared account limit. A timed-out deletion can still
+be pending at Cloudflare. The worker checks the item by ID and clears the
+receipt when removal is confirmed. If retries run out, check Processing and
+use **Resume indexing** to retry pending cleanup and failed passages.
+
+Receipt signatures use Django's signing secret. Stored signatures keep local
+receipts usable after key rotation. Older signed files missing a local
+receipt need a matching signing key or Django signing fallback. Without
+one, review those files separately.
+
+### Shared request limits
+
+Interactive related search allows up to 16 lookups per account, 24 per
+case and 36 per installation each minute. Processing and its live updates
+share a separate budget with the same limits for local coverage checks.
+If the budget runs out, reload Processing after a minute. Indexing status
+and history remain visible. If the configured destination differs from
+the saved index or is missing, check the configuration before retrying.
 
 The account budget is shared across workers. Pandect paces API calls at
 3.5 per second with a burst of 24 and reserves capacity for interactive work
@@ -328,9 +436,18 @@ Inspect the current delivery first. Run commands in the application environment.
 python manage.py prepare_case_search --case CASE_UUID --status
 ```
 
-Use `--retry` for full reconciliation after the current delivery settles.
-Use `--confirm-interrupted` only after verifying the matching worker stopped.
-Both can cause remote changes.
+Read the status label first. A ready index can also have a delivery token.
+**Private instance cleanup** refers to a retired index. Check the
+[case and installation settings](cases.md#external-ai-and-hosted-search)
+and [direct route](#configure-the-private-index) before recovery.
+
+Run only the command appropriate to the current state. Both can change
+the private index. For a full reconciliation, use `--retry` after the
+current delivery settles. Pandect checks or recreates the instance,
+reconciles outdated receipts and restores missing items. For an interrupted
+delivery, verify that the matching worker stopped before passing its token
+to `--confirm-interrupted`. A superseded delivery cannot publish against a
+later case revision.
 
 ```sh
 python manage.py prepare_case_search --case CASE_UUID --retry
@@ -364,9 +481,10 @@ python manage.py prepare_case_search --cleanup --case CASE_UUID
 ```
 
 Omitting `--case` here covers every eligible pending deletion in the
-configured account. Deletion is complete only after Cloudflare confirms
-absence. Older staged search copies and superseded destinations are retained
-for separate operator review. The command does not remove them.
+configured account. The command skips existing cases with external
+services off or case deletion pending. Deletion is complete only after
+Cloudflare confirms absence. The command leaves older staged search copies
+and superseded destinations intact for separate operator review.
 
 ## Upgrade, qualification and rollback
 
@@ -376,7 +494,10 @@ drain the old workers. Leave the direct route disabled. Follow the
 upgrade procedure. The migrations add case revision tracking and delivery
 state, build concurrent trigram indexes and restore search projections for
 previously hidden report suggestions. Allow time and disk space for index
-builds. Verify historical citations, originals, permission boundaries and
+builds. [Both migration histories](operations.md#upgrades-and-hosted-deployment)
+converge at `core.0070_merge_search`. Restore search receipts and delivery
+records with the PostgreSQL backup. Verify the case settings before
+resuming workers. Check historical citations, originals, permission boundaries and
 local counts before enabling external work.
 
 Check the [qualification exercises](validation.md#case-search-qualification)

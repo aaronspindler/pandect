@@ -10,6 +10,7 @@ from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods
 
+from audio.navigation import audio_reader_params
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.analysis.errors import AnalysisError, error_message
@@ -131,6 +132,8 @@ def _chooser_navigation(request, case, origin):
     collection_origin = reader_params is not None
     reader_params = reader_params or {}
     if evidence:
+        if origin.kind == "audio" or origin.kind in CALL_KINDS:
+            reader_params.update(audio_reader_params(request.GET))
         evidence_url = reverse(
             "core:evidence:detail",
             args=[case.pk, evidence[0], evidence[1].pk],
@@ -240,7 +243,7 @@ def _needs_retained_choice(case, operation, origin, call_recording):
     source = origin.focused_source
     if origin.all_sources or source.count(":") != 1:
         return False
-    if call_recording:
+    if call_recording or operation == "source_dependence" and origin.kind in CALL_KINDS:
         return True
     if origin.kind not in EXTRACTIONS_BY_KIND or (
         operation not in TEXT_OPERATIONS and operation not in COORDINATE_OPERATIONS
@@ -283,15 +286,21 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     choose_retained = _needs_retained_choice(case, operation, origin, call_recording)
     fixed = (
         origin.direct
-        or choose_retained
+        or (choose_retained and operation != "document_comparison")
         or (call_recording and origin.evidence is not None and not origin.all_sources)
+        or (
+            operation == "recording_comparison"
+            and origin.focused_source.count(":") == 3
+            and not origin.all_sources
+        )
     )
     exact_source = (
         "" if choose_retained or origin.all_sources else origin.focused_source
     )
     posted, browse = _posted_selection(request, assignments)
     navigation = posted if posted is not None else request.GET
-    query = "" if fixed else literal_query(navigation.get("q", ""))
+    allow_search = not fixed and operation != "image_similarity"
+    query = literal_query(navigation.get("q", "")) if allow_search else ""
     local_only = navigation.get("local_only") == "1"
     related = None
     if browse == "search" and query and not local_only:
@@ -321,13 +330,14 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         "query": query,
         "local_only": local_only,
         "fixed_source": fixed,
+        "allow_source_search": allow_search,
         "source_page_reset": reset_source_page and source_update,
         "case_sources_url": reverse(
             "core:analysis:create",
             args=[case.pk],
             query=chooser_params | {"operation": operation, "all_sources": "1"},
         )
-        if choose_retained
+        if choose_retained and fixed
         else "",
         "choose_call_recording": choose_retained and call_recording,
     }
@@ -399,7 +409,9 @@ def _source_context(form, operation, assignments, *, posted):
     show_related = bool(form.related_choices)
     for choice in form["sources"]:
         token = str(choice.data["value"])
-        if token in form.related_choices or token in current_sources:
+        if form.search_notice and token in current_sources:
+            choice.data["group"] = "Unfiltered sources"
+        elif token in form.related_choices or token in current_sources:
             group, match = form.matches.choice_match(token, form.related)
             show_related |= group == "Related sources"
             choice.data.update(group=group, match=match)

@@ -4,8 +4,14 @@
   <div class="chat-question"{% if not single and forloop.last and not page_obj.has_next %} id="latest-turn"{% endif %}>
     <p class="chat-meta"><strong>{{ row.turn.asked_by|history_name:case }}</strong> · <time datetime="{{ row.turn.created_at|date:'c' }}">{{ row.turn.created_at|date:'j M Y, H:i T' }}</time></p>
     <h2 class="chat-bubble" id="question-{{ row.turn.pk }}">{{ row.turn.question }}</h2>
-    <p class="chat-meta">{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}</p>
+    <p class="chat-meta">{% if row.turn.plan.selected_evidence %}Selected evidence · {{ row.turn.total }} source entr{{ row.turn.total|pluralize:"y,ies" }}{% else %}{% if row.turn.include_archived %}Active and archived evidence{% else %}Active evidence{% endif %}{% if row.turn.mode == 'full' %} · Full review{% endif %}{% endif %}</p>
   </div>
+  {% if row.selected_rows %}
+  <details class="chat-sources" data-live-keep-focus id="selection-{{ row.turn.pk }}"{% if single %} open{% endif %}>
+    <summary>Selected evidence ({{ row.selected_rows|length }})</summary>
+    {% include "core/evidence_chat/selected.html" with items=row.selected_rows %}
+  </details>
+  {% endif %}
 
   <div class="chat-reply{% if row.error or row.withheld %} chat-reply-interrupted{% elif row.turn.status == 'queued' or row.turn.status == 'running' %} chat-reply-pending{% endif %}">
     <div class="chat-byline">{% include 'ui/components/icon.html' with name='message' %}<strong>Evidence reply</strong>
@@ -93,11 +99,13 @@
         {% if not row.answer.clarification and row.answer.lead %}<h3>Suggested next check</h3><p class="chat-answer">{{ row.answer.lead }}</p>{% endif %}
         {% if row.turn.plan.agent_version %}
           <p class="chat-meta{% if row.newer_material %} chat-coverage{% endif %}">Evidence cutoff <time datetime="{{ row.turn.started_at|date:'c' }}">{{ row.turn.started_at|date:'j M Y, H:i T' }}</time>.{% if row.newer_material %} Case material has changed since this investigation.{% endif %}</p>
-          {% if row.newer_material and can_edit and route_token %}
+          {% if single and replace_selection and row.selected_rows %}
+          <p>{{ unavailable }} <a class="record-link" href="{% url 'core:chat:choose' case.pk %}">Choose evidence for a new chat</a></p>
+          {% elif can_edit and route_token and row.newer_material or can_edit and route_token and row.selected_rows and single and not active_turn %}
           <form method="post" action="{% url 'core:chat:update' case.pk row.turn.chat_id row.turn.pk %}">
             {% csrf_token %}<input type="hidden" name="route" value="{{ route_token }}"><input type="hidden" name="submission_id" value="{{ row.update_submission }}">
             {% if single %}{% include 'core/evidence_chat/transfer.html' %}{% endif %}
-            <button class="button button-secondary" type="submit">Update with current evidence</button>
+            <button class="button button-secondary" type="submit">{% if row.selected_rows %}Run again with selected evidence{% else %}Update with current evidence{% endif %}</button>
           </form>{% endif %}
           {% if row.turn.plan.updated_from %}<p><a href="{% url 'core:chat:reply' case.pk row.turn.chat_id row.turn.plan.updated_from %}">Original assessment</a></p>{% endif %}
           {% if row.turn.plan.relevant_gaps %}<details><summary>Processing gaps for reviewed evidence</summary>

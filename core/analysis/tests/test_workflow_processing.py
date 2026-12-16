@@ -741,8 +741,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             case_key=self.case.pk,
             revision=self.case.external_ai_revision,
             provisioned=True,
-            account=CONFIG["account"],
-            namespace=CONFIG["namespace"],
+            **cloudflare.destination(),
         )
         checked_at = timezone.now()
 
@@ -786,6 +785,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         expected = {
             "sources_in_scope": 4,
             "documents": 0,
+            "coverage": {"pending": 3, "partial": 1},
             "awaiting_upload": 2,
             "indexing": 1,
             "rechecking": 1,

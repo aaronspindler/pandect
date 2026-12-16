@@ -29,6 +29,10 @@ TOTALS = {"records", "occurrences", "complete", "missing"}
 def check_count(turn):
     """Keep only reproducible search terms, typed totals and coverage metadata."""
     plan = turn.plan
+    if "selected_evidence" in plan and (
+        "exact_count" in plan or "count_revision" in plan
+    ):
+        raise GraphError("A selected evidence reply cannot include a case count.")
     if any(type(plan[key]) is not bool for key in CHAT_SEARCH_FLAGS if key in plan):
         raise GraphError("Invalid saved search coverage.")
     revision = plan.get("count_revision")

@@ -11,7 +11,7 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
-from core.analysis.published import result_ids_for_sources
+from core.analysis.published import archived_result_ids
 from core.evidence.queries import IMPORT_DOCUMENT, scoped_evidence
 from core.evidence.types import CALL_KINDS
 from core.evidence_chat.search_budget import timed_query
@@ -51,7 +51,8 @@ class RefreshPage:
     ids: tuple[UUID, ...] = ()
 
 
-def _linked_messages(case, kind, item_id):
+def _linked_inputs(case, kind, item_id):
+    imports = {}
     # A different screenshot region can supply the same text after an archive.
     # Let the canonical reader decide which region is current at delivery.
     linked = Q(
@@ -66,36 +67,32 @@ def _linked_messages(case, kind, item_id):
             screenshot_sources__source_sha256=F("screenshot_sources__image__sha256"),
         )
     elif kind == "document":
-        linked |= Q(
-            communication_context__case=case,
-            communication_context__source_document_id=item_id,
-            communication_context__source_sha256=F(
-                "communication_context__source_document__sha256"
-            ),
-        )
-    return scoped_evidence(case, "text-message").filter(linked)
-
-
-def _document_children(case, document_id):
-    # Do not filter active rows here. Both sides of the archive transition
-    # need the same child identities, even after their export is hidden.
-    return {
-        kind: scoped_evidence(case, kind).filter(**{path + "_id": document_id})
-        for kind, path in IMPORT_DOCUMENT.items()
-    }
+        # Include all children on both sides of an archive transition, even
+        # when a stored source hash no longer matches the document.
+        imports = {
+            child: Q(**{path + "_id": item_id})
+            for child, path in IMPORT_DOCUMENT.items()
+        }
+        linked |= imports["text-message"]
+        for clock_kind, imported in imports.items():
+            linked |= Q(pk__in=material.messages_timed_by(case, clock_kind, imported))
+    return imports | {"text-message": linked}
 
 
 def _affected_results(case, kind, item_id, trips):
     """Resolve saved-run dependencies within PostgreSQL, without loading the graph."""
     direct = Q(run__inputs__contains=[{"kind": kind, "evidence_id": str(item_id)}])
+    linked = _linked_inputs(case, kind, item_id)
+    # Include both the input manifest and links kept only on legacy findings
+    # before following references to results copied by later runs.
+    if kind in IMPORT_DOCUMENT:
+        linked[kind] = linked.get(kind, Q()) | Q(pk=item_id)
+    direct |= Q(pk__in=archived_result_ids(case, archived_inputs=linked))
     results = AnalysisResult.objects.filter(case=case, run__case=case)
     sessions = ConversationSessionMember.objects.filter(
         case=case, session__case=case, message__case=case
     )
     if kind == "document":
-        direct |= Q(
-            pk__in=result_ids_for_sources(case, _document_children(case, item_id))
-        )
         sessions = sessions.filter(
             message__communication_context__source_document_id=item_id
         )
@@ -176,6 +173,12 @@ def _prepare_analysis(case, refresh, trips):
             sql, params = affected.order_by().values("pk").query.sql_with_params()
             table = connection.ops.quote_name(HostedSearchRefreshResult._meta.db_table)
             with connection.cursor() as cursor:
+                # JIT compilation can take seconds even for one affected result.
+                # On failure timed_query rolls back the local setting too.
+                cursor.execute("SHOW jit")
+                jit_enabled = cursor.fetchone()[0] == "on"
+                if jit_enabled:
+                    cursor.execute("SET LOCAL jit = off")
                 cursor.execute(
                     f"""
                     INSERT INTO {table} (id, refresh_id, result_id)
@@ -185,6 +188,8 @@ def _prepare_analysis(case, refresh, trips):
                     """,
                     (refresh.pk, *params),
                 )
+                if jit_enabled:
+                    cursor.execute("SET LOCAL jit = on")
             current.update(analysis_prepared=True)
     except AnalysisError as error:
         raise cloudflare.HostedSearchError(error.code) from None
@@ -247,11 +252,22 @@ def _affected_analysis(case, refresh, trips, children):
     )
 
 
+def _attachments(case, kind, calls):
+    parent = "phone_call" if kind == "phone-call" else "facetime"
+    return CallEvidenceAttachment.objects.filter(case=case, **{parent + "__in": calls})
+
+
 def _affected_derivatives(case, refresh):
     kind, item_id = refresh.kind, refresh.source_key
-    yield "original", "text-message", _linked_messages(case, kind, item_id)
+    imports = _linked_inputs(case, kind, item_id)
+    messages = scoped_evidence(case, "text-message").filter(imports["text-message"])
+    yield "original", "text-message", messages
     trips = VehicleTrip.objects.none()
-    children = _document_children(case, item_id) if kind == "document" else {}
+    children = {
+        child_kind: scoped_evidence(case, child_kind).filter(condition)
+        for child_kind, condition in imports.items()
+        if kind == "document"
+    }
     if kind in {"document", "vehicle-location"}:
         if children:
             observations = children["vehicle-location"]
@@ -270,23 +286,15 @@ def _affected_derivatives(case, refresh):
         )
         yield "trip", "possible-trip", trips
     if kind in CALL_KINDS:
-        parent = "phone_call_id" if kind == "phone-call" else "facetime_id"
-        yield (
-            "attachment",
-            kind,
-            CallEvidenceAttachment.objects.filter(case=case, **{parent: item_id}),
-        )
+        yield "attachment", kind, _attachments(case, kind, [item_id])
     yield from _affected_analysis(case, refresh, trips, children)
-    # Append phases so an existing checkpoint still refers to the same work.
+    # Append phases so a stored document cursor still refers to the same surface.
     if children:
         for call_kind in CALL_KINDS:
-            parent = "phone_call" if call_kind == "phone-call" else "facetime"
             yield (
                 "attachment",
                 call_kind,
-                CallEvidenceAttachment.objects.filter(
-                    case=case, **{parent + "__in": children[call_kind]}
-                ),
+                _attachments(case, call_kind, children[call_kind]),
             )
 
 

@@ -10,6 +10,8 @@ from django.utils import timezone
 
 from cases.external import external_services_allowed
 from cases.permissions import get_case, require_verified_email
+from core.analysis.errors import AnalysisError
+from core.evidence_chat.search_budget import timed_query
 from core.models import (
     HostedSearchIndex,
     HostedSearchItem,
@@ -17,9 +19,10 @@ from core.models import (
     HostedSearchRefresh,
     HostedSearchSource,
 )
+from core.usage_budget import reserve_request
 
 from . import material
-from .cloudflare import configured_destination, inventory_capacity
+from .cloudflare import HostedSearchError, configured_destination, inventory_capacity
 from .lifecycle import (
     case_setting_changed,
     changed,
@@ -33,9 +36,18 @@ from .lifecycle import (
     retire,
     sync_index,
 )
-from .material import rows, source_count, surfaces
+from .material import rows, source_coverage, surfaces
 from .notices import NOTICES
 from .policy import authorize
+
+INDEX_LABELS = {
+    "disabled": "External services are off for this case or installation.",
+    "disabled_after_delete": "Private search is off after a deletion request.",
+    "unprepared": "The private search instance is awaiting preparation.",
+    "queued": "Cloudflare search indexing is in progress.",
+    "ready": "Search indexing finished.",
+    "failed": "Cloudflare search indexing needs attention.",
+}
 
 
 def add_sources(case_id, source, ids):
@@ -96,7 +108,7 @@ def refresh_vehicle_trips(case, vehicle_ids):
 
 
 def result_published(result):
-    if result.run.operation == "evidence_chat":
+    if result.run.operation in ("evidence_chat", "qr_codes", "image_similarity"):
         return
     index_id = (
         HostedSearchIndex.objects.filter(
@@ -157,14 +169,13 @@ def search_index_state(case):
     enabled = external_services_allowed(case)
     if case.search_index_deleted:
         return None, "disabled_after_delete", ""
-    if enabled and (destination := configured_destination()):
+    if enabled:
         index = (
             HostedSearchIndex.objects.filter(
                 case_key=case.pk,
                 retired=False,
                 r2_bucket="",
                 revision=case.external_ai_revision,
-                **destination,
             )
             .exclude(status="paused")
             .select_related("recheck")
@@ -200,7 +211,25 @@ def indexed_sources(index):
     )
 
 
-def search_index_status(case, *, count_passages=True):
+def _processing_coverage_issue(case, index, actor_id):
+    try:
+        authorize(case, index)
+    except HostedSearchError:
+        return "configuration"
+    if not reserve_request(
+        "processing-coverage",
+        actor_id,
+        case.pk,
+        installation_limit=36,
+        account_limit=16,
+        case_limit=24,
+        window=timedelta(minutes=1),
+    ):
+        return "limit"
+    return ""
+
+
+def search_index_status(case, *, count_passages=True, processing_actor_id=None):
     index, status, code = search_index_state(case)
     recheck = getattr(index, "recheck", None)
     if code == "search_unavailable":
@@ -213,33 +242,54 @@ def search_index_status(case, *, count_passages=True):
         )
     counts = {"documents": 0, "passages": 0}
     sources_in_scope = None
-    if index:
-        items = HostedSearchItem.objects.filter(source__index=index)
-        indexed = Q(status__in=("completed", "check"))
+    issue = (
+        _processing_coverage_issue(case, index, processing_actor_id)
+        if index and processing_actor_id is not None
+        else ""
+    )
+    if issue:
+        counts = {"coverage_incomplete": True, "coverage_issue": issue}
+    elif index:
+        try:
+            with timed_query(seconds=1, error_code="search_coverage_timeout"):
+                coverage, categories = source_coverage(case, index)
+                if count_passages:
+                    counts.update(material.extraction_coverage(case))
+        except AnalysisError:
+            counts["coverage_incomplete"] = True
+        else:
+            sources_in_scope = coverage.total()
+            counts["coverage"] = coverage
+            counts["categories"] = categories
+            counts["documents"] = coverage["indexed"]
+            counts["with_passages"] = coverage["indexed"] + coverage["partial"]
         if count_passages:
-            sources_in_scope = source_count(case)
             # These are local passage receipts. Discovery may still add to them.
-            counts = items.aggregate(
-                desired=Count("pk", filter=~Q(status="delete")),
-                passages=Count("pk", filter=indexed),
-                awaiting_upload=Count(
-                    "pk", filter=Q(status__in=("queued", "recover", "repair"))
-                ),
-                indexing=Count("pk", filter=Q(status="poll")),
-                rechecking=Count("pk", filter=Q(status="check")),
-                failed=Count("pk", filter=Q(status="error") | exhausted_deletions()),
-                pending_removal=Count("pk", filter=Q(status="delete")),
-                checked_at=Max("checked_at", filter=~Q(status="delete")),
-                oldest_pending_at=Min(
-                    "available_at",
-                    filter=Q(status__in=("queued", "recover", "repair", "poll")),
-                ),
+            items = HostedSearchItem.objects.filter(source__index=index)
+            indexed = Q(status__in=("completed", "check"))
+            counts.update(
+                items.aggregate(
+                    desired=Count("pk", filter=~Q(status="delete")),
+                    passages=Count("pk", filter=indexed),
+                    awaiting_upload=Count(
+                        "pk", filter=Q(status__in=("queued", "recover", "repair"))
+                    ),
+                    indexing=Count("pk", filter=Q(status="poll")),
+                    rechecking=Count("pk", filter=Q(status="check")),
+                    failed=Count(
+                        "pk", filter=Q(status="error") | exhausted_deletions()
+                    ),
+                    pending_removal=Count("pk", filter=Q(status="delete")),
+                    checked_at=Max("checked_at", filter=~Q(status="delete")),
+                    oldest_pending_at=Min(
+                        "available_at",
+                        filter=Q(status__in=("queued", "recover", "repair", "poll")),
+                    ),
+                )
             )
             counts["verification_excess"] = max(
                 0, counts["desired"] - inventory_capacity()
             )
-            counts["documents"] = indexed_sources(index)
-            counts.update(material.extraction_coverage(case))
             counts["progressed_at"] = index.progressed_at
             last_progress = max(
                 (
@@ -258,20 +308,13 @@ def search_index_status(case, *, count_passages=True):
                 or HostedSearchSource.objects.filter(index=index, dirty=True).exists()
                 or HostedSearchRefresh.objects.filter(index=index).exists()
             )
-        else:
-            counts["passages"] = int(items.filter(indexed).exists())
     return {
         "status": status,
-        "label": {
-            "disabled": "External services are off for this case or installation.",
-            "disabled_after_delete": "Private search is off after a deletion request.",
-            "unprepared": "The private search instance is awaiting preparation.",
-            "queued": "Cloudflare search indexing is in progress.",
-            "ready": "Cloudflare search is ready."
-            if index and index.provisioned
-            else "No eligible text for semantic search yet.",
-            "failed": "Cloudflare search indexing needs attention.",
-        }[status],
+        "label": (
+            "No eligible text for semantic search yet."
+            if status == "ready" and not index.provisioned
+            else INDEX_LABELS[status]
+        ),
         "reason": reason,
         "provisioned": bool(index and index.provisioned),
         "sources_in_scope": sources_in_scope,

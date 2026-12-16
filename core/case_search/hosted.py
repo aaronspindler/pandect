@@ -161,6 +161,7 @@ def passages(
     coverage=None,
     prefer_distinct_exchanges=False,
     chat_turn=None,
+    warnings=None,
 ):
     """Rank verified passages. Keep each chunk's individual citations together."""
     from .exact import source_revision
@@ -303,6 +304,7 @@ def passages(
             deadline,
             coverage,
             prefer_distinct_exchanges,
+            warnings,
         )
         for candidates in rankings
     ]
@@ -358,6 +360,7 @@ def _verified(
     deadline,
     coverage,
     prefer_distinct_exchanges,
+    warnings,
 ):
     """Verify the bounded candidate page before focusing overlapping spans."""
     results = []
@@ -377,15 +380,30 @@ def _verified(
         ):
             coverage["related_unverified"] = True
             continue
+        # A valid original outside this type filter is not a storage failure.
+        # Findings can inherit the type of their citation and need a local read.
+        if item.source.surface in ("original", "attachment") and (
+            filters.get("record_type", item.source.kind) != item.source.kind
+        ):
+            continue
         if item_id not in materials:
-            materials[item_id] = material.read(
-                case,
-                item.source,
-                item.start,
-                through=through,
-                filters=filters,
-                chat_scope=chat_scope,
-            )
+            try:
+                materials[item_id] = material.read(
+                    case,
+                    item.source,
+                    item.start,
+                    through=through,
+                    filters=filters,
+                    chat_scope=chat_scope,
+                    warnings=warnings,
+                )
+            except HostedSearchError as exc:
+                # Keep earlier hits only when the caller can flag partial coverage.
+                if warnings is None or exc.code != "search_storage_unavailable":
+                    raise
+                warnings.add(exc.code)
+                coverage["related_unverified"] = True
+                break
         found = materials[item_id]
         if (
             found is None

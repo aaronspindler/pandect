@@ -52,7 +52,7 @@ follow-up if they exceed this per-request limit.
 
 ## Investigation and recovery
 
-Each question records the state of processing and search indexing at its evidence
+An ordinary question records the state of processing and search indexing at its evidence
 cutoff. Indexed passages can support an answer while other passages are queued
 or failed. The saved answer keeps that coverage notice after indexing recovers.
 
@@ -121,7 +121,8 @@ field headings, instructions and placeholders.
 Unquoted `type:`, `on:`, `from:` and `through:` filters apply to context,
 lookups and citations. Invalid or conflicting filters prompt a clarification
 before Pandect reads prior replies, searches or calls a model. A filtered turn
-leaves out prior reply prose. Date-filtered links preserve the question's
+leaves out prior reply prose. Pandect verifies source membership in the
+requested scope before using context. Date-filtered links preserve the question's
 time zone when another case member opens the matches. Notes,
 reviews and saved reports use their creation dates.
 
@@ -164,35 +165,52 @@ selection, the review stops. **Retry question** rebuilds the pending manifest
 at the original cutoff. Review and counts begin only after selection finishes.
 Pandect checks the cutoff when selecting and rereading evidence. This
 excludes records restored after submission, including call parents, retained
-exports and contributors to derived findings and passages. Ordinary turns also
-check every selected message behind timing and writing reports, including
-members outside the citation sample. Ask a new question to include restored
-evidence.
+exports and contributors to derived findings and passages. These checks cover
+imports cited only by older findings and every message behind timing and
+writing reports, including messages outside the citation sample. A screenshot
+message needs at least one active, verified image. If evidence confirmed its
+time, that evidence and its source export must also remain active. An estimated
+date needs no separate source. Ask a new question to include restored evidence.
 For an explicit quoted-term review,
 the Agent searches eligible values in each authorized window. Pandect verifies
 the first four eligible Unicode offsets per window, including a report of zero
 matches, against the frozen source. A missing or inconsistent offset stops the
-review. Unreadable entries appear as gaps. New Chat context identifies a
-date-only message by its source calendar
-date and shows that no time was supplied. Structured counts include it in
-undated totals and disclose uncertainty when a count requires an event time. A proposed PDF extraction requires
-investigator approval and resumes the same question using the original
+review. Unreadable entries appear as gaps. New Evidence chat context identifies a
+date-only message by its source calendar date and shows that no time was
+supplied. Structured counts include it in undated totals and disclose
+uncertainty when a count requires an event time. A proposed PDF extraction
+requires investigator approval and resumes the same question using the original
 cutoff plus that separately dated result.
+
+For [selected evidence](analysis.md#choose-evidence-for-a-new-chat), the
+confirmation binds the case, requester, chat, route and exact source versions.
+Pandect saves the selected entries and the new turn together. Agent v1 starts
+at the review step with the frozen entries. Selected evidence v1 uses the
+existing review and citation checks, skipping population discovery, case
+search, tools, counts and prior reply context. Each dispatch, retry and
+publication rechecks the whole selection, including the saved message range.
+An unavailable entry stops processing. The reply shows the review version,
+model usage and coverage for the selected entries.
 
 Worker and Gateway failures need attention. Retry from the reply to keep its
 cutoff and consumed budget. Inspect the delivery in the application environment.
 
 ```sh
 python manage.py recover_evidence_chat TURN_UUID
+```
+
+For a queued or running turn, the command displays a delivery token. Only
+after confirming that the worker stopped, queue a replacement with that token.
+
+```sh
 python manage.py recover_evidence_chat TURN_UUID --confirm-interrupted DELIVERY_TOKEN
 ```
 
-Use the second command after confirming that worker stopped. Stale callbacks
-cannot advance a replacement delivery. Revoked case access or disabled external services stop
-further transfers. Ask again if an interrupted review lacks recorded
-investigator intent, used earlier literal matching rules or interpreted a
-labeled count or quoted search using a model. Published reviews retain
-their saved provenance.
+Stale callbacks cannot advance a replacement delivery. Revoking case access
+or disabling external services stops further transfers. Ask again if an
+interrupted review lacks recorded investigator intent, used earlier literal
+matching rules or interpreted a labeled count or quoted search using a model.
+Published reviews retain their saved provenance.
 
 See [Cloudflare Agent routing](https://developers.cloudflare.com/agents/agent-class/routing/).
 

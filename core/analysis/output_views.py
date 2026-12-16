@@ -11,9 +11,9 @@ from cases.permissions import get_case
 from config.access import product_login_required
 from core.analysis.artifacts import MAX_ARTIFACT_BYTES
 from core.analysis.errors import AnalysisError
+from core.analysis.passages import unavailable_passage
 from core.analysis.services import case_run
 from core.analysis.source_resolution import resolve_active_inputs
-from core.evidence.time_claims import unavailable_time_claim
 from core.models import AnalysisArtifact, AnalysisResult
 from core.storage import private_file
 from text.analysis.attributed_sources import verify_saved_membership, writing_scope
@@ -35,7 +35,7 @@ def download(request, case_id, run_id):
         raise Http404("Result not found.") from None
     source_map = {source.id: source for source in sources}
     if any(
-        unavailable_time_claim(run.operation, item, source_map)
+        unavailable_passage(run.operation, item, source_map)
         for item in result.data.get("items", [])
     ):
         raise Http404("A cited passage is unavailable.")

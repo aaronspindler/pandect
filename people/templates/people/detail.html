@@ -4,6 +4,7 @@
 {% block title %}{{ person }} · {{ case }}{% endblock %}
 {% block content %}
 <div class="detail-layout">
+{% if citation_back_url %}<a class="back-link" href="{{ citation_back_url }}">{{ citation_back_label }}</a>{% endif %}
 <p class="breadcrumb"><a href="{% url 'people:list' case_id=case.pk %}{% if list_query %}?{{ list_query }}{% endif %}">Back to people</a></p>
 <div class="page-header">
   <div>{% partialdef heading inline %}<h1 id="record-title" data-record-part>{{ person }}</h1>{% endpartialdef %}</div>
@@ -37,7 +38,7 @@
   <p class="muted">Reported associations</p>
   <ul class="record-list social-account-list">
     {% for account in social_accounts %}
-    <li class="record-row">
+    <li class="record-row" id="account-{{ account.pk }}" tabindex="-1" data-workspace-anchor-focus>
       <div>
         <strong>{{ account.username }}</strong>
         <p class="muted">{{ account.platform }}</p>

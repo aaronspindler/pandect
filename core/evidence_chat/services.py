@@ -16,10 +16,10 @@ from core.analysis.errors import AnalysisError
 from core.analysis.published import archived_result_ids
 from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.types import KINDS
-from core.models import AnalysisResult, ChatMatch, ChatTurn, EvidenceChat
+from core.models import AnalysisResult, ChatMatch, ChatSource, ChatTurn, EvidenceChat
 
-from . import ai, checkpoints, corpus
-from .search_scope import review_restart_code
+from . import ai, checkpoints, corpus, full_review, selected
+from .search_scope import FULL_REVIEW_VERSION, review_restart_code
 
 
 def _edit_case(actor, case_id, *, lock=True):
@@ -54,6 +54,7 @@ def submit_turn(
     chat_id=None,
     expected_route=None,
     update_of=None,
+    selected_evidence=None,
 ):
     case = _edit_case(actor, case_id)
     if not isinstance(question, str) or not 0 < len(question.strip()) <= 2000:
@@ -68,7 +69,10 @@ def submit_turn(
             pk=update_of,
             status="complete",
         )
-        if prior.question != question:
+        if (
+            prior.question != question
+            or prior.plan.get("selected_evidence") != selected_evidence
+        ):
             raise ValidationError("The question to update changed.")
     try:
         submission_id = UUID(str(submission_id))
@@ -85,6 +89,7 @@ def submit_turn(
         if (
             correct_chat
             and existing.question == question
+            and existing.plan.get("selected_evidence") == selected_evidence
             and existing.plan.get("updated_from")
             == (str(update_of) if update_of else None)
         ):
@@ -96,24 +101,48 @@ def submit_turn(
     from .investigation import processing_coverage
 
     execution, revision = _route(case, expected_route)
-    count = count_terms(question)
-    count_plan = {}
-    if count:
-        count_plan["count_revision"] = source_revision(
-            case, body_only=count[1] == "text-message"
-        )
     if chat_id:
         chat = get_object_or_404(EvidenceChat, pk=chat_id, case=case)
         _require_idle(chat)
-        previous = (
-            chat.turns.order_by("-ordinal").values_list("ordinal", flat=True).first()
-        )
-        ordinal = (previous or 0) + 1
+        previous = chat.turns.order_by("-ordinal").only("ordinal", "plan").first()
+        if previous and previous.plan.get("selected_evidence") != selected_evidence:
+            raise ValidationError("Start a new chat to change the selected evidence.")
+        ordinal = previous.ordinal + 1 if previous else 1
     else:
         chat = EvidenceChat.objects.create(
             case=case, created_by=actor, title=" ".join(question.split())[:160]
         )
         ordinal = 1
+    selection = None
+    if selected_evidence is not None:
+        selected.check_question(question)
+        if not isinstance(selected_evidence, dict):
+            raise ValidationError("Review the selection again.")
+        selection = selected.resolve(case, selected_evidence.get("choices"))
+        if selection.snapshot != selected_evidence:
+            raise ValidationError("The evidence changed. Review the selection again.")
+    plan = {
+        "timezone": timezone.get_current_timezone_name(),
+        "agent_version": 1,
+        "coverage": {} if selection else processing_coverage(case),
+        "cutoff_versions": checkpoints.evidence_versions(case),
+    }
+    if update_of:
+        plan["updated_from"] = str(update_of)
+    if selection:
+        plan.update(
+            selected_evidence=selection.snapshot,
+            stage="review",
+            review_version=FULL_REVIEW_VERSION,
+            review_kind="interpretive",
+            question=question,
+            filters={},
+            narrative=True,
+        )
+    elif count := count_terms(question):
+        plan["count_revision"] = source_revision(
+            case, body_only=count[1] == "text-message"
+        )
     try:
         with transaction.atomic():
             turn = ChatTurn.objects.create(
@@ -124,14 +153,9 @@ def submit_turn(
                 question=question,
                 submission_id=submission_id,
                 execution=execution,
-                plan={
-                    "timezone": timezone.get_current_timezone_name(),
-                    "agent_version": 1,
-                    **({"updated_from": str(update_of)} if update_of else {}),
-                    "coverage": processing_coverage(case),
-                    "cutoff_versions": checkpoints.evidence_versions(case),
-                    **count_plan,
-                },
+                plan=plan,
+                mode="full" if selection else "",
+                total=len(selection.locators) if selection else 0,
                 approval_revision=revision,
             )
     except IntegrityError:
@@ -140,6 +164,10 @@ def submit_turn(
                 "This submission reference has already been used."
             ) from None
         raise
+    if selection:
+        ChatSource.objects.bulk_create(
+            [checkpoints.source_row(turn, loc, "pending") for loc in selection.locators]
+        )
     checkpoints.enqueue_turn(turn)
     return turn
 
@@ -154,6 +182,8 @@ def validate_retry(case, turn, selected_route, *, lock=False):
         raise ValidationError(
             "Case material changed. Ask the question again to count current evidence."
         )
+    if "selected_evidence" in turn.plan:
+        selected.checked(turn)
     if turn.chat.turns.filter(ordinal__gt=turn.ordinal).exists():
         raise ValidationError("Ask the question again at the end of this chat.")
     _require_idle(turn.chat)
@@ -221,6 +251,8 @@ def recover_interrupted_delivery(turn_id, reviewed_token):
     ):
         raise AnalysisError("chat_delivery_changed")
     ai.check_execution(turn, case)
+    if "selected_evidence" in turn.plan:
+        selected.checked(turn)
     turn.delivery_token = uuid4()
     turn.save(update_fields=["delivery_token"])
     checkpoints.enqueue_turn(turn)
@@ -281,6 +313,12 @@ def inspect_turn(turn, *, read=None, for_annotation=False):
             ):
                 return None
     read = read or corpus.read_saved_window
+    selection = None
+    if "selected_evidence" in turn.plan:
+        try:
+            selection = selected.checked(turn, saved=True)
+        except AnalysisError:
+            return None
     if not recalled_sources_available(turn, read):
         return None
     if "recorded_selection" in turn.plan:
@@ -293,7 +331,7 @@ def inspect_turn(turn, *, read=None, for_annotation=False):
             if exc.code != "chat_budget_exhausted":
                 raise
             return None
-    if turn.mode == "full":
+    if turn.mode == "full" and not selection:
         # Aggregates depend on misses as well as matches. Check membership in
         # PostgreSQL so reading a total need not fetch every frozen passage.
         originals = Q(
@@ -326,7 +364,7 @@ def inspect_turn(turn, *, read=None, for_annotation=False):
             run__operation="native_text",
         ).exists():
             return None
-    answer = turn.answer
+    answer = full_review.review_answer(turn, turn.answer) if selection else turn.answer
     resolved = []
     claims = answer.get("claims", [])
     keys = {ref["key"] for claim in claims for ref in claim["citations"]}
@@ -372,6 +410,7 @@ def inspect_turn(turn, *, read=None, for_annotation=False):
     if for_annotation:
         return {}
     return {
+        **({"selected_rows": selection.rows} if selection else {}),
         "claims": resolved,
         "related": related,
         "summary": answer.get("summary", ""),

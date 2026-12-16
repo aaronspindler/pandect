@@ -1,10 +1,19 @@
 # Case analysis and extraction
 
-New evidence queues applicable checks. Owners and editors start and cancel work.
+New evidence queues [applicable checks](#retained-processing). Owners and
+editors can start and cancel work.
 Viewers inspect originals and results. Case permissions apply to workers,
 search, downloads and playback. See the
 [interface guide](interface-design.md#case-tools-processing-and-additional-analysis)
 for navigation.
+
+- [Review findings](#findings-and-related-records), [compare identifiers](#repeated-identifiers),
+  [review relationships](#narrative-relationships) or [connect sightings](#sighting-groups).
+- [Ask a question in Evidence chat](#evidence-chat).
+- [Browse reports](#reports-and-search), [inspect a saved run](#inspecting-run-results)
+  or [choose a method](#supported-operation-guides).
+- [Configure model processing](#external-ai-configuration) and check
+  [limits and recovery](#limits-retention-and-recovery).
 
 ## Findings and related records
 
@@ -35,6 +44,8 @@ Review [image metadata and OCR](analysis-extraction.md#reviewing-image-metadata-
 in **Processing** or the evidence's **Analysis history**. OCR text remains
 searchable in case search.
 
+### Filter and sort findings
+
 **Browse all findings** filters retained labels, text and values locally,
 including matches inside words. **Result history** controls whether earlier
 runs take part. Combine the query with method, evidence type, exact evidence
@@ -61,8 +72,11 @@ such as an identifier in two different originals, can outrank a standalone
 evidence. Returning from a finding restores the selected sort.
 Use **Clear filters and sort** to restore the default order and clear the
 advanced filters.
-Sorting works on saved findings with AI off. See [automatic message leads](analysis-communications.md#automatic-message-leads)
+Sorting works on saved findings with external services off. See
+[automatic message leads](analysis-communications.md#automatic-message-leads)
 for what triggers new analysis.
+
+### Which results appear in Findings
 
 The newest requested successful equivalent run supersedes earlier findings
 before filters apply, even if it found nothing. Equivalence includes method
@@ -103,8 +117,38 @@ topics, and session summaries remain in **Processing** and downloads.
 Complete and partial transcripts remain searchable. A timed speech finding
 shows its playback interval and model uncertainty.
 
+### Investigation graph
+
+Open **Case Tools → Investigation graph** to see which findings cite the same
+original. Each page checks up to six current findings and shows up to three
+citations per finding at a time. An original or call attachment appears once
+on the page even when several findings cite it. Matching names or checksums
+alone do not combine records. Narrative relationships stay in their own review
+screen.
+
+Select a finding to highlight its displayed sources and inspect the citation.
+Both the finding link and the citation flag **Low OCR score** when a saved
+plate reading has a low word score. Check the text against the original image.
+The graph outlines a single region in its saved orientation. For plate and OCR
+readings this can differ from the camera rotation in the full image reader.
+Multiple regions or an unknown orientation leave the preview unmarked.
+**Next source** and **Previous source** reach further citations. Use **Open
+original** for the full reader, then **Back to graph** to return to the same
+page and selected link. These links work with a keyboard and without JavaScript.
+
+The graph checks the saved identities and checksums of all required inputs,
+including those outside the page. An invalid reference withholds the finding.
+Opening a citation checks the selected file’s size and SHA-256 up to the
+[16 MiB preview limit](original-previews.md). Larger files keep the link to
+the original reader and show that their bytes were not checked in the graph.
+An unreadable or changed file leaves the saved citation visible with **Retry
+source**. Browsing starts no analysis or hosted search.
+
+### Repeated identifiers
+
 **Case Tools → Repeated identifiers** groups exact candidate emails, phones,
-URLs, bare domains, explicit identifiers and non-weak plate text. Normalization
+URLs, bare domains, explicit identifiers and [eligible single-line plate
+readings](analysis-extraction.md#vehicle-plate-candidates). Normalization
 preserves email local-part and identifier case, phone international-prefix
 status and URL paths. Domains and hosts use lowercase, and plates use uppercase
 ASCII letters and digits. URLs and domains stay separate. Counts combine repeat
@@ -115,24 +159,44 @@ text, message or supplied call transcript, the comparison quotes nearby wording
 and highlights the match. Ellipses indicate omitted text. Reported sender,
 message time or date, call time and collection time are labeled separately when
 known. A supplied transcript identifies its attachment, even when a call has
-several. **View in conversation**
-opens a cited direct message in context. **Back to comparison** returns from
-the original, finding or conversation to the same group, filters, page and row.
-**Back to repeated identifiers**
-returns to the group on the filtered list page, even after paging through
-occurrences. If the list has shortened, it opens the last available page.
-Extraction can stop at 2,000
-occurrences. A match establishes shared wording and leaves identity, ownership
-and source independence open.
+several. **View in conversation** opens a cited direct message in context.
+**Back to comparison** returns from the original, finding or conversation to
+the same group, filters, page and row. **Back to repeated identifiers** returns
+to the group on the filtered list page, even after paging through occurrences.
+If the list has shortened, it opens the last available page.
+Extraction can stop at 2,000 occurrences. A match establishes shared wording
+and leaves identity, ownership and source independence open.
 
-**Case Tools → Narrative relationships** opens suggested leads and their
-quotations. It is also linked from **Repeated identifiers**. Recording a
-decision returns owners and editors to the reviewed row. Check the latest
-reviewer and time before changing a decision. If another review arrives first,
-the new decision stays in place and Pandect asks you to review it again.
-When retained
-decisions for the same item share a timestamp, the smallest review UUID takes
-precedence, as it does for geographic review.
+**Possible links** compares each cited phone or email with reported contact
+details in [People](people.md). Explicit identifiers match whole, case-sensitive
+[vehicle plates or VINs](vehicles.md) and [reported usernames](people.md#social-accounts).
+The comparison runs locally, uses the displayed normalization and requires an
+exact position in the original or saved extraction. It shows the first ten
+matching case records and withholds review when more match. Names, narrative
+leads and other accepted links never supply a match.
+
+With **Latest results**, owners and editors can **Accept link**, **Reject
+link** or **Mark unresolved** separately for each occurrence and record.
+Check competing records and the date of the passage, especially for shared
+accounts or reassigned numbers. A decision leaves the original and case
+records unchanged. A changed passage, matching record or intervening decision
+requires a fresh review. **Link review history** lets all case members open
+the saved support, alternatives, reviewer and time for each decision.
+Archived or changed sources withhold that snapshot until they can be verified.
+
+### Narrative relationships
+
+Open **Case Tools → Narrative relationships** or follow the link from
+**Repeated identifiers**. Check each
+[suggested relationship](analysis-communications.md#suggest-narrative-relationships)
+against its quotation. Choose **Open source** to read the surrounding passage.
+Owners and editors can accept, reject or mark a lead unresolved. Saving a
+decision returns you to that row.
+
+Check the latest reviewer and time before changing a decision. If another
+review arrives first, Pandect keeps it and asks you to review it again.
+When decisions for the same item share a timestamp, the smallest review UUID
+takes precedence, as it does for geographic review.
 
 ### Sighting groups
 
@@ -164,9 +228,10 @@ investigation. The composer identifies the external destination before sending.
 Once a reply is ready, **Question ideas** offers follow-ups about its sources
 and uncertainty.
 
-Evidence chat saves the question, cutoff and processing coverage at submission.
-Pandect searches exact wording locally and requests related passages from the
-private Cloudflare index when available. The investigation Agent follows leads,
+Evidence chat saves the question, cutoff, scope and processing coverage
+at submission. For an ordinary question, Pandect searches exact wording
+locally and requests related passages from the private Cloudflare index
+when available. The investigation Agent follows leads,
 opens the original passages and uses the case's configured model through AI
 Gateway. Published claims link to quotations in eligible sources. Case search
 and Evidence chat include eligible AI suggestions saved only in reports, such
@@ -183,7 +248,8 @@ the query in Pandect and preserve the original date filters and time zone.
 
 Use **Review scope** to review all eligible evidence or only eligible messages.
 The recorded question includes the corresponding **Full review:** or
-**Review all messages:** prefix. Typed prefixes work the same way. Direct
+**Review all messages:** prefix. The 2,000-character question limit includes
+the prefix. Typed prefixes work the same way. Direct
 structured counts and requests to find an exact quoted term in every record
 also specify a complete review. With either scope, Pandect still counts
 recorded fields and checks literal matches without model interpretation.
@@ -214,11 +280,45 @@ cutoff. The approved result carries its own publication time.
 See the [Cloudflare investigation Worker guide](cloudflare-agent.md) for the
 private callback, worker configuration, budgets and interrupted-delivery recovery.
 
+### Choose evidence for a new chat
+
+Beside **Review scope**, select **Choose evidence**. Pick current document
+extractions (native text or OCR), saved sessions, findings or a combination.
+For a session, the first and last message numbers include both endpoints in
+the original saved order. Raw files and attachments are excluded.
+
+Choose up to eight items covering at most 64 passages, messages and findings
+and 64,000 characters including source details. Each derived result can have
+up to 64 inputs. Narrow a long session with the message fields. Duplicate
+entries, overlapping ranges or unreadable selections stop the review.
+
+Enter a question and choose **Review selection**, or choose **Prepare a
+summary** for an editable draft. Check the source links, versions, ranges,
+partial coverage and model destination. **Send** starts a shared chat. The
+Agent reviews the selected text in batches. The narrative uses up to eight
+representative quotations. Only claims that pass citation and support checks
+appear in the narrative. Pandect supplies any suggested next check. Open the
+reply for cited matches and coverage gaps even when no claim passes.
+A match can support, contradict or qualify an answer. For example, a later
+message can change an earlier plan, and two accounts can mention the same
+name while leaving the person's identity unresolved.
+Findings remain attributed to their analysis and can share an original with
+other selected items.
+
+Follow-ups, **Retry question** and **Run again with selected evidence** keep
+the same versions. Write each question in full because earlier replies stay
+out of the request. Start a new chat to change the selection, use a search
+filter, count records or review a wider population. A superseded extraction
+or finding needs a new selection for further processing. Saved replies stay
+readable while their sources can still be verified.
+
 ## Reports and search
 
 The Evidence text filter searches active material locally, with one row per
 source record and a link to the matching passage. **Search this case** also
 offers [related results](cloudflare-search.md) across eligible case material.
+If a list filter reaches its local scan limit, use **Search this case** to
+check the wording across the full set of eligible records.
 Findings lists validate retained source metadata. When evidence uses R2, opening
 an original checks its availability in object storage.
 
@@ -234,21 +334,60 @@ Call duplication uses the audio-byte hash. Unknowns and time
 exclusions remain visible. Times use the account timezone with explicit UTC
 labels for hourly analysis.
 
+### Check source independence
+
+Use **Case Tools → Analyze evidence → Check source independence** before
+counting several accounts as corroboration. Choose two to eight active
+originals. Select a saved extraction to check both the original file and
+its wording. For a call, select a recording, supplied transcript or saved
+transcription. Choose only one version of each original or call addition.
+
+The local check shows matching file groups first, then shared passages and
+the remaining pairs. File matches use the same SHA-256 checksums as the
+exact-byte report, including recording bytes for call additions. Wording
+uses [Find repeated wording](analysis-communications.md#supported-text-operations)
+with an eight-word minimum, up to 5,000 words or numbers per source and
+100,000 characters total. Check both quotations in context. A template or
+quoted passage can explain a match. Partial extractions can omit material.
+
+Open a pair to inspect its originals, collection details and any available
+primary message export row. The comparison keeps the reported source and
+collection time at processing. **Review pair** lets owners and editors
+accept a shared source, reject it or leave it unresolved. Give the reason,
+including any reported common source or contrary evidence. Viewers can
+inspect decisions, reviewers and earlier reasons. A rejected link, missing
+match, chain or cycle never establishes independent support.
+
+Decisions apply to the selected pair in that result. A newer equivalent
+comparison closes review on the earlier version and starts with no decisions.
+Archiving or losing an input withholds the result and download. The download
+contains the original comparison. Open the saved result for review history.
+
 ## Retained processing
 
-New uploads, manually added evidence, call additions and newly published
-[message CSV](analysis-communications.md#message-csv-imports),
-[message HTML](analysis-communications.md#message-html-imports) and
-[vehicle CSV](vehicle-location-imports.md#checking-published-observations)
-records queue bounded background batches. Duplicate submissions recover the existing
-evidence and batch. Deterministic checks run once. Each AI check uses its
-owner-approved route and can include bounded relevant active case history.
-Extraction follow-ups bind the exact extraction version. See the
-[method guides](#supported-operation-guides).
+New uploads, manual records and call additions queue background checks.
+Duplicate submissions recover the existing evidence and batch. Import
+processing depends on what was published.
+
+- [Message CSV](analysis-communications.md#message-csv-imports),
+  [HTML](analysis-communications.md#message-html-imports) and
+  [screenshot reviews](analysis-communications.md#message-screenshot-imports)
+  queue checks for newly retained messages.
+- [Instagram](analysis-communications.md#instagram-message-imports) queues image
+  checks for new photos. New messages can trigger the separately enabled
+  [message lead and daily report workflows](cases.md#conversation-reporting-timezone).
+- [Call history](evidence.md#call-history-csv-import) queues checks for new calls
+  with both participants confirmed.
+- [Vehicle imports](vehicle-location-imports.md#checking-published-observations)
+  queue checks for new observations.
+
+Model checks use the configured route when [external services](cases.md#external-ai-and-hosted-search)
+are enabled. Checks can include bounded relevant active case history. Extraction
+follow-ups use the exact saved extraction version.
 
 For a single original, repeated-wording checks may send up to eight words
 from the source to the case's Cloudflare AI Search index to find earlier
-text or messages. The worker skips this lookup if the case approval or search
+text or messages. The worker skips this lookup if the case setting or search
 destination changed, or if an older queued batch lacks the destination
 confirmation. Local checks continue.
 
@@ -282,7 +421,7 @@ also links to stopped preparation, imports, and trip or address work. See
 **Processing → Run checks again** applies the same checks
 to selected active evidence types. All active types start checked. Review the
 counts, possible destinations and material before starting. An identical scope
-with the same execution settings and approvals can have one active request.
+with the same execution settings and case policy can have one active request.
 Earlier results remain in
 history. For a method that needs a selection or interpretation, open **Analyze
 evidence** in Case Tools or Processing. Choose **All analysis methods** in Case
@@ -318,9 +457,12 @@ review the remaining choices and explicitly remove it before starting. Wait for
 source changes to finish before starting analysis or opening claim review.
 If an update fails, the draft stays in place and you can retry the picker
 action. Blocked sources explain their prerequisites and stay visible until
-resolved or removed. **Not yet inspected** leaves format support unknown. The
-worker allows up to 500 sources and 16 MiB of loaded material, with tighter method
-limits. Only the selected method's settings are saved. The person-specific
+resolved or removed. **Not yet inspected** leaves format support unknown.
+
+Most methods allow up to 500 sources and 16 MiB of loaded material by default.
+Check the [method guides](#supported-operation-guides) for tighter limits and
+exceptions such as [recording transcription](analysis-extraction.md#resource-and-privacy-bounds).
+Only the selected method's settings are saved. The person-specific
 [writing workflow](analysis-communications.md#writing-samples-by-person) reads
 a dated selection in batches.
 
@@ -374,7 +516,7 @@ running or completed runs. **Run again** retains the original processing backend
 Review its current destination and material before retrying. For an automatic
 extraction, the notice also covers eligible text checks from the original batch
 and any lookup of up to eight words in the case search index. If a destination
-or case approval changes, reopen the notice before sending anything externally.
+or the case setting changes, reopen the notice before sending anything externally.
 Confirm an interrupted worker stopped before recovery. See
 [worker recovery](background-tasks.md#failure-inspection-and-recovery).
 
@@ -407,12 +549,13 @@ case and the installation is online.
 
 ### Model choices for case owners
 
-In [Case Settings](cases.md#external-ai-and-hosted-search), case owners can choose
+In [Case settings → Models by task](cases.md#external-ai-and-hosted-search), case owners can choose
 OpenAI or Anthropic Claude models for each text task. With the gateway's OpenAI
 key configured, **Image and scanned page text** and **Vehicle plate text** can
-each use GPT-5.4 mini, GPT-6 Luna, GPT-6.1 Terra, or GPT-6.2 Sol. Both use the
-installation's vision default unless the owner chooses a model. Recording
-transcription has its own model choices and defaults to Whisper Large v3 Turbo.
+each use GPT-4.1 mini, GPT-5.4 mini, GPT-6 Luna, GPT-6.1 Terra, or GPT-6.2 Sol.
+Both use the installation's vision default unless the owner chooses a model.
+Recording transcription has its own model choices and defaults to Whisper
+Large v3 Turbo.
 
 Supported OpenAI Responses and Anthropic Messages models offer an **Effort**
 setting for each text task through Cloudflare AI Gateway. The available
@@ -502,7 +645,7 @@ and [OpenAI integration](https://developers.cloudflare.com/ai-gateway/usage/prov
 
 With `PANDECT_AI_TEXT_MODEL=auto`, Pandect defaults to the OpenAI model for
 each task below. Those models can be selected for other text methods when configured.
-Case Settings shows the resolved model, and the run retains it.
+The **Case settings** page shows the resolved model, and the run retains it.
 
 | Text analysis | Default OpenAI model | Reasoning effort |
 | --- | --- | --- |
@@ -511,7 +654,7 @@ Case Settings shows the resolved model, and the run retains it.
 | Message-session summaries | `gpt-6.1-terra` | Medium |
 | Semantic conversation links | `gpt-6.1-terra` | High |
 | Evidence chat and retained question-driven synthesis | `gpt-6.2-sol` | High |
-| Claim comparison | `gpt-6.2-sol` | Medium |
+| Claim comparison and automatic message leads | `gpt-6.2-sol` | Medium |
 
 An explicit model ID sets one default for all OpenAI text tasks. To use
 task-based defaults, set the value to `auto` for both web and worker.
@@ -551,12 +694,15 @@ Workers AI uses `gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/workers-ai/MODEL`
 and sends its separate upstream token in `Authorization`. Text inference uses a
 4,096-token output allowance and temperature zero. On this route the default
 Llama 3.3 70B model uses a structured response schema for
-[Evidence Chat](cloudflare-agent.md#investigation-and-recovery). The optional
+[Evidence Chat](cloudflare-agent.md#investigation-and-recovery). The native
+text endpoint can wrap a complete JSON response in a plain or `json`
+Markdown code fence.
+Pandect rejects surrounding prose and still checks the result. The optional
 [search comparison](cloudflare-search.md#passage-ranking) uses a separate
 128-token request through the account-level API. Vision uses a gateway-stored
 OpenAI key and a Responses-compatible vision model. Screenshot message
 extraction defaults to GPT-6 Luna. The case owner can select its model under
-**Settings → Models by task**.
+**Case settings → Models by task**.
 For Workers AI recording transcription, set the Cloudflare account, gateway and
 gateway token plus `PANDECT_AI_WORKERS_TOKEN` in web and worker. Use a Cloudflare
 API token with the account's Workers AI Read permission. Pandect checks the

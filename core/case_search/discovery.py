@@ -9,8 +9,10 @@ from django.urls import reverse
 from django.utils import timezone
 
 from cases.permissions import semantic_search_allowed
+from core.analysis.errors import AnalysisError
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
 from core.evidence.types import KINDS
+from core.evidence_chat.search_budget import timed_query
 
 from .cloudflare import HostedSearchError
 from .notices import search_notice
@@ -53,6 +55,7 @@ class Discovery:
                 query,
                 surfaces={"original"},
                 source_keys={"original": keys},
+                bounded=True,
             )
             _collect(case, self, matches, query, literal=True, snippets_only=True)
 
@@ -201,19 +204,49 @@ def _direct_matches(case, kind, query, through):
 
 
 def discover(case, actor, query, *, kind="", records=False):
-    """List filters always stay local, even while paging or typing."""
-    from . import exact
-
+    """Never use a partial list of matches as an exhaustive keyword filter."""
     if not query:
         return Discovery()
     if actor is None:
         return Discovery(notice="Sign in to search this case.")
+    try:
+        with timed_query(error_code="search_collection_timeout"):
+            return _discover(case, actor, query, kind, records)
+    except AnalysisError as error:
+        if error.code != "search_collection_timeout":
+            raise
+        return Discovery(
+            notice=(
+                "The local search did not finish. The keyword filter is off. "
+                "Use case search to continue checking all text."
+            )
+        )
+
+
+def _discover(case, actor, query, kind, records):
+    from . import exact
+
+    def collect(surfaces, source_keys=None):
+        progress = exact.Result("", "")
+        matches = exact.iter_hits(
+            case,
+            actor,
+            query,
+            filters={"record_type": kind},
+            surfaces=surfaces,
+            source_keys=source_keys,
+            bounded=True,
+            progress=progress,
+        )
+        _collect(case, result, matches, query, literal=True)
+        if progress.position:
+            raise AnalysisError("search_collection_timeout")
+
     surfaces = {"original", "attachment", "passage", "finding", "trip", "note"}
     if records:
         surfaces = {"record", "social"}
     elif kind == "finding":
         surfaces = {"finding"}
-    filters = {"record_type": kind}
     result = Discovery()
     direct = {}
     if "original" in surfaces and "\n" not in query and "\x00" not in query:
@@ -232,18 +265,9 @@ def discover(case, actor, query, *, kind="", records=False):
             .values("pk")
             for key, selected in direct.items()
         }
-        matches = exact.iter_hits(
-            case,
-            actor,
-            query,
-            filters=filters,
-            surfaces={"original"},
-            source_keys={"original": remaining},
-        )
-        _collect(case, result, matches, query, literal=True)
+        collect({"original"}, {"original": remaining})
         surfaces.remove("original")
-    matches = exact.iter_hits(case, actor, query, filters=filters, surfaces=surfaces)
-    _collect(case, result, matches, query, literal=True)
+    collect(surfaces)
     for candidate, selected in direct.items():
         if additional := result.evidence.get(candidate):
             selected = (

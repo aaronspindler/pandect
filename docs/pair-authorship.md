@@ -8,7 +8,7 @@ case members can reopen the result in Processing, follow the cited examples, and
 download the complete JSON. The worker verifies the selected source versions.
 Case comparisons run locally with the three baseline methods.
 
-### Reading a result
+## Reading a result
 
 The reader opens with **Similar usage** and **Different usage** alongside one
 another. Each side shows up to three representative passages from distinct source
@@ -42,7 +42,7 @@ quotation candidates can be excluded in full. Authorial scare quotes may be
 excluded by the heuristic. Unmarked signatures, paraphrases, templates and
 co-authorship can remain. No measured sequence crosses an excluded span.
 
-### Measurements and limits
+## Measurements and limits
 
 - **Character 4-gram cosine** uses scikit-learn TF-IDF with vocabulary and IDF
   learned from training documents only. The built-in offline reference is
@@ -81,9 +81,10 @@ Each side needs 30 usable words, counting the longest document per copy-linked
 group, and 12 distinct words to meet the descriptive minimum. Below it, available
 measurements remain inspectable.
 
-### Local command and Python API
+## Local command and Python API
 
-After the [normal setup](development.md), run the synthetic example locally.
+After [local setup](development.md#first-run), run the synthetic example
+from the checkout. The command works independently of the case workflow.
 
 ```sh
 uv run --locked --env-file .env python manage.py compare_authorship --example
@@ -145,7 +146,7 @@ result = compare_documents(
 print(human_report(result))
 ```
 
-### Training and probability
+## Training and probability
 
 The baseline has no labeled calibration population. Its `probability` is
 `null`, with a reason. To build a verifier, supply a private JSON corpus with
@@ -224,7 +225,7 @@ rates, odds multiplier and decision threshold. This prior-odds adjustment
 assumes the conditional feature distributions stay the same. It cannot repair
 a genre, population or selection mismatch.
 
-### Held-out newspaper benchmark
+## Held-out newspaper benchmark
 
 The Guardian benchmark used 80 complete bylined articles from 13 contributors
 and two genres. The split contained 7 training, 3 calibration and 3 final

@@ -305,6 +305,34 @@ class CaseSearchViewTests(EvidenceViewTestMixin, TestCase):
             [("text", str(self.other.pk)), *(("text", key) for key in keys)],
         )
 
+    @patch.object(exact, "SCAN_WINDOWS", 1)
+    def test_collection_discards_partial_matches_when_original_scan_stops(self):
+        # The expanded fold requires checking the original Unicode boundaries.
+        special = TextEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.users["owner"],
+            title="Cross",
+            body="ßzig",
+        )
+        query = {"q": "sszig", "type": "text"}
+        page = self.client.get(self.url("list"), query)
+        self.assertContains(page, "The local search did not finish")
+        self.assertContains(page, "Showing evidence without keyword filtering")
+        self.assertEqual(
+            {row["id"] for row in page.context["rows"]},
+            {self.local.pk, self.other.pk, special.pk},
+        )
+        self.assertFalse(any(row["content_match"] for row in page.context["rows"]))
+        # Independent case search can resume the exact scan to completion.
+        page = self.client.get(self.results, query | {"local_only": "1"})
+        result = page.context["exact"]
+        self.assertTrue(result.cursor)
+        page = self.client.get(
+            self.results, query | {"cursor": result.cursor, "local_only": "1"}
+        )
+        self.assertContains(page, "1 occurrence in 1 record.")
+        self.assertContains(page, special.title)
+
     def test_broad_original_filter_reopens_only_page_hits_and_respects_unicode(self):
         for _ in range(31):
             self.text()

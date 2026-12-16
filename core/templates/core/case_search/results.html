@@ -77,12 +77,12 @@
     {% elif local_only %}<p>Local only. Your query stayed in Pandect.</p>
     {% elif paging %}<p>Submit the query again to refresh related results.</p>
     {% else %}
-      {% include 'core/case_search/coverage.html' %}
-      {% if notice %}<p class="notice" role="status">{{ notice }}</p>
-      {% elif rows %}
+      {% if rows %}
         <p>{% if rows|length == result_limit %}Top {{ result_limit }} passages{% else %}{{ rows|length }} ranked passage{{ rows|length|pluralize }} returned.{% endif %}</p>
         {% include 'core/case_search/rows.html' with rows=rows query=case_search_query only %}
-      {% else %}<p>No verified related passages found.</p>{% endif %}
+      {% elif not notice and not index.related_unverified %}<p>No verified related passages found.</p>{% endif %}
+      {% include 'core/case_search/coverage.html' %}
+      {% if notice %}<p class="notice case-search-notice" role="status">{{ notice }} <a href="{% url 'core:analysis:processing' case.pk %}#case-search-index-progress">Check indexing status</a></p>{% endif %}
     {% endif %}
   </section>
   {% endpartialdef %}

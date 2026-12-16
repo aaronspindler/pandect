@@ -191,12 +191,14 @@ window.PandectPage(signal => {
         }
         url = region.querySelector("[data-search-continue]")?.href;
         if (!url) announce(region);
-      } catch {
+      } catch (error) {
         if (signal.aborted || !region.isConnected) return;
         region.removeAttribute("aria-busy");
         const progress = region.querySelector(":scope > p");
         if (region.querySelector("[data-search-continue]")) {
           progress.append(" Local search paused. Continue to finish checking the case.");
+        } else if (error.status === 429) {
+          progress.textContent = "Search has reached its request limit. Try again shortly.";
         } else {
           progress.textContent = "These results are unavailable. Submit your search again to retry.";
         }

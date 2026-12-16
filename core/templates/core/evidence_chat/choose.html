@@ -1,0 +1,72 @@
+{% extends 'core/evidence_chat/base.html' %}
+{% block title %}Selected evidence · Evidence chat · {{ case.name }}{% endblock %}
+{% block chat_content %}
+<div class="chat-reply-page">
+  <a class="back-link" href="{% url 'core:chat:list' case.pk %}">Back to Evidence chat</a>
+  <header class="page-header"><h1>{% if selection %}Review selected evidence{% else %}Choose evidence{% endif %}</h1></header>
+  <form method="post" class="chat-picker" data-unsaved-form>
+    {% csrf_token %}
+    {% if problem %}<div class="error-summary" role="alert" data-error-summary tabindex="-1"><p>{{ problem }}</p><a href="{% if selection %}#id_question{% else %}#documents{% endif %}">Check the details</a></div>{% endif %}
+    {% include "ui/components/form_errors.html" with form=form %}
+    {% if selection %}
+      <p>This review covers {{ selection.locators|length }} source entr{{ selection.locators|length|pluralize:"y,ies" }}. Follow-ups and reruns use the same selection.</p>
+      {% include "core/evidence_chat/selected.html" with items=selection.rows %}
+      {% for item in selection.rows %}<input type="hidden" name="choice" value="{{ item.token }}">{% endfor %}
+      <input type="hidden" name="route" value="{{ route_token }}">
+      {{ form.submission_id }}
+      {% include "ui/components/form_field.html" with field=form.question %}
+      {% include "core/evidence_chat/transfer.html" with selected_evidence=selection %}
+      {% if unavailable %}<p role="status">{{ unavailable }}</p>{% endif %}
+      <p class="chat-sharing">Shared with case members</p>
+      <div class="actions">
+        <button class="button button-primary" name="action" value="send" type="submit"{% if not route_token %} disabled{% endif %}>Send</button>
+        <button class="button button-secondary" name="action" value="edit" type="submit" formnovalidate>Edit selection</button>
+      </div>
+    {% else %}
+      <p>Choose up to 8 items for a new chat. Include up to 64 passages, messages and findings and 64,000 characters including source details.</p>
+      <p class="help-text">Only current extractions and findings are offered. Raw files and attachments are excluded. Check the selection before sending.</p>
+      {% if retained %}
+      <fieldset class="field-group"><legend>Other choices</legend>
+        <p class="help-text">Clear any choices you want to remove.</p>
+        {% for item in retained %}
+        <label class="chat-option"><input type="checkbox" name="choice" value="{{ item.token }}" checked><span>{{ item.label }}{% if item.detail %}<small>{{ item.detail }} · {{ item.version }}</small>{% endif %}</span></label>
+        {% endfor %}
+      </fieldset>
+      {% endif %}
+      {% for group in groups %}
+      <fieldset id="{{ group.key }}" class="field-group" tabindex="-1">
+        <legend>{{ group.name }}</legend>
+        <input type="hidden" name="{{ group.key }}_page" value="{{ group.page.number }}">
+        {% for item in group.page %}
+        <div class="chat-choice">
+          <label class="chat-option">
+            <input type="checkbox" name="choice" value="{{ item.token }}"{% if item.checked %} checked{% endif %}{% if item.disabled %} disabled{% endif %}>
+            <span>{{ item.label }}<small>{{ item.detail }}{% if item.date %} · <time datetime="{{ item.date|date:'c' }}">{{ item.date|date:'j M Y, H:i T' }}</time>{% endif %}</small></span>
+          </label>
+          {% if not item.disabled %}<a href="{{ item.url }}" class="record-link">Open<span class="visually-hidden"> {{ item.label }}</span></a>{% endif %}
+          {% if item.count %}
+          <div class="chat-range">
+            <label>First message <span class="visually-hidden">in {{ item.label }} ({{ forloop.counter }})</span><input type="number" name="first-{{ item.token }}" min="1" max="{{ item.count }}" value="{{ item.first }}"></label>
+            <label>Last message <span class="visually-hidden">in {{ item.label }} ({{ forloop.counter }})</span><input type="number" name="last-{{ item.token }}" min="1" max="{{ item.count }}" value="{{ item.last }}"></label>
+          </div>
+          {% endif %}
+        </div>
+        {% empty %}<p>No {{ group.name|lower }} available.</p>{% endfor %}
+        {% if group.page.has_other_pages %}
+        <nav class="pagination" aria-label="{{ group.name }} pages">
+          {% if group.page.has_previous %}<button class="button button-secondary" type="submit" name="{{ group.key }}" value="{{ group.page.previous_page_number }}" formaction="#{{ group.key }}" formnovalidate>Previous</button>{% endif %}
+          <span>Page {{ group.page.number }} of {{ group.page.paginator.num_pages }}</span>
+          {% if group.page.has_next %}<button class="button button-secondary" type="submit" name="{{ group.key }}" value="{{ group.page.next_page_number }}" formaction="#{{ group.key }}" formnovalidate>Next</button>{% endif %}
+        </nav>
+        {% endif %}
+      </fieldset>
+      {% endfor %}
+      {% include "ui/components/form_field.html" with field=form.question %}
+      <div class="actions">
+        <button class="button button-primary" type="submit" name="action" value="review" formnovalidate>Review selection</button>
+        <button class="button button-secondary" type="submit" name="action" value="summary" formnovalidate>Prepare a summary</button>
+      </div>
+    {% endif %}
+  </form>
+</div>
+{% endblock %}

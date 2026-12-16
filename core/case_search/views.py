@@ -15,7 +15,8 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
 from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case
+from cases.external import external_services_allowed
+from cases.permissions import case_context, get_case, get_case_for_verified_user
 from config.access import product_login_required
 from core.evidence.citation_navigation import citation_link
 from core.evidence_chat.corpus import quote_text
@@ -25,13 +26,15 @@ from .cloudflare import HostedSearchError
 from .discovery import literal_query, passage_url
 from .hosted import passages, preview_index
 from .indexing import (
+    INDEX_LABELS,
     nudge_case_search,
     recheck_case_search,
     resume_case_search,
+    search_index_state,
     search_index_status,
 )
 from .material import kind_label
-from .notices import NOTICES, search_notice
+from .notices import NOTICES, coverage_notice, search_notice
 from .sources import TYPE_CHOICES
 
 SEARCH_FILTER_FIELDS = ("type", "start", "end")
@@ -151,6 +154,13 @@ def _rows(case, matches, query, params, *, literal=False):
             "message_metadata": found.message and start >= loc["metadata_start"],
             "excerpt": quote_text(loc, start, text, 360),
         }
+        if not literal and loc["surface"] == "original" and loc["kind"] == "text":
+            if url != found.url:
+                row["origin"] = "Original text"
+            else:
+                metadata = text[max(0, loc["metadata_start"] - start) :]
+                if metadata and query.casefold() in metadata.casefold():
+                    row.update(origin="Record details", excerpt=metadata[:360])
         if literal:
             offset = start - loc.get("window_start", 0)
             body_end = loc.get("metadata_start", 0) - 1
@@ -208,7 +218,9 @@ def _related_rows(case, ranked, query, params):
 
 
 def _related_results(case, actor, query, form, params):
-    context = {"index": search_index_status(case), "result_limit": CASE_RESULT_LIMIT}
+    context = {"result_limit": CASE_RESULT_LIMIT}
+    coverage = {}
+    warnings = set()
     try:
         matches = passages(
             case,
@@ -218,13 +230,23 @@ def _related_results(case, actor, query, form, params):
             filters=form.filters(),
             records=True,
             interactive=True,
-            coverage=context["index"],
+            coverage=coverage,
+            warnings=warnings,
         )
     except HostedSearchError as exc:
         context["notice"] = search_notice(exc.code)
         context["limited"] = exc.code == "search_view_budget"
     else:
         context["rows"] = _related_rows(case, matches, query, params)
+        context["index"] = search_index_status(case) | coverage
+        if warnings:
+            context["notice"] = NOTICES[
+                "search_original_missing"
+                if warnings == {"search_original_missing"}
+                else "search_storage_unavailable"
+            ]
+        else:
+            context["notice"] = coverage_notice(context["index"])
     return context
 
 
@@ -246,8 +268,6 @@ def results(request, case_id):
         or any(key in request.GET for key in ("page", "revision", "cursor")),
     )
     if not context["search_permitted"]:
-        from cases.external import external_services_allowed
-
         context["notice"] = (
             "Related search is off because the case index was deleted."
             if case.search_index_deleted
@@ -289,11 +309,33 @@ def results(request, case_id):
                     context.update(
                         _related_results(case, request.user, query, form, params)
                     )
-                get_case(request.user, case_id)
+                # Local and remote checks can outlive a grant or a policy change.
+                current = get_case_for_verified_user(request.user.pk, case.pk)
+                context.update(case_context(current, request.user))
+                if (
+                    group != "exact"
+                    and related
+                    and (
+                        not context["search_permitted"]
+                        or current.external_ai_revision != case.external_ai_revision
+                    )
+                ):
+                    context.pop("rows", None)
+                    context.pop("index", None)
+                    context["notice"] = NOTICES[
+                        "search_preparing"
+                        if context["search_permitted"]
+                        else "search_disabled"
+                    ]
     template = "core/case_search/results.html"
     if group:
         template += f"#{group}"
-    response = render(request, template, context, status=400 if form.errors else 200)
+    response = render(
+        request,
+        template,
+        context,
+        status=429 if context.get("limited") else (400 if form.errors else 200),
+    )
     if context.get("limited"):
         response["Retry-After"] = "60"
     return response
@@ -387,7 +429,9 @@ def retry(request, case_id):
     else:
         messages.info(
             request,
-            "Search indexing queued." if queued else search_index_status(case)["label"],
+            "Search indexing queued."
+            if queued
+            else INDEX_LABELS[search_index_state(case)[1]],
         )
     return redirect(
         reverse(

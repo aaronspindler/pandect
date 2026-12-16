@@ -4,7 +4,8 @@ import re
 from hashlib import sha256
 
 from django.db import connection, transaction
-from django.db.models import Count
+from django.db.models import Count, Window
+from django.db.models.functions import RowNumber
 
 from core.analysis.errors import AnalysisError
 from core.analysis.inference_payloads import encode_json
@@ -272,9 +273,10 @@ def review_batch(turn, *, literal_result=None):
         return _freeze_page(turn)
     filters = turn.plan["filters"]
     literal = turn.plan.get("literal")
+    order = "locator__position" if "selected_evidence" in turn.plan else "pk"
     pending = list(
         turn.sources.filter(case=turn.case_id, status__in=PENDING_REVIEW).order_by(
-            "pk"
+            order
         )[: STRUCTURED_BATCH if filters else REVIEW_BATCH]
     )
     if not pending:
@@ -399,16 +401,26 @@ def _literal_citations(turn, work):
 
 def _draft_review(turn):
     """Give a narrative request a cited answer and retain the entire match ledger."""
-    examples = (
-        turn.hits.filter(
-            case_id=turn.case_id, source__turn=turn, source__case_id=turn.case_id
+    examples = turn.hits.filter(
+        case_id=turn.case_id, source__turn=turn, source__case_id=turn.case_id
+    ).select_related("source")
+    if "selected_evidence" in turn.plan:
+        # Take one hit per choice before taking further passages or messages.
+        # A finding can share an original with a selected document or message.
+        group = "source__locator__selection_index"
+        examples = examples.annotate(
+            sample_order=Window(
+                RowNumber(),
+                partition_by=group,
+                order_by=["source__locator__position", "start", "pk"],
+            )
+        ).order_by("sample_order", group)
+    else:
+        examples = examples.order_by("source__record_key", "start", "pk").distinct(
+            "source__record_key"
         )
-        .select_related("source")
-        .order_by("source__record_key", "start", "pk")
-        .distinct("source__record_key")[:8]
-    )
     windows = [
-        engine.Window(hit.source.locator, hit.start, hit.quote) for hit in examples
+        engine.Window(hit.source.locator, hit.start, hit.quote) for hit in examples[:8]
     ]
     if windows:
         activity.record(turn, "summary", windows)
@@ -503,13 +515,28 @@ def _finish_review(turn, accounted):
         )
         turn.plan["stop_reason"] = "budget"
     if turn.gaps:
-        summary += f" Coverage is incomplete for {turn.gaps} source entries."
-    lead = "Review the sources with incomplete coverage." if turn.gaps else ""
+        unit = "source entry" if turn.gaps == 1 else "source entries"
+        summary += f" Coverage is incomplete for {turn.gaps} {unit}."
     draft = turn.plan.pop("draft", None) or engine.empty_answer()
     if n := turn.plan.get("examples"):
-        summary += f" The narrative uses {n} representative matching records."
+        unit = "quotation" if "selected_evidence" in turn.plan else "matching record"
+        if n != 1:
+            unit += "s"
+        if "selected_evidence" in turn.plan and not draft.get("claims"):
+            summary += f" No answer was verified from {n} representative {unit}."
+        else:
+            summary += f" The narrative uses {n} representative {unit}."
     if draft.get("summary"):
         summary += " " + draft["summary"]
     draft["summary"] = summary
-    draft["lead"] = draft.get("lead") or lead
-    complete_turn(turn, draft)
+    complete_turn(turn, review_answer(turn, draft))
+
+
+def review_answer(turn, answer):
+    """Keep unchecked model prose out of new, resumed and saved selections."""
+    lead = "Review the sources with incomplete coverage." if turn.gaps else ""
+    if "selected_evidence" in turn.plan:
+        if not lead and not answer.get("claims"):
+            lead = "Ask a more specific question about the selected evidence."
+        return answer | {"lead": lead, "clarification": ""}
+    return answer | {"lead": answer.get("lead") or lead}

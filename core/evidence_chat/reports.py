@@ -56,6 +56,8 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
     # This method operates on original direct messages only. Other snapshot
     # types would need their own source/coverage contract.
     if result.input_count > INLINE_MEMBERS:
+        if through and not corpus.active_result_links(case, through, [result.pk]):
+            return None
         member_keys = timing_members(case, result, through=through)
         if not member_keys:
             return None
@@ -70,7 +72,7 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
         ):
             return None
         sources = corpus.result_sources(
-            case, run, include_archived=False, through=through
+            case, result, include_archived=False, through=through
         )
         if not sources:
             return None

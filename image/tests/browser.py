@@ -19,7 +19,7 @@ from core.analysis.tests.test_openai_gateway import OPENAI
 from core.analysis.tests.testing import external_grant_kwargs
 from core.analysis.worker import process_run
 from image.models import ImageEvidence
-from image.tests.testing import jpeg_bytes, plate_scene
+from image.tests.testing import jpeg_bytes, plate_scene, qr_image, qr_label
 
 
 @override_settings(PANDECT_AI_GATEWAY=OPENAI)
@@ -27,6 +27,8 @@ class PlateBrowserTests(BrowserTestCase):
     artifact_subdirectory = "plate-browser"
 
     def setUp(self):
+        from image.tests.testing import plate_reply
+
         super().setUp()
         self.owner = self.make_user("plate-browser-owner")
         self.case = Case.objects.create(owner=self.owner, name="Synthetic plate case")
@@ -40,10 +42,91 @@ class PlateBrowserTests(BrowserTestCase):
         )
         self.gateway = self.enterContext(
             patch(
-                "core.analysis.gateway.GatewayClient.read_image",
-                return_value=("TEST 482", False),
+                "core.analysis.gateway.GatewayClient.image_json",
+                return_value=plate_reply(),
             )
         )
+
+    def test_uncertain_reading_stays_beside_its_marked_region(self):
+        from image.tests.testing import plate_fixture, plate_reply
+
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Fictional plate",
+            file=ContentFile(plate_fixture("ambiguous"), name="unclear.png"),
+        )
+        run, _ = start_run(
+            self.owner,
+            self.case.pk,
+            "plate_ocr",
+            [{"kind": "image", "id": str(image.pk)}],
+            **external_grant_kwargs(self.case, "plate_ocr"),
+        )
+        self.gateway.return_value = plate_reply(
+            "TEST 4?2",
+            partial=True,
+            alternatives=("TEST 4B2", "TEST 482"),
+            clue="NORTH",
+        )
+        process_run(run.pk)
+        detail = self.url("core:analysis:detail", case_id=self.case.pk, run_id=run.pk)
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.goto(detail + "?finding=1")
+                reading = page.get_by_text("Partial or uncertain reading · review only")
+                expect(reading).to_be_visible()
+                for text in ("TEST 4?2", "TEST 4B2, TEST 482", "NORTH"):
+                    expect(page.get_by_text(text, exact=True)).to_be_visible()
+                expect(page.get_by_text("Derived comparison key")).to_have_count(0)
+                region = page.get_by_role(
+                    "img", name="Source image with the possible plate region marked"
+                )
+                expect(region).to_be_visible()
+                for width, height in (
+                    (1440, 900),
+                    (1440, 1024),
+                    (768, 1024),
+                    (390, 844),
+                    (320, 844),
+                ):
+                    page.set_viewport_size({"width": width, "height": height})
+                    self.assertLessEqual(
+                        page.evaluate("document.documentElement.scrollWidth"), width + 1
+                    )
+                    page.get_by_text("Recognition status", exact=True).evaluate(
+                        "node => node.scrollIntoView({block: 'start'})"
+                    )
+                    self.capture(page, engine, f"plate-uncertain-{width}x{height}")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 1441
+                )
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                self.capture(page, engine, "plate-uncertain-dark")
+                if engine == "chromium":
+                    page.emulate_media(forced_colors="active")
+                    self.capture(page, engine, "plate-uncertain-forced-colors")
+                source = page.locator(".analysis-finding-sources").get_by_role(
+                    "link", name=re.compile(image.title)
+                )
+                source.focus()
+                expect(source).to_be_focused()
+                source.press("Enter")
+                expect(
+                    page.get_by_role("heading", name=image.title, exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                expect(reading).to_be_visible()
+                expect(region).to_be_visible()
 
     def test_queue_hosted_plate_search_inspect_crops_and_original_region(self):
         for engine in self.engines:
@@ -222,6 +305,118 @@ class PlateBrowserTests(BrowserTestCase):
 
 
 class ImagePreviewBrowserTests(CaseBrowserTestCase):
+    def test_qr_regions_open_literal_values_and_return_to_the_exact_source(self):
+        import numpy as np
+
+        payload = "https://e.invalid/x?a=b&c=2"
+        script = '<script>alert("qr")</script>'
+        image = ImageEvidence.objects.create(
+            case=self.case,
+            uploaded_by=self.owner,
+            title="Exhibit labels",
+            file=ContentFile(
+                qr_image(np.column_stack((qr_label(script), qr_label(payload)))),
+                name="labels.png",
+            ),
+        )
+        original_url = self.url(
+            "core:evidence:detail",
+            case_id=self.case.pk,
+            kind="image",
+            evidence_id=image.pk,
+        )
+        requested = []
+        for engine in self.engines:
+            with (
+                self.subTest(engine=engine),
+                self.browser_page(engine, java_script_enabled=False) as (_, page),
+            ):
+                self.authenticate(page)
+                page.on("request", lambda request: requested.append(request.url))
+                page.route("https://e.invalid/**", lambda route: route.abort())
+                page.goto(original_url + "?type=image")
+                page.get_by_text("Analyze evidence", exact=True).press("Space")
+                page.get_by_role("link", name="Read QR codes", exact=True).press(
+                    "Enter"
+                )
+                page.get_by_role("button", name="Start analysis", exact=True).press(
+                    "Enter"
+                )
+                expect(
+                    page.get_by_role("status").filter(has_text=re.compile(r"^Queued$"))
+                ).to_be_visible()
+                self.db(
+                    process_run, UUID(page.url.split("?")[0].rstrip("/").split("/")[-1])
+                )
+                page.reload()
+                result_url = page.url
+                expect(
+                    page.get_by_role("link", name="Back to evidence", exact=True)
+                ).to_have_attribute(
+                    "href", re.compile(r"\?type=image#evidence-reader$")
+                )
+                expect(page.get_by_text(script, exact=True)).to_be_visible()
+                expect(page.get_by_text(payload, exact=True)).to_be_visible()
+                expect(page.locator('a[href*="e.invalid"]')).to_have_count(0)
+                page.get_by_text("Compare QR codes with the image", exact=True).press(
+                    "Space"
+                )
+                expect(
+                    page.get_by_role("img", name="Source image with QR regions marked")
+                ).to_be_visible()
+                self.capture(page, engine, "qr-regions")
+                entry = page.get_by_role("link", name="QR code · region 2", exact=True)
+                entry.focus()
+                expect(entry).to_be_focused()
+                entry.press("Enter")
+                marked = page.get_by_role(
+                    "img", name="Source image with the QR region marked"
+                )
+                expect(marked).to_be_visible()
+                expect(page.get_by_text(payload, exact=True)).to_be_visible()
+                expect(page.get_by_text(script, exact=True)).to_have_count(0)
+                self.assert_viewport_reflow(page, engine, "qr-source")
+                cited = page.get_by_role("region", name="Cited evidence")
+                cited.get_by_role("link", name=image.title, exact=True).press("Enter")
+                expect(
+                    page.get_by_role("heading", name=image.title, exact=True)
+                ).to_be_visible()
+                page.get_by_role("link", name="Back to finding", exact=True).press(
+                    "Enter"
+                )
+                expect(marked).to_be_visible()
+                page.wait_for_load_state("load")
+            with (
+                self.subTest(engine=engine, javascript=True),
+                self.browser_page(engine) as (_, page),
+            ):
+                self.authenticate(page)
+                page.on("request", lambda request: requested.append(request.url))
+                page.route("https://e.invalid/**", lambda route: route.abort())
+                page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                page.goto(result_url)
+                expect(page.get_by_text(script, exact=True)).to_be_visible()
+                expect(page.locator('a[href*="e.invalid"]')).to_have_count(0)
+                self.capture(page, engine, "qr-values-dark")
+                page.emulate_media(forced_colors="active")
+                page.set_viewport_size({"width": 360, "height": 800})
+                page.evaluate("document.documentElement.style.fontSize = '200%'")
+                page.get_by_role("link", name="QR code · region 1", exact=True).focus()
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"), 361
+                )
+                self.capture(page, engine, "qr-values-forced-colors")
+                page.emulate_media(forced_colors="none")
+                page.evaluate("document.documentElement.style.fontSize = ''")
+                page.set_viewport_size({"width": 1440, "height": 900})
+                page.evaluate("document.documentElement.style.zoom = '4'")
+                self.assertLessEqual(
+                    page.evaluate("document.documentElement.scrollWidth"),
+                    page.evaluate("document.documentElement.clientWidth") + 1,
+                )
+                self.capture(page, engine, "qr-values-zoom")
+        self.assertTrue(all(url.startswith(self.live_server_url) for url in requested))
+
     def test_images_sidebar_viewer_zoom_pan_and_no_javascript(self):
         retained = ImageEvidence.objects.create(
             case=self.case,
@@ -457,3 +652,159 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                     page.get_by_role("link", name="Download original", exact=True).first
                 ).to_be_visible()
                 self.capture(page, engine, "image-preview-unavailable")
+
+
+class ImageComparisonBrowserTests(CaseBrowserTestCase):
+    artifact_subdirectory = "image-comparison"
+
+    def check_previews(self, images, count):
+        # Let each reader finish its bounded preview requests before navigating.
+        expect(images).to_have_count(count)
+        for image in images.all():
+            expect(image).to_have_js_property("complete", True)
+            expect(image).not_to_have_js_property("naturalWidth", 0)
+
+    def test_pair_review_from_images_and_selected_original(self):
+        from urllib.parse import urlsplit
+
+        from image.tests.similarity_scenes import trials
+
+        original, variants = trials("circles", 1003)
+        for title, data in (
+            ("Winter poster", original),
+            ("Window detail", variants["small crop"]),
+        ):
+            ImageEvidence.objects.create(
+                case=self.case,
+                uploaded_by=self.owner,
+                title=title,
+                file=ContentFile(data, name="poster.jpg"),
+            )
+        gallery = (
+            self.url("core:evidence:list", case_id=self.case.pk)
+            + "?type=image&view=gallery&state=all"
+        )
+        for engine in self.engines:
+            for scripted in (True, False):
+                with (
+                    self.subTest(engine=engine, javascript=scripted),
+                    self.browser_page(engine, java_script_enabled=scripted) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(gallery)
+                    thumbnails = page.locator(".image-gallery img")
+                    original_preview = page.locator("[data-image-preview] img")
+                    self.check_previews(thumbnails, 2)
+                    if not scripted:
+                        page.get_by_role("link", name="Winter poster").press("Enter")
+                        self.check_previews(original_preview, 1)
+                        page.get_by_text("Analyze evidence", exact=True).press("Enter")
+                    action = page.get_by_role("link", name="Compare two images")
+                    action.focus()
+                    expect(action).to_be_focused()
+                    action.press("Enter")
+                    poster = page.get_by_label("Image · Winter poster", exact=True)
+                    start = page.get_by_role(
+                        "button", name="Start analysis", exact=True
+                    )
+                    if scripted:
+                        poster.press("Space")
+                        start.press("Enter")
+                        errors = page.locator("[data-error-summary]")
+                        expect(errors).to_be_focused()
+                        self.capture(page, engine, "one-selection")
+                        errors.get_by_role("link").press("Enter")
+                        expect(page.locator("#id_sources_group")).to_be_focused()
+                    expect(poster).to_be_checked()
+                    page.get_by_label("Image · Window detail", exact=True).press(
+                        "Space"
+                    )
+                    start.press("Enter")
+                    expect(
+                        page.get_by_role("status").filter(
+                            has_text=re.compile("^Queued$")
+                        )
+                    ).to_be_visible()
+                    run_id = UUID(urlsplit(page.url).path.rstrip("/").split("/")[-1])
+                    self.db(process_run, run_id)
+                    page.reload()
+                    lead = page.get_by_role(
+                        "heading", name="Possible visual reuse", level=1
+                    )
+                    expect(lead).to_be_visible()
+                    expect(
+                        page.get_by_text("even when the text differs")
+                    ).to_be_visible()
+                    pair = page.locator(".analysis-media-pair")
+                    expect(pair.locator("svg rect")).to_have_count(2)
+                    self.check_previews(pair.get_by_role("img"), 2)
+                    if scripted:
+                        self.check_layout(page, engine, pair)
+                    page.get_by_text("Finding details", exact=True).press("Enter")
+                    expect(
+                        page.get_by_text("Consistent point pairs", exact=True)
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_text(
+                            "Lowest quarter detail correlation", exact=True
+                        )
+                    ).to_be_visible()
+                    for title in ("Winter poster", "Window detail"):
+                        source = pair.get_by_role("link", name=re.compile(title))
+                        source.focus()
+                        expect(source).to_be_focused()
+                        source.press("Enter")
+                        expect(
+                            page.get_by_role("heading", name=title, level=1)
+                        ).to_be_visible()
+                        self.check_previews(original_preview, 1)
+                        page.get_by_role("link", name="Back to comparison").press(
+                            "Enter"
+                        )
+                        expect(lead).to_be_visible()
+                        self.check_previews(pair.get_by_role("img"), 2)
+                    page.get_by_role("link", name="Back to evidence", exact=True).press(
+                        "Enter"
+                    )
+                    if not scripted:
+                        self.check_previews(original_preview, 1)
+                        page.get_by_role("link", name="Back to images").press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Images", level=1)
+                    ).to_be_visible()
+                    self.assertIn("state=all", page.url)
+                    self.check_previews(thumbnails, 2)
+
+    def check_layout(self, page, engine, pair):
+        for width, height in (
+            (1440, 900),
+            (1440, 1024),
+            (768, 1024),
+            (390, 844),
+            (320, 844),
+        ):
+            page.set_viewport_size({"width": width, "height": height})
+            pair.scroll_into_view_if_needed()
+            self.assertLessEqual(
+                page.evaluate("document.documentElement.scrollWidth"), width + 1
+            )
+            self.capture(page, engine, f"comparison-{width}x{height}")
+        page.set_viewport_size({"width": 1440, "height": 900})
+        for style in ("font-size: 200%", "zoom: 4"):
+            page.evaluate(
+                "style => document.documentElement.style.cssText = style", style
+            )
+            self.assertLessEqual(
+                page.evaluate("document.documentElement.scrollWidth"),
+                page.evaluate("document.documentElement.clientWidth") + 1,
+            )
+        page.evaluate("document.documentElement.style.cssText = ''")
+        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+        pair.scroll_into_view_if_needed()
+        self.capture(page, engine, "comparison-dark")
+        if engine == "chromium":
+            page.emulate_media(forced_colors="active")
+            self.capture(page, engine, "comparison-forced-colors")

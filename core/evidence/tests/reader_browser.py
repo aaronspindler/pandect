@@ -95,18 +95,19 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                         self.assertLessEqual(
                             menu["x"] + menu["width"], box["x"] + box["width"]
                         )
-                    for label in ("Evidence type", "Related person", "State"):
-                        page.keyboard.press(tab)
-                        self.assert_filter_focus(
-                            toolbar.get_by_label(label, exact=True)
-                        )
-                    page.keyboard.press(tab)
+                    evidence_type = toolbar.get_by_label("Evidence type", exact=True)
                     apply = toolbar.get_by_role("button", name="Apply filters")
-                    self.assert_filter_focus(apply)
-                    self.capture(page, engine, f"reader-filters-hosted-{hosted}")
-                    toolbar.get_by_label("Evidence type", exact=True).select_option(
-                        "text"
+                    controls = (
+                        evidence_type,
+                        toolbar.get_by_label("Related person", exact=True),
+                        toolbar.get_by_label("State", exact=True),
+                        apply,
                     )
+                    for control in controls:
+                        page.keyboard.press(tab)
+                        self.assert_filter_focus(control)
+                    self.capture(page, engine, f"reader-filters-hosted-{hosted}")
+                    evidence_type.select_option("text")
                     apply.click()
                     expect(page).to_have_url(re.compile(r"[?&]type=text(&|$)"))
                     expect(page.locator("#evidence-reader h1")).to_have_text(
@@ -122,7 +123,9 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     expect(mark).to_have_text("Synthetic")
                     page.goto(self.url("core:evidence:list", case_id=self.case.pk))
                     page.set_viewport_size({"width": 390, "height": 844})
-                    toggle.click()
+                    # Start keyboard traversal from the disclosure itself.
+                    # A pointer click can leave WebKit's tab order on the summary.
+                    toggle.press("Enter")
                     expect(panel).to_be_visible()
                     for width in (390, 320):
                         page.set_viewport_size({"width": width, "height": 844})
@@ -147,17 +150,15 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     expect(toggle).to_be_focused()
                     page.keyboard.press("Enter")
                     expect(panel).to_be_visible()
-                    for label in ("Evidence type", "Related person", "State"):
+                    for control in controls:
                         page.keyboard.press(tab)
-                        self.assert_filter_focus(
-                            toolbar.get_by_label(label, exact=True)
-                        )
-                    page.keyboard.press(tab)
-                    self.assert_filter_focus(apply)
+                        self.assert_filter_focus(control)
                     self.assertLessEqual(
                         panel.evaluate("el => el.scrollWidth - el.clientWidth"), 1
                     )
                     self.capture(page, engine, f"reader-filters-large-text-{hosted}")
+                    toggle.click()
+                    expect(panel).to_be_hidden()
 
     def test_evidence_disclosures_preserve_keyboard_and_error_recovery(self):
         self.make_text_record()

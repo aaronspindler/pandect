@@ -316,7 +316,9 @@ def prepare(case, source):
     HostedSearchItem.objects.filter(source__in=peers).exclude(status="delete").update(
         status="delete"
     )
-    peers.update(group_leader=leader, dirty=False, offset=0)
+    peers.update(
+        group_leader=leader, dirty=False, offset=0, unavailable_since_indexing=False
+    )
     leader.group_leader_id = None
     leader.offset = 0
     if source.pk != leader.pk:
@@ -354,7 +356,7 @@ def read(case, source, members, through, filters, chat_scope):
     allowed = None
     if filters:
         rows = rows.filter(pk__in=keys)
-        if filters.get("record_type", MESSAGE[1]) != MESSAGE[1]:
+        if filters.get("record_type") and filters["record_type"] != MESSAGE[1]:
             return None
         if chat_scope:
             rows = scope_rows(rows, case, *MESSAGE, filters)

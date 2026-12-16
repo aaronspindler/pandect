@@ -59,6 +59,46 @@ vehicle's history. **Imported observations** is visible immediately and links to
 each original with its CSV row, receipt time, asset labels and parser
 provenance.
 
+## Review a device association dispute
+
+Open either completed import and look under **Device assignments**. **Compare**
+appears when another completed import in this case reports the exact same
+Asset and Serial Number but an investigator confirmed a different vehicle.
+Both labels must be present. Capitalization, spaces and leading zeros matter.
+**Confirmed vehicle assignments** shows the saved choices, including incomplete
+labels and assignments whose rows were all skipped as possible duplicates.
+
+Pandect compares ten other imports per page, most recently completed first.
+Use **Next imports** to check older imports. Within those ten imports, **Next
+disputes** shows another 25 differences. Each comparison links to both source
+CSVs, confirmations and current vehicle records. **Inspect CSV rows** opens
+the relevant part of the page. Expand a row to read its original cells and
+open its observation when retained. Each import shows 25 rows per page.
+
+Matching labels alone cannot identify a device or vehicle. A device can move,
+labels can be reused, plates can be copied and a vehicle selection can be
+mistaken. Serial Number identifies a reported device label, never a VIN.
+The comparison runs locally and uses no plate readings or sightings.
+
+With both CSVs active, owners and editors can accept or reject a link between
+the two assignments or choose **Leave unresolved**. **Save decision** adds a
+dated, attributed interpretation to **Review history**. Both mappings,
+the original checksums and all observations stay unchanged. If a decision or vehicle
+detail changes while the form is open, review the updated comparison before
+saving again. Viewers can read the history.
+
+Each review references the first retained CSV row of each group and binds
+the comparison method (`asset-serial.v1`), source checksums, row fingerprints,
+parser versions, timezones, assignments and duplicate choices. Archiving a CSV
+keeps that history. Permanent deletion of either CSV includes these reviews in
+the deletion inventory. The other CSV and its observations remain. A
+[case transfer](cases.md#transfer-a-case) carrying these decisions requires a
+destination with device association review support. Transfer checks that each
+group has one vehicle UUID in the original lowercase, hyphenated form, even
+when every row was skipped. A saved decision requires both vehicles in the
+package. Transfer preserves older assignments with no saved decision even
+if a previous release allowed the owner to delete the vehicle.
+
 ## Supported columns and interpretation
 
 Use exactly these nine headers in any order. Pandect accepts a UTF-8 BOM and
@@ -96,11 +136,14 @@ Completed-batch retries add no rows.
 
 ## Link a miTrail Detailed History export
 
-In miTrail, run **Asset Location - Detailed History** for the relevant devices
-and dates. Enable **Latitude** and **Longitude** under **Select columns** and
-download the CSV. Leave **Serial Number**, **Created Time**, and **Received
-Time** enabled. Use the displayed report timezone for this export.
-**Gps Age** and **Time Summary** are optional.
+Use this separate operator workflow to add reported positions to observations
+already imported from the nine-column Asset Location CSV. In miTrail, run
+**Asset Location - Detailed History** for the relevant devices and dates.
+Under **Select columns**, include **Asset**, **Serial Number**, **Address**,
+**Speed**, **Heading**, **Trigger**, **Longitude**, **Latitude**, **Created
+Time** and **Received Time**. Only **Gps Age** and **Time Summary** are
+optional. Download the CSV with each selected header exactly once and use the
+displayed report timezone.
 
 The local operator command previews matches and reports aggregate counts.
 Supply the case UUID and an active, verified owner or editor's account UUID.
@@ -119,16 +162,17 @@ and 100 MiB in total, subject to the installation's file-size limit.
 A match requires one active, address-only import observation in the same
 case with the same device serial, Created Time, Received Time, address,
 speed, heading, and trigger. Both timestamps must resolve unambiguously in
-the supplied timezone. The command skips missing or invalid coordinates,
+the supplied timezone. Coordinates must be exactly representable at six
+decimal places. The command skips missing or invalid coordinates,
 conflicting points, unmatched rows, and ambiguous observations. Repeat
 deliveries of the same point reuse the existing link. Each link records the
 retained CSV row and original observation checksum.
 
 If the case owner has verified a fixed discrepancy between the export and
 retained timestamps, use `--observation-time-offset-minutes` with the signed
-number of minutes to add to both new CSV timestamps for comparison. Preview
-only the affected exports together. Pandect records the offset on each link.
-Both originals retain their timestamps and checksums.
+number of minutes (−1,440 to +1,440) to add to both new CSV timestamps for
+comparison. Preview only the affected exports together. Pandect records the
+offset on each link. Both originals retain their timestamps and checksums.
 
 The observation's **Info** and the linked trip source show the reported miTrail
 position and its CSV source. Trips can plot these coordinates in place of a

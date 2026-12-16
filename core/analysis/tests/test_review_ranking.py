@@ -72,7 +72,7 @@ class ReviewRankingTests(EvidenceViewTestMixin, TestCase):
             process_run(run.pk)
             run.refresh_from_db()
             self.assertEqual(run.status, "complete")
-            self.assertEqual(run.method_version, "4")
+            self.assertEqual(run.method_version, "5")
         findings = finding_queryset(self.case, {})
         self.assertCountEqual(
             findings.filter(match_kind="phone").values_list("match_key", flat=True),

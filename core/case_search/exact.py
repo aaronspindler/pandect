@@ -705,11 +705,12 @@ def iter_hits(
     surfaces=None,
     source_keys=None,
     bounded=False,
+    progress=None,
     body_only=False,
     match_case=False,
     whole_words=False,
 ):
-    """Collection filters only need one authorized hit per source."""
+    """Yield one hit per source and report a bounded scan's stop to list filters."""
     case = get_case_for_verified_user(actor.pk, case.pk)
     filters = {k: v for k, v in (filters or {}).items() if v}
     for _, hit in _matches(
@@ -717,7 +718,7 @@ def iter_hits(
         query,
         filters,
         timezone.now(),
-        Result("", ""),
+        progress if progress is not None else Result("", ""),
         surfaces=surfaces,
         first_only=True,
         source_keys=source_keys,

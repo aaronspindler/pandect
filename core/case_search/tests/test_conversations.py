@@ -38,6 +38,27 @@ class ConversationSearchTests(EvidenceViewTestMixin, TestCase):
             }
         )
 
+    def test_all_records_keeps_individual_citations_in_a_grouped_passage(self):
+        first = self.message("The lobby is open.", 0)
+        second = self.message("Meet you there.", 1, reply=True)
+        filters = {"record_type": "", "start": None, "end": None}
+        with indexed(self.case, [(*conversations.MESSAGE, first.pk)]):
+            source = HostedSearchItem.objects.get().source
+            group = material.read(self.case, source, filters=filters)
+            self.assertEqual(
+                [hit.locator["pk"] for hit, _, _ in group.matches(group.text)],
+                [str(first.pk), str(second.pk)],
+            )
+            counts, _ = material.source_coverage(self.case, source.index)
+            self.assertEqual(counts["indexed"], 2)
+            self.assertIsNone(
+                material.read(self.case, source, filters={"record_type": "document"})
+            )
+            self.assertEqual(
+                [quote for _, _, quote in group.matches(group.text)],
+                [first.body, second.body],
+            )
+
     def test_ranks_passages_before_limiting_individual_sources(self):
         batch = [self.message("OK.", i) for i in range(11)]
         first = self.message("Meet me at arrivals.", 11, reply=True)

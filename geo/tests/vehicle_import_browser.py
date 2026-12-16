@@ -2,6 +2,7 @@
 
 import json
 import re
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -16,12 +17,126 @@ from geo.models import (
     VehicleLocationEvidence,
     VehicleLocationImport,
 )
-from geo.tests.testing import csv_content, parse_csv
+from geo.tests.testing import csv_content, parse_csv, publish_locations
 from geo.vehicle_import_jobs import enqueue_preparation, process_import
 from vehicle.models import Vehicle
 
 
 class VehicleImportBrowserTests(CaseBrowserTestCase):
+    def test_device_association_dispute(self):
+        van = Vehicle.objects.create(case=self.case, model="Van", license_plate="SAME")
+        car = Vehicle.objects.create(case=self.case, model="Car", license_plate="SAME")
+        first = publish_locations(van, self.owner, "first.csv")
+        other = publish_locations(car, self.owner, "other.csv")
+        url = (
+            self.url(
+                "geo:vehicle_import_review", case_id=self.case.pk, import_id=first.pk
+            )
+            + "?page=1&from=vehicles"
+        )
+        for engine in self.engines:
+            for enhanced in (False, True):
+                with (
+                    self.subTest(engine=engine, enhanced=enhanced),
+                    self.browser_page(engine, java_script_enabled=enhanced) as (
+                        _,
+                        page,
+                    ),
+                ):
+                    self.authenticate(page)
+                    page.goto(url)
+                    compare = page.get_by_role("link", name="Compare Van and Car")
+                    compare.focus()
+                    expect(compare).to_be_focused()
+                    self.assertGreaterEqual(compare.bounding_box()["height"], 44)
+                    if not enhanced:
+                        self.capture(page, engine, "device-assignments")
+                        page.set_viewport_size({"width": 320, "height": 844})
+                        self.capture(page, engine, "device-assignments-320")
+                    compare.press("Enter")
+                    expect(
+                        page.get_by_role("heading", name="Device association dispute")
+                    ).to_be_visible()
+                    expect(page.get_by_role("heading", level=1)).to_have_count(1)
+                    if not enhanced:
+                        for width, height in (
+                            (1440, 900),
+                            (1440, 1024),
+                            (768, 1024),
+                            (390, 844),
+                            (320, 844),
+                        ):
+                            page.set_viewport_size({"width": width, "height": height})
+                            self.assertLessEqual(
+                                page.evaluate("document.documentElement.scrollWidth"),
+                                width + 1,
+                            )
+                            self.capture(
+                                page, engine, f"device-dispute-{width}x{height}"
+                            )
+                        page.set_viewport_size({"width": 390, "height": 844})
+                        page.evaluate(
+                            "document.documentElement.style.fontSize = '200%'"
+                        )
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"), 391
+                        )
+                        self.capture(page, engine, "device-dispute-large-text")
+                        page.evaluate("document.documentElement.style.fontSize = ''")
+                        page.set_viewport_size({"width": 1440, "height": 900})
+                        page.evaluate("document.documentElement.style.zoom = '4'")
+                        self.assertLessEqual(
+                            page.evaluate("document.documentElement.scrollWidth"),
+                            page.evaluate("document.documentElement.clientWidth") + 1,
+                        )
+                        self.capture(page, engine, "device-dispute-zoom")
+                        page.evaluate("document.documentElement.style.zoom = ''")
+                    page.get_by_role("link", name="Inspect 1 CSV row").first.press(
+                        "Enter"
+                    )
+                    expect(page.locator("#source_rows")).to_be_focused()
+                    page.locator(".import-observation summary").first.press("Enter")
+                    expect(
+                        page.get_by_role("link", name="Open observation")
+                    ).to_be_visible()
+                    expect(
+                        page.get_by_text("Possible duplicate skipped", exact=False)
+                    ).to_be_visible()
+                    page.get_by_role("link", name="Back to decision").first.press(
+                        "Enter"
+                    )
+                    expect(page.locator("#decision")).to_be_focused()
+                    action = page.get_by_role("radio", name="Leave unresolved")
+                    action.press("Space")
+                    expect(action).to_be_checked()
+                    self.assertNotEqual(
+                        action.evaluate("el => getComputedStyle(el).outlineStyle"),
+                        "none",
+                    )
+                    if not enhanced:
+                        page.emulate_media(color_scheme="dark", reduced_motion="reduce")
+                        self.capture(page, engine, "device-dispute-dark")
+                        page.emulate_media(color_scheme="light", forced_colors="active")
+                        self.capture(page, engine, "device-dispute-forced")
+                        page.emulate_media(forced_colors="none")
+                    page.keyboard.press(
+                        "Alt+Tab"
+                        if engine == "webkit" and sys.platform == "darwin"
+                        else "Tab"
+                    )
+                    save = page.get_by_role("button", name="Save decision")
+                    expect(save).to_be_focused()
+                    save.press("Enter")
+                    expect(
+                        page.get_by_text("Device association review saved.", exact=True)
+                    ).to_be_visible()
+                    expect(page.get_by_text("Unresolved", exact=True)).to_be_visible()
+                    page.get_by_role("link", name="Back to import", exact=True).press(
+                        "Enter"
+                    )
+                    expect(page).to_have_url(url + f"#dispute-0-{other.pk}")
+                    expect(compare).to_be_focused()
+
     def test_vehicle_location_csv_import_journey(self):
         vehicle = Vehicle.objects.create(case=self.case, model="Synthetic van")
         viewer = self.make_user("vehicle-import-viewer")

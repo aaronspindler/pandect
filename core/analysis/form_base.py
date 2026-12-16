@@ -74,7 +74,7 @@ class BaseAnalysisForm(forms.Form):
         self.related = related
         extractions = (
             CLAIM_EXTRACTIONS
-            if operation == "claim_comparison"
+            if operation in {"claim_comparison", "source_dependence"}
             else EXTRACTIONS_BY_KIND
         )
         self.source_page = source_choices(
@@ -90,7 +90,8 @@ class BaseAnalysisForm(forms.Form):
             extractions_by_kind=extractions,
         )
         current = dict(self.source_page)
-        self.matches.load_excerpts(case, actor, query, current)
+        if not self.search_notice:
+            self.matches.load_excerpts(case, actor, query, current)
         self.related_choices = {}
         if related and related.evidence:
             choices = source_choices(

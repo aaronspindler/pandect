@@ -8,6 +8,7 @@ from django.db.models import F, Q
 from django.db.models.expressions import RawSQL
 from django.http import Http404
 from django.urls import reverse
+from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
 from core.analysis.operations import OPERATIONS
@@ -23,7 +24,9 @@ def eligible_results(case):
     return (
         successful_results(case)
         .filter(run__operation__in=OPERATIONS)
-        .exclude(run__operation="full_writing_search")
+        .exclude(
+            run__operation__in=("full_writing_search", "qr_codes", "image_similarity")
+        )
         .exclude(run__parameters__contains={"_search_generation": "briefs"})
     )
 
@@ -72,7 +75,10 @@ def read_analysis_material(
     through=None,
     strict_storage=False,
     check_files=True,
+    historical=False,
 ):
+    if through is None and not historical:
+        through = timezone.now()
     results = eligible_results(case).filter(pk=result_id)
     if through:
         results = results.filter(created_at__lte=through)
@@ -95,6 +101,8 @@ def read_analysis_material(
         else None
     )
     if scope:
+        if through and not corpus.active_result_links(case, through, [result.pk]):
+            return None
         inputs = run.inputs
         try:
             verify_saved_membership(case, scope, inputs, result.pk)
@@ -116,7 +124,7 @@ def read_analysis_material(
     else:
         sources = corpus.result_sources(
             case,
-            run,
+            result,
             include_archived=False,
             through=through,
             strict_storage=strict_storage,

@@ -1,7 +1,10 @@
 """Identify typed source references without crossing case boundaries."""
 
+import re
 from collections import defaultdict
 from itertools import batched
+
+from django.core.exceptions import ValidationError
 
 from core.evidence.types import KINDS
 
@@ -181,6 +184,32 @@ def _typed_references(rows):
         yield "people.person", row["first_person_id"]
         yield "people.person", row["second_person_id"]
     for row in rows.get("core.chatturn", ()):
+        if "selected_evidence" in row["plan"]:
+            from core.evidence_chat.selected import MAX_CHOICES, parse_choice
+
+            selection = row["plan"]["selected_evidence"]
+            if (
+                not isinstance(selection, dict)
+                or selection.keys() != {"choices", "version", "digest"}
+                or selection["version"] != 1
+                or not isinstance(selection["digest"], str)
+                or not re.fullmatch("[0-9a-f]{64}", selection["digest"])
+                or not isinstance(selection["choices"], list)
+                or not 1 <= len(selection["choices"]) <= MAX_CHOICES
+            ):
+                raise GraphError("Invalid saved chat selection.")
+            for token in selection["choices"]:
+                try:
+                    kind, key, extra = parse_choice(token)
+                except ValidationError as exc:
+                    raise GraphError("Invalid saved chat selection.") from exc
+                if kind == "document":
+                    yield "core.analysisresult", key
+                    yield "document.documentevidence", extra[0]
+                elif kind == "finding":
+                    yield "core.analysisfinding", key
+                else:
+                    yield "phone.conversationsession", key
         for key, model in (
             ("saved_extraction", "core.analysisrun"),
             ("updated_from", "core.chatturn"),
@@ -248,6 +277,8 @@ def _locator_references(locator, case_id):
     yield label, locator["pk"]
     if locator.get("result_id"):
         yield "core.analysisresult", locator["result_id"]
+    if locator.get("session_id"):
+        yield "phone.conversationsession", locator["session_id"]
     deps = locator.get("dependencies", [])
     if type(deps) is not list:
         raise GraphError("A saved source locator has invalid dependencies.")

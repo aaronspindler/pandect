@@ -76,6 +76,10 @@ Choose **Add social account** to record a named platform and reported username,
 preserving spelling/punctuation. Optional **Source / citation** records the
 reported association; ownership remains unverified.
 
+From [Repeated identifiers](analysis.md#findings-and-related-records), a
+matching username opens its row even when the list spans several pages.
+**Back to comparison** returns to the cited occurrence.
+
 Each exact platform/username pair is allowed once per person. The local People
 filter includes these fields. Viewers inspect. Owners and editors edit or
 confirm removal. Stale edits retain drafts, and changed removal targets need
@@ -163,6 +167,8 @@ and no protected evidence links. Existing case, notes, and timestamps are read-o
 ## Migration and scope
 
 `people` owns the person table. `socialmedia` owns reported accounts and
-`geo` owns POIs and person locations. Use the [fresh migration
-baseline](architecture.md#primary-keys-and-the-initial-schema). Jobs, exports
-and other ORM callers enforce current case access themselves.
+`geo` owns POIs and person locations. Jobs, exports and other ORM callers
+enforce current case access themselves. Follow the
+[in-place upgrade procedure](operations.md#upgrades-and-hosted-deployment)
+for existing domain-app databases. For older databases, check the
+[schema baseline](architecture.md#primary-keys-and-the-initial-schema).

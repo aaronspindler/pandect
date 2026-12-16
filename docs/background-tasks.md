@@ -28,7 +28,7 @@ page. See [Sherlock scans](people.md#find-accounts-with-sherlock) for review and
 coverage.
 
 Case transfer uses private attempt rows for export, package verification, and
-final publication. The queue receives only the attempt ID. The worker checks
+final publication. The delivery record holds the attempt ID. The worker checks
 current access and uses the shared private filesystem to exclude other writers
 and cleanup. A stopped delivery can be retried from its status page. Retries
 use a new write generation and check the committed receipt before redoing
@@ -40,10 +40,10 @@ owner's verified account, current deletion request and the signed inventory.
 Changes stop the job and restore access for review. A queued request from an
 older version without that signature also requires a fresh review. The worker
 limits collection to 100,000 related rows and keeps the database deletion atomic.
-Each installation processes at most one import or large case deletion at a
-time. If the worker stops before confirming an outcome, the status page offers
-recovery after 45 minutes. Cases above the worker budget require operator
-assistance.
+Large case deletions share a single processing slot with case import
+verification and publication. If the worker stops before confirming an
+outcome, the status page offers recovery after 45 minutes. Cases above the
+worker budget require operator assistance.
 
 [Admin conversation deletion](evidence.md#django-admin) queues inventory
 preparation and confirmed deletion separately. The status page shows the
@@ -78,25 +78,28 @@ continuation. If a worker stops before commit, the delivery remains `READY`
 for redelivery or [manual resend](#recover-dispatch-to-redis).
 
 **Message lead scan** prepares the message lead check with a retained cursor.
-Release discovery covers cases with the dedicated message-lead destination
-approval. Later approvals and new messages wake the case scan. After a
-successful preparation, individual analysis runs may still be pending or running.
+Release discovery selects cases with **Automatically look for message leads**
+and **External services** enabled. The worker also checks the installation
+policy, case owner and configured model route. Settings changes and new
+messages can wake the scan. After successful preparation, individual analysis
+runs may still be pending or running.
 Open the batch in **Processing** to inspect progress, skipped inputs, failures
 and the saved findings. See [automatic message leads](analysis-communications.md#automatic-message-leads).
 
 Conversation grouping publishes a revision only after its source count and
 checksums match the reviewed originals. A changed pair needs fresh grouping,
 while other pairs and earlier publications stay available. **Summarize missing
-instances** retains the reviewed groups and route. Preparation queues at most
-ten instances at a time and uses bounded message ranges for long sessions.
+sessions** retains the reviewed groups and route. Preparation queues at most
+ten sessions at a time and uses bounded message ranges for long sessions.
 See [communication analysis](analysis-communications.md).
 
-Daily conversation analysis starts when the owner enables automatic daily
-reports, selects a reporting timezone and approves the text destination. The queue prepares up to 16 days per
+Daily conversation analysis needs a [reporting timezone and automatic daily
+reports](cases.md#conversation-reporting-timezone), enabled external services
+and a configured message-session model. The queue prepares up to 16 days per
 step and keeps up to two day deliveries in flight per case. A continuation
 resumes the history scan. Imports and evidence changes trigger reconciliation
 of changed pairs. Before each request and again before publication, the worker
-checks current case access, the approved route, and the source revision.
+checks current case access, the configured route and the source revision.
 Interrupted deliveries expire after two hours. **Processing** shows pending and
 running reports, current failures, and completed report history. Open the
 reported pair and date to see its counts and analysis. Owners and editors can
@@ -126,8 +129,8 @@ the investigator's view.
 
 Owners and editors can **Review failed checks** and **Retry eligible failed
 checks** across the case. The retry skips acknowledged failures and checks with
-a newer attempt. It revalidates access, sources and approval, uses current
-settings for the original processing backend, and reports reviewed, queued and
+a newer attempt. It revalidates access and sources, uses the current settings
+for the original processing backend, and reports reviewed, queued and
 unavailable checks. Review the displayed destinations for eligible external
 retries and their follow-up checks. New or changed destinations require a fresh
 review before queueing. Retries and follow-ups retain the parent batch even
@@ -152,8 +155,8 @@ overlap candidates before committing calls. Changed
 overlaps return the import to review. See [vehicle CSV imports](vehicle-location-imports.md)
 and [call history CSV imports](evidence.md#call-history-csv-import).
 
-Screenshot preparation checks the case's vision approval before each image
-request. Images with published reviews reuse those reviews. Processing links to
+Screenshot preparation checks external services and the selected vision route
+before each image request. Images with published reviews reuse those reviews. Processing links to
 pending decisions and offers a retry when preparation stops. Approving a set of
 ready messages queues analysis for the messages saved in that approval. If a
 screenshot is deleted, queued checks can still prepare surviving messages from
@@ -376,8 +379,8 @@ disappears. A claim on the delivery UUID allows only one attempt to start.
 Crashes can leave `RUNNING` jobs with effects already completed. Confirm the
 original worker stopped, review effects and follow the operation-specific
 recovery before retrying. Failed and interrupted delivery records remain
-inspectable. See [hosted search indexing](#hosted-search-indexing) for its
-retry schedule.
+inspectable. See [search recovery](cloudflare-search.md#indexing-and-recovery)
+for the indexing retry schedule.
 
 Exhausted database retries mark an unclaimed delivery failed when PostgreSQL is
 available to record the outcome.
@@ -464,12 +467,17 @@ after recovery.
 
 ### Prune finished deliveries
 
-Review pruning with a dry run. These commands remove successful deliveries at
-least 14 days old and failed deliveries at least 30 days old. Without
-`--queue-name`, the command covers both queues.
+Preview the number of eligible delivery records. The defaults cover successful
+deliveries at least 14 days old and failed deliveries at least 30 days old.
+Without `--queue-name`, the command covers both queues.
 
 ```sh
 docker compose exec web python manage.py prune_task_deliveries --dry-run
+```
+
+After reviewing the count, remove the eligible records with the same filters.
+
+```sh
 docker compose exec web python manage.py prune_task_deliveries
 ```
 

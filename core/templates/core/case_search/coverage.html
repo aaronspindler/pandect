@@ -8,6 +8,6 @@
   {% if index.stalled %}Indexing has stopped progressing.{% endif %}
   {% if index.related_unverified %}Some related passages could not be verified and were omitted.{% endif %}
   Ranked passages can miss matches.
-  {% if index.status != 'ready' or index.missing_extractions or index.partial_extractions or index.verification_excess or index.documents < index.sources_in_scope %}<a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a>{% endif %}
+  {% if not notice %}{% if index.status != 'ready' or index.missing_extractions or index.partial_extractions or index.verification_excess or index.documents < index.sources_in_scope %}<a href="{% url 'core:analysis:processing' case.pk %}#case-search-index-progress">Check indexing status</a>{% endif %}{% endif %}
 </p>
 {% endif %}

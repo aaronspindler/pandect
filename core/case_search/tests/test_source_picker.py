@@ -85,6 +85,22 @@ class SourceSearchTests(EvidenceViewTestMixin, TestCase):
             for option, _, _ in page.context["source_options"]
         }
 
+    @patch.object(exact, "SCAN_WINDOWS", 1)
+    def test_attachment_scan_limit_discards_partial_original_and_transcript_hits(self):
+        call = self.call()
+        CallEvidenceAttachment.objects.create(
+            case=self.case,
+            phone_call=call,
+            uploaded_by=self.actor,
+            transcript="Dispatcher instructions",
+        )
+        matches = discovery.discover(self.case, self.actor, "Dispatcher")
+        self.assertIn("The local search did not finish", matches.notice)
+        self.assertFalse(matches.evidence)
+        self.assertFalse(matches.source_hits)
+        self.assertFalse(matches.excerpts)
+        self.assertFalse(matches.deferred)
+
     @patch("core.case_search.hosted.hits", return_value=[])
     def test_supplied_transcripts_never_share_a_match_or_inspect_link(self, lookup):
         call = self.call()

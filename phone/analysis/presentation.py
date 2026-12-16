@@ -23,7 +23,7 @@ def addition_label(source, operation):
     if (
         has_transcript
         and source.extracted_text is None
-        and operation not in {"audio_metadata", "transcription"}
+        and operation not in {"audio_metadata", "transcription", "recording_comparison"}
     ):
         return f"Supplied transcript · {addition.created_at:%d %b %Y %H:%M} UTC"
     return str(addition)

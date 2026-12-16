@@ -40,6 +40,19 @@ with that vehicle selected. Owners and editors have
 Both preselect the current vehicle. Review CSV asset associations explicitly.
 See [CSV imports](vehicle-location-imports.md) for formats, limits and recovery.
 
+## Automatic trips
+
+Details show the latest dated active location, its time, and a link to the
+evidence. **Show observations** lists active reported locations,
+including undated records. Below the locations, the vehicle shows up to five
+recent possible trips. **See all trips** opens Trips when the vehicle has more
+than five. **Jump to date** opens the date control. Both links preselect the
+vehicle. Each trip links to its paginated source observations. See
+[Trips and the investigation map](maps.md).
+
+Processing shows rebuild progress and recovery. See [trip preparation and
+map interpretation](maps.md#processed-vehicle-trips).
+
 ## Fields and validation
 
 PostgreSQL requires a non-whitespace make, model, plate, or VIN, including bulk
@@ -64,18 +77,6 @@ Jobs, exports and other ORM callers enforce current case access themselves.
 ## Migration and scope
 
 `vehicle` owns the entity table. `geo` owns location evidence, imports, maps and
-location analysis. Use the [fresh migration
-baseline](architecture.md#primary-keys-and-the-initial-schema).
-
-## Automatic trips
-
-Details show the latest dated active location, its time, and a link to the
-evidence. **Show observations** lists active reported locations,
-including undated records. Below the locations, the vehicle shows up to five
-recent possible trips. **See all trips** opens Trips when the vehicle has more
-than five. **Jump to date** opens the date control. Both links preselect the
-vehicle. Each trip links to its paginated source observations. See
-[Trips and the investigation map](maps.md).
-
-Processing shows rebuild progress and recovery. See [trip preparation and
-map interpretation](maps.md#processed-vehicle-trips).
+location analysis. Follow the [in-place upgrade procedure](operations.md#upgrades-and-hosted-deployment)
+for existing domain-app databases. For older databases, check the
+[schema baseline](architecture.md#primary-keys-and-the-initial-schema).

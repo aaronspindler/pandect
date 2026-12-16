@@ -131,11 +131,13 @@ or rewrite shared history as routine validation.
 
 ## Case search qualification
 
-Use an isolated PostgreSQL 18 installation. Apply migrations first to a fresh
-database and then to a separate copy of the previous schema populated with
-synthetic records. Verify source versions, review reasons, saved citations,
-interrupted deliveries and deletion holds. Keep real credentials out of both
-runs. Exercise local search with transport and remote storage probes set to
+Use isolated PostgreSQL 18 databases. Test a fresh install and two upgrades
+with synthetic records. Start one at `core.0067_hosted_search_source_availability`
+and the other at `core.0069_report_suggestion_search`. Verify that
+`core.0070_merge_search` joins both histories with all earlier operations
+applied once. Check source availability, versions, review reasons, saved citations,
+interrupted deliveries and deletion holds. Keep real credentials out of all
+three runs. Exercise local search with transport and remote storage probes set to
 fail on every call.
 
 ```sh
@@ -154,6 +156,9 @@ scan. Include a frequent word, a selective word, an absent term, a short name,
 punctuation, overlapping starts and Unicode text. Check the query plan, peak
 memory, first page time and final count time. Repeat during edits, imports
 and revocation. A changed source set must invalidate suspended counts.
+Compare a grouped conversation under **All records** and **Messages**.
+Verify that a slow collection filter shows a notice and offers a complete
+local search without presenting a partial count as final.
 
 With separate approval for a provider trial, run the same fixed questions
 from [the synthetic exercise](../core/case_search/tests/qualification.py)
@@ -253,7 +258,11 @@ usable result and complete coverage, the 95th percentile of search latency,
 usage and total cost. Agree a release budget before widening the pilot.
 See [private case search](cloudflare-search.md) for capacity and rollback.
 
-## Evidence Chat qualification
+## Evidence chat qualification
+
+Use the [fictional retrieval and interpretation exercise](retrieval-qualification.md)
+to score private Case Search, Evidence chat and Compare a claim separately.
+The offline scorer accepts coded observations from a reviewed run.
 
 Use synthetic evidence, a disposable PostgreSQL database and an isolated search
 namespace. Exercise two cases, revoked access, duplicate remote acknowledgements,
@@ -396,11 +405,15 @@ The release checks below cover public image scans. Set up GitHub-managed CodeQL
 for repositories that use it and verify it in security settings. GitHub
 [rejects advanced workflow uploads while default setup is enabled](https://docs.github.com/en/code-security/reference/code-scanning/troubleshoot-analysis-errors/two-codeql-workflows).
 
-Deployment and release helpers have offline mocked tests covering identity, ordering,
-failures and version conflicts:
+To reproduce the offline automation checks in the static CI job, run the
+following from the checkout. They cover change classification, deployment
+and release helpers, smoke-test setup, browser inventory and captured artifacts.
 
 ```sh
-uv run --locked python -m unittest config.tests.test_dokploy_deploy config.tests.test_github_release
+uv run --locked python -m unittest \
+  config.tests.test_ci_changes config.tests.test_dokploy_deploy \
+  config.tests.test_github_release config.tests.test_compose_smoke \
+  config.tests.test_browser_inventory config.tests.test_browser_artifacts
 ```
 
 Treat local checks, hosted CI and live deployment verification as separate evidence.

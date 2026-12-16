@@ -125,6 +125,7 @@ class AdminInspectionTests(TestCase):
             "geo.TripAddressAssessmentSource",  # Trip address source attribution
             "geo.VehicleLocationGpsLink",  # miTrail CSV and trip source attribution
             "geo.VehicleLocationImportRow",  # Paginated import review
+            "geo.DeviceAssociationReview",  # Retained vehicle import comparison
             "geo.VehicleTripInput",  # Trip observation provenance
             "geo.VehicleTripSource",  # Trip observation provenance
             "phone.CallEvidenceAttachment",  # Call inlines
@@ -151,6 +152,7 @@ class AdminInspectionTests(TestCase):
             "socialmedia.SherlockCandidate",  # Person profile review
             "socialmedia.SherlockSiteResult",  # Scoped scan coverage
             "socialmedia.SherlockReview",  # Attributed review history
+            "text.EventDateReview",  # Append-only history in case chronology
             "text.WrittenAttribution",  # Source attribution in the case reader
         }
         self.assertEqual(

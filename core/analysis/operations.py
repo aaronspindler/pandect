@@ -8,16 +8,21 @@ from django.core.exceptions import ValidationError
 from audio.analysis import ai as audio_ai
 from audio.analysis import comparison as audio_comparison
 from audio.analysis import metadata as audio_metadata
+from audio.analysis.recordings import compare_recordings
 from core.analysis.sightings import build_sighting_group
+from core.analysis.source_dependence import MAX_ORIGINALS, compare_sources
 from core.evidence.types import COMMUNICATION_KINDS as COMMUNICATIONS
 from core.evidence.types import KINDS
 from core.evidence.types import LOCATION_KINDS as LOCATIONS
+from document.analysis import comparison as pdf_comparison
 from document.analysis import deterministic as documents
 from geo.analysis.deterministic import journey_claims, locations, movement
 from geo.analysis.external import geocoding, geographic_context
 from image.analysis import ai as image_ai
 from image.analysis import metadata as image_metadata
+from image.analysis import similarity
 from image.analysis.plates import plate_ocr
+from image.analysis.qr import qr_codes
 from phone.analysis import ai as phone_ai
 from phone.analysis import workflows as phone_workflows
 from phone.analysis.deterministic import conversations, imessage
@@ -64,6 +69,11 @@ PAIR_MESSAGE_OPERATIONS = frozenset(
     {"sessions", "comm_patterns", "session_summaries", "conversation_link"}
 )
 INPUT_GUIDANCE = {
+    "source_dependence": (
+        f"Choose 2–{MAX_ORIGINALS} different originals. Choose a saved extraction "
+        "instead of the file to check both wording and file bytes. Wording checks "
+        "need 8–5,000 words or numbers per source and up to 100,000 characters total."
+    ),
     "copied_text": (
         "Choose at least two sources with eight or more words or numbers each. "
         "Each source can have up to 5,000 words or numbers. "
@@ -76,10 +86,14 @@ INPUT_GUIDANCE = {
     "travel_discrepancies": (
         "Choose at least two timed positions for the same person or vehicle."
     ),
+    "qr_codes": (
+        "Choose one JPEG or PNG. Check up to eight QR regions locally. "
+        "Links stay as text. Small, damaged or blurred codes can be missed."
+    ),
     "plate_ocr": (
-        "One retained JPEG or PNG image. Geometric detection searches for "
-        "possible plates. The model reads the central line. Misses and false "
-        "candidates are possible; review every reading against the original."
+        "Choose one JPEG or PNG. The model reads prepared crops of possible "
+        "plates with one short, roughly horizontal Latin line. Check the "
+        "original for missed plates, uncertain characters and false matches."
     ),
     "native_text": (
         "UTF-8 text, .eml email, or unencrypted PDF, up to 16 MiB. Cloudflare OCR "
@@ -87,9 +101,19 @@ INPUT_GUIDANCE = {
         "uncertain or skipped pages against the original. Office formats "
         "are unsupported."
     ),
+    "document_comparison": (
+        "Choose one saved text extraction from each of two unencrypted PDFs. "
+        f"Compare up to {passages.MAX_CHARACTERS:,} characters in total and up to "
+        f"{pdf_comparison.MAX_TOKENS:,} words or numbers and "
+        f"{pdf_comparison.MAX_PASSAGES} passages per PDF. Scans need separate review."
+    ),
     "image_metadata": (
         "JPEG or PNG originals, up to 16 MiB. Metadata describes source "
         "claims and is kept separate from supplied details."
+    ),
+    "image_similarity": (
+        "Choose two JPEG or single-frame PNG originals, up to 16 MiB together. "
+        "Only the primary picture of a multi-picture JPEG is compared."
     ),
     "audio_metadata": (
         "Uncompressed 16-bit PCM WAV or AAC M4A, including retained call additions. "
@@ -113,6 +137,11 @@ INPUT_GUIDANCE = {
         "and 64 MiB per original. Larger decoded recordings use a mono "
         "copy at up to 16 kHz. Supplied transcripts remain separate. Review "
         "automatic text and coverage against the original."
+    ),
+    "recording_comparison": (
+        "Choose two recordings to check for an exact copy, or two saved "
+        "transcripts of one recording to compare wording at matching times. "
+        "Supplied transcripts have no verified timing."
     ),
     "sessions": (
         "Retained text messages, grouped by reported participants and message "
@@ -169,7 +198,7 @@ OPERATIONS = {
         "Compare a claim",
         compare_claim,
         COMPARISON_KINDS,
-        version="2",
+        version="3",
         inference="text",
         context_required=True,
         max_text_characters=CLAIM_CHARACTERS,
@@ -182,10 +211,24 @@ OPERATIONS = {
         max_text_characters=LEAD_CHARACTERS,
     ),
     "native_text": Operation(
-        "Extract document text", documents.native_text, ("document",), version="3"
+        "Extract document text", documents.native_text, ("document",), version="5"
+    ),
+    "document_comparison": Operation(
+        "Compare PDF text",
+        pdf_comparison.compare,
+        ("document",),
+        context_required=True,
+        max_text_characters=passages.MAX_CHARACTERS,
     ),
     "image_metadata": Operation(
         "Inspect image metadata", image_metadata.image_metadata, ("image",), version="4"
+    ),
+    "image_similarity": Operation(
+        "Compare two images",
+        similarity.compare,
+        ("image",),
+        version="2",
+        context_required=True,
     ),
     "audio_metadata": Operation(
         "Inspect audio metadata",
@@ -201,12 +244,19 @@ OPERATIONS = {
         inference="vision",
         authorize_worker=True,
     ),
+    "qr_codes": Operation(
+        "Read QR codes",
+        qr_codes,
+        ("image",),
+        additional_on_evidence=True,
+        context_required=True,
+    ),
     "plate_ocr": Operation(
         "Find vehicle plates",
         plate_ocr,
         ("image",),
         additional_on_evidence=True,
-        version="3",
+        version="4",
         inference="vision",
         authorize_worker=True,
     ),
@@ -225,11 +275,17 @@ OPERATIONS = {
         inference="transcription",
         context_required=True,
     ),
+    "recording_comparison": Operation(
+        "Compare recordings and transcripts",
+        compare_recordings,
+        ("audio", "phone-call", "facetime"),
+        context_required=True,
+    ),
     "entities": Operation(
         "Extract identifiers and dates",
         text.extract_entities,
         TEXT,
-        version="4",
+        version="5",
         max_text_characters=MAX_TEXT_CHARS,
     ),
     "pair_authorship": Operation(
@@ -254,6 +310,13 @@ OPERATIONS = {
         version="3",
         context_required=True,
         max_text_characters=MAX_TEXT_CHARS,
+    ),
+    "source_dependence": Operation(
+        "Check source independence",
+        compare_sources,
+        TEXT,
+        context_required=True,
+        max_text_characters=passages.MAX_CHARACTERS,
     ),
     "copied_text": Operation(
         "Find repeated wording",
@@ -434,16 +497,27 @@ def get_operation(name):
 OPERATION_GROUPS = {
     "What is in these files?": {
         "native_text": "Read document and email text with page or line references.",
+        "document_comparison": (
+            "Choose two saved PDF text extractions to check wording and order "
+            "against the original pages."
+        ),
         "image_metadata": (
             "Compare decoded image properties with embedded metadata claims."
+        ),
+        "image_similarity": (
+            "Check two originals locally for identical bytes or possible visual reuse."
         ),
         "audio_metadata": (
             "Inspect recording properties and numerical signal intervals."
         ),
         "ocr": "Compare suggested text with the original image or scanned page.",
+        "qr_codes": "Read exhibit labels beside their marked QR regions.",
         "plate_ocr": "Compare possible plate readings and their source regions.",
         "transcription": (
             "Read candidate speech with recording timestamps and coverage gaps."
+        ),
+        "recording_comparison": (
+            "Check for an exact audio copy or replay disputed transcript passages."
         ),
     },
     "What does the writing show?": {
@@ -459,6 +533,9 @@ OPERATION_GROUPS = {
         "style_profiles": "Inspect descriptive writing measurements and examples.",
         "style_change": "Compare two writing samples and their coverage.",
         "pair_authorship": "Examine whether two samples support common authorship.",
+        "source_dependence": (
+            "Check for matching files or passages before counting independent support."
+        ),
         "copied_text": "Compare matching passages and their source positions.",
         "text_topics": (
             "Review frequent words and available source-cited topic suggestions."

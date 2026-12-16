@@ -4,6 +4,13 @@ Every evidence record belongs to one case. Domain apps own their evidence
 models and readers. `core` owns the shared Evidence workspace, integrity and
 storage, and cross-type deletion. See [app ownership](architecture.md).
 
+For intake, start with [Add evidence](#investigator-workflow) and
+[duplicate checks](#duplicate-checks). For retained records, see
+[conversations](#reading-conversations), [call additions](#retained-call-material),
+[location observations](#location-observations) and [previews](original-previews.md).
+For administration, see [permanent deletion](#permanent-deletion),
+[Django admin](#django-admin) and [private storage](#private-storage-and-deletion).
+
 ## Reading and editing evidence
 
 When **Add evidence** starts from the Evidence collection, cancelling keeps its
@@ -42,8 +49,12 @@ The full original, saved title and import attribution remain available.
 
 ### Evidence packets
 
-Owners and editors can open **Evidence → Prepare evidence packet** to choose up
-to 12 active records across searches and pages. **Important originals only**
+Use a packet to share selected excerpts. To move a whole investigation, see
+[Transfer a case](cases.md#transfer-a-case).
+
+Owners and editors can open **Evidence** with no record selected and choose
+**Prepare evidence packet**. Select up to 12 active records across searches
+and pages. **Important originals only**
 limits the picker to active evidence marked Important. You can also open that
 view from **Important items**. The separate counts show how many active
 originals are marked. For a marked finding, use **Review cited originals**
@@ -82,8 +93,9 @@ dates, references and excerpts, plus any retained source checksums you select.
 A retained-source checksum identifies the original and cannot verify a redacted
 excerpt or interpretation.
 
-Pandect does not save the packet as case evidence or send it to an external
-service. The three steps are selection, exhibit preparation and final review.
+Pandect does not save the packet as case evidence or send the packet to an
+external service. If the installation captures request bodies, its
+[request audit](request-activity.md) can retain submitted drafts.
 Use **Edit packet** to revise a preview. From the editor, **Change sources**
 keeps the title and edits for unchanged exhibits while you filter, add or
 remove sources. **Return to exhibits** resumes the draft. Removing a source
@@ -115,7 +127,7 @@ and creates evidence on confirmation. Cancel or expiry clears its staging.
 Before submitting, check the processing notice for configured storage,
 indexing and automatic analysis destinations and the material involved.
 New evidence queues built-in checks and eligible checks using the
-[case's selected AI backend](cases.md#external-ai-and-hosted-search) after publication. Follow
+[case's configured model routes](cases.md#external-ai-and-hosted-search) after publication. Follow
 progress in **Processing**.
 
 Categories describe submitted material; parsers do not verify them. Text captures
@@ -344,6 +356,8 @@ shows the retained export, source row and sender details. Archived attachments
 show a count and a link to **Browse archived evidence**. Their names and
 thumbnails stay out of the conversation.
 
+#### Voice notes and writing searches
+
 In a conversation between two people, owners and editors can choose **Add voice
 note**. Select the reported sender and recipient, enter the sent time if known,
 and upload the original recording. The note appears in the transcript at the
@@ -357,10 +371,13 @@ ordinary [audio processing](analysis.md#retained-processing) settings.
 
 To investigate an unknown contact, choose **Find similar writers**, select the
 contact's side of the conversation and use all or some of their outgoing
-messages. From an individual original text message, the same action under
-**Analyze evidence** starts with that message selected.
+messages. On eligible text messages, **Analyze evidence → Find similar writers** starts
+with that message selected. Screenshot messages and image-only messages do
+not offer this shortcut.
 The [case-wide writing search](analysis-communications.md#find-similar-writers)
 ranks other case people using writing from outside the studied conversations.
+
+#### Compare two conversations
 
 On a wide desktop, choose **Compare with…** in the Messages reader to open
 another conversation from this case beside the one you are reading. The pairs
@@ -381,6 +398,8 @@ conversation. **Go** moves each pane to its first message that day. If only one
 conversation has a message that day, the other keeps its place. Scrolling either
 pane resumes time matching from that position.
 
+#### Search messages and jump to a date
+
 On narrow screens, **Find in chat** and **Jump to date** open their fields
 on demand. Press Escape to close an unused field. Active searches, selected
 dates and validation errors stay open. Without JavaScript both forms remain
@@ -388,7 +407,7 @@ available.
 
 **Search messages** finds literal text in active message bodies across pages,
 ignoring case and counting each matching timeline row once. It works with
-external AI disabled. The search opens directly at the first highlighted match.
+external services disabled. The search opens directly at the first highlighted match.
 **Previous match** and **Next match** jump to the highlighted text in another
 matching message, with nearby messages available for context. A long matching
 message shows the excerpt around its match. From the matching original, choose
@@ -409,6 +428,8 @@ An estimated date appears after timed messages on that day, in screenshot order
 within an import. An estimated date and time places the message at the labeled
 time in the reader. Chronology and session timing use recorded clocks. Automatic
 comparison alignment uses recorded times or reported calendar dates.
+
+#### Original messages, copies and matches
 
 The **Messages** tab opens by default and combines all exports and individually
 retained messages. A direct message linked to several exports appears once, with
@@ -444,6 +465,8 @@ matches wording from any active source in the entry. Owners and editors can
 use **Remove match** to show a screenshot message separately again. Saved
 Daily and session analysis cite their original source records.
 
+#### Sessions and summaries
+
 Messages cited together in a saved inferred session share a colour.
 **Session starts** and **Session ends** mark its first and last cited messages.
 Expand **Inferred session** for the finding link and its boundary reason.
@@ -470,6 +493,8 @@ Long sessions stay together across pages. **View summary coverage** shows which
 ranges have a saved report or still need a summary. See
 [communication analysis](analysis-communications.md) for the matching rules.
 
+#### Findings and source context
+
 The message panel shows up to three **Findings** previews, and **More
 findings** opens the complete paginated list. **Conversation findings (count)**
 above the transcript shows session results and findings that cite several sources.
@@ -481,7 +506,7 @@ analysis.
 **Open evidence** shows original, findings, integrity, native reply/thread links,
 and actions. **View in conversation** returns to that message with details open,
 beyond page one, preserving the conversation-list page.
-Message citations opened from Case Search or Evidence Chat also provide a link
+Message citations opened from Case Search or Evidence chat also provide a link
 back to the filtered search or the cited reply.
 
 **Info → Imported source context** independently paginates native-thread messages
@@ -530,20 +555,31 @@ After following a citation to a call, marking it Important or returning from its
 notes keeps the current recording or attachment page and the link to the citing
 screen.
 
-**Download communication record** returns the hashed canonical UTF-8 JSON: sorted
-keys, compact separators, unescaped Unicode, participant UUIDs, UTC ISO event time
-or null, original message text or integer-microsecond duration or null. Schemas:
-`pandect.text-message.v1`, `pandect.phone-call.v1`, `pandect.facetime.v1`. Adding
-content never changes the original call checksum.
-For a voice note, `pandect.voice-note.v1` records the reported direction and time
-and binds them to the retained Audio evidence ID and SHA-256 instead of text.
+### Communication downloads and checksums
 
-Each addition hashes `pandect.call-attachment.v1` JSON containing case/parent,
-transcript, and optional audio metadata/byte checksum. **Info** downloads this
-record; **Download transcript/audio** returns exact UTF-8/original bytes. Routes
-recheck access/parent membership, use private/no-store and `nosniff`, and expose
-no storage URLs. Collection search covers participants/contacts/audio filenames
-without duplicate calls for multiple matching attachments.
+**Download original** on a message or call returns the canonical UTF-8 JSON
+used for its checksum. Keys are sorted, separators are compact and Unicode is
+unescaped. A recorded instant uses UTC ISO format. A missing instant is null.
+
+| Record | Schema and contents |
+| --- | --- |
+| Direct text message | `pandect.text-message.v1` includes sender and recipient UUIDs and the original body. |
+| Group message | `pandect.group-text-message.v1` includes the sender, body and `group_source_id` in place of a single recipient. |
+| Voice note | `pandect.voice-note.v1` links the sender and recipient to the Audio evidence ID and SHA-256 in place of text. |
+| Manually added call | `pandect.phone-call.v1` and `pandect.facetime.v1` include participant UUIDs and duration in integer microseconds or null. |
+| Call history CSV | `pandect.phone-call.csv.v1` and `pandect.facetime.csv.v1` include duration, the raw row, row number, document ID and SHA-256, source ID and label, parser version and timezone. Investigator links to people stay separate. |
+
+Image-only messages include an `image_source_anchor` linking the message to
+its source row. Download the linked image or audio evidence for the file bytes.
+
+Adding material leaves the original call checksum unchanged. Each addition
+has its own `pandect.call-attachment.v1` record with the case, parent call,
+transcript and any audio metadata and byte checksum. Choose **Info → Download
+attachment record** for the JSON. **Download transcript** returns the supplied
+text as UTF-8 and **Download audio** returns the original bytes. Download routes
+recheck access and parent membership, use private/no-store and `nosniff`, and
+expose no storage URLs. Collection search covers participants, contacts and
+audio filenames without duplicating calls for multiple matching attachments.
 
 The three communication models use scoped admin. Calls show read-only additions
 without storage URLs. **View on site** opens the existing record's Evidence
@@ -607,13 +643,17 @@ their own limits.
 Deletion removes original/call content, every selecting run (including attachment
 sources), results, linked historical decisions, search text, files, and dependent analysis. Multi-source
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
+Deleting either source of a [date review](chronology.md#review-possible-event-dates)
+removes the dependent decision. An earlier decision stays historical.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
 The inventory includes Evidence Chat turns that used a deleted source, result,
 review reason or note, plus follow-ups, match rows and related Important marks
 and notes. Pandect follows citations of notes on those replies into other
 conversations, including their later follow-ups. Removing the first turn also
-removes the chat. Affected Cloudflare passages include notes, reviews and
+removes the chat. Deleting a message that retires a saved session includes
+turns that selected that session, even when the message falls outside the
+selected range. Affected Cloudflare passages include notes, reviews and
 shared passages containing a removed message. Remaining messages can be
 indexed again without the deleted text when external services are enabled.
 Source-document deletion also removes imported observations, calls, batches,
@@ -758,8 +798,11 @@ confirmation page.
 
 ## Creating and editing records
 
-Open `python manage.py shell` in the documented environment. This example assumes
-the caller already resolved and authorized `case` and `actor`:
+For normal intake use [Add evidence](#investigator-workflow). This developer
+example writes rows and a file directly, bypassing the intake workflow and its
+automatic processing. Use a disposable database and media store with synthetic
+data. In `python manage.py shell`, first resolve a test `case` and an authorized
+`actor`.
 
 ```python
 from django.core.files.base import ContentFile
@@ -806,8 +849,9 @@ PostgreSQL constrains required content, relationships, checksums, and numeric bo
 
 Normal validation/saves reject changes to case, uploader, creation time, original
 text/file/location/person, filename, size, declared content type, checksum, and
-submission ID. Changed originals require new records. Source names/descriptions,
-collection dates, and optional type metadata may be corrected. Revoked collaborators'
+submission ID. Changed originals require new records. Source details (including
+`source_description`), collection dates and optional type metadata may be
+corrected. Saved legacy descriptions remain readable. Revoked collaborators'
 evidence/attribution remains; uploader `PROTECT` blocks account deletion while retained.
 
 UUIDs precede save. New instances always insert, never replace matching IDs even
@@ -861,6 +905,11 @@ ownership and check for retained database references before removing any file.
 
 ```sh
 docker compose exec web python manage.py retry_file_cleanup --dry-run
+```
+
+After reviewing the counts, retry up to 1,000 committed file deletions.
+
+```sh
 docker compose exec web python manage.py retry_file_cleanup --limit 1000
 ```
 
@@ -872,6 +921,12 @@ or failed delivery, or one running for at least 45 minutes, counts as interrupte
 
 ```sh
 docker compose exec web python manage.py expire_instagram_reviews --dry-run
+```
+
+To expire up to 25 overdue reviews and clear their staged files, run the
+cleanup without `--dry-run`.
+
+```sh
 docker compose exec web python manage.py expire_instagram_reviews --limit 25
 ```
 

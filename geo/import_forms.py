@@ -9,6 +9,20 @@ from people.choices import record_labels, set_record_choices
 from vehicle.models import Vehicle
 
 
+class DeviceAssociationForm(forms.Form):
+    revision = forms.CharField(widget=forms.HiddenInput)
+    decision = forms.ChoiceField(
+        label="Investigator decision",
+        choices=[
+            ("accepted", "Accept the link"),
+            ("rejected", "Reject the link"),
+            ("unresolved", "Leave unresolved"),
+        ],
+        widget=forms.RadioSelect,
+        help_text="Your decision leaves both original vehicle assignments unchanged.",
+    )
+
+
 class VehicleImportUploadForm(forms.Form):
     submission_id = forms.UUIDField(initial=uuid4, widget=forms.HiddenInput)
     file = forms.FileField(

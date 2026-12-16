@@ -45,9 +45,10 @@ class ResultViewsTests(SimpleTestCase):
                 self.assertEqual(markers, sorted(markers))
 
     def test_registered_operations_keep_a_readable_legacy_fallback(self):
-        # Retired HTML imports remain readable. Sighting groups have a dedicated reader.
+        # HTML imports and identifier reviews can be read but cannot be run here.
         self.assertEqual(
-            (OPERATIONS.keys() - {"sighting_group"}) | {"conversation_import"},
+            (OPERATIONS.keys() - {"sighting_group"})
+            | {"conversation_import", "identifier_link"},
             RESULT_VIEWS.keys(),
         )
         setup_operations = [

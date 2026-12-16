@@ -32,7 +32,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   independently in the workspace. Without JavaScript the server renders both.
   Distinguish unavailable text, partial counts, incomplete indexing, and a
   completed search with no matches. Keep the source link and attribution on
-  each result. See [case search](cloudflare-search.md) for coverage.
+  each result. Show verified related passages before the case coverage notice.
+  **Check indexing status** opens the search section in Processing. See
+  [case search](cloudflare-search.md) for coverage.
 - **Filter results** narrows both groups by record type or date. **Whole words**
   and **Match case** refine the local count. Paging exact matches or returning
   from a source stays local. **Continue local search** resumes a large search
@@ -40,7 +42,9 @@ visual and accessibility standards, and [validation](validation.md) for checks.
   inventory changes, offer to refresh stale counts.
 - Keep text filters available without external services. Evidence, Images,
   Findings, Repeated identifiers, People, Vehicles, points of interest, the
-  case directory and conversation transcripts all filter locally.
+  case directory and conversation transcripts all filter locally. If a
+  collection filter cannot finish within its limits, distinguish the
+  unfiltered list from matches and direct the reader to **Search this case**.
 - Live collection filters apply after a 300 ms typing pause where supported.
   They update the URL, count, rows, and pagination, starting at page one.
   Filtering in a split Evidence workspace keeps the original open. Distinguish
@@ -99,8 +103,9 @@ Follow [cases and collaboration](cases.md) for roles, conflicts and deletion.
 
 People and Vehicles use whole-row links. Link directly to related evidence
 from a person’s profile. Group writing actions together. After a Sherlock
-decision keep the filter and focus the next undecided candidate when available. Their forms pair short fields when
-space permits and give long fields and the linked error summary full width.
+decision keep the filter and focus the next undecided candidate when available.
+On person and vehicle forms, pair short fields when space permits and give
+long fields and the linked error summary full width.
 Long single-choice lists in standard fields have a local filter. Typing keeps
 the current choice, even when it falls outside the matches. Enter moves focus
 to the list. Choosing a record restores all choices. Without JavaScript the
@@ -135,7 +140,8 @@ Vehicle headers place **Add a location** and **Import vehicle locations** beside
   and **Download original**. **Findings (count)** jumps past the original to
   its complete current findings, including timing-only items. Findings,
   **Analysis history**, and the Evidence list page independently.
-- **Info** holds supporting provenance, integrity, saved descriptions, notes, and history.
+- **Info** holds provenance, integrity, saved descriptions and history.
+  Keep [dated notes](cases.md#important-items) with the Important controls.
   Announce the result of **Copy checksum** even after in-place navigation.
   Give it a named keyboard focus stop for long content. For active evidence,
   owners and editors can **Edit details**, **Analyze evidence**, and **Mark
@@ -257,7 +263,9 @@ For assisted HTML and Instagram imports, allow ten seconds for a manifest
 and three minutes for each upload, including its receipt. On timeout, restore
 the retry controls. Reuse the submission identity and check staged attachments
 again so confirmed files can be skipped.
-Keep an investigator’s staged imports and failures private to that editor.
+Limit [Instagram reviews](analysis-communications.md#instagram-message-imports)
+and their failures to the account that started them. Other workflows use
+case access. For example, another owner or editor can finish a vehicle import.
 See the [vehicle](vehicle-location-imports.md),
 [message](analysis-communications.md#message-csv-imports), and
 [call](evidence.md#call-history-csv-import) workflows.
@@ -279,6 +287,9 @@ The preview, metadata disclosures, and gallery links work without JavaScript.
 Owners and editors can choose **Extract messages** from the gallery to select
 an ordered set of retained screenshots, or from the reader of an active image
 to start with that image. See [screenshot review](analysis-communications.md#message-screenshot-imports).
+Choose [**Compare two images**](analysis-extraction.md#comparing-two-images)
+from the gallery or from **Analyze evidence** in the reader to review an exact
+byte match or possible visual reuse with both originals side by side.
 
 ## Case Tools, Processing, and additional analysis
 
@@ -299,6 +310,12 @@ question. Show unavailable methods below them by setup requirement, linking
 owners to the relevant case setting when they can change it. The filterable
 **All analysis methods** catalogue uses the same routes and evidence types.
 
+In the [Investigation graph](analysis.md#investigation-graph), give each
+original a named list of citing findings. Keep surrounding links visible when
+a finding is selected. Show the source reader beside the graph on wide screens
+and below it on narrow screens. **Back to graph** restores focus to the exact
+citation. Keep graph controls and selection usable without scripts or color.
+
 Start an available chat with an editable question box and three example questions
 for finding passages, ordering events and comparing accounts. Selecting an
 example fills the draft. **Review scope** offers all eligible records or only
@@ -306,6 +323,12 @@ messages for a wider review. A clarification can prefill the draft and scope.
 **Send** submits it. Show case sharing and the configured
 processing destination beside the composer. Viewers open saved chats from the
 same entry point.
+
+For a new chat, **Choose evidence** opens a paged list of document extractions,
+saved sessions and findings. Keep checked items, message ranges and the draft
+question across pages. Show the selected versions, gaps and destination before
+**Send**. Keep the selection visible on each turn and offer a new chat for a
+different selection.
 
 Show the ten most recent chats beside the wide transcript and highlight the
 open chat. **All saved chats** opens the paginated list. On narrow screens,
@@ -432,6 +455,8 @@ comparisons](analysis-locations.md#compare-plans-with-locations) and
   **About this report**. Totals cover the full filtered scope. Paginate grouped
   and long structured lists independently and keep complete downloads available.
 
+### Trips and maps
+
 **Trips** keeps **Vehicle** and **Jump to date** visible above the trip map and
 history. A date jump previews the first overlapping trip in the displayed
 timezone. If there are no matches, the investigator can preview another trip
@@ -443,8 +468,9 @@ history, coverage gaps and POIs paginate separately.
 **By day** pairs a stationary map with a chronological list for one local date.
 Match each trip’s number and color on both surfaces. Keep the current map area
 while the reader changes dates or filters, provide **Only this trip** for shared
-routes and **Fit day** to bring the selection into view. On small screens pin
-the map above the list only when the reader still has room to use both. See
+routes and **Fit selected trips** to bring the selection into view. On small
+screens pin the map above the list only when the reader still has room to use
+both. See
 [Trips and the investigation map](maps.md).
 
 ## Collaboration and request behavior

@@ -273,7 +273,7 @@ class CorpusTests(EvidenceTestMixin, TestCase):
 
         cutoff = timezone.now()
         second.is_archived = False
-        second.archive_changed_at = timezone.now()
+        second.archive_changed_at = cutoff + timedelta(microseconds=1)
         second.save()
         (active,) = discover(self.case, False, through=cutoff)
         self.assertEqual(active["pk"], str(first.pk))

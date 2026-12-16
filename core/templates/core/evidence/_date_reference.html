@@ -1,0 +1,7 @@
+<p class="intro">
+  <q>{{ reference.lead }}<strong>{{ reference.wording.quote }}</strong>{{ reference.tail }}</q><br>
+  <a id="{{ reference.anchor }}" data-workspace-anchor-focus href="{{ reference.url }}">{{ reference.source.item.title }}</a>
+  · <a href="{{ reference.exact_url }}">Exact reference</a>
+  {% if reference.partial %} · Partial coverage{% endif %}
+  {% if clock %}<br>{{ clock.role }} · <time datetime="{{ clock.local }}">{{ clock.quote|default:clock.local|cut:'Date: ' }}</time>{% endif %}
+</p>

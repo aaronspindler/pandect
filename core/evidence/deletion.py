@@ -235,7 +235,7 @@ def _dependent_replies(affected, collector):
         pending = _followups(Q(pk__in=added))
 
 
-def _affected_chats(plan, roots, message_ids, marked_evidence, runs):
+def _affected_chats(plan, roots, message_ids, marked_evidence, runs, session_ids):
     item, items, kind, collector = plan.item, plan.items, plan.kind, plan.collector
     # Every derived surface retains its analysis result. Deleting one of its
     # inputs also deletes that result through the dependency walk above.
@@ -260,6 +260,7 @@ def _affected_chats(plan, roots, message_ids, marked_evidence, runs):
     affected_sources = ChatSource.objects.filter(
         marked_evidence
         | Q(result_id__in=runs.values("result__pk"))
+        | Q(locator__session_id__in=session_ids)
         | removed_source_metadata
     )
     affected = Q(pk__in=affected_sources.values("turn_id"))
@@ -343,6 +344,9 @@ def _inventory(plan, byte_limit, *, conversation_pair):
     ).distinct()
     if sessions.exclude(case_id=item.case_id).exists():
         raise CaseDeletionBlocked(CASE_CONFLICT)
+    session_ids = {
+        str(pk) for pk in bounded_rows(sessions.values_list("pk", flat=True), collector)
+    }
     runs = _analysis_runs(
         item.case_id,
         {
@@ -354,15 +358,14 @@ def _inventory(plan, byte_limit, *, conversation_pair):
             str(pk)
             for pk in bounded_rows(generations.values_list("pk", flat=True), collector)
         },
-        {
-            str(pk)
-            for pk in bounded_rows(sessions.values_list("pk", flat=True), collector)
-        },
+        session_ids,
         collector,
     )
     plan.analysis_count = runs.count()
     marked_evidence = _marked_evidence(roots, generations)
-    downstream = _affected_chats(plan, roots, message_ids, marked_evidence, runs)
+    downstream = _affected_chats(
+        plan, roots, message_ids, marked_evidence, runs, session_ids
+    )
 
     def collect_query(rows):
         collector.collect(

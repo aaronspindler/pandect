@@ -119,11 +119,13 @@ class Source:
 
 def original_text_range(source, finding, operation):
     """Only one unambiguous, reproducible range can focus an original."""
-    if (
-        not source.has_original_text
-        or not isinstance(finding, dict)
-        or finding.get("source_ids") != [source.id]
-    ):
+    if source.has_original_text:
+        return cited_text_range(source, finding, operation)
+
+
+def cited_text_range(source, finding, operation):
+    """Check an exact passage in an original or a pinned text extraction."""
+    if not isinstance(finding, dict) or finding.get("source_ids") != [source.id]:
         return None
     anchors = finding.get("anchors")
     if (

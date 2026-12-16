@@ -27,6 +27,7 @@ from core.analysis.tests.testing import (
     reprocessing_token,
 )
 from core.analysis.worker import process_run
+from core.case_search.discovery import Discovery
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, AnalysisReview, AnalysisRun, CaseAnalysisBatch
 from core.tests.testing import EvidenceViewTestMixin
@@ -178,6 +179,33 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         self.assertContains(selected, "Change analysis")
         self.assertNotContains(selected, 'id="analysis-operation"')
         self.assertFalse(AnalysisRun.objects.exists())
+
+    def test_unfinished_local_search_keeps_the_analysis_draft_unfiltered(self):
+        self.login("editor")
+        selected = f"text:{self.note.pk}"
+        other = self.text()
+        notice = "The local search did not finish."
+        with patch(
+            "core.case_search.discovery.discover", return_value=Discovery(notice=notice)
+        ):
+            response = self.client.post(
+                self.analysis_url("create"),
+                {
+                    "operation": "entities",
+                    "q": "absent",
+                    "browse_sources": "search",
+                    "sources": [selected],
+                    "local_only": "1",
+                },
+            )
+        self.assertContains(response, notice)
+        self.assertContains(response, "Unfiltered sources")
+        self.assertNotContains(response, "Exact matches")
+        self.assertNotContains(response, "Other sources on matching records")
+        self.assertNotContains(response, self.foreign.title)
+        form = response.context["form"]
+        self.assertEqual(form["sources"].value(), [selected])
+        self.assertIn(f"text:{other.pk}", dict(form.fields["sources"].choices))
 
     def test_analysis_chooser_filters_methods_and_keeps_the_current_source(self):
         self.login("editor")
@@ -597,7 +625,7 @@ class AnalysisViewTests(EvidenceViewTestMixin, TestCase):
         )
         self.assertEqual(retry.status_code, 302)
         next_run = AnalysisRun.objects.get(previous_run=run)
-        self.assertEqual(next_run.method_version, "4")
+        self.assertEqual(next_run.method_version, "5")
         process_run(next_run.pk)
         run.refresh_from_db()
         self.assertEqual(run.method_version, "3")

@@ -192,6 +192,37 @@ def preceding_review_clarification(turn):
 
 
 def review_restart_code(turn):
+    if "selected_evidence" in turn.plan:
+        selection = turn.plan["selected_evidence"]
+        if (
+            not isinstance(selection, dict)
+            or selection.get("version") != 1
+            or turn.mode != "full"
+            or turn.plan.get("review_version") != FULL_REVIEW_VERSION
+            or turn.plan.get("review_kind") != "interpretive"
+            or turn.plan.get("filters") != {}
+            or any(
+                key in turn.plan
+                for key in (
+                    "manifest",
+                    "literal",
+                    "exact_count",
+                    "count_revision",
+                    "approved_proposal",
+                    "graph_checks",
+                    "history_digest",
+                    "saved_extraction",
+                    "recorded_selection",
+                )
+            )
+            or turn.status != "complete"
+            and (
+                turn.plan.get("stage") not in ("review", "verify")
+                or turn.plan.get("question") != turn.question
+            )
+        ):
+            return "chat_review_scope_retired"
+        return ""
     if turn.error_code in {"chat_review_scope_retired", REVIEW_INTENT_REQUIRED}:
         return turn.error_code
     if (
