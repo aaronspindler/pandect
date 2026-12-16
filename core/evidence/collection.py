@@ -1,14 +1,17 @@
 """Paginated evidence collections shared by readers and person records."""
 
+from itertools import islice
+
 from django.core.paginator import Paginator
 from django.db.models import Case, CharField, Q, Value, When
 from django.urls import reverse
 
-from core.case_search.discovery import Discovery, discover
+from core.case_search.discovery import Discovery, discover, literal_query
 from core.evidence.navigation import collection_params
 from core.evidence.queries import (
     matching_checksum,
     person_evidence,
+    ranked_originals,
     scoped_evidence,
     selected_person,
 )
@@ -109,10 +112,39 @@ def latest_evidence(case, limit=3):
     return rows
 
 
+def evidence_page(queries, number, results):
+    """Keep related originals in retrieval order. Local lists page by creation date."""
+    if results.index is not None:
+        ranked = ranked_originals(queries, results.excerpts)
+        rows = [row for _, row in islice(ranked, PAGE_SIZE)]
+        return Paginator(rows, PAGE_SIZE).page(1)
+    queries = list(queries.values())
+    combined = (
+        queries[0].union(*queries[1:], all=True).order_by("-created_at", "kind", "id")
+    )
+    page = Paginator(combined, PAGE_SIZE).get_page(number)
+    if len(queries) > 1 and (stop := page.end_index()):
+        start = page.start_index() - 1
+        # A row beyond the first `stop` of its kind cannot reach this page.
+        bounded = [query.order_by("-created_at", "id")[:stop] for query in queries]
+        page.object_list = (
+            bounded[0]
+            .union(*bounded[1:], all=True)
+            .order_by("-created_at", "kind", "id")[start:stop]
+        )
+    return page
+
+
 def collection_context(
-    case, params, *, actor=None, workspace_rows=False, important_only=False
+    case,
+    params,
+    *,
+    actor=None,
+    workspace_rows=False,
+    important_only=False,
+    results=None,
 ):
-    query = params.get("q", "")[:200].strip()
+    query = literal_query(params.get("q", ""))
     checksum = params.get("checksum", "")[:64]
     selected_kind = params.get("type", "")
     if selected_kind not in KINDS:
@@ -123,9 +155,9 @@ def collection_context(
     person = selected_person(case, params.get("person"))
     if query and state == "archived":
         results = Discovery(notice="Keyword search covers active evidence only.")
-    else:
+    elif results is None:
         results = discover(case, actor, query, kind=selected_kind)
-    queries = []
+    queries = {}
     for kind in KINDS:
         if selected_kind and kind != selected_kind:
             continue
@@ -142,23 +174,14 @@ def collection_context(
             queryset = person_evidence(queryset, person)
         if state != "all":
             queryset = queryset.filter(is_archived=state == "archived")
-        if query and not results.notice:
+        if query and not results.notice and results.index is None:
             queryset = queryset.filter(pk__in=results.evidence[kind])
-        queries.append(_collection_rows(queryset, kind, person))
-    combined = (
-        queries[0].union(*queries[1:], all=True).order_by("-created_at", "kind", "id")
-    )
-    page = Paginator(combined, PAGE_SIZE).get_page(params.get("page"))
-    if len(queries) > 1 and (stop := page.end_index()):
-        start = page.start_index() - 1
-        # A row beyond the first `stop` of its kind cannot reach this page.
-        bounded = [query.order_by("-created_at", "id")[:stop] for query in queries]
-        page.object_list = (
-            bounded[0]
-            .union(*bounded[1:], all=True)
-            .order_by("-created_at", "kind", "id")[start:stop]
-        )
+        queries[kind] = _collection_rows(queryset, kind, person)
+    page = evidence_page(queries, params.get("page"), results)
     rows = list(page.object_list)
+    results.load_excerpts(
+        case, actor, query, (f"{row['kind']}:{row['id']}" for row in rows)
+    )
     if workspace_rows:
         attach_workspace_rows(case, rows)
     else:

@@ -21,8 +21,12 @@ from core.analysis.projection import finding_values
 from core.analysis.source_selection import snapshot_sources
 from core.case_search import cloudflare, hosted, lifecycle, material
 from core.case_search.discovery import discover
-from core.case_search.indexing import prepare_case_search, result_published
-from core.case_search.tests.fixtures import CONFIG, indexed
+from core.case_search.indexing import (
+    delete_case_search,
+    prepare_case_search,
+    result_published,
+)
+from core.case_search.tests.fixtures import CONFIG, indexed, search_chunk
 from core.models import (
     AnalysisFinding,
     AnalysisFindingSource,
@@ -183,7 +187,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         ranked = [
             (
                 day - timedelta(days=2),
-                {"item": {"key": uuid4().hex + ".txt"}, "text": "café"},
+                search_chunk(uuid4().hex + ".txt", "café"),
             )
             for _ in range(51)
         ] + [(day, self.chunk)]
@@ -292,6 +296,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
     @patch("core.case_search.cloudflare.request")
     def test_public_namespace_stops_before_provision_or_transfer(self, request):
         index = self.toggle()
+        original = self.text()
+        lifecycle.prepare_window(
+            self.case,
+            HostedSearchSource.objects.get(index=index, source_key=original.pk),
+        )
         request.return_value = {
             "name": index.namespace,
             "public_endpoint_params": {"enabled": True},
@@ -328,13 +337,22 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                 if "POST" in methods:
                     payload = request.call_args_list[2].kwargs["payload"]
                     self.assertEqual(
-                        payload["retrieval_options"]["keyword_match_mode"], "or"
+                        payload["index_method"], {"vector": True, "keyword": False}
                     )
+                    self.assertNotIn("retrieval_options", payload)
 
     @patch("core.case_search.cloudflare.request")
     def test_retired_index_keeps_cleanup_receipt_until_absence_confirmed(self, request):
         index = self.toggle()
         self.toggle(False)
+        self.assertTrue(
+            delete_case_search(
+                self.case,
+                self.users["owner"],
+                index_id=index.pk,
+                revision=self.case.external_ai_revision,
+            )
+        )
         index.refresh_from_db()
         lifecycle.sync_index.call(str(index.pk), str(index.token))
         request.assert_not_called()
@@ -392,7 +410,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.item = HostedSearchItem.objects.get(source=source)
         self.item.status = "completed"
         self.item.save()
-        self.chunk = {"item": {"key": self.item.filename}, "text": "café"}
+        self.chunk = search_chunk(self.item.filename, "café")
         self.response = {"chunks": [self.chunk]}
 
     @patch("core.case_search.cloudflare.request")
@@ -409,9 +427,9 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(request.call_args.args[2], "/search")
         options = request.call_args.kwargs["payload"]["ai_search_options"]
         retrieval = options["retrieval"]
-        self.assertEqual(retrieval["retrieval_type"], "hybrid")
+        self.assertEqual(retrieval["retrieval_type"], "vector")
         self.assertEqual(retrieval["match_threshold"], 0.4)
-        self.assertEqual(retrieval["keyword_match_mode"], "and")
+        self.assertNotIn("keyword_match_mode", retrieval)
         self.assertEqual(retrieval["max_num_results"], 16)
         for option in ("cache", "query_rewrite", "reranking"):
             self.assertIs(options[option]["enabled"], False)
@@ -421,6 +439,146 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         with self.assertRaises(Http404):
             hosted.search(self.case, self.users["viewer"], "harbour")
         self.assertEqual(request.call_count, 3)
+
+    @patch("core.case_search.cloudflare.request")
+    def test_strong_vectors_keep_priority_without_a_weak_tail(self, request):
+        self.setup_item()
+        key = self.item.filename
+        request.return_value = {
+            "chunks": [
+                search_chunk(key, "preserved", vector=0.39, relevance=0.95),
+                search_chunk(key, "Original", vector=0.4, relevance=0.8),
+                search_chunk(key, "café", vector=0.51, relevance=0.01),
+            ]
+        }
+        hits = hosted.hits(
+            self.case, self.users["viewer"], "Which topic did they discuss?"
+        )
+        self.assertEqual([quote for _, _, quote in hits], ["café", "Original"])
+        request.assert_called_once()
+
+    @patch("core.case_search.cloudflare.request")
+    def test_wider_comparison_keeps_the_strong_candidate_budget(self, request):
+        self.setup_item()
+        key = self.item.filename
+        request.return_value = {
+            "chunks": [
+                search_chunk(key, "Unverified A", vector=0.6),
+                search_chunk(key, "Unverified B", vector=0.5),
+                search_chunk(key, "café", vector=0.45),
+            ]
+        }
+        coverage = {}
+        hits = hosted.hits(
+            self.case,
+            self.users["owner"],
+            "Where did they meet?",
+            limit=1,
+            coverage=coverage,
+        )
+        options = request.call_args.kwargs["payload"]["ai_search_options"]
+        self.assertEqual(options["retrieval"]["max_num_results"], 2)
+        self.assertFalse(options["reranking"]["enabled"])
+        self.assertEqual(hits, [])
+        self.assertTrue(coverage["related_unverified"])
+
+    @patch("core.case_search.cloudflare.request")
+    def test_weak_vectors_do_not_expand_non_dialogue_results(self, request):
+        self.setup_item()
+        request.return_value = {
+            "chunks": [
+                search_chunk(self.item.filename, "café", vector=0.38, relevance=0.9),
+                search_chunk(
+                    self.item.filename, "Original", vector=0.35, relevance=0.2
+                ),
+            ]
+        }
+        self.assertEqual(
+            hosted.hits(self.case, self.users["owner"], "Where did they get coffee?"),
+            [],
+        )
+
+    @patch("core.case_search.cloudflare.request")
+    def test_missing_or_invalid_score_cannot_supply_a_weak_match(self, request):
+        self.setup_item()
+        args = self.case, self.users["owner"], "Which topic did they discuss?"
+        weak = search_chunk(self.item.filename, "Original", vector=0.36, relevance=0.85)
+        for details in (
+            None,
+            [],
+            {},
+            {"vector_score": float("nan")},
+            {"reranking_score": 0.6},
+            {"vector_score": True, "reranking_score": 0.1},
+            {"vector_score": float("inf"), "reranking_score": 0.7},
+            {"vector_score": -0.1, "reranking_score": 0.2},
+            {"vector_score": 1.1, "reranking_score": 0.2},
+            {"vector_score": "0.9", "reranking_score": 0.2},
+        ):
+            with self.subTest(details=details):
+                bad = self.chunk | {"scoring_details": details}
+                request.return_value = {"chunks": [weak, bad]}
+                coverage = {}
+                self.assertEqual(hosted.hits(*args, coverage=coverage), [])
+                self.assertTrue(coverage["related_unverified"])
+        # Reranker fields no longer participate in any admission decision.
+        for scores in (
+            {"vector_score": 0.5},
+            {"vector_score": 0.5, "reranking_score": float("nan")},
+        ):
+            request.return_value = {
+                "chunks": [weak, self.chunk | {"scoring_details": scores}]
+            }
+            self.assertEqual([hit[2] for hit in hosted.hits(*args)], ["café"])
+        request.return_value = {"chunks": [None, self.chunk]}
+        self.assertEqual(hosted.hits(*args)[0][2], "café")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_unverifiable_hits_are_disclosed_beside_verified_results(self, request):
+        self.setup_item()
+        self.item.remote_id = "stored-id"
+        self.item.save()
+        mismatch = search_chunk(self.item.filename, "Original")
+        mismatch["item"]["id"] = "unexpected-id"
+        request.return_value = {"chunks": [mismatch, self.chunk]}
+        coverage = {}
+        matches = hosted.hits(
+            self.case, self.users["viewer"], "harbour", coverage=coverage
+        )
+        self.assertEqual([word for _, _, word in matches], ["café"])
+        self.assertEqual(coverage, {"related_unverified": True})
+        self.login("viewer")
+        response = self.client.get(
+            reverse("core:search:results", args=[self.case.pk]), {"q": "harbour"}
+        )
+        self.assertContains(response, "Some related passages could not be verified")
+        self.assertContains(response, "café")
+        self.assertNotContains(response, "unexpected-id")
+
+    @patch("core.case_search.cloudflare.request")
+    def test_source_change_mid_verification_rejects_resolved_results(self, request):
+        self.setup_item()
+        request.return_value = self.response
+        read = material.read
+
+        def withdraw_after_read(*args, **kwargs):
+            result = read(*args, **kwargs)
+            TextEvidence.objects.filter(pk=self.original.pk).update(
+                is_archived=True,
+                archive_changed_at=timezone.now(),
+                archive_changed_by=self.users["owner"],
+            )
+            return result
+
+        coverage = {}
+        with patch.object(material, "read", side_effect=withdraw_after_read):
+            self.assertEqual(
+                hosted.search(
+                    self.case, self.users["owner"], "harbour", coverage=coverage
+                ),
+                [],
+            )
+        self.assertTrue(coverage["related_unverified"])
 
     @patch("core.case_search.cloudflare.request")
     def test_reclassified_finding_receipt_is_withheld_and_removed_on_retry(
@@ -500,9 +658,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             remote_id="legacy-finding",
             status="completed",
         )
-        request.return_value = {
-            "chunks": [{"item": {"key": receipt.filename}, "text": quote}]
-        }
+        request.return_value = {"chunks": [search_chunk(receipt.filename, quote)]}
         materialize_catalogue_visibility(AnalysisFinding.objects.filter(pk=finding.pk))
         self.assertEqual(
             discover(self.case, self.users["viewer"], quote, kind="finding").findings,
@@ -529,9 +685,17 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         lifecycle.advance_passages(index, self.case)
         receipt.refresh_from_db()
         self.assertEqual(receipt.status, "delete")
+        request.side_effect = [
+            {"id": receipt.remote_id, "key": receipt.filename},
+            None,
+            None,
+        ]
         lifecycle.advance_passages(index, self.case)
-        request.assert_called_with(
+        request.assert_any_call(
             index, "DELETE", "/items/legacy-finding", missing_ok=True
+        )
+        request.assert_called_with(
+            index, "GET", "/items/legacy-finding", missing_ok=True
         )
         self.assertFalse(HostedSearchItem.objects.filter(pk=receipt.pk).exists())
 
@@ -590,7 +754,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(item.status, "delete")
 
     @patch("core.case_search.cloudflare.request")
-    def test_legacy_index_keeps_its_query_mode(self, request):
+    def test_legacy_keyword_setting_cannot_change_vector_search(self, request):
         self.setup_item()
         HostedSearchIndex.objects.filter(pk=self.index.pk).update(
             keyword_match_mode="or"
@@ -598,7 +762,8 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.return_value = self.response
         self.assertTrue(hosted.search(self.case, self.users["viewer"], "harbour notes"))
         options = request.call_args.kwargs["payload"]["ai_search_options"]
-        self.assertEqual(options["retrieval"]["keyword_match_mode"], "or")
+        self.assertNotIn("keyword_match_mode", options["retrieval"])
+        self.assertEqual(options["retrieval"]["retrieval_type"], "vector")
 
     @patch("core.case_search.cloudflare.request")
     def test_wrong_case_unverified_text_cutoff_and_archived_receipts(self, request):
@@ -620,7 +785,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         )
         request.return_value = {
             "chunks": [
-                {"item": {"key": foreign.filename}, "text": "café"},
+                search_chunk(foreign.filename, "café"),
                 self.chunk | {"text": "fabrication"},
             ]
         }
@@ -643,9 +808,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertEqual(hosted.search(self.case, self.users["owner"], "file"), [])
 
     @patch("core.case_search.cloudflare.request")
-    def test_disable_and_destination_change_block_queries_and_quick_matches(
-        self, request
-    ):
+    def test_disabling_remote_search_preserves_local_quick_matches(self, request):
         self.setup_item()
         self.case.external_analysis_approval = {}
         self.case.save(update_fields=["external_analysis_approval"])
@@ -667,35 +830,28 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.toggle(False)
         self.login("viewer")
         url = reverse("core:search:suggestions", args=(self.case.pk,))
-        response = self.client.get(url, {"q": "file"})
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.json(), {"results": []})
+        response = self.client.get(url, {"q": "café"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(len(response.json()["results"]), 1)
         request.assert_not_called()
 
     @patch("core.case_search.cloudflare.request")
-    def test_quick_match_empty_result_and_failed_lookup_have_different_statuses(
+    def test_quick_match_empty_result_and_local_failure_have_different_statuses(
         self, request
     ):
+        from django.db import DatabaseError
+
         self.setup_item()
         self.login("viewer")
         url = reverse("core:search:suggestions", args=[self.case.pk])
-        request.return_value = {"chunks": []}
-        empty = self.client.get(url, {"q": "file"})
+        empty = self.client.get(url, {"q": "unmatched phrase"})
         self.assertEqual(empty.status_code, 200)
         self.assertEqual(empty.json(), {"results": []})
-
-        request.side_effect = cloudflare.HostedSearchError("search_unavailable")
-        failed = self.client.get(url, {"q": "file"})
+        with patch("core.case_search.exact.iter_hits", side_effect=DatabaseError):
+            failed = self.client.get(url, {"q": "file"})
         self.assertEqual(failed.status_code, 503)
         self.assertEqual(failed.json(), {"results": []})
-
-        with patch(
-            "core.case_search.views.result_rows",
-            side_effect=cloudflare.HostedSearchError("search_view_budget"),
-        ):
-            limited = self.client.get(url, {"q": "file"})
-        self.assertEqual(limited.status_code, 429)
-        self.assertEqual(limited["Retry-After"], "60")
+        request.assert_not_called()
 
     @patch("core.case_search.cloudflare.request")
     def test_revocation_during_search_discards_response(self, request):
@@ -718,14 +874,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         original_token = str(old.token)
         self.toggle(False)
         current = self.toggle()
-        self.assertNotEqual(current.instance, old.instance)
+        self.assertEqual(current.instance, old.instance)
         self.assertEqual(
             lifecycle.sync_index.call(str(old.pk), original_token), "superseded"
         )
-        old.refresh_from_db()
-        lifecycle.sync_index.call(str(old.pk), str(old.token))
-        self.assertEqual(request.call_args.args[0].revision, old.revision)
-        self.assertEqual([c.args[1] for c in request.call_args_list], ["DELETE", "GET"])
+        request.assert_not_called()
         self.assertTrue(
             HostedSearchIndex.objects.filter(pk=current.pk, retired=False).exists()
         )
@@ -733,6 +886,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         current.refresh_from_db()
         self.assertTrue(current.retired)
         lifecycle.sync_index.call(str(current.pk), str(current.token))
+        self.assertEqual([c.args[1] for c in request.call_args_list], ["DELETE", "GET"])
         self.assertFalse(HostedSearchIndex.objects.filter(pk=current.pk).exists())
 
     @patch("core.case_search.cloudflare.request")
@@ -758,12 +912,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                     payload["embedding_model"], "@cf/qwen/qwen3-embedding-0.6b"
                 )
                 self.assertEqual(
-                    payload["index_method"], {"vector": True, "keyword": True}
+                    payload["index_method"], {"vector": True, "keyword": False}
                 )
                 self.assertEqual(
                     payload["indexing_options"],
                     {
-                        "keyword_tokenizer": "porter",
                         "file_summary": False,
                         "use_ocr": False,
                     },
@@ -772,11 +925,8 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                 self.assertEqual(
                     (payload["chunk_size"], payload["chunk_overlap"]), (256, 10)
                 )
-                self.assertEqual(payload["fusion_method"], "rrf")
-                self.assertEqual(
-                    payload["retrieval_options"],
-                    {"keyword_match_mode": "and", "boost_by": []},
-                )
+                self.assertNotIn("fusion_method", payload)
+                self.assertNotIn("retrieval_options", payload)
                 self.assertEqual(
                     (payload["score_threshold"], payload["max_num_results"]), (0.4, 10)
                 )
@@ -786,6 +936,8 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                     "id": current.instance,
                     "public_endpoint_params": {"enabled": False},
                 }
+            if path.startswith("/items?source=builtin&key="):
+                return []
             if path == "/items":
                 key, text, metadata = kwargs["file"]
                 self.assertLessEqual(
@@ -793,13 +945,19 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                 )
                 receipts[key] = text
                 filters[key] = metadata
-                return {"key": key, "id": key[:-4], "status": "completed"}
+                return {
+                    "key": key,
+                    "id": key[:-4],
+                    "status": "completed",
+                    "chunks_count": 1,
+                }
             if kwargs.get("include_result_info"):
                 rows = [
                     {
                         "id": key[:-4],
                         "key": key,
                         "status": "completed",
+                        "chunks_count": 1,
                         "source_id": "builtin",
                         "metadata": filters[key],
                         "file_size": len(receipts[key].encode()),
@@ -816,6 +974,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
                 }
             self.fail((method, path))
 
+        lifecycle.changed(self.case.pk, "original", "text", [original.pk])
+        lifecycle.prepare_window(
+            self.case,
+            HostedSearchSource.objects.get(index=index, source_key=original.pk),
+        )
         request.side_effect = cloudflare.HostedSearchError("search_unavailable")
         for _ in range(4):
             lifecycle.sync_index.call(str(index.pk), str(index.token))
@@ -838,28 +1001,25 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         lifecycle.prepare_window(self.case, src)
         self.assertEqual(HostedSearchItem.objects.filter(source=src).count(), 1)
 
-    def test_offline_search_routes_keep_case_browsing_without_hosted_inputs(self):
+    def test_offline_search_routes_keep_local_counts_and_browsing(self):
         self.toggle()
+        self.text()
         self.login("viewer")
         for options in ({"PANDECT_AIRGAP": True}, {"PANDECT_CLOUDFLARE_SEARCH": {}}):
             with (
                 self.subTest(options=options),
                 self.settings(**options),
-                patch("core.case_search.views.result_rows") as lookup,
+                patch("core.case_search.views.passages") as lookup,
             ):
                 directory = self.client.get(reverse("cases:case_list"))
                 self.assertContains(directory, 'id="case-query"')
                 self.assertNotContains(directory, "Search evidence across cases")
-                across = self.client.get(
-                    reverse("cases:search_evidence"), {"q": "dock"}
-                )
-                self.assertNotContains(across, 'id="all-case-query"')
-                self.assertContains(across, "Browse all cases")
                 single = self.client.get(
-                    reverse("core:search:results", args=[self.case.pk]), {"q": "dock"}
+                    reverse("core:search:results", args=[self.case.pk]), {"q": "café"}
                 )
-                self.assertNotContains(single, 'id="case-search-query"')
+                self.assertContains(single, 'id="case-search-query"')
                 self.assertContains(single, "Browse case evidence")
+                self.assertContains(single, "1 occurrence in 1 record.")
                 lookup.assert_not_called()
 
     def test_case_search_validation_links_to_the_query_input(self):
@@ -899,7 +1059,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             reverse(
                 "core:search:results",
                 args=[self.case.pk],
-                query={"q": "café", "type": "text"},
+                query={"q": "café", "type": "text", "local_only": 1},
             ),
         )
         self.assertContains(reader, '<mark id="cited-passage"', count=1)
@@ -925,7 +1085,7 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         request.return_value = self.response
         self.login("editor")
         response = self.client.get(
-            reverse("core:search:suggestions", args=[self.case.pk]), {"q": " café "}
+            reverse("core:search:suggestions", args=[self.case.pk]), {"q": " café"}
         )
         [match] = response.json()["results"]
         self.assertEqual(set(match), {"title", "label", "url"})
@@ -942,7 +1102,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         marked = self.client.get(mark["Location"])
         self.assertEqual(
             marked.context["citation_back_url"],
-            reverse("core:search:results", args=[self.case.pk], query={"q": "café"}),
+            reverse(
+                "core:search:results",
+                args=[self.case.pk],
+                query={"q": " café", "local_only": 1},
+            ),
         )
 
     def test_direct_message_reader_returns_to_filtered_case_search(self):
@@ -965,74 +1129,68 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
         self.assertTrue(row["url"].endswith(f"#message-{message.pk}"))
         reader = self.client.get(row["url"])
         self.assertEqual(reader.context["selected_message"].pk, message.pk)
-        self.assertEqual(reader.context["citation_back_url"], origin)
+        self.assertEqual(reader.context["citation_back_url"], origin + "&local_only=1")
         self.assertContains(reader, ">Back to case search</a>")
 
         citation = urlsplit(row["url"])
         [token] = parse_qs(citation.query)["source_return"]
         self.assertEqual(reader.context["transcript_query"]["source_return"], token)
         page = self.client.get(citation.path, {"page": 1, "source_return": token})
-        self.assertEqual(page.context["citation_back_url"], origin)
+        self.assertEqual(page.context["citation_back_url"], origin + "&local_only=1")
         forged = self.client.get(citation.path, {"source_return": f"{token}x"})
         self.assertNotIn("citation_back_url", forged.context)
         self.assertNotIn("source_return", forged.context["transcript_query"])
 
     @patch("core.case_search.cloudflare.request")
-    def test_global_search_uses_only_current_memberships_and_owner_approvals(
-        self, request
-    ):
+    def test_cross_case_search_route_removed_even_for_shared_cases(self, request):
         self.setup_item()
-        self.toggle(case=self.other_case)
-        request.return_value = self.response
-        self.login("editor")
-        response = self.client.get(reverse("cases:search_evidence"), {"q": "notes"})
-        self.assertIn(
-            self.original.title, response.context["groups"][0]["rows"][0]["title"]
-        )
-        self.assertContains(response, "<mark>notes</mark>")
-        case_search = reverse(
-            "core:search:results", args=[self.case.pk], query={"q": "notes"}
-        )
-        self.assertContains(response, f'href="{case_search}">Open Case Search')
-        self.assertNotContains(response, self.other_case.name)
-        self.assertEqual(request.call_count, 1)
-        self.assertEqual(request.call_args.args[0].case_key, self.case.pk)
-
-    @patch("core.case_search.views.result_rows")
-    @patch("core.case_search.views.monotonic", return_value=10)
-    @patch("core.case_search.cloudflare.monotonic", side_effect=[10, 19])
-    def test_global_search_uses_one_time_budget_for_the_page(
-        self, clock, start, result_rows
-    ):
-        self.toggle()
         self.toggle(case=self.other_case)
         CaseMembership.objects.create(
             case=self.other_case, user=self.users["viewer"], role="viewer"
         )
-        result_rows.return_value = []
         self.login("viewer")
-
-        response = self.client.get(reverse("cases:search_evidence"), {"q": "notes"})
-
-        result_rows.assert_called_once()
-        self.assertEqual(result_rows.call_args.kwargs["deadline"], 18)
-        self.assertEqual(len(response.context["groups"]), 2)
-        self.assertContains(
-            response,
-            "Search time ran out. Open this case to search it directly.",
-            count=1,
+        directory = reverse("cases:case_list")
+        self.assertNotContains(
+            self.client.get(directory), "Search evidence across cases"
         )
+        response = self.client.get(directory + "search-evidence/", {"q": "notes"})
+        self.assertEqual(response.status_code, 404)
+        request.assert_not_called()
+
+    @patch("core.case_search.cloudflare.exchange")
+    def test_both_chat_rankings_and_privacy_checks_share_one_deadline(self, exchange):
+        self.setup_item()
+        exchange.side_effect = [
+            ({"result": {"name": self.index.namespace}}, 50),
+            (
+                {
+                    "result": {
+                        "id": self.index.instance,
+                        "public_endpoint_params": {"enabled": False},
+                    }
+                },
+                50,
+            ),
+            ({"result": {"chunks": []}}, 50),
+        ] * 2
+        before = monotonic()
+        hosted.search(self.case, self.users["viewer"], "notes", chat_scope=True)
+        self.assertEqual(exchange.call_count, 6)
+        deadlines = {call.kwargs["deadline"] for call in exchange.call_args_list}
+        self.assertEqual(len(deadlines), 1)
+        deadline = deadlines.pop()
+        self.assertGreaterEqual(deadline, before + hosted.RETRIEVAL_SECONDS)
+        self.assertLessEqual(deadline, monotonic() + hosted.RETRIEVAL_SECONDS)
 
     @patch("core.case_search.cloudflare.exchange")
     def test_deadline_expires_between_privacy_checks_and_search(self, exchange):
         self.setup_item()
 
-        def privacy_response(req, missing_ok, allow_conflict, *, deadline):
-            self.assertEqual(deadline, 20)
+        def privacy_response(req, missing_ok, allow_conflict, *, deadline, on_limit):
             self.assertEqual(req.get_method(), "GET")
             if req.full_url.endswith(self.index.namespace):
                 return {"result": {"name": self.index.namespace}}, 50
-            clock.return_value = 20
+            clock.return_value = deadline
             return {
                 "result": {
                     "id": self.index.instance,
@@ -1041,11 +1199,11 @@ class HostedCaseSearchTests(EvidenceViewTestMixin, TestCase):
             }, 50
 
         exchange.side_effect = privacy_response
-        with patch.object(cloudflare, "monotonic", return_value=10) as clock:
+        with patch.object(cloudflare, "monotonic", return_value=monotonic()) as clock:
             with self.assertRaisesMessage(
                 cloudflare.HostedSearchError, "search_deadline"
             ):
-                hosted.hits(self.case, self.users["viewer"], "notes", deadline=20)
+                hosted.hits(self.case, self.users["viewer"], "notes")
         self.assertEqual(exchange.call_count, 2)
 
     def test_deletion_manifest_includes_removal_receipt_and_keeps_work_on_deletion(

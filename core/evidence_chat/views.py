@@ -1,5 +1,6 @@
 """Case-scoped, progressively enhanced readers for saved evidence questions."""
 
+from datetime import timedelta
 from uuid import uuid4
 
 from django.contrib import messages
@@ -25,7 +26,7 @@ from ui.live import render_live
 
 from . import activity, services
 from .forms import FIRST_QUESTIONS, FOLLOW_UP_QUESTIONS, QuestionForm
-from .search_scope import review_restart_code
+from .search_scope import question_filters, review_restart_code
 
 TURNS_PER_PAGE = 10
 
@@ -52,6 +53,51 @@ def _route_context(case, *, turn=None):
             "chat.submit", [str(case.pk), revision], execution
         ),
         "external_destination": execution_destination(execution),
+    }
+
+
+def _count_search(turn, actor, *, current):
+    """Reuse the exact search filters without submitting another hosted query."""
+    from core.case_search.exact import page_revision
+    from core.case_search.sources import LABELS
+
+    saved = turn.plan["exact_count"]
+    filters = question_filters(turn)
+    params = {"local_only": "1"}
+    scope = ["All eligible case text"]
+    if kind := filters.get("record_type"):
+        params["type"] = kind
+        scope = [LABELS[kind]]
+    if saved.get("body_only"):
+        params["body_only"] = "1"
+        scope = ["Message bodies only"]
+    if start := filters.get("start"):
+        params["start"] = start.date().isoformat()
+        scope.append(f"from {params['start']}")
+    if end := filters.get("end"):
+        params["end"] = (end.date() - timedelta(days=1)).isoformat()
+        scope.append(f"through {params['end']}")
+    if start or end:
+        params["timezone"] = turn.plan.get("timezone", "UTC")
+        scope.append(params["timezone"])
+    query = {**params, "q": saved["query"]}
+    verified = current and "records" in saved
+    if verified:
+        query["revision"] = page_revision(
+            turn.case,
+            actor,
+            turn.plan["count_revision"],
+            saved["query"],
+            filters,
+            body_only=saved["body_only"],
+        )
+    return {
+        "scope": " · ".join(scope),
+        "query": query["q"],
+        "params": params,
+        "url": reverse("core:search:results", args=[turn.case_id], query=query),
+        "missing": saved.get("missing"),
+        "verified": verified,
     }
 
 
@@ -82,6 +128,8 @@ def _row(request, case, turn):
     if turn.status != ChatTurn.Status.COMPLETE:
         return row | {"activity": activity.describe(turn)}
     answer = services.inspect_turn(turn)
+    if turn.plan.get("exact_count"):
+        row["count"] = _count_search(turn, request.user, current=answer is not None)
     if answer is None:
         code = review_restart_code(turn)
         return row | {
@@ -126,6 +174,8 @@ def _row(request, case, turn):
         claims.append(
             {
                 "text": claim["text"],
+                "hypothesis": claim.get("hypothesis"),
+                "quotes_original": claim.get("quotes_original"),
                 "references": numbers,
                 "support": support[index] if index < len(support) else None,
             }

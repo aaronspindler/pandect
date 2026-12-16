@@ -1,14 +1,11 @@
 from django.urls import path
 
-from core.case_search.views import all_cases as search_all_cases
-
 from . import activity, collaboration_views, settings_views, transfer_views, views
 
 app_name = "cases"
 
 urlpatterns = [
     path("", views.case_list, name="case_list"),
-    path("search-evidence/", search_all_cases, name="search_evidence"),
     path("new/", views.case_create, name="case_create"),
     path("import/", transfer_views.start_import, name="transfer_import"),
     path("transfers/<uuid:job_id>/", transfer_views.status, name="transfer_status"),
@@ -67,6 +64,11 @@ urlpatterns = [
         "<uuid:case_id>/settings/ai-processing/",
         settings_views.case_ai_settings,
         name="case_ai_settings",
+    ),
+    path(
+        "<uuid:case_id>/settings/search-index/delete/",
+        settings_views.delete_search_index,
+        name="delete_search_index",
     ),
     path(
         "<uuid:case_id>/settings/reporting-timezone/",

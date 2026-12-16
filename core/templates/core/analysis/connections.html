@@ -8,7 +8,6 @@
     <a class="button button-secondary" href="{% url 'core:analysis:browse' case.pk %}">Browse findings</a>
   </div>
 </header>
-{% if search_notice %}<p>Showing identifiers without keyword filtering.</p>{% endif %}
 {% if connection %}
 <div class="actions">
   <span>{{ connection.original_count }} retained original{{ connection.original_count|pluralize }}{% if connection.checksum_count < connection.original_count %} · {{ connection.checksum_count }} distinct checksum{{ connection.checksum_count|pluralize }}{% endif %}</span>
@@ -19,11 +18,9 @@
 <form method="get" class="search-form" aria-label="Filter identifiers">
   {% include 'ui/components/form_errors.html' %}
   {{ form.evidence }}{{ form.evidence.errors }}
-  {% if search_permitted %}
   {% include "ui/components/search_scope.html" %}
   {{ form.q.label_tag }}
   <div class="actions">{{ form.q }}<button class="button button-primary" type="submit">Search</button></div>
-  {% endif %}
   {{ form.q.errors }}
   {% if form.q.value %}<a class="record-link" href="{% querystring q=None page=None %}">Clear search</a>{% endif %}
   <details class="evidence-filters"{% if form.errors %} open{% endif %}>

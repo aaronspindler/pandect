@@ -13,14 +13,16 @@ class HostedSearchIndex(models.Model):
     account = models.CharField(max_length=32)
     namespace = models.CharField(max_length=64)
     r2_bucket = models.CharField(max_length=63, blank=True, db_default="")
-    # A paused R2-backed index advances only through these durable sync checkpoints.
+    # Keep old source checkpoints and keyword settings for a reversible upgrade.
     r2_sync = models.JSONField(default=dict, blank=True, db_default={})
-    # Existing rows and inserts from older processes keep their request override.
+    progressed_at = models.DateTimeField(null=True, editable=False)
     keyword_match_mode = models.CharField(
         max_length=3, default="and", db_default="or", editable=False
     )
     provisioned = models.BooleanField(default=False)
     retired = models.BooleanField(default=False)
+    # Older retired rows may only reflect an off switch. Never infer a delete.
+    cleanup_requested = models.BooleanField(default=False, db_default=False)
     phase = models.PositiveSmallIntegerField(default=0)
     cursor = models.UUIDField(null=True)
     status = models.CharField(max_length=12, default="queued")
@@ -74,6 +76,9 @@ class HostedSearchSource(models.Model):
     surface = models.CharField(max_length=16)
     kind = models.CharField(max_length=24, blank=True)
     source_key = models.UUIDField()
+    group_leader = models.ForeignKey(
+        "self", null=True, on_delete=models.SET_NULL, related_name="group_members"
+    )
     dirty = models.BooleanField(default=True)
     offset = models.PositiveIntegerField(default=0)
 
@@ -158,6 +163,8 @@ class HostedSearchItem(models.Model):
     status = models.CharField(max_length=10, default="queued")
     attempt_started_at = models.DateTimeField(null=True)
     checked_at = models.DateTimeField(null=True)
+    upload_failures = models.PositiveSmallIntegerField(default=0, db_default=0)
+    upload_retry_at = models.DateTimeField(null=True)
     delete_failures = models.PositiveSmallIntegerField(default=0, db_default=0)
     delete_retry_at = models.DateTimeField(null=True)
     r2_removed = models.BooleanField(default=False, db_default=False)

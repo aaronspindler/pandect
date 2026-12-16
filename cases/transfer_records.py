@@ -5,6 +5,7 @@ from collections import Counter
 from uuid import UUID, uuid5
 
 from django.apps import apps
+from django.db.models import Q
 
 from core.evidence.types import KINDS
 
@@ -30,6 +31,13 @@ WRITTEN_ATTRIBUTION = "text.writtenattribution"
 FILE_NAMESPACE = UUID("6e94f32d-b46e-4c56-b38c-dc4563c6beb0")
 CALL_EVIDENCE = {"phone.phonecallevidence", "phone.facetimeevidence"}
 BATCH = 500
+CHAT_SEARCH_FLAGS = (
+    "exact_incomplete",
+    "exact_unavailable",
+    "related_unavailable",
+    "related_unverified",
+    "search_preparing",
+)
 OMISSIONS = (
     SHERLOCK_SCAN,
     "core.caseanalysisbatch",
@@ -144,6 +152,9 @@ def historical_fields(label, row):
             in {
                 "timezone",
                 "agent_version",
+                "exact_count",
+                "count_revision",
+                *CHAT_SEARCH_FLAGS,
                 "updated_from",
                 "coverage",
                 "cutoff_versions",
@@ -202,12 +213,34 @@ def record_uuid(value):
     return identifier
 
 
-def available_replies(case_id):
+def note_parents(case_id):
+    return (
+        record_model("core.importantnote")
+        .objects.filter(item__case_id=case_id, item__chat_turn_id__isnull=False)
+        .values("item__chat_turn_id")
+    )
+
+
+def available_replies(case_id, *, count_annotations=None):
     from core.evidence_chat.services import reply_available
 
     query = case_records("core.chatturn", case_id).filter(status="complete")
     query = query.select_related("case", "chat").order_by("pk")
+    if count_annotations is not None:
+        query = query.annotate(has_notes=Q(pk__in=note_parents(case_id)))
     try:
-        return [str(row.pk) for row in query.iterator() if reply_available(row)]
+        current = []
+        for row in query.iterator():
+            if reply_available(row):
+                current.append(str(row.pk))
+            elif (
+                count_annotations is not None
+                and row.has_notes
+                and row.plan.get("exact_count")
+                and not row.plan["exact_count"]["body_only"]
+                and reply_available(row, for_annotation=True)
+            ):
+                count_annotations.append(str(row.pk))
+        return current
     except KeyError, ValueError, TypeError, AttributeError:
         raise GraphError("A saved reply could not be verified.") from None

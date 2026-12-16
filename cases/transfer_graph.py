@@ -302,6 +302,7 @@ def capture(case, *, records=None):
         raise GraphError("The source case is unavailable.")
 
     _remove_unfinished_links(case.pk, records)
+    count_annotations = []
     graph = {
         "case_id": str(case.pk),
         "name": next(iter(records["cases.case"]))["name"],
@@ -314,8 +315,12 @@ def capture(case, *, records=None):
             for file in files
         ],
         "unavailable": [],
-        "available_replies": available_replies(case.pk),
+        "available_replies": available_replies(
+            case.pk, count_annotations=count_annotations
+        ),
     }
+    if count_annotations:
+        graph["available_count_annotations"] = count_annotations
     graph["unavailable"] = source_unavailable(graph)
     validate(graph)
     return graph, files

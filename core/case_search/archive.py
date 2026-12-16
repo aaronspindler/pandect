@@ -11,7 +11,8 @@ from django.db.models.functions import Cast
 from django.utils import timezone
 
 from core.analysis.errors import AnalysisError
-from core.evidence.queries import scoped_evidence
+from core.analysis.published import result_ids_for_sources
+from core.evidence.queries import IMPORT_DOCUMENT, scoped_evidence
 from core.evidence.types import CALL_KINDS
 from core.evidence_chat.search_budget import timed_query
 from core.models import (
@@ -28,7 +29,7 @@ from core.models import (
 from geo.models import VehicleTrip
 from phone.models import CallEvidenceAttachment, ConversationSessionMember
 
-from . import cloudflare, material
+from . import cloudflare, conversations, material
 from .lifecycle import (
     due_deletions,
     enqueue,
@@ -75,6 +76,15 @@ def _linked_messages(case, kind, item_id):
     return scoped_evidence(case, "text-message").filter(linked)
 
 
+def _document_children(case, document_id):
+    # Do not filter active rows here. Both sides of the archive transition
+    # need the same child identities, even after their export is hidden.
+    return {
+        kind: scoped_evidence(case, kind).filter(**{path + "_id": document_id})
+        for kind, path in IMPORT_DOCUMENT.items()
+    }
+
+
 def _affected_results(case, kind, item_id, trips):
     """Resolve saved-run dependencies within PostgreSQL, without loading the graph."""
     direct = Q(run__inputs__contains=[{"kind": kind, "evidence_id": str(item_id)}])
@@ -83,6 +93,9 @@ def _affected_results(case, kind, item_id, trips):
         case=case, session__case=case, message__case=case
     )
     if kind == "document":
+        direct |= Q(
+            pk__in=result_ids_for_sources(case, _document_children(case, item_id))
+        )
         sessions = sessions.filter(
             message__communication_context__source_document_id=item_id
         )
@@ -180,7 +193,7 @@ def _prepare_analysis(case, refresh, trips):
             raise
 
 
-def _affected_analysis(case, refresh, trips):
+def _affected_analysis(case, refresh, trips, children):
     if not refresh.analysis_prepared:
         _prepare_analysis(case, refresh, trips)
     kind, item_id = refresh.kind, refresh.source_key
@@ -211,24 +224,42 @@ def _affected_analysis(case, refresh, trips):
     yield "report", "", results
     yield "finding", "", findings
     yield "passage", "", passages
+    from core.models import AnalysisReview, ImportantNote
+
+    # Notes on replies can depend on another note in a different thread.
+    # Reopen each saved reply through its normal citation checks in bounded pages.
+    notes = (
+        Q(item__evidence_kind=kind, item__evidence_id=item_id)
+        | Q(item__finding_result__in=results)
+        | Q(item__chat_turn__case=case, item__chat_turn__chat__case=case)
+    )
+    for child_kind, rows in children.items():
+        notes |= Q(
+            item__evidence_kind=child_kind, item__evidence_id__in=rows.values("pk")
+        )
+    yield "note", "", ImportantNote.objects.filter(notes, item__case=case)
+    yield (
+        "review",
+        "",
+        AnalysisReview.objects.filter(case=case, result__in=results).exclude(
+            comment=""
+        ),
+    )
 
 
 def _affected_derivatives(case, refresh):
     kind, item_id = refresh.kind, refresh.source_key
     yield "original", "text-message", _linked_messages(case, kind, item_id)
     trips = VehicleTrip.objects.none()
+    children = _document_children(case, item_id) if kind == "document" else {}
     if kind in {"document", "vehicle-location"}:
-        observations = scoped_evidence(case, "vehicle-location")
-        if kind == "document":
-            observations = observations.filter(import_batch__document_id=item_id)
+        if children:
+            observations = children["vehicle-location"]
             yield "original", "vehicle-location", observations
             for call_kind in CALL_KINDS:
-                calls = scoped_evidence(case, call_kind).filter(
-                    import_row__batch__document_id=item_id
-                )
-                yield "original", call_kind, calls
+                yield "original", call_kind, children[call_kind]
         else:
-            observations = observations.filter(pk=item_id)
+            observations = scoped_evidence(case, "vehicle-location").filter(pk=item_id)
         trips = VehicleTrip.objects.filter(
             case=case,
             vehicle__case=case,
@@ -245,7 +276,18 @@ def _affected_derivatives(case, refresh):
             kind,
             CallEvidenceAttachment.objects.filter(case=case, **{parent: item_id}),
         )
-    yield from _affected_analysis(case, refresh, trips)
+    yield from _affected_analysis(case, refresh, trips, children)
+    # Append phases so an existing checkpoint still refers to the same work.
+    if children:
+        for call_kind in CALL_KINDS:
+            parent = "phone_call" if call_kind == "phone-call" else "facetime"
+            yield (
+                "attachment",
+                call_kind,
+                CallEvidenceAttachment.objects.filter(
+                    case=case, **{parent + "__in": children[call_kind]}
+                ),
+            )
 
 
 def plan_refresh(index_id, token):
@@ -254,7 +296,7 @@ def plan_refresh(index_id, token):
         HostedSearchRefresh.objects.filter(
             index_id=index_id,
             index__token=token,
-            index__provisioned=True,
+            index__r2_bucket="",
             index__retired=False,
             superseded=False,
         )
@@ -265,13 +307,8 @@ def plan_refresh(index_id, token):
     if refresh is None:
         return None
     index = refresh.index
-    # R2 batches include derivative removals. While a provider sync is being
-    # verified, defer the next refresh until the worker can apply its page.
-    if index.r2_sync.get("batch"):
-        return None
     if (
-        not index.r2_bucket
-        and due_deletions(
+        due_deletions(
             HostedSearchItem.objects.filter(source__index=index), timezone.now()
         ).exists()
     ) or sources_with_receipts(index).filter(dirty=True).exists():
@@ -357,9 +394,12 @@ def apply_refresh(index, case, page):
         pending.filter(pk=page.refresh.pk).update(superseded=True)
         return True
     if page.archived:
-        HostedSearchSource.objects.filter(
+        affected = HostedSearchSource.objects.filter(
             index=index, surface=page.surface, kind=page.kind, source_key__in=page.ids
-        ).exclude(dirty=True, offset=0).update(dirty=True, offset=0)
+        )
+        if (page.surface, page.kind) == conversations.MESSAGE:
+            conversations.disband(index.pk, affected, withdraw=True)
+        affected.exclude(dirty=True, offset=0).update(dirty=True, offset=0)
     else:
         current = material.rows(case, page.surface, page.kind).filter(pk__in=page.ids)
         insert_sources(
@@ -377,7 +417,7 @@ def apply_refresh(index, case, page):
 def refresh_evidence(case, kind, item_id, *, archived):
     index = (
         HostedSearchIndex.objects.select_for_update()
-        .filter(case_key=case.pk, retired=False)
+        .filter(case_key=case.pk, retired=False, r2_bucket="")
         .first()
     )
     if index is None:
@@ -390,6 +430,8 @@ def refresh_evidence(case, kind, item_id, *, archived):
         index=index, surface="original", kind=kind, source_key=item_id
     )
     if archived:
+        if kind == "text-message":
+            conversations.disband(index.pk, source, withdraw=True)
         # Queued receipts can already exist remotely when the upload reply was lost.
         HostedSearchItem.objects.filter(source__in=source).exclude(
             status="delete"
@@ -397,6 +439,16 @@ def refresh_evidence(case, kind, item_id, *, archived):
         source.filter(dirty=True).update(dirty=False)
     else:
         insert_sources(index, "original", kind, [item_id], refresh=True)
+    if kind == "text-message":
+        anchor = (
+            original.filter(
+                communication_context__isnull=True, screenshot_context__isnull=True
+            )
+            .only("sender_id", "recipient_id", "occurred_at")
+            .first()
+        )
+        if anchor:
+            conversations.manual_change(index, anchor)
     HostedSearchRefresh.objects.filter(
         index=index, kind=kind, source_key=item_id, superseded=False
     ).update(superseded=True)

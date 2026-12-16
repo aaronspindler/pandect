@@ -15,12 +15,9 @@
   </div>{% endif %}
 </div>
 {% url 'people:list' case_id=case.pk as clear_url %}
-{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='people-search' label='Search people' placeholder='Name, contact, or username' clear_url=clear_url search_permitted=search_permitted only %}
+{% include 'ui/components/collection_search.html' with page=page_obj query=query input_id='people-search' label='Search people' placeholder='Name, contact, or username' clear_url=clear_url only %}
 {% partialdef collection inline %}
-<div data-collection-kind="people" data-collection-count="{{ page_obj.paginator.count }}"{% if not page_obj.object_list and not query and not search_notice %} data-collection-empty{% endif %}>
-{% if search_notice and search_permitted %}
-  <p class="notice" data-search-notice>{{ search_notice }} Showing local field matches.</p>
-{% endif %}
+<div data-collection-kind="people" data-collection-count="{{ page_obj.paginator.count }}"{% if not page_obj.object_list and not query %} data-collection-empty{% endif %}>
 {% if page_obj.object_list %}
 <p class="result-count secondary">{{ page_obj.paginator.count }} {{ page_obj.paginator.count|pluralize:"person,people" }}</p>
 <ul class="record-list" aria-label="People in {{ case }}">

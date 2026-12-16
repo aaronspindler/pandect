@@ -61,8 +61,13 @@
     const timeout = setTimeout(() => controller.abort(), 8000);
     announcement.classList.remove("visually-hidden");
     announcement.textContent = "Finding quick matches…";
+    const fullSearch = new URL(form.action);
+    for (const [key, value] of new FormData(form)) {
+      if (value) fullSearch.searchParams.set(key, value);
+    }
+    fullSearch.searchParams.set("q", query);
     const url = new URL(form.dataset.suggestionsUrl, location.origin);
-    url.searchParams.set("q", query);
+    url.search = fullSearch.search;
     try {
       const response = await fetch(url, {
         signal: controller.signal, headers: {Accept: "application/json"}, cache: "no-store", redirect: "manual",
@@ -73,25 +78,22 @@
       if (!response.ok) throw Error("Quick matches unavailable");
       if (!session.matches(response.headers.get("X-Pandect-Session"))) return;
       const {results} = await response.json();
-      if (controller.signal.aborted || input.value.trim() !== query || document.activeElement !== input) return;
+      if (controller.signal.aborted || input.value !== query || document.activeElement !== input) return;
       for (const {url: path, title, label} of results) {
         const destination = new URL(path, location.origin);
         if (destination.origin === location.origin) addOption(destination, title, label);
       }
       const count = list.children.length;
-      const fullSearch = new URL(form.action);
-      for (const [key, value] of new FormData(form)) {
-        if (value) fullSearch.searchParams.set(key, value);
-      }
-      fullSearch.searchParams.set("q", query);
-      addOption(fullSearch, "Search all results").classList.add("case-search-full");
+      const local = form.elements.local_only;
+      const label = local.type === "hidden" || local.checked ? "Local only" : "Local and Cloudflare AI Search";
+      addOption(fullSearch, "Search all results", label).classList.add("case-search-full");
       empty.hidden = Boolean(count);
       popup.hidden = false;
       input.setAttribute("aria-expanded", "true");
       announcement.classList.add("visually-hidden");
       announcement.textContent = count
-        ? count + " quick " + (count === 1 ? "match" : "matches") + ". Use arrow keys to choose, or submit for all results."
-        : "No quick matches. Submit for full results.";
+        ? count + " quick " + (count === 1 ? "match" : "matches") + " in a local sample. Use arrow keys to choose, or submit for all results."
+        : "No quick matches in this local sample. Submit for full results.";
     } catch {
       if (request === controller) {
         announcement.textContent = "Quick matches unavailable. Submit for full results.";
@@ -104,8 +106,8 @@
 
   function schedule() {
     dismiss();
-    const query = input.value.trim();
-    if (query.length >= 2) timer = setTimeout(() => load(query), 180);
+    const query = input.value;
+    if (query.length >= 2 && query.trim()) timer = setTimeout(() => load(query), 180);
   }
   input.addEventListener("focus", () => { scope.hidden = false; });
   input.addEventListener("input", event => { if (!event.isComposing) schedule(); });
@@ -151,3 +153,61 @@
   document.addEventListener("pandect:before-navigate", dismiss);
   document.addEventListener("pandect:access-lost", dismiss);
 })();
+
+// Related results can take longer than exact text. A new visit cancels both.
+window.PandectPage(signal => {
+  const session = window.PandectPrivateSession;
+
+  // The live regions outlast result replacements. Announce each outcome once,
+  // without reading every scan tick or the evidence text.
+  function announce(region) {
+    const status = document.getElementById(region.id + "-status");
+    const summary = [...region.querySelectorAll(":scope > p")].map(p => p.textContent.trim());
+    if (status) status.textContent = region.querySelector("h2").textContent + ". " + summary.join(" ");
+  }
+
+  async function update(region) {
+    const group = region.dataset.searchGroup || "exact";
+    let url = region.dataset.searchGroup ? location.href : region.querySelector("[data-search-continue]")?.href;
+    while (url && !signal.aborted && region.isConnected) {
+      try {
+        const result = await session.fetchHTML(url, {
+          signal, stale: () => !region.isConnected,
+          headers: {"X-Pandect-Search": group},
+        });
+        if (!result || signal.aborted || !region.isConnected) return;
+        const replacement = result.page.getElementById(region.id);
+        if (!replacement) throw Error("Missing search results");
+        if (!session.checkRole(replacement.dataset.role)) return;
+        const focused = document.activeElement;
+        const keepFocus = region.contains(focused);
+        const focusedHit = [...region.querySelectorAll(".case-search-hit")].indexOf(focused);
+        region.replaceWith(replacement);
+        region = replacement;
+        if (keepFocus) {
+          const target = region.querySelectorAll(".case-search-hit")[focusedHit] ||
+            (focused.matches("[data-search-continue]") && region.querySelector("[data-search-continue]"));
+          (target || region.querySelector("h2")).focus({preventScroll: true});
+        }
+        url = region.querySelector("[data-search-continue]")?.href;
+        if (!url) announce(region);
+      } catch {
+        if (signal.aborted || !region.isConnected) return;
+        region.removeAttribute("aria-busy");
+        const progress = region.querySelector(":scope > p");
+        if (region.querySelector("[data-search-continue]")) {
+          progress.append(" Local search paused. Continue to finish checking the case.");
+        } else {
+          progress.textContent = "These results are unavailable. Submit your search again to retry.";
+        }
+        announce(region);
+        return;
+      }
+    }
+  }
+
+  for (const region of document.querySelectorAll("#case-exact, #case-related")) void update(region);
+  document.addEventListener("htmx:afterSwap", event => {
+    if (event.target.id === "case-exact") void update(event.target);
+  }, {signal});
+});

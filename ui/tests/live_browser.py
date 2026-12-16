@@ -2,7 +2,7 @@
 
 from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
@@ -13,7 +13,7 @@ from config.tests.browser_base import BrowserTestCase
 from core.analysis.operations import OPERATIONS
 from core.analysis.services import start_run
 from core.analysis.worker import process_run
-from core.case_search import cloudflare, lifecycle
+from core.case_search import cloudflare, lifecycle, material
 from core.case_search.tests.fixtures import CONFIG, indexed
 from core.models import (
     AnalysisRun,
@@ -404,6 +404,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
             )
             lifecycle.prepare_window(self.case, source)
             item = HostedSearchItem.objects.get(source=source)
+            key, text, _ = material.current_upload(self.case, item)
             with self.subTest(engine=engine), self.browser_page(engine) as (_, page):
                 self.authenticate(page)
                 page.goto(self.url("core:analysis:processing", case_id=self.case.pk))
@@ -429,12 +430,9 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 with patch.object(
                     cloudflare,
                     "request",
-                    return_value=[
-                        {
-                            "key": item.filename,
-                            "id": item.pk.hex,
-                            "status": "running",
-                        }
+                    side_effect=[
+                        [{"key": key, "id": item.pk.hex, "status": "running"}],
+                        text.encode(),
                     ],
                 ) as request:
                     self.assertEqual(
@@ -443,7 +441,15 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                         ),
                         "queued",
                     )
-                    request.assert_called_once()
+                    # An interrupted upload only reattaches after an exact
+                    # key lookup and byte-for-byte content verification.
+                    self.assertEqual(
+                        request.call_args_list,
+                        [
+                            call(index, "GET", f"/items?source=builtin&key={key}"),
+                            call(index, "GET", f"/items/{item.pk.hex}/download"),
+                        ],
+                    )
                 metric = panel.locator('dt:text-is("Indexing at Cloudflare") + dd')
                 expect(metric).to_have_text("1", timeout=15000)
                 expect(source_total).to_be_visible()
@@ -1198,7 +1204,7 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 self.assertEqual(page.evaluate("window.activityRequests"), 1)
                 self.capture(page, engine, "case-collection-access-recovery")
 
-    def test_offline_browsing_keeps_structural_filters_without_keyword_controls(self):
+    def test_offline_browsing_keeps_structural_and_local_keyword_controls(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         for engine in self.engines:
@@ -1210,10 +1216,10 @@ class LiveUpdatesBrowserTests(BrowserTestCase):
                 )
                 expect(
                     page.locator("#case-search-query, #evidence-query")
-                ).to_have_count(0)
+                ).to_have_count(2)
                 results = page.locator("#evidence-records")
                 expect(
-                    results.get_by_role("link", name=self.source.title)
+                    results.locator(".evidence-row").filter(has_text=self.source.title)
                 ).to_be_visible()
                 results.get_by_role(
                     "link", name="Clear keywords and keep filters"

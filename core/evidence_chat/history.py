@@ -68,6 +68,8 @@ def recalled_sources_available(turn, read):
 
 def _full_reply_context(previous, turn, hints, read, dependencies):
     """Resolve a small sample in the same order as the exhaustive match list."""
+    from core.case_search.exact import origin_label
+
     from . import corpus
 
     if review_restart_code(previous) or not recalled_sources_available(previous, read):
@@ -97,7 +99,8 @@ def _full_reply_context(previous, turn, hints, read, dependencies):
             if hints is not None:
                 hints.append((hit.source.locator, hit.start))
             excerpts.append(
-                f"Match {position} · {ref['label'][:100]} · {ref['quote'][:150]}"
+                f"Match {position} · {origin_label(hit.source.locator)} · "
+                f"{ref['label'][:100]} · {ref['quote'][:150]}"
             )
     return "\n".join(excerpts)[:600]
 
@@ -134,7 +137,8 @@ def _ordinary_reply_context(previous, turn, hints, read, *, recalled):
     if answer is None:
         return None
     topic = answer.get("clarification") or " ".join(
-        x["text"] for x in answer.get("claims", [])[:2]
+        ("Unreviewed AI hypothesis · " if x.get("hypothesis") else "") + x["text"]
+        for x in answer.get("claims", [])[:2]
     )
     if recalled and answer.get("lead"):
         topic = f"{topic[:220]} Suggested next check: {answer['lead'][:150]}".strip()

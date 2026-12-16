@@ -8,8 +8,10 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from django.db import transaction
 from django.db.models import Q
+from django.http import Http404
 from django.shortcuts import redirect
 from django.urls import reverse
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.http import require_http_methods, require_POST
 
 from config.access import product_login_required
@@ -18,10 +20,11 @@ from core.analysis.execution import (
     MAP_TILES,
     configured_external_executions,
     configured_map_tiles,
+    execution_confirmation,
     transfer_scope,
 )
-from core.case_search import r2
-from core.case_search.cloudflare import HostedSearchError, configured_destination
+from core.case_search.cloudflare import configured_destination
+from core.case_search.indexing import delete_case_search
 from core.models import HostedSearchIndex
 
 from . import transfer
@@ -46,21 +49,67 @@ def _configured_destinations(case):
     return [scope_description(scope) for scope in scopes]
 
 
-def _search_bucket(case):
+@product_login_required
+@require_http_methods(["GET", "POST"])
+def delete_search_index(request, case_id):
+    case = get_case(request.user, case_id, owner=True)
+    index = HostedSearchIndex.objects.filter(
+        case_key=case.pk, retired=False, r2_bucket=""
+    ).first()
+    if not index and request.method == "GET":
+        raise Http404("Search index not found.")
     destination = configured_destination()
-    if not destination:
-        return ""
-    active_bucket = (
-        HostedSearchIndex.objects.filter(case_key=case.pk, retired=False, **destination)
-        .values_list("r2_bucket", flat=True)
-        .first()
+    allowed = bool(
+        index
+        and external_services_allowed(case)
+        and destination
+        and destination["account"] == index.account
     )
-    if active_bucket is not None:
-        return active_bucket
-    try:
-        return r2.configured_source(destination["account"])
-    except HostedSearchError:
-        return ""
+    confirmation = (
+        execution_confirmation(
+            "case.delete_search_index",
+            [
+                str(case.pk),
+                str(request.user.pk),
+                str(case.external_ai_revision),
+                str(index.pk),
+            ],
+            [index.account, index.namespace, allowed],
+        )
+        if index
+        else ""
+    )
+    if request.method == "POST":
+        if (
+            index
+            and constant_time_compare(
+                request.POST.get("confirmation", ""), confirmation
+            )
+            and delete_case_search(
+                case,
+                request.user,
+                index_id=index.pk,
+                revision=case.external_ai_revision,
+            )
+        ):
+            logger.info("event=case_search_deletion_requested target=Case/%s", case.pk)
+            messages.success(request, "Search index deletion requested.")
+            return redirect(
+                reverse(
+                    "cases:case_settings", args=(case.pk,), fragment="ai-processing"
+                )
+            )
+        return render_case(
+            request, "cases/delete_search_index.html", case, status=409, stale=True
+        )
+    return render_case(
+        request,
+        "cases/delete_search_index.html",
+        case,
+        confirmation=confirmation,
+        allowed=allowed,
+        index=index,
+    )
 
 
 @product_login_required
@@ -120,6 +169,8 @@ def _render_case_settings(
     reporting_timezone_form=None,
 ):
     pending = Q(accepted_at__isnull=True, revoked_at__isnull=True)
+    indexes = HostedSearchIndex.objects.filter(case_key=case.pk)
+    search_destination = configured_destination()
     return render_case(
         request,
         "cases/settings.html",
@@ -142,11 +193,19 @@ def _render_case_settings(
         airgap=settings.PANDECT_AIRGAP,
         remote_media=settings.PANDECT_MEDIA_BACKEND == "r2",
         external_destinations=_configured_destinations(case),
-        hosted_search_configured=bool(
-            settings.PANDECT_CLOUDFLARE_SEARCH.get("token")
-            and settings.PANDECT_CLOUDFLARE_SEARCH.get("account")
-        ),
-        hosted_search_bucket=_search_bucket(case),
+        hosted_search_configured=bool(search_destination),
+        hosted_search_namespace=search_destination["namespace"]
+        if search_destination
+        else "",
+        hosted_search_available=bool(search_destination)
+        and not case.search_index_deleted,
+        has_search_index=indexes.filter(retired=False, r2_bucket="").exists(),
+        search_cleanup_pending=indexes.filter(
+            retired=True, cleanup_requested=True
+        ).exists(),
+        legacy_search_retained=indexes.filter(
+            Q(retired=True, cleanup_requested=False) | ~Q(r2_bucket="")
+        ).exists(),
         evidence_chat_endpoint=settings.PANDECT_CLOUDFLARE_AGENT.get("url"),
     )
 

@@ -206,14 +206,15 @@ class WorkspaceBrowserTests(BrowserTestCase):
                 ).to_be_visible()
                 expect(private_record).to_have_count(0)
 
-    def test_global_search_rechecks_the_account_before_reusing_its_query(self):
+    def test_case_directory_rechecks_the_account_before_reusing_its_query(self):
         viewer = self.make_user("search-viewer")
         CaseMembership.objects.create(case=self.case, user=viewer, role="viewer")
-        self.enterContext(indexed(self.case, []))
+        from cases.views import _case_list_query
+
         search = self.enterContext(
-            patch("core.case_search.views.result_rows", return_value=[])
+            patch("cases.views._case_list_query", wraps=_case_list_query)
         )
-        url = self.url("cases:search_evidence") + "?q=synthetic-marker"
+        url = self.url("cases:case_list") + "?q=synthetic-marker"
         probe = self.url("product_session_check")
         for engine in self.engines:
             with self.browser_page(engine) as (_, page):
@@ -232,7 +233,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                                 "window.dispatchEvent(new PageTransitionEvent("
                                 "'pagehide', {persisted: true}))"
                             )
-                            expect(page.locator("#all-case-query")).to_be_hidden()
+                            expect(page.locator("#case-query")).to_be_hidden()
                             show = (
                                 "window.dispatchEvent(new PageTransitionEvent("
                                 "'pageshow', {persisted: true}))"
@@ -255,7 +256,7 @@ class WorkspaceBrowserTests(BrowserTestCase):
                                 "heading", name="Your session or access changed"
                             )
                         ).to_be_focused()
-                        expect(page.locator("#all-case-query")).to_have_count(0)
+                        expect(page.locator("#case-query")).to_have_count(0)
                         search.assert_called_once()
 
     def test_admin_scope_recheck_preserves_a_draft_until_the_role_changes(self):

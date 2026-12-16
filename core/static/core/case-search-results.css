@@ -1,6 +1,6 @@
 .case-search-notice,.case-search-start { max-width:65ch; margin-bottom:1.5rem; }
 .case-search-notice p { margin-top:0; }
-.case-search-filters { margin-bottom:1.5rem; }
+.case-search-filters { max-width:42rem; margin-bottom:1.5rem; }
 .case-search-filters summary {
   min-height:44px;
   padding-block:.625rem;
@@ -24,8 +24,42 @@
   text-decoration:none;
   overflow-wrap:anywhere;
 }
-.case-search-hit:hover { background:var(--background); }
-.case-search-hit strong { color:var(--accent); text-decoration:underline; }
+.case-search-passage summary {
+  min-height:44px;
+  padding:.75rem .25rem;
+  border-top:1px solid var(--divider);
+  cursor:pointer;
+  overflow-wrap:anywhere;
+}
+.case-search-passage summary strong { color:var(--accent); }
+.case-search-passage summary > span { display:block; margin-top:.2rem; }
+.case-search-passage ol { list-style:none; padding-inline-start:1rem; margin:0; border-inline-start:2px solid var(--divider); }
+.case-search-hit:hover,.case-search-passage summary:hover { background:var(--background); }
+.case-search-hit strong,.case-search-passage .case-search-hit .case-search-sender {
+  color:var(--accent);
+  font-weight:600;
+  text-decoration:underline;
+}
+.case-search-passage time { display:inline-block; max-width:100%; }
 .case-search-meta { color:var(--secondary); font-size:.875rem; }
 .case-search-excerpt { max-width:70ch; }
-.case-search-hit mark { color:var(--text); background:var(--selected); font-weight:650; }
+.case-search-excerpt mark { color:var(--text); background:var(--selected); font-weight:650; }
+@media (forced-colors:active) {
+  .case-search-excerpt mark { outline:2px solid Highlight; }
+}
+.case-search-options {
+  display:flex;
+  flex-wrap:wrap;
+  gap:0 1rem;
+  margin:0;
+  padding:0;
+  border:0;
+}
+.case-search-options legend { font-weight:600; }
+.case-search-options label { min-height:44px; display:flex; align-items:center; gap:.375rem; }
+.case-search-groups { display:grid; gap:1.5rem; grid-template-columns:repeat(auto-fit,minmax(min(24rem,100%),1fr)); }
+.case-search-groups section { min-width:0; }
+.case-search-jump { display:none; }
+@media (max-width:64rem) {
+  .case-search-jump { display:inline-flex; align-items:center; min-height:44px; }
+}

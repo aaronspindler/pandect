@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from core.analysis.services import start_run
 from core.analysis.sources import output
+from core.case_search.hosted import hits
 from core.case_search.tests.fixtures import indexed
 from core.models import AnalysisResult, ExtractedPassage
 from core.tests.testing import EvidenceViewTestMixin
@@ -59,9 +60,17 @@ class ExtractedSearchTests(EvidenceViewTestMixin, TestCase):
             url = self.url("list")
             valid = self.client.get(url, {"q": "needle in extracted"})
             self.assertContains(valid, "Synthetic needle in extracted content")
-            self.assertEqual([r["id"] for r in valid.context["rows"]], [first.pk])
-            self.assertIn(
-                str(result.run_id), valid.context["rows"][0]["content_match"]["url"]
+            # Collection filters are local. The peer's retained extraction also
+            # matches even though only the first passage is indexed remotely.
+            rows = {r["id"]: r for r in valid.context["rows"]}
+            self.assertEqual(set(rows), {first.pk, peer.pk})
+            self.assertIn(str(result.run_id), rows[first.pk]["content_match"]["url"])
+
+            def ranked():
+                return hits(self.case, self.users["viewer"], "needle in extracted")
+
+            self.assertEqual(
+                [m.locator["pk"] for m, _, _ in ranked()], [str(passage.pk)]
             )
             DocumentEvidence.objects.filter(pk=peer.pk).update(
                 is_archived=True,
@@ -71,10 +80,13 @@ class ExtractedSearchTests(EvidenceViewTestMixin, TestCase):
             self.assertEqual(
                 self.client.get(url, {"q": "needle in extracted"}).context["rows"], []
             )
+            self.assertEqual(ranked(), [])
             DocumentEvidence.objects.filter(pk=peer.pk).update(is_archived=False)
             ExtractedPassage.objects.filter(pk=passage.pk).update(
                 evidence_sha256="e" * 64
             )
-            self.assertEqual(
-                self.client.get(url, {"q": "needle in extracted"}).context["rows"], []
-            )
+            self.assertEqual(ranked(), [])
+            remaining = self.client.get(url, {"q": "needle in extracted"}).context[
+                "rows"
+            ]
+            self.assertEqual([r["id"] for r in remaining], [peer.pk])

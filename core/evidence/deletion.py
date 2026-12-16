@@ -6,8 +6,10 @@ from itertools import batched
 
 from django.core.exceptions import PermissionDenied
 from django.db import connection, transaction
-from django.db.models import Exists, Func, JSONField, OuterRef, Q, Value
+from django.db.models import Exists, Func, JSONField, OuterRef, Q, TextField, Value
 from django.db.models.deletion import ProtectedError
+from django.db.models.fields.json import KT
+from django.db.models.functions import Cast
 from django.http import Http404
 
 from cases.deletion import (
@@ -202,6 +204,37 @@ def _marked_evidence(roots, generations):
     return marked_evidence
 
 
+def _followups(affected):
+    # A follow-up may quote or paraphrase its earlier conversation.
+    return ChatTurn.objects.filter(
+        Exists(
+            ChatTurn.objects.filter(
+                affected, chat_id=OuterRef("chat_id"), ordinal__lte=OuterRef("ordinal")
+            )
+        )
+    )
+
+
+def _dependent_replies(affected, collector):
+    # A note on a reply can be cited in a different thread, whose follow-ups
+    # can themselves have notes. Only revisit newly affected threads.
+    notes = ChatSource.objects.filter(
+        evidence_kind="note", locator__has_key="chat_turn_id"
+    ).alias(target=KT("locator__chat_turn_id"))
+    pending = _followups(affected)
+    seen = set()
+    while True:
+        targets = pending.annotate(key=Cast("pk", TextField())).values("key")
+        citations = notes.filter(target__in=targets).exclude(turn_id__in=seen)
+        added = set(
+            bounded_rows(citations.values_list("turn_id", flat=True), collector)
+        )
+        if not added:
+            return _followups(affected | Q(pk__in=seen))
+        seen.update(added)
+        pending = _followups(Q(pk__in=added))
+
+
 def _affected_chats(plan, roots, message_ids, marked_evidence, runs):
     item, items, kind, collector = plan.item, plan.items, plan.kind, plan.collector
     # Every derived surface retains its analysis result. Deleting one of its
@@ -233,12 +266,21 @@ def _affected_chats(plan, roots, message_ids, marked_evidence, runs):
     from core.models import ChatSelectionMember
 
     selected_roots = Q()
+    note_roots = Q()
     for root_kind, objects in roots.items():
         if objects:
-            selected_roots |= Q(
-                kind=root_kind, evidence_id__in=[obj.pk for obj in objects]
+            ids = [obj.pk for obj in objects]
+            selected_roots |= Q(kind=root_kind, evidence_id__in=ids)
+            # An evidence note has exactly one typed original dependency.
+            note_roots |= Q(
+                locator__dependencies__0__kind=root_kind,
+                original_id__in=[str(pk) for pk in ids],
             )
     if selected_roots:
+        cited_notes = ChatSource.objects.alias(
+            original_id=KT("locator__dependencies__0__id")
+        ).filter(note_roots, evidence_kind="note")
+        affected |= Q(pk__in=cited_notes.values("turn_id"))
         # All later answers from this thread are included below, including
         # replies that reused the original selection for a new comparison.
         affected |= Q(
@@ -255,16 +297,7 @@ def _affected_chats(plan, roots, message_ids, marked_evidence, runs):
             )
         )
         affected |= Q(pk__in=recorded_turns)
-    affected_turns = ChatTurn.objects.filter(affected)
-    # A follow-up may quote or paraphrase its earlier conversation.
-    downstream = ChatTurn.objects.filter(
-        Exists(
-            affected_turns.filter(
-                chat_id=OuterRef("chat_id"), ordinal__lte=OuterRef("ordinal")
-            )
-        )
-    )
-    return affected_turns, downstream
+    return _dependent_replies(affected, collector)
 
 
 def _check_collected_records(plan):
@@ -329,9 +362,7 @@ def _inventory(plan, byte_limit, *, conversation_pair):
     )
     plan.analysis_count = runs.count()
     marked_evidence = _marked_evidence(roots, generations)
-    affected_turns, downstream = _affected_chats(
-        plan, roots, message_ids, marked_evidence, runs
-    )
+    downstream = _affected_chats(plan, roots, message_ids, marked_evidence, runs)
 
     def collect_query(rows):
         collector.collect(
@@ -349,7 +380,7 @@ def _inventory(plan, byte_limit, *, conversation_pair):
         collect_query(downstream)
         collect_query(
             EvidenceChat.objects.filter(
-                pk__in=affected_turns.filter(ordinal=1).values("chat_id")
+                pk__in=downstream.filter(ordinal=1).values("chat_id")
             ),
         )
         collect_query(generations)

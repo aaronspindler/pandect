@@ -65,6 +65,92 @@ LITERAL_QUERY = re.compile(
 )
 
 
+# Infer only literal wording and record kinds the case search can reproduce.
+# A participant, date or semantic condition must never silently disappear.
+COUNT_TYPES = {
+    "texts": "text-message",
+    "messages": "text-message",
+    "text messages": "text-message",
+    "text records": "text",
+    "documents": "document",
+    "findings": "finding",
+    "notes": "note",
+    "reports": "report",
+    "records": "",
+}
+POPULATION = "(?P<kind>" + "|".join(COUNT_TYPES) + ")"
+COUNT_PREFIX = r"(?:how many|count(?: all)?|(?:what is the )?(?:count|number) of)\s+"
+MENTION_COUNT = re.compile(
+    COUNT_PREFIX
+    + POPULATION
+    + r"\s+(?:(?:that|which)\s+)?(?:mention(?:ing|ed)?|contain(?:ing|ed)?"
+    r"|include(?:d)?|including|with)\s+(?P<term>.+)",
+    re.I,
+)
+FREQUENCY_COUNT = re.compile(
+    r"(?:(?:how often|how many times)\s+(?:is|was|does|did)\s+(?P<subject>.+?)\s+"
+    r"(?:appear|occur|come up|mentioned|used|written|found)"
+    r"|" + COUNT_PREFIX + r"(?:occurrences|mentions|instances)\s+of\s+(?P<term>.+?)"
+    r"(?:\s+are there)?)"
+    r"(?:\s+(?:in|across)\s+(?:the\s+)?" + POPULATION + r")?",
+    re.I,
+)
+QUALIFIERS = re.compile(
+    r"""\s(?:or|and|but|except|without|before|after|between|from|on|since|by|during|in|last|yesterday|today|excluding|sent|received)\b|["“”\r\n]""",
+    re.I,
+)
+
+
+def count_terms(question):
+    """Extract a literal and source type. An empty literal needs clarification."""
+    from .search_scope import (
+        REQUEST_PREFIX,
+        review_prompt,
+        search_filters,
+        without_filters,
+    )
+
+    population, question = review_prompt(question)
+    prompt = re.sub(REQUEST_PREFIX, "", without_filters(question), flags=re.I)
+    prompt = prompt.rstrip(".?! ")
+    match = MENTION_COUNT.fullmatch(prompt) or FREQUENCY_COUNT.fullmatch(prompt)
+    if not match:
+        return None
+    term = (match["term"] or match["subject"]).strip()
+    term = re.sub(
+        r"^(?:(?:the|a|an)\s+)?(?:(?:word|phrase|term)\s+)?", "", term, flags=re.I
+    )
+    if term[:1] in ('"', "'", "“", "‘"):
+        closer = {"“": "”", "‘": "’"}.get(term[0], term[0])
+        term = term[1:-1] if term.endswith(closer) and closer not in term[1:-1] else ""
+    elif QUALIFIERS.search(term):
+        term = ""
+    if not term.strip() or len(term) > 200:
+        term = ""
+    kind = COUNT_TYPES[(match["kind"] or "records").lower()]
+    if not kind:
+        kind = search_filters(question, "UTC").get("record_type", "")
+    if not kind and population == "text-message":
+        kind = population
+    return term, kind
+
+
+def count_summary(count):
+    """Only local, verified search totals are eligible for publication."""
+    if "records" not in count:
+        return "Exact search was unavailable. No count could be verified."
+    records = count["records"]
+    occurrences = count["occurrences"]
+    unit = "message" if count["body_only"] else "record"
+    text = (
+        f"{records:,} matching {unit}{'' if records == 1 else 's'}"
+        f" · {occurrences:,} occurrence{'' if occurrences == 1 else 's'}"
+    )
+    if not count["complete"]:
+        text += " in available text only. Coverage is incomplete."
+    return text
+
+
 def literal_question(question, *, include_archived):
     match = LITERAL_QUERY.fullmatch(question.strip())
     if match and not (include_archived and match["active"]):

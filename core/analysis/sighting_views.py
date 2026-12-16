@@ -15,6 +15,7 @@ from django.views.decorators.http import (
     require_POST,
     require_safe,
 )
+from django.views.decorators.vary import vary_on_headers
 
 from cases.permissions import case_context, get_case
 from config.access import product_login_required
@@ -41,6 +42,8 @@ from core.analysis.sightings import (
     validate_current_sighting,
 )
 from core.analysis.source_resolution import SourceResolutionCache
+from core.case_search.discovery import discover, literal_query, related_sources
+from core.evidence.collection import evidence_page
 from core.evidence.queries import get_evidence, scoped_evidence
 from core.evidence.types import KIND_LABELS
 from core.important.navigation import return_params
@@ -83,24 +86,36 @@ def _source_choice(case, token, kinds):
     return {"kind": kind, "id": source.pk, "title": source.title}
 
 
-def _evidence_page(case, kinds, query, page, actor):
-    from core.case_search.discovery import discover
-
-    results = discover(case, actor, query)
-    sources = []
+def _evidence_page(case, kinds, query, page, results):
+    sources = {}
     for kind in kinds:
         queryset = scoped_evidence(case, kind).filter(is_archived=False).order_by()
-        if query and not results.notice:
+        if query and not results.notice and results.index is None:
             queryset = queryset.filter(pk__in=results.evidence[kind])
-        sources.append(
-            queryset.annotate(kind=Value(kind, output_field=CharField())).values(
-                "kind", "id", "title", "created_at"
-            )
-        )
-    merged = (
-        sources[0].union(*sources[1:], all=True).order_by("-created_at", "kind", "id")
+        sources[kind] = queryset.annotate(
+            kind=Value(kind, output_field=CharField())
+        ).values("kind", "id", "title", "created_at")
+    return evidence_page(sources, page, results)
+
+
+def _search_sources(case, actor, kinds, query, page, *, submit=False):
+    matches = discover(case, actor, query)
+    exact = _evidence_page(case, kinds, query, page, matches)
+    matches.load_excerpts(
+        case, actor, query, (f"{row['kind']}:{row['id']}" for row in exact)
     )
-    return Paginator(merged, 25).get_page(page), results.notice
+    for row in exact:
+        row["match"] = matches.excerpts.get((row["kind"], str(row["id"])))
+    related = related_sources(case, actor, query) if submit else None
+    additional = []
+    if related and related.evidence:
+        current = {(row["kind"], row["id"]) for row in exact}
+        for row in _evidence_page(case, kinds, query, 1, related):
+            if (row["kind"], row["id"]) not in current:
+                row["related"] = True
+                row["match"] = related.excerpts.get((row["kind"], str(row["id"])))
+                additional.append(row)
+    return exact, additional, related
 
 
 def _picker_row(source):
@@ -186,23 +201,39 @@ def index(request, case_id):
 
 @product_login_required
 @require_http_methods(["GET", "HEAD", "POST"])
+@vary_on_headers("X-Pandect-Restore")
 def create(request, case_id):
     case = get_case(request.user, case_id, edit=True)
     data = request.POST if request.method == "POST" else request.GET
     anchor_token = data.get("anchor", "")
     context = case_context(case, request.user)
+    context["local_only"] = data.get("local_only") == "1"
     if not anchor_token:
         if request.method == "POST":
             raise Http404("Observation not found.")
-        query = data.get("q", "").strip()[:200]
-        page, context["search_notice"] = _evidence_page(
-            case, ANCHOR_KINDS, query, data.get("page"), request.user
+        query = literal_query(data.get("q", ""))
+        page, extra, context["related"] = _search_sources(
+            case,
+            request.user,
+            ANCHOR_KINDS,
+            query,
+            data.get("page"),
+            submit=request.method == "GET"
+            and request.headers.get("X-Pandect-Restore") != "1"
+            and "find" in data
+            and "page" not in data
+            and not context["local_only"],
         )
+        context["additional"] = extra
         return render(
             request,
             "core/analysis/sighting_choose.html",
             context
-            | {"page": page, "observations": map(_picker_row, page), "q": query},
+            | {
+                "page": page,
+                "observations": map(_picker_row, [*page, *extra]),
+                "q": query,
+            },
         )
     anchor = _source_choice(case, anchor_token, ANCHOR_KINDS)
     is_post = request.method == "POST"
@@ -236,13 +267,19 @@ def create(request, case_id):
     except ValidationError, AnalysisError, Http404:
         candidates = []
     query = (
-        data.get("context_query", "").strip()[:200]
+        literal_query(data.get("context_query", ""))
         if is_post and browse_context != "clear"
         else ""
     )
-    page, context["search_notice"] = _evidence_page(
-        case, tuple(KIND_LABELS), query, browse_context, request.user
+    page, extra, context["related"] = _search_sources(
+        case,
+        request.user,
+        tuple(KIND_LABELS),
+        query,
+        browse_context,
+        submit=browse_context == "search" and not context["local_only"],
     )
+    context["additional"] = extra
     return render(
         request,
         "core/analysis/sighting_create.html",
@@ -253,7 +290,7 @@ def create(request, case_id):
             "form": form,
             "links": _display_links(case, candidates, form["links"].value() or ()),
             "context_page": page,
-            "context_records": _context_rows(case, page, selected),
+            "context_records": _context_rows(case, [*page, *extra], selected),
             "context_open": bool(browse_context or selected),
             "context_query": query,
             "candidate_limit": MAX_CANDIDATES,

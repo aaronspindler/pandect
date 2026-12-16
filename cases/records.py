@@ -5,6 +5,7 @@ from urllib.parse import urlencode
 
 from django.core.paginator import Paginator
 from django.db import transaction
+from django.db.models import Q
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
 
@@ -14,20 +15,26 @@ from ui.live import render_live
 from ui.navigation import list_params, list_query
 
 
-def list_case_records(request, case_id, model, local_search):
-    from core.case_search.discovery import discover
+def filter_fields(queryset, query, *fields):
+    """Literal Unicode matching in a record directory's displayed fields."""
+    from core.case_search.exact import fold
 
+    condition = Q()
+    expressions = {}
+    for index, field in enumerate(fields):
+        name = f"search_value_{index}"
+        expressions[name] = fold(field)
+        condition |= Q(**{name + "__contains": query.casefold()})
+    return queryset.alias(**expressions).filter(condition)
+
+
+def list_case_records(request, case_id, model, local_search):
     case = get_case(request.user, case_id)
     params = list_params(request)
     query = params.get("q", "")
     records = model.objects.filter(case=case)
-    kind = model._meta.model_name
-    results = discover(case, request.user, query, kind=kind, records=True)
     if query:
-        if results.notice:
-            records = local_search(records, query)
-        else:
-            records = records.filter(pk__in=results.records[kind])
+        records = local_search(records, query)
     return render_live(
         request,
         f"{model._meta.app_label}/list.html",
@@ -35,7 +42,6 @@ def list_case_records(request, case_id, model, local_search):
             **case_context(case, request.user),
             "page_obj": Paginator(records, 25).get_page(request.GET.get("page")),
             "query": query,
-            "search_notice": results.notice,
             "list_params": params,
             "list_query": urlencode(params),
         },

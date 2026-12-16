@@ -618,6 +618,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                     ],
                 )
 
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
     def test_processing_overview_counts_distinct_work_across_sections(self):
         owner = self.users["owner"]
         for status in ("pending", "running", "review", "complete", "failed"):
@@ -647,6 +648,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
         HostedSearchIndex.objects.create(
             case_key=self.case.pk,
             revision=self.case.external_ai_revision,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
             status="ready",
         )
         self.login("viewer")
@@ -717,6 +720,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
                     f"{self.processing_url()}?outcome={outcome}#processing-history",
                 )
 
+    @override_settings(PANDECT_CLOUDFLARE_SEARCH=CONFIG)
     def test_search_index_progress_is_case_scoped(self):
         indexed_source = self.text()
         self.text()
@@ -737,6 +741,8 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
             case_key=self.case.pk,
             revision=self.case.external_ai_revision,
             provisioned=True,
+            account=CONFIG["account"],
+            namespace=CONFIG["namespace"],
         )
         checked_at = timezone.now()
 
@@ -779,7 +785,7 @@ class WorkflowProcessingTests(EvidenceViewTestMixin, TestCase):
 
         expected = {
             "sources_in_scope": 4,
-            "documents": 1,
+            "documents": 0,
             "awaiting_upload": 2,
             "indexing": 1,
             "rechecking": 1,

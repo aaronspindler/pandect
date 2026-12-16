@@ -52,6 +52,7 @@ def _metrics(results):
 
 def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
     run = result.run
+    participant_names = []
     # This method operates on original direct messages only. Other snapshot
     # types would need their own source/coverage contract.
     if result.input_count > INLINE_MEMBERS:
@@ -78,9 +79,9 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
             for source in sources
             for person in (source.item.sender, source.item.recipient)
         }
+        participant_names = sorted(people.values())[:3]
         participants = ", ".join(
-            name if len(name) <= 55 else name[:54] + "…"
-            for name in sorted(people.values())[:3]
+            name if len(name) <= 55 else name[:54] + "…" for name in participant_names
         )
         if len(people) > 3:
             participants += f" and {len(people) - 3} more"
@@ -109,6 +110,7 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
         return None
     if not timed and any(t is not None for t in times):
         return None
+    ranges = []
     text = corpus.lines(
         (
             ("Selected messages", records),
@@ -121,13 +123,23 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
                 "Median response interval (seconds)",
                 median if median is not None else "Unavailable",
             ),
-            (
-                "Measure",
-                "Intervals between consecutive different-sender selected messages in "
-                "inferred sessions. Actual response or reading times are unknown.",
-            ),
-        )
+        ),
+        value_ranges=ranges,
     )
+    # Keep saved citation text stable, excluding generated instructions and
+    # placeholders from literal searches.
+    text += (
+        "\nMeasure: Intervals between consecutive different-sender selected messages "
+        "in inferred sessions. Actual response or reading times are unknown."
+    )
+    if median is None:
+        ranges.pop()
+    if participants:
+        offset, _ = ranges.pop(1)
+        for index, name in enumerate(participant_names, 1):
+            end = offset + (len(name) if len(name) <= 55 else 54)
+            ranges.insert(index, (offset, end))
+            offset += min(len(name), 55) + 2
     label = f"Saved message timing · {result.created_at.isoformat()}"
     dependencies = [corpus.dependency("text-message", key) for key in member_keys]
     found = corpus.make_material(
@@ -145,6 +157,7 @@ def _material(case, result, *, start=0, size=corpus.MAX_WINDOW, through=None):
         ),
         version=[str(result.pk), str(run.pk), run.method_version, run.status],
         suffix=text,
+        value_ranges=ranges,
         gap="The saved report has partial coverage." if run.status == "partial" else "",
         start=start,
         size=size,

@@ -13,11 +13,17 @@ shows your role and any saved description alongside each name. **Cancel** on
 **Create case** returns to the filtered list you came from. Owners and
 editors can **Add evidence** and set up methods directly. Owners can open
 **Case settings** from the header. **Case details** shows the owner, your role,
-case dates and any saved description.
+case dates and any saved description. Search results that cite the description
+open its copy in **Case Tools** so viewers can inspect it too.
 
-**Search this case** uses the private Cloudflare AI Search index when enabled.
-Results link back to current case sources. Browsing and structured filters
-remain available with external AI disabled. See the [investigator
+**Search this case** finds literal text anywhere in eligible material. Choose
+**Whole words** or **Match case** to narrow the results. Pandect also requests
+related passages from the private Cloudflare AI Search index when enabled.
+If the operator enables [passage ranking](cloudflare-search.md#passage-ranking),
+Cloudflare Workers AI may compare the query with excerpts from any eligible
+source in the case, including notes and unreviewed AI suggestions.
+**Local only** keeps the query in Pandect. Exact search, browsing and structured
+filters remain available with external services disabled. See the [investigator
 interface](interface-design.md) for navigation and shortcuts.
 
 Viewers inspect material and download originals. Editors also add/edit records
@@ -69,6 +75,17 @@ provider approvals, unfinished work and worker progress timestamps stay
 with the source installation.
 Case transfer rejects packages containing an Evidence chat question longer than
 2,000 characters. Shortening a saved question could change its review scope.
+
+Saved Evidence chat counts keep their search terms, scope, time zone, coverage
+and related quotations. The destination checks current totals against the
+imported case locally, including zero matches. Outdated counts stay unavailable.
+When adding a note made a count outdated, the destination checks the earlier
+count and its citations before restoring access to the note. Later searches
+can still find the note while the original total stays hidden.
+If the destination gets a different total or reaches the
+[verification limit](operations.md#case-transfer), select **Search current
+evidence locally** on the saved reply to check the current matches.
+
 For imported call history, transfer verifies that retained calls match
 published CSV rows and any saved investigator links match the call parties.
 For screenshot messages, it verifies the sent-time source checksum when the
@@ -108,8 +125,11 @@ can add entries while the item is marked. **Remove from Important** (under
 **More** on evidence) hides the item but keeps notes at the source. Mark it
 again to restore the list entry. Evidence marks and notes round trips retain
 the collection's search, filters and page, as well as the reader's document
-page or cited passage. Save a draft note before leaving. Evidence chat excludes these dated
-Important notes from retrieval and model prompts.
+page or cited passage. Save a draft note before leaving. Eligible dated
+notes are searchable as investigator annotations. Evidence chat may use a note
+with its source and attribution. A new note can change an exact count. The
+saved total then becomes unavailable, while the note stays accessible if the
+earlier sources and citations can still be verified.
 
 Archiving retains marks and notes for restoration, while Important hides the
 archived evidence and saved findings or replies with unavailable sources.
@@ -154,9 +174,10 @@ previous on or off setting, and imported cases start with external services off.
 Case owners can change the setting under **Case settings → External services**.
 That section shows configured destinations and what they may receive. Use
 **Models by task** to choose AI models and reasoning effort. When Cloudflare AI
-Search is configured, Pandect prepares one private index per enabled case.
-For [R2-backed search](cloudflare-search.md#use-r2-for-bulk-indexing), the
-destinations list also shows where the derived passages are staged.
+Search is configured, Pandect automatically uploads eligible text and filtering
+metadata to one private index per enabled case with text. This includes notes
+and unreviewed AI suggestions. Evidence chat labels unreviewed suggestions as
+hypotheses. Search never uploads original files to the index.
 See [indexed material](cloudflare-search.md) and
 [Evidence chat context](cloudflare-agent.md#investigation-and-recovery).
 
@@ -165,9 +186,17 @@ hosted search, Evidence chat, external geographic lookups, browser map tiles,
 public account scans, and invitation email. Pending work from the previous
 setting cannot resume against the new one. Saved results, chats, original
 evidence, and local processing remain usable. Data already sent stays subject
-to the provider's retention. Cloudflare index cleanup pauses until transfers
-are enabled again. The operator's [air-gap setting](operations.md#air-gap-mode)
-overrides every case.
+to the provider's retention. Pandect retains the private search index and
+reconciles changes against that same index on reactivation. The operator's
+[air-gap setting](operations.md#air-gap-mode) overrides every case.
+
+The owner can separately choose **Delete search index**, review the current
+Cloudflare destination and confirm. This stops semantic search immediately while
+preserving local records and exact search. **Remote deletion pending** remains
+visible until Cloudflare confirms removal. A blocked transfer waits for permission.
+If services are on, turn them off and back on to request a fresh index. If they
+are already off, enable them to rebuild. Repeated saves cannot create a second
+replacement. Older staging copies need separate operator review.
 
 On upgrade, Pandect retains earlier destination approvals as history. Resubmit
 unfinished external work if its old approval no longer matches the current

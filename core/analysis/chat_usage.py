@@ -60,7 +60,7 @@ class Reservation:
         turn.save(update_fields=["model_usage"])
 
 
-def reserve(turn, purpose, size, *, output_limit=0, input_bound=None):
+def reserve(turn, purpose, size, *, output_limit=0, input_bound=None, execution=None):
     """Serialize reservations across dispatch, crash recovery and transport retries."""
     if turn is None:
         return None
@@ -110,10 +110,8 @@ def reserve(turn, purpose, size, *, output_limit=0, input_bound=None):
             }
         )
         entry = entries[-1]
-        provider, model = (
-            turn.execution.get("provider", ""),
-            turn.execution.get("model", ""),
-        )
+        route = turn.execution if execution is None else execution
+        provider, model = route.get("provider", ""), route.get("model", "")
         entry.update(provider=provider, model=model)
         rates = settings.PANDECT_AI_PRICES_USD_PER_MILLION.get(f"{provider}/{model}")
         if rates:

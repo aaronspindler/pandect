@@ -23,7 +23,6 @@ from core.analysis.catalogue import (
 )
 from core.analysis.navigation import add_finding_returns
 from core.analysis.published import EARLIER_IDENTIFIER_CANDIDATES
-from core.case_search.discovery import discover
 from core.models import AnalysisFindingSource
 
 IDENTIFIERS = {
@@ -72,12 +71,7 @@ def connections(request, case_id):
     form = IdentifierForm(request.GET, case=case)
     valid = form.is_valid()
     filters = form.cleaned_data if valid else {}
-    findings = finding_queryset(
-        case, {key: value for key, value in filters.items() if key != "q"}
-    ).exclude(match_kind="")
-    results = discover(case, request.user, filters.get("q"), kind="finding")
-    if filters.get("q") and not results.notice:
-        findings = findings.filter(pk__in=results.findings)
+    findings = finding_queryset(case, filters).exclude(match_kind="")
     if filters.get("identifier_type"):
         findings = findings.filter(match_kind=filters["identifier_type"])
     if not valid:
@@ -117,7 +111,6 @@ def connections(request, case_id):
     )
     context = case_context(case, request.user) | {
         "nav_section": "connections",
-        "search_notice": results.notice,
         "form": form,
         "filters": filters,
     }

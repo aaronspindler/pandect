@@ -14,8 +14,9 @@ evidence in private cases, collaborate, and trace findings to their sources.
 - Invite collaborators with viewer or editor access to each case.
 - Organize people and vehicles, and explore recorded events in a chronology.
 
-Core case work needs no AI credentials or subscription. Configured external
-services provide [passage search within and across eligible cases](docs/cloudflare-search.md),
+[Search one case](docs/cloudflare-search.md) for every literal match in its
+saved text without AI credentials or a subscription. Configured external
+services add related passages,
 [model analysis](docs/analysis.md#use-external-ai), and
 [cited Evidence chat](docs/analysis.md#evidence-chat). Case owners can
 [turn external services off](docs/cases.md#external-ai-and-hosted-search).

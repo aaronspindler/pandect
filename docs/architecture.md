@@ -186,11 +186,17 @@ for schema compatibility.
 
 `core.case_search.policy` checks access to the current index before interactive
 and background searches. `core.case_search.notices` owns the messages readers see.
-Cloudflare AI Search owns passage retrieval, matching and indexing. PostgreSQL
-stores the per-case private instance identity, versioned sync inventory and
-durable cleanup work. Each hit must match the current case, retained source
-version and archive state before its text can leave Django. Case Search and
-Evidence chat require configured services and enabled external processing.
+The shared case reader resolves eligible fields, provenance and source anchors
+against PostgreSQL. Local literal search verifies original character offsets
+and binds resumable counts to collection revisions. Collection filters and
+exact matches remain available offline.
+
+When enabled, Cloudflare AI Search ranks derived passages from one private
+instance per case. PostgreSQL stores the source map, passage versions, opaque
+item identities and durable delivery and cleanup work. Django verifies each
+hit against current access, source revisions and archive state. Disabling
+external services retains the remote index. Explicit removal fences that
+instance against late deliveries.
 
 The investigation Worker uses one Durable Object per Evidence chat turn to choose and
 sequence tools. Django enforces the turn's cutoff, permissions, execution budget

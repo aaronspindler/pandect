@@ -1,5 +1,7 @@
 """Resolve and annotate exact, currently readable case items."""
 
+from functools import partial
+
 from django.core.exceptions import PermissionDenied
 from django.db import transaction
 from django.http import Http404
@@ -9,8 +11,10 @@ from django.utils import timezone
 
 from cases.permissions import get_case
 from core.analysis.important import finding_target
+from core.analysis.source_resolution import SourceResolutionCache
 from core.evidence.queries import get_evidence
 from core.evidence.types import KIND_LABELS
+from core.evidence_chat import corpus
 from core.evidence_chat.services import reply_available
 from core.models import AnalysisResult, ImportantItem, ImportantNote
 from core.models.chat import ChatTurn
@@ -31,11 +35,12 @@ def evidence_target(case, kind, evidence, *, title=None):
     }
 
 
-def _item_target(case, item):
+def _item_target(case, item, *, check_files=True):
     if item.chat_turn_id:
-        return reply_target(case, item.chat_turn)
+        return reply_target(case, item.chat_turn, check_files=check_files)
     if item.finding_result_id:
-        return finding_target(case, item.finding_result, item.item_index)
+        cache = SourceResolutionCache(case, active_only=True, check_files=check_files)
+        return finding_target(case, item.finding_result, item.item_index, cache=cache)
     evidence = get_evidence(case, item.evidence_kind, item.evidence_id)
     if evidence.is_archived:
         raise Http404("Restore this evidence to open its notes.")
@@ -45,11 +50,12 @@ def _item_target(case, item):
     return evidence_target(case, item.evidence_kind, evidence, title=title)
 
 
-def reply_target(case, turn):
+def reply_target(case, turn, *, check_files=True):
     if turn.case_id != case.pk or turn.chat.case_id != case.pk:
         raise Http404("Reply unavailable.")
     turn.case = case
-    if not reply_available(turn):
+    read = None if check_files else partial(corpus.read_saved_window, check_files=False)
+    if not reply_available(turn, read=read, for_annotation=True):
         raise Http404("Reply unavailable.")
     return {
         "title": turn.question,
@@ -108,13 +114,13 @@ def set_reply_mark(actor, case_id, turn_id, *, action):
     return target["url"]
 
 
-def read_note_item(case, item_id):
+def read_note_item(case, item_id, *, check_files=True):
     item = get_object_or_404(
         ImportantItem.objects.select_related("chat_turn__chat", RESULT_RELATION),
         case=case,
         pk=item_id,
     )
-    return item, _item_target(case, item)
+    return item, _item_target(case, item, check_files=check_files)
 
 
 @transaction.atomic

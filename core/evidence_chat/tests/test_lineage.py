@@ -100,9 +100,19 @@ class SourceLineageTests(EvidenceTestMixin, TestCase):
             )
         with indexed(self.case, [("original", "text-message", first.pk)]):
             cutoff = timezone.now()
-            ((locator, _),) = search(
-                self.case, self.owner, "Synthetic dispatch", through=cutoff
+            passages = search(
+                self.case,
+                self.owner,
+                "Synthetic dispatch",
+                through=cutoff,
+                chat_scope=True,
             )
+            self.assertEqual(
+                [loc["evidence_id"] for loc, _ in passages],
+                [str(first.pk), str(second.pk)],
+            )
+            locator, start = passages[0]
+            self.assertEqual(start, 0)
             self.assertTrue(locator["hosted_metadata"])
             linked = linked_materials(
                 self.case, locator, "Who responded?", through=cutoff, filters={}

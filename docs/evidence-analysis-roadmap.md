@@ -11,9 +11,11 @@ abstention. Retain model/runtime identities; measure interpretation separately
 from quotation agreement. Implementation and mocked tests do not establish quality.
 
 Evaluate paraphrases, negation, ambiguous references and irrelevant hits on
-representative sanitized cases. Current [search](cloudflare-search.md) retrieves
-source-linked passages per case, including on the All cases page. Future work
-includes broader event-date inference, entity resolution and graph exploration.
+representative sanitized cases. [Case search](cloudflare-search.md) finds
+literal matches and related passages within the open case. Use the
+[retrieval exercise](validation.md#case-search-qualification) to check whether
+each result leads to the right source. Future work includes broader event-date
+inference, entity resolution and graph exploration.
 
 **Complete when:** investigators can inspect sources for every candidate link or
 summary claim and reject suggestions without changing originals. Unavailable

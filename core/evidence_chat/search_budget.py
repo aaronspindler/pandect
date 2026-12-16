@@ -1,4 +1,4 @@
-"""Bound source verification for historical saved selections."""
+"""Bound local chat queries and verification of historical selections."""
 
 from contextlib import contextmanager
 from time import monotonic

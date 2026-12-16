@@ -143,6 +143,9 @@ def _claim(case_id, turn_id, token, revision, operation):
     if str(turn.delivery_token) != token or turn.status != "running":
         raise Http404
     needed = turn.plan.get("stage", "start")
+    if needed == "count":
+        # Only Pandect's local queue can resume a literal count.
+        raise Http404
     if needed == "decide":
         needed = "act" if turn.plan.get("agent_decision") else "model"
     if (

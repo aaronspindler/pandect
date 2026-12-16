@@ -141,6 +141,16 @@ class MarketingSearchTests(SimpleTestCase):
                     html=True,
                 )
 
+    def test_search_availability_and_retention_are_visible(self):
+        features = self.client.get(reverse("marketing:evidence"))
+        self.assertContains(features, "Pandect counts exact matches locally.")
+        self.assertContains(features, "unless you choose Local only")
+        self.assertNotContains(features, "search across eligible cases")
+        trust = self.client.get(reverse("marketing:trust"))
+        self.assertContains(trust, "all eligible text and filtering metadata")
+        self.assertContains(trust, "The private search index stays with Cloudflare.")
+        self.assertContains(trust, "request deletion separately")
+
     def test_self_hosting_links_to_setup_and_operations(self):
         response = self.client.get(reverse("marketing:self_hosting"))
         for url in (

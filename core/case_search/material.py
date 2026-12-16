@@ -3,17 +3,21 @@
 from collections import defaultdict
 from datetime import datetime
 
-from django.db.models.functions import Coalesce
+from django.db.models import Count, Exists, OuterRef, Value
+from django.db.models.functions import Coalesce, JSONArray, JSONObject
 from django.urls import reverse
 
-from core.analysis.published import archived_result_ids
+from core.analysis.published import PASSAGE_OPERATIONS, archived_result_ids
 from core.evidence.queries import active_at_cutoff, scoped_evidence
 from core.evidence.source_clocks import message_event_clock
-from core.evidence.types import KIND_LABELS
+from core.evidence.types import CALL_KINDS, FILE_KINDS, KIND_LABELS
 from core.evidence_chat import corpus
+from core.models import AnalysisRun, HostedSearchItem, HostedSearchSource
 from socialmedia.models import SocialAccount
 
+from . import annotations, conversations
 from .cloudflare import HostedSearchError
+from .retained import retained_passages
 from .sources import dated, sources
 
 RECORDS = {
@@ -40,6 +44,7 @@ def surfaces():
         ("social", "person"),
         ("report", ""),
         ("trip", "possible-trip"),
+        *((key, "") for key in annotations.TYPES),
     )
 
 
@@ -51,6 +56,8 @@ def message_search_date(case, *, through=None):
 
 def event_dates(case, source, locator):
     """Use the same primary date or trip interval as the case's structured filters."""
+    if "dates" in locator:
+        return locator["dates"]
     if source.surface == "trip":
         return tuple(
             datetime.fromisoformat(locator[key]) for key in ("start_at", "end_at")
@@ -74,11 +81,19 @@ def event_dates(case, source, locator):
 
 
 def rows(case, surface, kind, through=None):
+    if surface in annotations.TYPES:
+        return annotations.rows(case, surface, through)
     if surface == "report":
         from core.evidence_chat.analysis_reports import eligible_results
 
-        qs = eligible_results(case).exclude(
-            run__operation__in=("evidence_chat", "narrative_relationships")
+        # Large reports cite a sample. Check the full input manifest before
+        # reading or uploading a report, including uncited imported children.
+        qs = (
+            eligible_results(case)
+            .exclude(run__operation__in=("evidence_chat", "narrative_relationships"))
+            .exclude(
+                pk__in=archived_result_ids(case, through=through, include_imports=True)
+            )
         )
         return qs.filter(created_at__lte=through) if through else qs
     if surface == "trip":
@@ -93,19 +108,118 @@ def rows(case, surface, kind, through=None):
         qs = dated(sources(case, kind))
         return qs.filter(updated_at__lte=through) if through else qs
     qs = corpus.rows(case, surface, kind, False, through)
-    if surface == "finding":
-        return qs.exclude(result__run__operation="narrative_relationships")
     if surface == "passage":
-        return qs.exclude(result_id__in=archived_result_ids(case))
+        return qs.exclude(
+            result_id__in=archived_result_ids(
+                case, through=through, include_imports=True
+            )
+        )
     return qs
+
+
+def missing_files(qs, case, kind, surface, through):
+    """Classify each eligible file before matching text, once across all versions."""
+    if surface != "attachment" and (surface != "original" or kind not in FILE_KINDS):
+        return 0, 0, 0
+    if surface == "attachment":
+        qs = qs.filter(transcript="")
+    if not qs.exists():
+        return 0, 0, 0
+    passages = (
+        retained_passages(case, kind)
+        .filter(result__run__operation__in=PASSAGE_OPERATIONS, text__regex=r"\S")
+        .exclude(
+            result_id__in=archived_result_ids(
+                case, through=through, include_imports=True
+            )
+        )
+    )
+    if through:
+        passages = passages.filter(result__created_at__lte=through)
+    target = {"kind": Value(kind), "sha256": OuterRef("sha256")}
+    if surface == "attachment":
+        parent = "phone_call" if kind == "phone-call" else "facetime"
+        passages = passages.filter(
+            attachment_id=OuterRef("pk"),
+            evidence_id=OuterRef(parent),
+            evidence_sha256=OuterRef(f"{parent}__sha256"),
+        )
+        target.update(attachment_id=OuterRef("pk"), evidence_id=OuterRef(parent))
+    else:
+        passages = passages.filter(
+            evidence_id=OuterRef("pk"),
+            evidence_sha256=OuterRef("sha256"),
+            attachment_id=None,
+        )
+        target["evidence_id"] = OuterRef("pk")
+    failures = AnalysisRun.objects.filter(
+        case=case,
+        operation__in=PASSAGE_OPERATIONS,
+        status="failed",
+        inputs__contains=JSONArray(JSONObject(**target)),
+    )
+    if through:
+        failures = failures.filter(created_at__lte=through)
+    # A complete alternative supersedes the coverage gap, but every retained
+    # passage remains searchable. Failed attempts qualify only missing text.
+    complete = passages.filter(result__run__status="complete")
+    incomplete = qs.filter(~Exists(complete))
+    groups = (
+        incomplete.order_by()
+        .values(has_text=Exists(passages))
+        .annotate(total=Count("pk"), failed=Count("pk", filter=Exists(failures)))
+    )
+    missing = failed = partial = 0
+    for group in groups:
+        if group["has_text"]:
+            partial += group["total"]
+        else:
+            missing += group["total"]
+            failed += group["failed"]
+    return missing, failed, partial
+
+
+def extraction_coverage(case):
+    totals = {
+        "missing_extractions": 0,
+        "failed_extractions": 0,
+        "partial_extractions": 0,
+    }
+    for surface, kinds in (("original", FILE_KINDS), ("attachment", CALL_KINDS)):
+        for kind in kinds:
+            missing, failed, partial = missing_files(
+                rows(case, surface, kind), case, kind, surface, None
+            )
+            totals["missing_extractions"] += missing
+            totals["failed_extractions"] += failed
+            totals["partial_extractions"] += partial
+    return totals
 
 
 def source_count(case):
     """Count the worker's discovery inventory before passage preparation."""
-    first, *others = (
-        rows(case, surface, kind).order_by().values_list("pk", flat=True)
-        for surface, kind in surfaces()
-    )
+
+    def candidates(surface, kind):
+        records = rows(case, surface, kind)
+        if surface == "note":
+            # A completed reply may have lost a dependency. Preparation
+            # resolves its citations in bounded batches. Keep unexamined
+            # notes in scope but exclude those it has already withdrawn.
+            windows = HostedSearchItem.objects.filter(source_id=OuterRef("pk")).exclude(
+                status="delete"
+            )
+            withheld = HostedSearchSource.objects.filter(
+                ~Exists(windows),
+                index__case_key=case.pk,
+                index__retired=False,
+                index__r2_bucket="",
+                surface="note",
+                dirty=False,
+            )
+            records = records.exclude(pk__in=withheld.values("source_key"))
+        return records.order_by().values_list("pk", flat=True)
+
+    first, *others = (candidates(surface, kind) for surface, kind in surfaces())
     # Each surface is separate work, even if two surfaces share a UUID.
     return first.union(*others, all=True).count()
 
@@ -117,10 +231,38 @@ def _read(
     through=None,
     filters=None,
     *,
-    omit_record_notes=False,
     chat_scope=False,
+    window=WINDOW,
+    local=False,
 ):
     surface, kind = source.surface, source.kind
+    if (surface, kind) == conversations.MESSAGE and hasattr(source, "group_members"):
+        members = list(
+            source.group_members.filter(
+                index_id=source.index_id,
+                surface=surface,
+                kind=kind,
+            ).values_list("source_key", flat=True)[: conversations.MAX_MESSAGES]
+        )
+        if members:
+            return (
+                None
+                if start
+                else conversations.read(
+                    case, source, members, through, filters, chat_scope
+                )
+            )
+    if surface in annotations.TYPES:
+        return annotations.read(
+            case,
+            surface,
+            source.source_key,
+            start,
+            window,
+            through=through,
+            filters=filters,
+            check_files=not local,
+        )
     qs = rows(case, surface, kind, through).filter(pk=source.source_key)
     if surface == "report":
         from core.evidence_chat.analysis_reports import read_analysis_material
@@ -134,7 +276,13 @@ def _read(
         if not qs.exists():
             return None
         return read_analysis_material(
-            case, source.source_key, start, WINDOW, through=through, strict_storage=True
+            case,
+            source.source_key,
+            start,
+            window,
+            through=through,
+            strict_storage=not local,
+            check_files=not local,
         )
     if filters and surface not in ("record", "social", "trip"):
         from core.evidence_chat.search_scope import scope_rows
@@ -198,16 +346,14 @@ def _read(
         if not qs.exists():
             return None
         return read_trip_material(
-            case, source.source_key, start, WINDOW, through=through
+            case, source.source_key, start, window, through=through
         )
     if surface in ("record", "social"):
         row = qs.first()
         if row is None:
             return None
-        return record_material(
-            case, surface, kind, row, start, WINDOW, omit_notes=omit_record_notes
-        )
-    item = corpus.clipped(qs, corpus.body_field(surface, kind), start, WINDOW).first()
+        return record_material(case, surface, kind, row, start, window)
+    item = corpus.clipped(qs, corpus.body_field(surface, kind), start, window).first()
     if item is None:
         return None
     found = corpus.material(
@@ -217,17 +363,18 @@ def _read(
         item,
         False,
         start,
-        WINDOW,
+        window,
         through=through,
         hosted_metadata=True,
-        strict_storage=True,
+        literal=True,
+        strict_storage=not local,
+        check_files=not local,
     )
     if found and filters and surface == "finding":
         if filters.get("record_type") not in (
             None,
             "",
             "finding",
-            found.locator["kind"],
         ):
             return None
     return found
@@ -249,7 +396,8 @@ def record_material(case, surface, kind, row, start, size, *, omit_notes=False):
     details = [(f.replace("_", " "), getattr(row, f)) for f in fields]
     if surface == "social" or kind == "poi":
         details.insert(0, ("Reported person", str(row.person)))
-    suffix = corpus.lines(details)
+    ranges = []
+    suffix = corpus.lines(details, value_ranges=ranges)
     url = reverse(route, args=(case.pk, key)) + (
         "#social-accounts" if surface == "social" else ""
     )
@@ -262,6 +410,7 @@ def record_material(case, surface, kind, row, start, size, *, omit_notes=False):
         label,
         url,
         version=[surface, str(key), str(row.updated_at)],
+        value_ranges=ranges,
         suffix=suffix,
         start=start,
         size=size,
@@ -303,8 +452,9 @@ def read(
     through=None,
     filters=None,
     *,
-    omit_record_notes=False,
     chat_scope=False,
+    window=WINDOW,
+    local=False,
 ):
     try:
         found = _read(
@@ -313,8 +463,9 @@ def read(
             start,
             through,
             filters,
-            omit_record_notes=omit_record_notes,
             chat_scope=chat_scope,
+            local=local,
+            window=window,
         )
     except OSError:
         # Only a conclusive negative read may retire a passage receipt.
@@ -325,18 +476,15 @@ def read(
             dependencies[ref["kind"]].add(ref["id"])
         for kind, ids in dependencies.items():
             originals = scoped_evidence(case, kind).filter(pk__in=ids)
-            if through:
-                originals = active_at_cutoff(originals, kind, through)
-            else:
-                originals = originals.filter(is_archived=False)
+            originals = active_at_cutoff(originals, kind, through)
             if originals.count() != len(ids):
                 return None
     return found
 
 
-def current_upload(case, item):
+def current_upload(case, item, *, local=False):
     """Build the upload only while this receipt still represents the case passage."""
-    found = read(case, item.source, item.start)
+    found = read(case, item.source, item.start, local=local)
     if (
         not found
         or found.locator["version"] != item.version
@@ -359,12 +507,15 @@ def current_upload(case, item):
 
 
 def matches_passage(case, item, row):
+    return matches_upload(current_upload(case, item), row)
+
+
+def matches_upload(upload, row):
     """Compare a completed listing with the canonical upload and its search filters."""
     metadata = row.get("metadata")
     size = row.get("file_size")
     if not isinstance(metadata, dict) or type(size) is not int or size < 0:
         raise HostedSearchError("search_response_invalid")
-    upload = current_upload(case, item)
     if upload is None:
         return False
     _, text, expected = upload
@@ -384,6 +535,7 @@ def matches_passage(case, item, row):
 
 def kind_label(locator):
     return {
+        **annotations.TYPES,
         "report": "Saved analysis",
         "finding": "Finding",
         "passage": "Extracted passage",

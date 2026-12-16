@@ -167,9 +167,9 @@
   "features": {
     "id": "features",
     "title": "Investigation and analysis tools",
-    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Compare accounts, trace timelines, map recorded activity, and share selected evidence. With configured services on for the case, use AI to search case material, ask questions with cited answers, read scans, and transcribe audio.",
+    "intro": "Bring documents, messages, recordings, photos, and location data into one case. Search for exact wording, compare accounts, trace timelines, and share selected evidence. With configured services on for the case, find related passages, ask questions with cited answers, read scans, and transcribe audio.",
     "seo_title": "Investigation tools, evidence analysis and Case Chat · Pandect",
-    "seo_description": "Explore tools for timelines, conversation comparison, vehicle maps, and evidence reports. See the setup for case search, cited AI answers, OCR, and transcription.",
+    "seo_description": "Explore local case search, timelines, conversation comparisons, vehicle maps, and evidence reports. Learn how to enable related passages and cited AI answers.",
     "workflow": {
       "title": "Work in a private case",
       "rows": [
@@ -256,16 +256,16 @@
           },
           {
             "label": "Find a passage across records",
-            "text": "With Case Search enabled, search for “Safety signs the release” and open matching material from the hold notice and the messages. You can also search across eligible cases you can access. Search uses a private Cloudflare index for each case with external services enabled."
+            "text": "Search this case for “Safety signs the release” to find the wording in the hold notice and messages. Pandect counts exact matches locally. When enabled, Cloudflare AI Search also looks for related passages unless you choose Local only."
           },
           {
             "label": "Ask a question about a case",
-            "text": "With the operator’s setup and external services on for the case, Case Chat can look for passages, compare accounts, and answer questions about a timeline. Follow its numbered citations to the original wording. Here, Dispatch’s question and Safety’s conditional reply give you two places to check the answer.",
+            "text": "With configured external services on for the case, Evidence chat can compare accounts and answer questions about a timeline. Follow its citations to Dispatch’s question and Safety’s conditional reply. Unreviewed AI suggestions appear as hypotheses.",
             "id": "case-chat"
           },
           {
             "label": "Revisit a saved answer",
-            "text": "Open a saved question-driven analysis about the Bay 4 reopening. Check the cited wording and look for a signed release before recording a clearance time. Use Case Chat for a new question."
+            "text": "Open a saved question-driven analysis about the Bay 4 reopening. Check the cited wording and look for a signed release before recording a clearance time. Use Evidence chat for a new question."
           }
         ],
         "links": [
@@ -383,20 +383,20 @@
         "title": "When could material leave my installation?",
         "heading_id": "processing-heading",
         "paras": [
-          "Configured services can run when the case allows them. You can read records, search within a conversation, and use built-in tools such as PDF text extraction with external services off."
+          "With external services off, you can still read records, search a case for exact wording, and use built-in tools such as PDF text extraction."
         ],
         "rows": [
           {
             "label": "Search across records",
-            "text": "When Cloudflare search is configured and external services are on for the case, eligible text and details can go into a private search index for that case. These can include passages, contact details and findings. Indexing leaves original files in their configured storage."
+            "text": "When Cloudflare AI Search is enabled, Pandect automatically sends all eligible text and filtering metadata to a private index for that case. This includes notes and unreviewed AI suggestions. Original files stay in their configured storage. Choose Local only to keep a search query in Pandect."
           },
           {
             "label": "AI questions, images and audio",
-            "text": "Case Chat sends the question and relevant case material to configured Cloudflare services. Reading text in a scan can send an image. Transcribing a recording can send audio."
+            "text": "Evidence chat sends the question and relevant case material to configured Cloudflare services. Reading text in a scan can send an image. Transcribing a recording can send audio."
           },
           {
             "label": "Turn external services off",
-            "text": "This stops new requests to optional external services for the case. Copies already sent may remain with providers. The installation’s storage settings still apply. Case members can still read records and saved results whose sources remain available."
+            "text": "This stops new requests to optional external services for the case. The private search index stays with Cloudflare. The case owner can request deletion separately in Case settings. Other providers may retain previously sent material. The installation’s storage settings still apply."
           }
         ],
         "links": [
@@ -458,7 +458,7 @@
         "id": "available",
         "title": "Available today",
         "paras": [
-          "Build timelines, compare conversations, map recorded vehicle activity, and share selected evidence with source references. With configured external services on for the case, search case material and ask Case Chat for answers with citations."
+          "Search exact wording within a case, build timelines, compare conversations, map vehicle activity, and share selected evidence. With configured external services on for the case, find related passages and ask Evidence chat for answers with citations."
         ],
         "links": [
           {
@@ -647,7 +647,7 @@
       {
         "title": "Choose which optional services to use",
         "paras": [
-          "You can create cases, read records and use built-in tools such as PDF text extraction with external services off. Case Search and Case Chat need configured Cloudflare services and external services on for the case.",
+          "You can create cases, search exact wording and extract PDF text with external services off. Related search and Evidence chat need configured Cloudflare services and external services on for the case.",
           "Case owners can turn external services off for a case. The operator can block optional external services across the installation, including external map imagery and address lookups."
         ],
         "links": [

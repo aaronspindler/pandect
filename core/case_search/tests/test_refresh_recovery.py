@@ -19,6 +19,7 @@ from core.models import (
     ExtractedPassage,
     HostedSearchIndex,
     HostedSearchItem,
+    HostedSearchRecheck,
     HostedSearchSource,
 )
 from core.tests.testing import EvidenceViewTestMixin
@@ -71,7 +72,7 @@ class SearchRefreshRecoveryTests(EvidenceViewTestMixin, TestCase):
             "now",
             return_value=attempted_at + timedelta(days=1, seconds=1),
         ):
-            lifecycle.receipt(item, response)
+            lifecycle.receipt(self.index, item, response)
         item.refresh_from_db()
         self.assertEqual(item.status, "error")
         self.assertEqual(item.attempt_started_at, attempted_at)
@@ -145,19 +146,34 @@ class SearchRefreshRecoveryTests(EvidenceViewTestMixin, TestCase):
             (completed.status, completed.remote_id), ("completed", "existing-completed")
         )
         self.assertEqual(
-            (failed.status, failed.remote_id), ("queued", "existing-error")
+            (failed.status, failed.remote_id), ("repair", "existing-error")
         )
         self.assertEqual(failed.available_at, failed_availability)
         self.assertIsNone(failed.attempt_started_at)
         self.assertEqual(uncertain.status, "recover")
         request.assert_not_called()
-        self.assertEqual(lifecycle.upload_file(self.index, failed)[0], failed.filename)
-        request.return_value = [
-            {"key": uncertain.filename, "id": "recovered-upload", "status": "completed"}
+        self.assertEqual(HostedSearchRecheck.objects.get(index=self.index).page, 1)
+        key, text, metadata = material.current_upload(self.case, uncertain)
+        request.side_effect = [
+            [
+                {
+                    "key": key,
+                    "id": "recovered-upload",
+                    "status": "completed",
+                    "chunks_count": 1,
+                    "file_size": len(text.encode()),
+                    "metadata": metadata,
+                }
+            ],
+            text.encode(),
         ]
         self.assertIsNone(lifecycle.upload_file(self.index, uncertain))
-        request.assert_called_once_with(
-            self.index, "GET", "/items?source=builtin&key=" + uncertain.filename
+        self.assertEqual(
+            [call.args[1:] for call in request.call_args_list],
+            [
+                ("GET", "/items?source=builtin&key=" + key),
+                ("GET", "/items/recovered-upload/download"),
+            ],
         )
         uncertain.refresh_from_db()
         self.assertEqual(

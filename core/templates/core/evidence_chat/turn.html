@@ -35,6 +35,7 @@
         {% endif %}
       {% elif row.withheld %}
         <p class="chat-answer">{{ row.withheld }}</p>
+        {% if row.count %}<a class="record-link" href="{{ row.count.url }}">Search current evidence locally</a>{% endif %}
       {% elif row.turn.status == 'complete' %}
         {% if row.answer.clarification %}
           <p><strong>Clarification requested</strong></p><p class="chat-answer">{{ row.answer.clarification }}</p>
@@ -43,7 +44,9 @@
           {% endif %}
         {% else %}
           {% if row.answer.summary %}<p class="chat-answer chat-answer-summary">{{ row.answer.summary }}</p>{% endif %}
+          {% if row.count %}{% include 'core/evidence_chat/count.html' %}{% endif %}
           {% for claim in row.claims %}
+          {% if claim.hypothesis %}<p class="chat-meta"><strong>Unreviewed AI hypothesis</strong> · {% if claim.quotes_original %}Check the original evidence before drawing a conclusion.{% else %}No original evidence was quoted for this claim.{% endif %}</p>{% endif %}
           <p class="chat-answer">{{ claim.text }} {% for ref in claim.references %}<a href="{% citation_link ref.citation.url row.url case.pk 'Back to reply' %}" aria-label="Reference {{ ref.number }}: {{ ref.citation.label }}">[{{ ref.number }}]</a>{% if not forloop.last %} {% endif %}{% endfor %}</p>
           {% if claim.references|length > 1 or claim.support.forwards or claim.support.partial %}{% if claim.support %}
           <p class="chat-meta">{{ claim.support.originals }} original record{{ claim.support.originals|pluralize }}{% if claim.support.partial %} in citation sample{% endif %}{% if claim.support.forwards %} · {{ claim.support.forwards }} marked forwarded{% endif %}{% if claim.support.repeated_wording %} · {{ claim.support.repeated_wording }} additional with identical wording{% endif %}</p>
@@ -52,8 +55,16 @@
           {% if row.turn.plan.inspected_excerpts %}<p class="chat-meta">{{ row.turn.plan.inspected_excerpts|length }} excerpt{{ row.turn.plan.inspected_excerpts|length|pluralize }} reviewed{% if row.turn.plan.ranked_scope_limited %} · Additional matches available{% endif %}{% if row.turn.plan.forward_copies_skipped %} · Identical forwarded copies grouped{% endif %}</p>{% endif %}
         {% endif %}
         {% if row.turn.plan.agent_version %}
+          {% if row.turn.plan.related_unverified %}<p class="chat-meta chat-coverage">Some related passages could not be verified and were omitted.</p>{% endif %}
+          {% if row.turn.plan.related_unavailable %}<p class="chat-meta chat-coverage">Related search was unavailable.</p>{% endif %}
+          {% if not row.count %}
+            {% if row.turn.plan.exact_unavailable %}<p class="chat-meta chat-coverage">Exact search was unavailable.</p>
+            {% elif row.turn.plan.exact_incomplete %}<p class="chat-meta chat-coverage">Exact search covered available text only.</p>{% endif %}
+          {% endif %}
           {% with coverage=row.turn.plan.coverage %}
             {% if coverage.queued or coverage.running or coverage.search_index == 'queued' or coverage.search_index == 'unprepared' %}<p class="chat-meta chat-coverage">Evidence still processing or indexing at cutoff.</p>{% endif %}
+            {% if coverage.search_index == 'queued' or coverage.search_index == 'unprepared' %}<p class="chat-meta chat-coverage">Related search covered only passages indexed by the cutoff.</p>
+            {% elif coverage.search_index == 'disabled_after_delete' %}<p class="chat-meta chat-coverage">Related search was off after an index deletion request.</p>{% endif %}
             {% if coverage.search_index == 'failed' %}<p class="chat-meta chat-coverage">Search indexing failed at cutoff. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% elif row.turn.plan.search_preparing and not coverage.search_index %}<p class="chat-meta chat-coverage">Some search passages were unavailable.</p>{% endif %}
             {% if coverage.failed or coverage.partial %}<p class="chat-meta chat-coverage">Checks at cutoff{% if coverage.failed %} · {{ coverage.failed }} failed check{{ coverage.failed|pluralize }}{% endif %}{% if coverage.partial %} · {{ coverage.partial }} partial check{{ coverage.partial|pluralize }}{% endif %}. <a href="{% url 'core:analysis:processing' case.pk %}">Inspect processing</a>.</p>{% endif %}
           {% endwith %}
@@ -63,6 +74,7 @@
           <ol class="chat-references">
           {% for reference in row.references %}<li>
             <a data-live-focus-key="reference-{{ forloop.counter }}" href="{% citation_link reference.url row.url case.pk 'Back to reply' %}">{{ reference.label }}</a>
+            {% if reference.origin %}<span class="chat-meta"> · {{ reference.origin }}</span>{% endif %}
             {% if reference.original_url %}<a class="record-link" data-live-focus-key="original-{{ forloop.counter }}" href="{% citation_link reference.original_url row.url case.pk 'Back to reply' %}">Open original record</a>{% endif %}
             <blockquote>{{ reference.quote }}</blockquote>
           </li>{% endfor %}
@@ -115,6 +127,8 @@
         {% if row.turn.mode == 'full' %}
         <p class="chat-meta">{% if row.turn.started_at %}Review started <time datetime="{{ row.turn.started_at|date:'c' }}">{{ row.turn.started_at|date:'j M Y, H:i T' }}</time>. {% endif %}Reviewed {{ row.turn.reviewed }} of {{ row.turn.total }} source entries.</p>
         {% endif %}
+      {% elif row.turn.plan.stage == 'count' %}
+        <p role="status">Searching locally for “{{ row.turn.plan.exact_count.query }}” · {{ row.turn.plan.count_scanned }} candidate record{{ row.turn.plan.count_scanned|pluralize }} checked so far.</p>
       {% endif %}
       {% if row.activity %}{% include 'core/evidence_chat/activity.html' %}{% endif %}
     </div>

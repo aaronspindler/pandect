@@ -32,6 +32,7 @@ from core.analysis.readiness import (
 )
 from core.analysis.source_picker import CALL_RECORDING_OPERATIONS, EXTRACTIONS_BY_KIND
 from core.analysis.sources import selection
+from core.case_search.discovery import literal_query, related_sources
 from core.evidence.navigation import collection_return_params
 from core.evidence.queries import get_evidence
 from core.evidence.types import CALL_KINDS, KIND_LABELS
@@ -290,7 +291,11 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     )
     posted, browse = _posted_selection(request, assignments)
     navigation = posted if posted is not None else request.GET
-    query = "" if fixed else navigation.get("q", "")[:200]
+    query = "" if fixed else literal_query(navigation.get("q", ""))
+    local_only = navigation.get("local_only") == "1"
+    related = None
+    if browse == "search" and query and not local_only:
+        related = related_sources(case, request.user, query)
     form, reset_source_page = _source_form(
         posted,
         browse,
@@ -300,6 +305,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
         case=case,
         operation=operation,
         query=query,
+        related=related,
         evidence=origin.evidence if fixed else None,
         selected_sources=(exact_source,) if exact_source else (),
         **_source_navigation(navigation, browse),
@@ -313,6 +319,7 @@ def _source_picker(request, case, operation, origin, chooser_params, assignments
     context = {
         "form": form,
         "query": query,
+        "local_only": local_only,
         "fixed_source": fixed,
         "source_page_reset": reset_source_page and source_update,
         "case_sources_url": reverse(
@@ -389,9 +396,16 @@ def _source_context(form, operation, assignments, *, posted):
     }
     source_options = []
     current_sources = dict(form.source_page)
+    show_related = bool(form.related_choices)
     for choice in form["sources"]:
         token = str(choice.data["value"])
-        if assignments or token in current_sources:
+        if token in form.related_choices or token in current_sources:
+            group, match = form.matches.choice_match(token, form.related)
+            show_related |= group == "Related sources"
+            choice.data.update(group=group, match=match)
+        else:
+            choice.data["group"] = "Selected on other pages"
+        if assignments or token in current_sources or token in form.related_choices:
             if choice.data["selected"]:
                 choice.data["assignment"] = assignments_by_source.get(token, "auto")
             source_options.append(
@@ -411,6 +425,7 @@ def _source_context(form, operation, assignments, *, posted):
         ),
         "search_notice": form.search_notice,
         "source_options": source_options,
+        "show_related": show_related,
         "operation": operation,
         "operation_label": OPERATIONS[operation].label,
         "input_guidance": INPUT_GUIDANCE.get(operation, ""),

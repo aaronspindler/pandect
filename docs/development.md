@@ -116,9 +116,12 @@ For independent capacity, start one worker process per queue with its own
 ## Configuration
 
 [`.env.example`](../.env.example) enables local debug and lists the required
-secrets and optional Cloudflare settings. New cases begin with External AI off.
-See [external AI configuration](analysis.md#external-ai-configuration) to enable
-search, chat, or model processing.
+secrets and optional Cloudflare settings. New cases can use configured
+external services. Imported cases start with external services off. The
+direct search route defaults to off, and local case search works without it.
+See [private search](cloudflare-search.md)
+to qualify direct uploads and [external AI configuration](analysis.md#external-ai-configuration)
+to enable chat or model processing.
 
 | Variable | Behavior |
 | --- | --- |

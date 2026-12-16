@@ -4,7 +4,8 @@ from datetime import timedelta
 from itertools import batched
 
 from django.db import transaction
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Exists, Max, Min, OuterRef, Q
+from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from cases.external import external_services_allowed
@@ -16,26 +17,25 @@ from core.models import (
     HostedSearchRefresh,
     HostedSearchSource,
 )
-from core.task_delivery import TaskDelivery, TaskStatus
 
-from . import r2
-from .cloudflare import configured_destination
+from . import material
+from .cloudflare import configured_destination, inventory_capacity
 from .lifecycle import (
     case_setting_changed,
     changed,
     enqueue,
     exhausted_deletions,
     insert_sources,
+    invalidate_reply_notes,
     needs_wakeup,
     reset_delete_retries,
+    resume_interrupted,
     retire,
     sync_index,
 )
 from .material import rows, source_count, surfaces
 from .notices import NOTICES
 from .policy import authorize
-
-CLAIM_GRACE = timedelta(minutes=5)
 
 
 def add_sources(case_id, source, ids):
@@ -56,7 +56,7 @@ def refresh_vehicle_trips(case, vehicle_ids):
 
     index = (
         HostedSearchIndex.objects.select_for_update()
-        .filter(case_key=case.pk, retired=False)
+        .filter(case_key=case.pk, retired=False, r2_bucket="")
         .first()
     )
     if not index:
@@ -87,18 +87,21 @@ def refresh_vehicle_trips(case, vehicle_ids):
     for chunk in batched(current.iterator(chunk_size=500), 500, strict=False):
         has_current = True
         insert_sources(index, "trip", "possible-trip", chunk, refresh=False)
+    notes = invalidate_reply_notes(index)
     if removed and index.status == "failed":
         index.failures = 0
         enqueue(index)
-    elif (removed or has_current) and needs_wakeup(index):
+    elif (removed or has_current or notes) and needs_wakeup(index):
         enqueue(index)
 
 
 def result_published(result):
-    if result.run.operation in ("evidence_chat", "narrative_relationships"):
+    if result.run.operation == "evidence_chat":
         return
     index_id = (
-        HostedSearchIndex.objects.filter(case_key=result.case_id, retired=False)
+        HostedSearchIndex.objects.filter(
+            case_key=result.case_id, retired=False, r2_bucket=""
+        )
         .values_list("pk", flat=True)
         .first()
     )
@@ -152,11 +155,18 @@ def search_index_state(case):
     """Read the current index and recheck state without scanning passages."""
     index = None
     enabled = external_services_allowed(case)
-    if enabled:
+    if case.search_index_deleted:
+        return None, "disabled_after_delete", ""
+    if enabled and (destination := configured_destination()):
         index = (
             HostedSearchIndex.objects.filter(
-                case_key=case.pk, retired=False, revision=case.external_ai_revision
+                case_key=case.pk,
+                retired=False,
+                r2_bucket="",
+                revision=case.external_ai_revision,
+                **destination,
             )
+            .exclude(status="paused")
             .select_related("recheck")
             .first()
         )
@@ -170,6 +180,24 @@ def search_index_state(case):
     ):
         status, code = "queued", ""
     return index, status, code
+
+
+def indexed_sources(index):
+    """Count each clean member only after every current leader window is usable."""
+    sources = HostedSearchSource.objects.filter(index=index, dirty=False)
+    windows = HostedSearchItem.objects.filter(source_id=OuterRef("pk")).exclude(
+        status="delete"
+    )
+    complete = sources.filter(
+        Exists(windows),
+        ~Exists(windows.exclude(status__in=("completed", "check"))),
+        group_leader__isnull=True,
+    )
+    return (
+        sources.alias(leader=Coalesce("group_leader_id", "pk"))
+        .filter(leader__in=complete.values("pk"))
+        .count()
+    )
 
 
 def search_index_status(case, *, count_passages=True):
@@ -192,14 +220,38 @@ def search_index_status(case, *, count_passages=True):
             sources_in_scope = source_count(case)
             # These are local passage receipts. Discovery may still add to them.
             counts = items.aggregate(
-                documents=Count("source_id", filter=indexed, distinct=True),
+                desired=Count("pk", filter=~Q(status="delete")),
                 passages=Count("pk", filter=indexed),
-                awaiting_upload=Count("pk", filter=Q(status__in=("queued", "recover"))),
+                awaiting_upload=Count(
+                    "pk", filter=Q(status__in=("queued", "recover", "repair"))
+                ),
                 indexing=Count("pk", filter=Q(status="poll")),
                 rechecking=Count("pk", filter=Q(status="check")),
                 failed=Count("pk", filter=Q(status="error") | exhausted_deletions()),
                 pending_removal=Count("pk", filter=Q(status="delete")),
                 checked_at=Max("checked_at", filter=~Q(status="delete")),
+                oldest_pending_at=Min(
+                    "available_at",
+                    filter=Q(status__in=("queued", "recover", "repair", "poll")),
+                ),
+            )
+            counts["verification_excess"] = max(
+                0, counts["desired"] - inventory_capacity()
+            )
+            counts["documents"] = indexed_sources(index)
+            counts.update(material.extraction_coverage(case))
+            counts["progressed_at"] = index.progressed_at
+            last_progress = max(
+                (
+                    stamp
+                    for stamp in (index.progressed_at, counts["oldest_pending_at"])
+                    if stamp
+                ),
+                default=None,
+            )
+            counts["stalled"] = bool(
+                counts["oldest_pending_at"]
+                and last_progress < timezone.now() - timedelta(hours=1)
             )
             counts["preparing"] = status == "queued" and (
                 index.phase < len(surfaces())
@@ -212,9 +264,12 @@ def search_index_status(case, *, count_passages=True):
         "status": status,
         "label": {
             "disabled": "External services are off for this case or installation.",
+            "disabled_after_delete": "Private search is off after a deletion request.",
             "unprepared": "The private search instance is awaiting preparation.",
             "queued": "Cloudflare search indexing is in progress.",
-            "ready": "Cloudflare search is ready.",
+            "ready": "Cloudflare search is ready."
+            if index and index.provisioned
+            else "No eligible text for semantic search yet.",
             "failed": "Cloudflare search indexing needs attention.",
         }[status],
         "reason": reason,
@@ -233,7 +288,7 @@ def search_index_status(case, *, count_passages=True):
 def nudge_case_search(case, actor, token):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
-    if not external_services_allowed(case):
+    if case.search_index_deleted or not external_services_allowed(case):
         return False
     # Workers hold this lock throughout each step, including provider requests.
     index = (
@@ -242,6 +297,7 @@ def nudge_case_search(case, actor, token):
             Q(status="queued") | Q(recheck__page=0),
             case_key=case.pk,
             retired=False,
+            r2_bucket="",
             revision=case.external_ai_revision,
             token=token,
         )
@@ -250,22 +306,7 @@ def nudge_case_search(case, actor, token):
     if not index:
         return False
     authorize(case, index)
-    if TaskDelivery.objects.filter(
-        Q(status=TaskStatus.READY)
-        | Q(
-            status=TaskStatus.RUNNING,
-            started_at__gte=timezone.now() - CLAIM_GRACE,
-        ),
-        task_path=sync_index.module_path,
-        args_kwargs={"args": [str(index.pk), str(index.token)], "kwargs": {}},
-    ).exists():
-        return False
-    # A lost delivery may have uploaded successfully before its receipt committed.
-    HostedSearchItem.objects.filter(source__index=index, status="queued").update(
-        status="recover"
-    )
-    enqueue(index)
-    return True
+    return resume_interrupted(index)
 
 
 @transaction.atomic
@@ -273,9 +314,13 @@ def recheck_case_search(case, actor, index_id):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
     index = HostedSearchIndex.objects.filter(
-        pk=index_id, case_key=case.pk, revision=case.external_ai_revision, retired=False
+        pk=index_id,
+        case_key=case.pk,
+        revision=case.external_ai_revision,
+        retired=False,
+        r2_bucket="",
     ).first()
-    if not external_services_allowed(case) or not index:
+    if case.search_index_deleted or not external_services_allowed(case) or not index:
         return False
     authorize(case, index)
     _, created = HostedSearchRecheck.objects.get_or_create(index=index)
@@ -299,31 +344,26 @@ def resume_case_search(case, actor):
         .filter(
             case_key=case.pk,
             retired=False,
+            r2_bucket="",
             revision=case.external_ai_revision,
             status="failed",
         )
         .first()
     )
-    if not index or not external_services_allowed(case):
+    if case.search_index_deleted or not index or not external_services_allowed(case):
         return False
     authorize(case, index)
-    if index.r2_bucket and index.r2_sync.get("batch"):
-        from .recheck import restart
-
-        checkpoint, _ = HostedSearchRecheck.objects.get_or_create(index=index)
-        restart(index, checkpoint)
-        enqueue(index)
-        return True
     items = HostedSearchItem.objects.filter(source__index=index)
-    errors = items.filter(status="error")
-    errors.filter(remote_id="").update(status="recover", attempt_started_at=None)
-    errors.update(status="queued", attempt_started_at=None)
-    reset_delete_retries(items)
-    from .recheck import restart_inventory
+    from .recheck import reset_failures, restart_inventory
 
-    # Retrying local receipts can reorder the provider inventory.
+    repairs = reset_failures(items)
+    reset_delete_retries(items)
+    # Known remote errors need a verified removal before reusing their keys.
+    # Retrying local receipts can also reorder the provider inventory.
     checkpoint = getattr(index, "recheck", None)
-    if checkpoint and checkpoint.page:
+    if repairs and not checkpoint:
+        checkpoint, _ = HostedSearchRecheck.objects.get_or_create(index=index)
+    if checkpoint and (repairs or checkpoint.page):
         restart_inventory(checkpoint)
     index.failures, index.error_code = 0, ""
     enqueue(index)
@@ -331,12 +371,10 @@ def resume_case_search(case, actor):
 
 
 @transaction.atomic
-def prepare_case_search(
-    case, actor, *, retry=False, interrupted_token=None, use_r2=False
-):
+def prepare_case_search(case, actor, *, retry=False, interrupted_token=None):
     case = get_case(actor, case.pk, edit=True, lock=True)
     require_verified_email(actor)
-    if not external_services_allowed(case):
+    if case.search_index_deleted or not external_services_allowed(case):
         return False
     destination = configured_destination()
     if destination is None:
@@ -346,30 +384,19 @@ def prepare_case_search(
         .filter(
             case_key=case.pk,
             retired=False,
+            r2_bucket="",
             revision=case.external_ai_revision,
             **destination,
         )
         .first()
     )
-    if not index:
+    if (
+        not index
+        or index.status == "paused"
+        or index.error_code in ("search_disabled", "search_configuration")
+    ):
         return not interrupted_token and case_setting_changed(case) is not None
     authorize(case, index)
-    if use_r2:
-        if case.owner_id != actor.pk:
-            return False
-        bucket = r2.configured_source(index.account)
-        if not bucket or bucket == index.r2_bucket:
-            return False
-        retire(index, schedule_cleanup=True)
-        replacement = HostedSearchIndex.objects.create(
-            case_key=case.pk,
-            revision=case.external_ai_revision,
-            keyword_match_mode=index.keyword_match_mode,
-            r2_bucket=bucket,
-            **destination,
-        )
-        enqueue(replacement)
-        return True
     if interrupted_token is not None and (
         index.token != interrupted_token or index.status != "queued"
     ):
@@ -384,3 +411,31 @@ def prepare_case_search(
         enqueue(index)
         return True
     return False
+
+
+@transaction.atomic
+def delete_case_search(case, actor, *, index_id, revision):
+    """Fence this instance and suppress automatic rebuild until a fresh opt-in."""
+    case = get_case(actor, case.pk, owner=True, lock=True)
+    require_verified_email(actor)
+    if case.external_ai_revision != revision or case.search_index_deleted:
+        return False
+    index = (
+        HostedSearchIndex.objects.select_for_update()
+        .filter(pk=index_id, case_key=case.pk, retired=False, r2_bucket="")
+        .first()
+    )
+    if not index:
+        return False
+    case.search_index_deleted = True
+    case.save(update_fields=["search_index_deleted"])
+    destination = configured_destination()
+    retire(
+        index,
+        schedule_cleanup=bool(
+            external_services_allowed(case)
+            and destination
+            and destination["account"] == index.account
+        ),
+    )
+    return True

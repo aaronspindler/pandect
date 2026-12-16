@@ -9,7 +9,22 @@ from django.test import override_settings
 from core.case_search import cloudflare, lifecycle, material
 from core.models import HostedSearchIndex, HostedSearchItem, HostedSearchSource
 
-CONFIG = {"account": "a" * 32, "namespace": "synthetic", "token": "test-token"}
+CONFIG = {
+    "direct_enabled": True,
+    "account": "a" * 32,
+    "namespace": "synthetic",
+    "token": "test-token",
+}
+
+
+def search_chunk(key, text, *, vector=0.8, relevance=0.5):
+    """A Cloudflare result with independent retrieval and reranking scores."""
+    return {
+        "item": {"key": key},
+        "text": text,
+        "score": relevance,
+        "scoring_details": {"vector_score": vector, "reranking_score": relevance},
+    }
 
 
 @contextmanager
@@ -33,6 +48,8 @@ def indexed(case, sources):
                 )
                 while source.dirty:
                     lifecycle.prepare_window(case, source)
+                if source.group_leader_id:
+                    source = source.group_leader
                 for item in (
                     HostedSearchItem.objects.filter(source=source)
                     .exclude(status="delete")
@@ -40,16 +57,13 @@ def indexed(case, sources):
                 ):
                     value = material.read(case, source, item.start)
                     if value:
-                        chunks[item.pk] = {
-                            "item": {"key": item.filename},
-                            "text": value.text,
-                        }
+                        chunks[item.pk] = search_chunk(item.filename, value.text)
                         item.status = "completed"
                         item.save(update_fields=["status"])
 
         publish(sources)
 
-        def lookup(current, method, path, *, payload, authorize_transfer):
+        def lookup(current, method, path, *, payload, authorize_transfer, deadline):
             assert current.pk == index.pk and method == "POST" and path == "/search"
             authorize_transfer()
             return {

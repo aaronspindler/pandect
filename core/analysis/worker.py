@@ -338,6 +338,11 @@ def _fail_run(run, code, stage):
             status="failed", error_code=code, finished_at=timezone.now()
         )
         if failed:
+            from core.analysis.published import PASSAGE_OPERATIONS
+            from core.case_search.lifecycle import recheck_reply_notes
+
+            if run.operation in PASSAGE_OPERATIONS:
+                recheck_reply_notes(run.case_id)
             follow_up_transcription(run)
             if run.operation == "native_text":
                 from core.evidence_chat.proposals import run_finished

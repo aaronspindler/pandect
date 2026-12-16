@@ -14,6 +14,7 @@ from django.urls import reverse
 
 from core.analysis.catalogue import finding_queryset, raw_finding_item
 from core.analysis.errors import AnalysisError
+from core.analysis.measurement_values import MAX_DEPTH, measurement_key
 from core.analysis.navigation import finding_url
 from core.analysis.projection import is_ai_suggestion
 from core.analysis.published import PASSAGE_OPERATIONS
@@ -24,7 +25,11 @@ from core.case_search.retained import (
     retained_passages,
 )
 from core.evidence.queries import active_at_cutoff, scoped_evidence, text_sha256
-from core.evidence.source_clocks import DATE_ONLY_MESSAGE_PATTERN, message_event_time
+from core.evidence.source_clocks import (
+    DATE_ONLY_MESSAGE_PATTERN,
+    message_event_time,
+    reported_message_day,
+)
 from core.evidence.types import (
     CALL_KINDS,
     COMMUNICATION_KINDS,
@@ -32,11 +37,15 @@ from core.evidence.types import (
     KIND_LABELS,
     KINDS,
 )
-from core.models import AnalysisFindingSource
+from core.models import AnalysisFindingSource, AnalysisReview
 from core.storage import original_exists, private_file
 from phone.conversations import message_url
 from phone.models import CallEvidenceAttachment
-from phone.presentation import call_party_labels, message_destination
+from phone.presentation import (
+    call_party_labels,
+    message_destination,
+    message_time_label,
+)
 from text.analysis.synthesis import finding_text
 from ui.navigation import call_attachment_url
 
@@ -95,10 +104,8 @@ def rows(
     """Use current results for searches and pinned versions for saved citations."""
     if surface in ("original", "attachment"):
         originals = scoped_evidence(case, kind)
-        if not include_archived and through:
+        if not include_archived:
             originals = active_at_cutoff(originals, kind, through)
-        elif not include_archived:
-            originals = originals.filter(is_archived=False)
         elif through:
             originals = originals.filter(created_at__lte=through)
         if surface == "attachment":
@@ -126,13 +133,10 @@ def rows(
                     case,
                     {"history": "all"} if retained else {},
                     include_run_details=include_run_details,
+                    include_search_details=True,
+                    through=through,
                 )
-                .exclude(
-                    result__run__operation__in=(
-                        "evidence_chat",
-                        "narrative_relationships",
-                    )
-                )
+                .exclude(result__run__operation="evidence_chat")
                 .exclude(
                     Exists(
                         retained_passages(case).filter(
@@ -246,13 +250,34 @@ def lines(fields, *, value_ranges=None):
     return "\n".join(rendered)
 
 
+def _value_fields(label, value, *, analysis=False, depth=0):
+    """Keep individual values searchable without JSON escaping or punctuation."""
+    if isinstance(value, dict):
+        entries = sorted(value.items())
+    elif isinstance(value, list):
+        entries = enumerate(value, 1)
+    else:
+        if analysis and isinstance(value, bool):
+            value = "Yes" if value else "No"
+        yield label, value
+        return
+    if depth >= MAX_DEPTH:
+        return
+    for key, child in entries:
+        if analysis and measurement_key(key) is None:
+            continue
+        yield from _value_fields(
+            f"{label} · {key}", child, analysis=analysis, depth=depth + 1
+        )
+
+
 def original_metadata(
     item,
     kind,
     *,
     value_ranges=None,
     hosted_metadata=False,
-    legacy_message_clock=False,
+    legacy_text=False,
     active_through=None,
 ):
     fields = [
@@ -308,9 +333,7 @@ def original_metadata(
                 deps.append(dependency("document", row.batch.document_id))
         else:
             context = getattr(item, "communication_context", None)
-            event_time = (
-                item.occurred_at if legacy_message_clock else message_event_time(item)
-            )
+            event_time = item.occurred_at if legacy_text else message_event_time(item)
             fields.append(("Occurred", event_time))
             if (
                 context
@@ -320,7 +343,7 @@ def original_metadata(
             ):
                 detail = f"Export row {context.source_row}"
                 clock_label = "Export timestamp"
-                if not legacy_message_clock and re.fullmatch(
+                if not legacy_text and re.fullmatch(
                     DATE_ONLY_MESSAGE_PATTERN, context.raw_timestamp
                 ):
                     clock_label = "Source calendar date (time not supplied)"
@@ -393,17 +416,18 @@ def original_metadata(
             fields.append(("Reported vehicle", str(item.vehicle)))
             if item.import_batch_id:
                 detail = f"Source row {item.source_row}"
-                fields.extend(
-                    (
-                        ("Source row", item.source_row),
+                fields.append(("Source row", item.source_row))
+                if legacy_text:
+                    fields.append(
                         (
                             "Source row fields",
                             json.dumps(
                                 item.raw_row, sort_keys=True, ensure_ascii=False
                             ),
-                        ),
+                        )
                     )
-                )
+                else:
+                    fields.extend(_value_fields("Source row", item.raw_row))
                 deps.append(dependency("document", item.import_batch.document_id))
     elif kind in FILE_KINDS:
         for field in (
@@ -439,6 +463,22 @@ class Material:
     url: str
     text: str
     literal_ranges: tuple[tuple[int, int], ...] = ()
+    # Used only when offering retained versions for analysis. The citation
+    # locator and its saved version remain independent of picker controls.
+    attachment_id: str | None = None
+    geocode_candidate: int | None = None
+    # Resolve display names and local clocks afresh, outside saved locators.
+    message: dict | None = None
+
+
+def quote_text(locator, start, text, size, *, body_only=False):
+    """Keep generated labels and checksums out of a quotation from the body."""
+    body_end = locator.get("metadata_start", 0) - 1
+    if start < body_end:
+        size = min(size, body_end - start)
+    elif body_only:
+        return ""
+    return text[:size]
 
 
 def make_material(
@@ -516,8 +556,9 @@ def _original_material(
     through,
     value_ranges,
     hosted_metadata,
-    legacy_message_clock,
+    legacy_text,
     strict_storage,
+    check_files,
 ):
     gap = ""
     if surface == "original":
@@ -527,7 +568,7 @@ def _original_material(
             kind,
             value_ranges=value_ranges,
             hosted_metadata=hosted_metadata,
-            legacy_message_clock=legacy_message_clock,
+            legacy_text=legacy_text,
             active_through=None if include_archived else through,
         )
         if metadata is None:
@@ -549,7 +590,7 @@ def _original_material(
         )
         heading = "Supplied transcript" if item.body_length else "Recording"
         label = f"{heading} · {original.title}"
-    if not available_file(case, item, strict_storage=strict_storage):
+    if check_files and not available_file(case, item, strict_storage=strict_storage):
         gap = "Original file is unavailable."
         if size:
             return None
@@ -599,6 +640,14 @@ def _original_material(
         from .lineage import message_lineage
 
         found.locator["message_lineage"] = message_lineage(item)
+        clock = message_event_time(original)
+        found.message = {
+            "sender": str(original.sender),
+            "instant": clock.isoformat() if clock else None,
+            "when": message_time_label(
+                clock, None if clock else reported_message_day(original)
+            ),
+        }
     return found
 
 
@@ -610,6 +659,7 @@ def result_sources(
     through=None,
     strict_storage=False,
     with_content=False,
+    check_files=True,
 ):
     try:
         sources = resolve_inputs(
@@ -621,6 +671,7 @@ def result_sources(
                 active_only=not include_archived,
                 through=through,
                 strict_storage=strict_storage,
+                check_files=check_files,
             ),
         )
     except AnalysisError, Http404, ValidationError, TypeError, KeyError, ValueError:
@@ -679,6 +730,35 @@ def _passage_label(item, original):
     return label
 
 
+def _estimate_text(stored, value_ranges):
+    """Index the returned estimate once, without the request or raw response."""
+    from core.analysis.address_estimates import address_estimate
+
+    values = stored.get("values")
+    if not isinstance(values, dict) or address_estimate(stored) is None:
+        return ""
+
+    def detail(key):
+        value = values.get(key)
+        return value if isinstance(value, str) and "://" not in value else ""
+
+    attribution = dict.fromkeys(
+        filter(None, (detail("Attribution"), detail("licence")))
+    )
+    return lines(
+        [
+            ("Address estimate", detail("address")),
+            ("Latitude", values["latitude"]),
+            ("Longitude", values["longitude"]),
+            ("Granularity", detail("granularity")),
+            ("Lookup source", detail("Lookup source")),
+            ("Reference version", detail("Reference version")),
+            ("Attribution", " · ".join(attribution)),
+        ],
+        value_ranges=value_ranges,
+    )
+
+
 def material(
     case,
     surface,
@@ -692,8 +772,9 @@ def material(
     through=None,
     literal=False,
     hosted_metadata=False,
-    legacy_message_clock=False,
+    legacy_text=False,
     strict_storage=False,
+    check_files=True,
 ):
     value_ranges = [] if literal else None
     if surface in ("original", "attachment"):
@@ -708,8 +789,9 @@ def material(
             through,
             value_ranges,
             hosted_metadata,
-            legacy_message_clock,
+            legacy_text,
             strict_storage,
+            check_files,
         )
     if sources is None:
         sources = result_sources(
@@ -718,10 +800,29 @@ def material(
             include_archived,
             through=through,
             strict_storage=strict_storage,
+            check_files=check_files,
         )
-    if not sources:
-        return None
     run = item.result.run
+    report_detail = getattr(item, "catalogue_visibility", "") == "report_detail"
+    if report_detail:
+        from core.analysis.report_suggestions_v1 import (
+            eligible_detail,
+            suggestion_values,
+        )
+
+        if not eligible_detail(
+            run.operation, item.canonical_item, {str(source.id) for source in sources}
+        ):
+            return None
+    # An unsupported suggestion is a searchable assertion. A failed verification
+    # of declared inputs must never turn it into a source-free suggestion.
+    suggestion = (
+        surface == "finding"
+        and isinstance(item.canonical_item, dict)
+        and is_ai_suggestion(run.operation, item.canonical_item)
+    )
+    if not sources and not (suggestion and not run.inputs):
+        return None
     deps = [
         dependency(k, pk)
         for k, pk in sorted({(s.kind, str(s.item.pk)) for s in sources})
@@ -739,24 +840,35 @@ def material(
             return None
         cited_ids = set(stored.get("source_ids", []))
         cited = [s for s in sources if str(s.id) in cited_ids]
-        if not cited or len(cited) != len(cited_ids):
+        if (not cited and not suggestion) or len(cited) != len(cited_ids):
             return None
         origins = {(s.kind, str(s.item.pk)) for s in cited}
         kind, evidence_id = (
             next(iter(origins)) if len(origins) == 1 else ("finding", None)
         )
-        attribution = (
-            "AI suggestion"
-            if is_ai_suggestion(run.operation, stored)
-            else "Derived finding"
-        )
+        attribution = "AI suggestion" if suggestion else "Derived finding"
         label = f"{attribution} · {stored['label']}"
-        suffix = finding_text(stored)
-        if value_ranges is not None and (finding_body := stored.get("text")):
-            # Keep the saved citation offsets while excluding generated labels
-            # and the JSON used to present structured method output.
-            first = len(stored["label"]) + 1
-            value_ranges.append((first, first + len(finding_body)))
+        if legacy_text:
+            suffix = finding_text(stored)
+        elif run.operation == "geocode_locations":
+            suffix = _estimate_text(stored, value_ranges)
+            if not suffix:
+                return None
+            label = f"Address estimate · Result {item.item_index + 1}"
+        else:
+            fields = (
+                suggestion_values(stored).items()
+                if report_detail
+                else _value_fields("Detail", stored.get("values", {}), analysis=True)
+            )
+            suffix = lines(
+                [
+                    ("Suggestion" if report_detail else "Finding", stored["label"]),
+                    ("Text", stored.get("text")),
+                    *fields,
+                ],
+                value_ranges=value_ranges,
+            )
     found = make_material(
         surface,
         kind,
@@ -774,6 +886,35 @@ def material(
         size=size,
         value_ranges=value_ranges,
     )
+    if surface == "passage" and item.attachment_id:
+        found.attachment_id = str(item.attachment_id)
+    if surface == "finding" or run.operation in ("transcription", "plate_ocr"):
+        found.locator["origin"] = (
+            "ai" if suggestion or surface == "passage" else "derived"
+        )
+        found.locator["review"] = (
+            AnalysisReview.objects.filter(
+                case=case, result_id=item.result_id, item_index=item.item_index
+            )
+            .order_by("-created_at", "pk")
+            .values_list("decision", flat=True)
+            .first()
+            or ""
+        )
+    if (
+        surface == "finding"
+        and run.operation == "geocode_locations"
+        and not legacy_text
+    ):
+        # The decision is live presentation metadata, never a claim embedded
+        # in the immutable words sent for indexing.
+        found.geocode_candidate = item.item_index
+        found.locator["origin"] = "estimate"
+        found.locator["label"] += (
+            " · Selected for spatial analysis"
+            if found.locator["review"] == AnalysisReview.Decision.ACCEPTED
+            else " · Not selected for spatial analysis"
+        )
     if surface == "finding" and evidence_id is None:
         found.locator["cited_originals"] = sorted(f"{k}:{pk}" for k, pk in origins)
     return found
@@ -880,10 +1021,18 @@ def read_window(
     )
 
 
-def read_saved_window(case, locator, start, size, *, include_archived=False):
+def read_saved_window(
+    case, locator, start, size, *, include_archived=False, check_files=True
+):
     """Resolve published history using its original, version-checked wording."""
     return _read_window(
-        case, locator, start, size, include_archived=include_archived, saved=True
+        case,
+        locator,
+        start,
+        size,
+        include_archived=include_archived,
+        saved=True,
+        check_files=check_files,
     )
 
 
@@ -897,6 +1046,7 @@ def _read_window(
     review=False,
     literal=False,
     saved=False,
+    check_files=True,
     through=None,
     approved_run=None,
 ):
@@ -915,7 +1065,13 @@ def _read_window(
         pk = UUID(locator["pk"])
     except ValueError, KeyError, AttributeError, TypeError:
         return None
-    if surface == "record":
+    from core.case_search import annotations
+
+    if surface in annotations.TYPES:
+        found = annotations.read(
+            case, surface, pk, start, size, through=through, check_files=check_files
+        )
+    elif surface == "record":
         from core.case_search.material import read_record
 
         found = read_record(case, locator, pk, start, size)
@@ -926,7 +1082,9 @@ def _read_window(
     elif surface == "report":
         from .analysis_reports import read_analysis_material
 
-        found = read_analysis_material(case, pk, start, size, through=through)
+        found = read_analysis_material(
+            case, pk, start, size, through=through, check_files=check_files
+        )
     else:
         if (surface, kind) not in surfaces():
             return None
@@ -952,30 +1110,39 @@ def _read_window(
             return None
         options = {
             "literal": literal,
+            "check_files": check_files,
             "hosted_metadata": locator.get("hosted_metadata") is True,
             "through": through,
         }
         found = material(
             case, surface, kind, item, include_archived, start, size, **options
         )
-        if (
-            saved
-            and kind == "text-message"
-            and message_event_time(item) is None
-            and found
-            and found.locator["version"] != locator.get("version")
-        ):
+        if saved and found and found.locator["version"] != locator.get("version"):
+            # Old citations used a different message clock or serialized
+            # structured values as JSON. Only the pinned digest may reopen it.
+            if not (
+                kind == "text-message"
+                and message_event_time(item) is None
+                or kind == "vehicle-location"
+                and item.import_batch_id
+                or surface == "finding"
+                and "origin" not in locator
+            ):
+                return None
+            options["legacy_text"] = True
             found = material(
-                case,
-                surface,
-                kind,
-                item,
-                include_archived,
-                start,
-                size,
-                legacy_message_clock=True,
-                **options,
+                case, surface, kind, item, include_archived, start, size, **options
             )
+    if (
+        saved
+        and found
+        and found.geocode_candidate is not None
+        and locator.get("review") != found.locator["review"]
+    ):
+        # Saved wording and item identity remain pinned. A later choice changes
+        # only the displayed decision. Active work still requires a fresh read.
+        found.locator["label"] += " · Selection changed since this reply"
+        locator = locator | {"review": found.locator["review"]}
     if found is None or any(
         found.locator[k] != locator.get(k)
         for k in (
@@ -987,12 +1154,16 @@ def _read_window(
             "length",
             "dependencies",
             "result_id",
+            "item_index",
+            "chat_turn_id",
             "metadata_start",
             "selected_count",
+            "origin",
+            "review",
             "start_at",
             "end_at",
         )
-        if k in found.locator
+        if k in found.locator and (k not in ("origin", "review") or k in locator)
     ):
         return None
     if "message_lineage" in locator and locator["message_lineage"] != found.locator.get(
@@ -1005,6 +1176,8 @@ def _read_window(
         "url": found.url,
         "label": found.locator["label"],
     }
+    if saved and found.message:
+        result["message"] = found.message
     if "verified_body" in found.locator:
         result["verified_body"] = found.locator["verified_body"]
     if literal:
@@ -1012,7 +1185,16 @@ def _read_window(
     return result
 
 
-def cite(case, locator, start, quote, *, include_archived=False, read=None):
+def cite(
+    case,
+    locator,
+    start,
+    quote,
+    *,
+    include_archived=False,
+    read=None,
+    with_attribution=False,
+):
     if not isinstance(quote, str) or not quote.strip() or len(quote) > MAX_WINDOW:
         return None
     window = (read or read_window)(
@@ -1045,6 +1227,10 @@ def cite(case, locator, start, quote, *, include_archived=False, read=None):
         "label": window["label"],
     }
     if locator["surface"] == "original" and locator["kind"] == "text-message":
+        # Display attribution is local to the reader. Keep the stored
+        # citation identical when it is reopened after an upgrade.
+        if with_attribution and window.get("message"):
+            citation["message"] = window["message"]
         original_url = reverse(
             "core:evidence:detail", args=[case.pk, "text-message", locator["pk"]]
         )

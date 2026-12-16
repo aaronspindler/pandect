@@ -74,17 +74,12 @@
   {% endif %}
   {% if not assignment_options %}{% for value,label in form.retained_sources %}<input type="hidden" name="sources" value="{{ value }}">{% endfor %}{% endif %}
   {% if not fixed_source %}
-  {% if search_permitted %}
-  <p class="help-text">Cloudflare AI Search uses your keywords to rank up to 50 passages from active evidence. Clear the search to browse all eligible sources.</p>
+  {% include "core/case_search/source_scope.html" %}
   <div class="analysis-picker" role="group" aria-label="Find evidence">
-    <div class="field"><label for="analysis-query">Search case evidence</label><input type="search" id="analysis-query" name="q" placeholder="e.g. delivery receipt" maxlength="200" value="{{ query }}"></div>
+    <div class="field"><label for="analysis-query">Search case evidence</label><input type="search" id="analysis-query" aria-describedby="source-search-scope" name="q" placeholder="e.g. delivery receipt" maxlength="200" value="{{ query }}"></div>
     <div class="actions"><button class="button button-secondary" type="submit" name="browse_sources" value="search" formnovalidate>Find evidence</button>{% if query %}<button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Browse all sources</button>{% endif %}</div>
   </div>
-  {% elif query %}
-    <button class="button button-secondary" type="submit" name="browse_sources" value="clear" formnovalidate>Browse all sources</button>
-  {% else %}
-    <p class="help-text">Hosted keyword search is off. Browse the available sources below.</p>
-  {% endif %}
+  {% include "core/case_search/source_status.html" with related=form.related additional=show_related %}
   {% endif %}
   {% if form.retained_sources and not assignment_options %}<details class="disclosure" open><summary>Selected on other pages · {{ form.retained_sources|length }}</summary><ul>{% for value,label in form.retained_sources %}<li>{{ label }} <button class="button button-secondary" type="submit" name="remove_source" value="{{ value }}" formnovalidate>Remove selection</button></li>{% endfor %}</ul></details>{% endif %}
   <h2 id="analysis-source-heading" tabindex="-1">{% if choose_call_recording %}Choose a recording from this call{% else %}Choose evidence{% endif %}</h2>
@@ -100,9 +95,10 @@
     {% endif %}
     {% if source_options %}
       <p class="help-text" id="analysis-source-guidance">
-        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if search_notice %} without keyword filtering{% elif query %} in ranked results for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.
+        Showing {{ form.source_page|length }} source{{ form.source_page|length|pluralize }}{% if search_notice %} without keyword filtering{% elif query %} on this page for “{{ query }}”{% endif %}{% if assignment_options and form.retained_sources %} and {{ form.retained_sources|length }} selected on other pages{% endif %}.{% if form.related_choices %} {{ form.related_choices|length }} additional related source{{ form.related_choices|length|pluralize }} available.{% endif %}
       </p>
       {% for source,is_original,readiness in source_options %}
+      {% if query %}{% ifchanged source.data.group %}<h3>{{ source.data.group }}</h3>{% endifchanged %}{% endif %}
       <div class="analysis-source-option">
         {% if readiness.blocking %}
         <p>{{ source.choice_label }}{% if request.method == 'POST' and source.data.selected %}
@@ -121,6 +117,7 @@
         {% else %}
         <label class="analysis-source-choice" for="{{ source.id_for_label }}">{{ source.tag }}<span>{{ source.choice_label }}</span></label>
         {% endif %}
+        {% include "core/case_search/source_match.html" with match=source.data.match only %}
         <small class="muted">{% if is_original %}Original · {% endif %}{{ readiness.label }}{% if readiness.url %} · <a href="{{ readiness.url }}">{{ readiness.action_label }}</a>{% endif %}</small>
       </div>
       {% endfor %}
@@ -128,7 +125,7 @@
       <div class="empty-state compact-empty">
         <h3>No suitable sources</h3>
         {% if query %}
-        <p>No eligible sources in the ranked results for “{{ query }}”.</p>
+        <p>No eligible sources found for “{{ query }}”.</p>
         {% elif choose_call_recording %}
         <p>This call has no retained recordings. <a href="{% url 'phone:add_attachment' case.pk chooser_kind evidence.pk %}{{ evidence_collection_suffix }}">Add a recording</a> to begin.</p>
         {% elif evidence %}

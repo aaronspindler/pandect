@@ -1,6 +1,5 @@
 """Current case authorization shared by investigator-facing entry points."""
 
-from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import F, FilteredRelation, Q
@@ -19,14 +18,6 @@ def accessible_cases(user):
     return Case.objects.filter(
         pk__in=owned_ids.union(shared_ids, all=True), deletion_requested_at__isnull=True
     )
-
-
-def searchable_cases(user):
-    from core.case_search.cloudflare import configured_destination
-
-    if settings.PANDECT_AIRGAP or not configured_destination():
-        return Case.objects.none()
-    return accessible_cases(user).filter(external_ai_enabled=True)
 
 
 def case_role(case, user):
@@ -111,16 +102,26 @@ def get_case_with_role(
     return case, role
 
 
-def case_context(case, user):
+def semantic_search_allowed(case):
     from cases.external import external_services_allowed
     from core.case_search.cloudflare import configured_destination
+
+    return (
+        not case.search_index_deleted
+        and external_services_allowed(case)
+        and bool(configured_destination())
+    )
+
+
+def case_context(case, user):
+    from core.case_search import ranking
 
     role = case_role(case, user)
     return {
         "case": case,
         "case_activity_versions": case.activity.versions(),
-        "search_permitted": external_services_allowed(case)
-        and bool(configured_destination()),
+        "search_permitted": semantic_search_allowed(case),
+        "search_question_ranking": bool(ranking.execution()),
         "case_role": role,
         "can_edit": role in ("owner", "editor"),
         "is_owner": role == "owner",

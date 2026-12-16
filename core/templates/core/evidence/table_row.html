@@ -4,7 +4,7 @@
       <span class="evidence-type-icon" aria-hidden="true">{% include 'ui/components/icon.html' with name=row.icon only %}</span>
       <span class="evidence-row-content">
         <span class="evidence-row-title">{{ row.title }}</span>
-        {% if row.content_match %}<span class="evidence-row-meta">{{ row.content_match.label }}: {{ row.content_match.excerpt }}</span>{% endif %}
+        {% if row.content_match %}<span class="evidence-row-meta">{{ row.content_match.origin }} · {{ row.content_match.label }} · {{ row.content_match.excerpt }}</span>{% endif %}
       </span>
     </a>
     {% if row.content_match.url %}<a class="record-link evidence-match-link" href="{{ row.content_match.url }}">Open matching passage<span class="visually-hidden"> for {{ row.title }}</span></a>{% endif %}

@@ -1,25 +1,29 @@
 """Investigator-facing passage search and private index recovery."""
 
 from datetime import date, datetime, time, timedelta
-from time import monotonic
+from itertools import islice
 from uuid import UUID
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from django import forms
 from django.contrib import messages
-from django.core.exceptions import PermissionDenied
-from django.core.paginator import Paginator
-from django.http import Http404, HttpResponseBadRequest, JsonResponse
+from django.db import DatabaseError
+from django.http import HttpResponseBadRequest, JsonResponse
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST, require_safe
+from django.views.decorators.vary import vary_on_headers
 
-from cases.permissions import case_context, get_case, searchable_cases
+from cases.permissions import case_context, get_case
 from config.access import product_login_required
 from core.evidence.citation_navigation import citation_link
+from core.evidence_chat.corpus import quote_text
 
-from .cloudflare import HostedSearchError, check_deadline
-from .hosted import hits
+from . import exact
+from .cloudflare import HostedSearchError
+from .discovery import literal_query, passage_url
+from .hosted import passages, preview_index
 from .indexing import (
     nudge_case_search,
     recheck_case_search,
@@ -32,14 +36,12 @@ from .sources import TYPE_CHOICES
 
 SEARCH_FILTER_FIELDS = ("type", "start", "end")
 CASE_RESULT_LIMIT = 30
-CROSS_CASE_RESULT_LIMIT = 4
-CROSS_CASE_SEARCH_SECONDS = 8
-CROSS_CASE_TIMEOUT_NOTICE = "Search time ran out. Open this case to search it directly."
 
 
 class SearchForm(forms.Form):
     q = forms.CharField(
         max_length=200,
+        strip=False,
         required=False,
         widget=forms.TextInput(attrs={"id": "case-search-query"}),
     )
@@ -62,10 +64,27 @@ class SearchForm(forms.Form):
         widget=forms.DateInput(attrs={"type": "date"}),
     )
 
+    timezone = forms.CharField(required=False, max_length=100, widget=forms.HiddenInput)
+    whole_words = forms.BooleanField(label="Whole words", required=False)
+    match_case = forms.BooleanField(label="Match case", required=False)
+    body_only = forms.BooleanField(label="Message bodies only", required=False)
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         for field in self.fields.values():
             field.widget.attrs["form"] = "case-search"
+
+    def clean_q(self):
+        return literal_query(self.cleaned_data["q"])
+
+    def clean_timezone(self):
+        zone = self.cleaned_data["timezone"]
+        try:
+            return ZoneInfo(zone) if zone else timezone.get_current_timezone()
+        except ValueError, ZoneInfoNotFoundError:
+            raise forms.ValidationError(
+                "Clear the filters to reset the time zone."
+            ) from None
 
     def clean(self):
         values = super().clean()
@@ -75,117 +94,207 @@ class SearchForm(forms.Form):
             and values["start"] > values["end"]
         ):
             self.add_error("end", "Choose an end date on or after the start date.")
+        if values.get("body_only"):
+            if values.get("type") not in ("", "text-message"):
+                self.add_error("body_only", "Choose Messages or All records.")
+            else:
+                values["type"] = "text-message"
         return values
+
+    def params(self, *, paging=False):
+        keys = set(self.fields)
+        if paging:
+            keys.update(("page", "revision"))
+        return {
+            key: value for key, value in self.data.items() if value and key in keys
+        } | {"q": self.cleaned_data["q"]}
+
+    def exact_options(self):
+        return {
+            "filters": self.filters(),
+            "whole_words": self.cleaned_data["whole_words"],
+            "match_case": self.cleaned_data["match_case"],
+            "body_only": self.cleaned_data["body_only"],
+        }
 
     def filters(self):
         start, end = self.cleaned_data["start"], self.cleaned_data["end"]
+        zone = self.cleaned_data["timezone"]
         return {
             "record_type": self.cleaned_data["type"],
-            "start": timezone.make_aware(datetime.combine(start, time.min))
+            "start": timezone.make_aware(datetime.combine(start, time.min), zone)
             if start
             else None,
             "end": timezone.make_aware(
-                datetime.combine(end + timedelta(days=1), time.min)
+                datetime.combine(end + timedelta(days=1), time.min), zone
             )
             if end and end < date.max
             else None,
         }
 
 
-def result_rows(case, actor, query, limit, filters=None, *, deadline=None):
+def _rows(case, matches, query, params, *, literal=False):
+    # Opening a reader and returning to these results must never forward a query.
+    origin = reverse(
+        "core:search:results", args=[case.pk], query={**params, "local_only": "1"}
+    )
     rows = []
-    timing = {"deadline": deadline} if deadline is not None else {}
-    for found, start, text in hits(
-        case,
-        actor,
-        query,
-        limit=limit,
-        filters=filters,
-        records=True,
-        interactive=True,
-        **timing,
-    ):
-        url = found.url
+    for found, start, text in matches:
         loc = found.locator
-        if loc["surface"] == "original" and loc["kind"] == "text":
-            # Indexed text has a newline between the original and its metadata.
-            # A mixed chunk can identify an original passage when the investigator's
-            # phrase is present within the verified body portion.
-            original = text[: max(0, loc["metadata_start"] - 1 - start)]
-            if original and (
-                len(original) == len(text) or query.casefold() in original.casefold()
-            ):
-                url = reverse(
-                    "core:evidence:detail",
-                    args=(case.pk, "text", loc["pk"]),
-                    query={"passage": f"{start}-{start + len(original)}"},
-                    fragment="cited-passage",
-                )
-        rows.append(
-            {
-                "title": loc["label"],
-                "url": url,
-                "label": kind_label(loc),
-                "excerpt": text[:360],
-            }
+        url = passage_url(case, found, start, text, query)
+        row = {
+            "title": loc["label"],
+            "url": citation_link(url, origin, case.pk, "Back to case search"),
+            "label": kind_label(loc),
+            "origin": exact.origin_label(loc),
+            "message": found.message,
+            "message_metadata": found.message and start >= loc["metadata_start"],
+            "excerpt": quote_text(loc, start, text, 360),
+        }
+        if literal:
+            offset = start - loc.get("window_start", 0)
+            body_end = loc.get("metadata_start", 0) - 1
+            left = max(0, offset - 80)
+            right = left + 360
+            if start < body_end:
+                right = min(right, body_end - loc.get("window_start", 0))
+                row["first_character"] = start + 1
+                row["last_character"] = start + len(text)
+            row.update(
+                excerpt=found.text[left:right],
+                match=text,
+                offset=offset - left,
+            )
+        rows.append(row)
+    return rows
+
+
+def _exact_results(case, actor, query, form, params, cursor):
+    page = params.get("page", "1")
+    page = int(page) if page.isascii() and page.isdigit() and len(page) <= 10 else 1
+    page = max(1, page)
+    try:
+        result = exact.search(
+            case,
+            actor,
+            query,
+            **form.exact_options(),
+            page=page,
+            page_size=CASE_RESULT_LIMIT,
+            revision=params.get("revision", ""),
+            cursor=cursor,
         )
+    except DatabaseError:
+        return {"exact_unavailable": True}
+    return {
+        "exact": result,
+        "exact_rows": _rows(case, result.hits, query, params, literal=True),
+        "page": page,
+        "pages": (result.occurrences + CASE_RESULT_LIMIT - 1) // CASE_RESULT_LIMIT,
+    }
+
+
+def _related_rows(case, ranked, query, params):
+    rows = []
+    for passage in ranked:
+        members = _rows(case, passage, query, params)
+        if len(members) == 1:
+            rows.append(members[0])
+        else:
+            rows.append(
+                {"messages": members, "preview": members[preview_index(passage, query)]}
+            )
     return rows
 
 
-def _with_case_search_return(case, rows, query):
-    origin = reverse("core:search:results", args=[case.pk], query=query)
-    for row in rows:
-        row["url"] = citation_link(row["url"], origin, case.pk, "Back to case search")
-    return rows
+def _related_results(case, actor, query, form, params):
+    context = {"index": search_index_status(case), "result_limit": CASE_RESULT_LIMIT}
+    try:
+        matches = passages(
+            case,
+            actor,
+            query,
+            limit=CASE_RESULT_LIMIT,
+            filters=form.filters(),
+            records=True,
+            interactive=True,
+            coverage=context["index"],
+        )
+    except HostedSearchError as exc:
+        context["notice"] = search_notice(exc.code)
+        context["limited"] = exc.code == "search_view_budget"
+    else:
+        context["rows"] = _related_rows(case, matches, query, params)
+    return context
 
 
 @product_login_required
 @require_safe
+@vary_on_headers("X-Pandect-Search", "HX-Request", "X-Pandect-Restore")
 def results(request, case_id):
     case = get_case(request.user, case_id)
     form = SearchForm(request.GET)
-    context = case_context(case, request.user) | {
-        "search_form": form,
-        "case_search_query": request.GET.get("q", "").strip(),
-        "index": search_index_status(case, count_passages=False),
-        "result_limit": CASE_RESULT_LIMIT,
-    }
+    group = request.headers.get("X-Pandect-Search", "")
+    if group not in ("", "exact", "related"):
+        return HttpResponseBadRequest("Unknown search group.")
+    context = case_context(case, request.user)
+    context.update(
+        search_form=form,
+        case_search_query=literal_query(request.GET.get("q", "")),
+        local_only=request.GET.get("local_only") == "1",
+        paging=request.headers.get("X-Pandect-Restore") == "1"
+        or any(key in request.GET for key in ("page", "revision", "cursor")),
+    )
     if not context["search_permitted"]:
-        context["notice"] = NOTICES[
-            "search_disabled"
-            if context["index"]["status"] == "disabled"
-            else "search_configuration"
-        ]
-        return render(request, "core/case_search/results.html", context)
-    valid = form.is_valid()
-    limited = False
-    if valid:
+        from cases.external import external_services_allowed
+
+        context["notice"] = (
+            "Related search is off because the case index was deleted."
+            if case.search_index_deleted
+            else NOTICES[
+                "search_configuration"
+                if external_services_allowed(case)
+                else "search_disabled"
+            ]
+        )
+    if form.is_valid():
         context["filters_applied"] = any(
             form.cleaned_data[key] for key in SEARCH_FILTER_FIELDS
         )
-    if valid and (query := form.cleaned_data["q"]):
-        try:
-            rows = result_rows(
-                case, request.user, query, CASE_RESULT_LIMIT, form.filters()
+        if query := form.cleaned_data["q"]:
+            params = form.params(paging=True)
+            related = (
+                context["search_permitted"]
+                and not context["local_only"]
+                and not context["paging"]
+                and request.method == "GET"
             )
-            params = {
-                key: form.cleaned_data[key]
-                for key in SEARCH_FILTER_FIELDS
-                if form.cleaned_data[key]
-            }
-            context["rows"] = _with_case_search_return(
-                case, rows, {"q": query, **params}
-            )
-        except HostedSearchError as exc:
-            context["notice"] = search_notice(exc.code)
-            limited = exc.code == "search_view_budget"
-    response = render(
-        request,
-        "core/case_search/results.html",
-        context,
-        status=429 if limited else (400 if form.errors else 200),
-    )
-    if limited:
+            # A soft visit mounts two independent, cancellable result regions.
+            # A normal document visit also works with scripting disabled.
+            if not group and related and request.headers.get("HX-Request") == "true":
+                context["loading"] = True
+            else:
+                if group != "related":
+                    context.update(
+                        _exact_results(
+                            case,
+                            request.user,
+                            query,
+                            form,
+                            params,
+                            request.GET.get("cursor", ""),
+                        )
+                    )
+                if group != "exact" and related:
+                    context.update(
+                        _related_results(case, request.user, query, form, params)
+                    )
+                get_case(request.user, case_id)
+    template = "core/case_search/results.html"
+    if group:
+        template += f"#{group}"
+    response = render(request, template, context, status=400 if form.errors else 200)
+    if context.get("limited"):
         response["Retry-After"] = "60"
     return response
 
@@ -194,89 +303,29 @@ def results(request, case_id):
 @require_safe
 def suggestions(request, case_id):
     case = get_case(request.user, case_id)
-    query = request.GET.get("q", "").strip()
-    results = []
-    if 2 <= len(query) <= 200:
+    form = SearchForm(request.GET)
+    rows = []
+    if form.is_valid() and len(query := form.cleaned_data["q"]) >= 2:
         try:
-            results = _with_case_search_return(
-                case, result_rows(case, request.user, query, 6), {"q": query}
+            matches = exact.iter_hits(
+                case, request.user, query, bounded=True, **form.exact_options()
             )
-        except HostedSearchError as exc:
-            if exc.code == "search_view_budget":
-                return JsonResponse(
-                    {"results": []}, status=429, headers={"Retry-After": "60"}
-                )
+            rows = _rows(case, islice(matches, 6), query, form.params(), literal=True)
+        except DatabaseError:
             return JsonResponse({"results": []}, status=503)
+        get_case(request.user, case_id)
     return JsonResponse(
-        {"results": [{k: r[k] for k in ("title", "label", "url")} for r in results]}
-    )
-
-
-@product_login_required
-@require_safe
-def all_cases(request):
-    query = request.GET.get("q", "").strip()
-    if len(query) > 200:
-        return render(
-            request,
-            "core/case_search/all_cases.html",
-            {"error": "Use 200 characters or fewer."},
-            status=400,
-        )
-    groups = []
-    limited = False
-    enabled = searchable_cases(request.user).order_by("name", "pk")
-    page = Paginator(enabled, 8).get_page(request.GET.get("page"))
-    if query:
-        deadline = monotonic() + CROSS_CASE_SEARCH_SECONDS
-        for case in page:
-            try:
-                check_deadline(deadline)
-                rows = result_rows(
-                    case,
-                    request.user,
-                    query,
-                    CROSS_CASE_RESULT_LIMIT,
-                    deadline=deadline,
-                )
-                groups.append({"case": case, "rows": rows})
-            except Http404, PermissionDenied:
-                continue
-            except HostedSearchError as exc:
-                limited |= exc.code == "search_view_budget"
-                groups.append(
-                    {
-                        "case": case,
-                        "notice": CROSS_CASE_TIMEOUT_NOTICE
-                        if exc.code == "search_deadline"
-                        else search_notice(exc.code),
-                    }
-                )
-        # Membership might have changed during another case's request.
-        current = set(
-            searchable_cases(request.user)
-            .filter(pk__in=[group["case"].pk for group in groups])
-            .values_list("pk", "external_ai_revision")
-        )
-        groups = [
-            g
-            for g in groups
-            if (g["case"].pk, g["case"].external_ai_revision) in current
-        ]
-    response = render(
-        request,
-        "core/case_search/all_cases.html",
         {
-            "groups": groups,
-            "query": query,
-            "page": page,
-            "result_limit": CROSS_CASE_RESULT_LIMIT,
-        },
-        status=429 if limited else 200,
+            "results": [
+                {
+                    "title": row["title"],
+                    "label": f"{row['label']} · {row['origin']}",
+                    "url": row["url"],
+                }
+                for row in rows
+            ]
+        }
     )
-    if limited:
-        response["Retry-After"] = "60"
-    return response
 
 
 @product_login_required

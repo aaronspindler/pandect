@@ -273,7 +273,7 @@ RESET_FIELDS = {
         "daily_reports_enabled automatic_message_leads_enabled "
         "external_analysis_approval external_analysis_models "
         "external_analysis_efforts external_ai_enabled external_ai_revision "
-        "deletion_requested_at deletion_error"
+        "search_index_deleted deletion_requested_at deletion_error"
     ),
     "socialmedia.sherlockscan": "expires_at",
     "geo.vehiclelocationimport": "job_token progress_at",

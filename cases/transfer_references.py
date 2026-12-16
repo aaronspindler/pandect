@@ -1,4 +1,4 @@
-"""Identify typed references to missing originals without crossing case boundaries."""
+"""Identify typed source references without crossing case boundaries."""
 
 from collections import defaultdict
 from itertools import batched
@@ -17,6 +17,17 @@ from .transfer_records import (
     record_model,
     record_uuid,
 )
+
+ANNOTATIONS = {
+    "case": "cases.case",
+    "note": "core.importantnote",
+    "review": "core.analysisreview",
+}
+RECORDS = {
+    "person": "people.person",
+    "vehicle": "vehicle.vehicle",
+    "poi": "geo.pointofinterest",
+}
 
 
 def typed_kind(kind):
@@ -63,20 +74,42 @@ def _typed_references(rows):
                 yield "phone.callevidenceattachment", row["attachment_id"]
     for row in rows.get("core.chatsource", ()):
         locator = row["locator"]
-        if type(locator) is dict and locator.get("surface") == "trip":
+        if type(locator) is not dict:
+            raise GraphError("A saved source locator is invalid.")
+        surface = locator.get("surface")
+        if surface == "trip":
             if (
                 row["evidence_kind"] != "possible-trip"
                 or row["evidence_kind"] != locator.get("kind")
                 or row["evidence_id"] != locator.get("pk")
             ):
                 raise GraphError("A saved chat source does not match its trip locator.")
+        elif (
+            surface in ("record", *ANNOTATIONS)
+            or row["evidence_kind"] in RECORDS
+            or row["evidence_kind"] in ANNOTATIONS
+        ):
+            kind, pk = row["evidence_kind"], locator.get("pk")
+            key = f"{surface}:{kind}:{pk}"
+            record_key = f"{kind}:{row['evidence_id'] or pk}"
+            if (
+                surface != ("record" if kind in RECORDS else kind)
+                or locator.get("kind") != kind
+                or locator.get("evidence_id") != row["evidence_id"]
+                or locator.get("result_id") != row["result_id"]
+                or not row["key"] == locator.get("key") == key
+                or not row["record_key"] == locator.get("record_key") == record_key
+            ):
+                raise GraphError(
+                    "A saved chat source does not match its search locator."
+                )
         elif row["evidence_id"] is not None:
             yield typed_kind(row["evidence_kind"]), row["evidence_id"]
         if row["result_id"]:
             yield "core.analysisresult", row["result_id"]
-        yield from _locator_references(locator)
+        yield from _locator_references(locator, row["case_id"])
     for row in rows.get("core.narrativerelationship", ()):
-        yield from _locator_references(row["locator"])
+        yield from _locator_references(row["locator"], row["case_id"])
 
     for row in rows.get("core.analysisrun", ()):
         parameters = row["parameters"]
@@ -167,7 +200,7 @@ def _typed_references(rows):
                 yield model, identifier
 
 
-def _locator_references(locator):
+def _locator_references(locator, case_id):
     if type(locator) is not dict:
         raise GraphError("A saved source locator is invalid.")
     # A historical context row with no material can have no locator.
@@ -188,17 +221,28 @@ def _locator_references(locator):
     )
     if surface == "original":
         label = typed_kind(locator.get("kind"))
-    if surface == "record":
+    elif surface == "record":
         kind = locator.get("kind")
-        label = (
-            {
-                "person": "people.person",
-                "vehicle": "vehicle.vehicle",
-                "poi": "geo.pointofinterest",
-            }.get(kind)
-            if type(kind) is str
-            else None
-        )
+        if locator.get("record_surface") == "social" and kind == "person":
+            # The account is the cited row. Its owner is the linked case record.
+            label = "socialmedia.socialaccount"
+            yield "people.person", locator.get("evidence_id")
+        elif (
+            locator.get("record_surface") == "record"
+            and locator.get("evidence_id") == locator.get("pk")
+            and type(kind) is str
+        ):
+            label = RECORDS.get(kind)
+    elif type(surface) is str and surface in ANNOTATIONS:
+        if (
+            locator.get("kind") != surface
+            or locator.get("evidence_id") is not None
+            or (surface == "case" and locator.get("pk") != case_id)
+        ):
+            raise GraphError("A saved annotation has an invalid target.")
+        label = ANNOTATIONS[surface]
+        if surface == "note" and locator.get("chat_turn_id") is not None:
+            yield "core.chatturn", locator["chat_turn_id"]
     if not label or not locator.get("pk"):
         raise GraphError("A saved source locator has an unknown target.")
     yield label, locator["pk"]

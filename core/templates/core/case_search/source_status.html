@@ -1,0 +1,8 @@
+{% if query %}
+  <p class="muted">Only eligible sources appear here. <a class="record-link" href="{% url 'core:search:results' case.pk %}?q={{ query|urlencode }}&amp;local_only=1" target="_blank" rel="noopener">Search all case material locally (opens in a new tab)</a></p>
+{% endif %}
+{% if related %}
+  {% include 'core/case_search/coverage.html' with index=related.index %}
+  {% if related.notice %}<p class="notice" role="status">{{ related.notice }}</p>
+  {% elif not additional %}<p class="muted">No additional eligible related sources found.</p>{% endif %}
+{% endif %}

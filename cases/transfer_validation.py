@@ -344,7 +344,7 @@ def _instances(graph, actors, files):
 def validated_instances(graph):
     if (
         type(graph) is not dict
-        or set(graph)
+        or set(graph) - {"available_count_annotations"}
         != {
             "case_id",
             "name",
@@ -376,15 +376,29 @@ def validated_instances(graph):
     files = file_index(graph["files"])
     instances = _instances(graph, actors, files)
     expected_replies = graph["available_replies"]
-    if (
-        type(expected_replies) is not list
-        or any(
-            record_uuid(value) not in instances["core.chatturn"]
-            for value in expected_replies
-        )
-        or expected_replies != sorted(set(expected_replies))
-    ):
-        raise GraphError("Invalid saved reply inventory.")
+    annotations = graph.get("available_count_annotations", [])
+    for inventory in (expected_replies, annotations):
+        if (
+            type(inventory) is not list
+            or any(
+                record_uuid(value) not in instances["core.chatturn"]
+                for value in inventory
+            )
+            or inventory != sorted(set(inventory))
+        ):
+            raise GraphError("Invalid saved reply inventory.")
+    if not set(annotations).isdisjoint(expected_replies):
+        raise GraphError("A saved count cannot also be restricted to annotations.")
+    for value in annotations:
+        turn = instances["core.chatturn"][record_uuid(value)]
+        count = turn.plan.get("exact_count")
+        if (
+            turn.status != "complete"
+            or type(count) is not dict
+            or count.get("body_only") is not False
+            or not turn.plan.get("count_revision")
+        ):
+            raise GraphError("Invalid saved count annotation inventory.")
     summary = graph_summary(graph["records"], graph["files"])
     if graph["summary"] != summary or any(
         type(value) is not int for value in graph["summary"].values()

@@ -49,13 +49,16 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
         }""")
         self.assertGreaterEqual(min(edges), 5, edges)
 
-    def test_filters_stay_inside_the_collection_with_and_without_search(self):
+    def test_filters_stay_inside_the_collection_with_and_without_hosted_search(self):
         record = self.make_text_record()
         for engine in self.engines:
-            for search in (False, True):
+            tab = (
+                "Alt+Tab" if engine == "webkit" and sys.platform == "darwin" else "Tab"
+            )
+            for hosted in (False, True):
                 with (
-                    self.subTest(engine=engine, search=search),
-                    indexed(self.case, []) if search else nullcontext(),
+                    self.subTest(engine=engine, hosted=hosted),
+                    indexed(self.case, []) if hosted else nullcontext(),
                     self.browser_page(engine) as (_, page),
                 ):
                     self.authenticate(page)
@@ -63,7 +66,23 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     url = self.evidence_url(record) + "?passage=0-9#cited-passage"
                     page.goto(url)
                     toolbar = page.locator(".evidence-list-toolbar")
-                    expect(toolbar.get_by_role("searchbox")).to_have_count(int(search))
+                    local = toolbar.get_by_role(
+                        "searchbox", name="Search evidence content", exact=True
+                    )
+                    expect(local).to_be_visible()
+                    local.focus()
+                    expect(
+                        toolbar.get_by_text("This search stays local.", exact=False)
+                    ).to_be_visible()
+                    header = page.get_by_role("search", name="Case-wide search")
+                    expect(
+                        header.get_by_role(
+                            "combobox", name="Search this case", exact=True
+                        )
+                    ).to_be_visible()
+                    expect(
+                        header.get_by_role("checkbox", name="Local only")
+                    ).to_have_count(int(hosted))
                     toggle = toolbar.locator(".evidence-filters > summary")
                     toggle.press("Enter")
                     panel = toolbar.locator(".evidence-filter-panel")
@@ -77,14 +96,14 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                             menu["x"] + menu["width"], box["x"] + box["width"]
                         )
                     for label in ("Evidence type", "Related person", "State"):
-                        page.keyboard.press("Tab")
+                        page.keyboard.press(tab)
                         self.assert_filter_focus(
                             toolbar.get_by_label(label, exact=True)
                         )
-                    page.keyboard.press("Tab")
+                    page.keyboard.press(tab)
                     apply = toolbar.get_by_role("button", name="Apply filters")
                     self.assert_filter_focus(apply)
-                    self.capture(page, engine, f"reader-filters-search-{search}")
+                    self.capture(page, engine, f"reader-filters-hosted-{hosted}")
                     toolbar.get_by_label("Evidence type", exact=True).select_option(
                         "text"
                     )
@@ -111,25 +130,34 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                         self.assertGreaterEqual(menu["x"], 0)
                         self.assertLessEqual(menu["x"] + menu["width"], width)
                         expect(apply).to_be_in_viewport(ratio=1)
+                    toggle.click()
+                    expect(panel).to_be_hidden()
                     page.evaluate("document.documentElement.style.fontSize = '200%'")
-                    if search:
-                        label = toolbar.locator(
-                            'label[for="evidence-query"]'
-                        ).bounding_box()
-                        box = toolbar.get_by_role("searchbox").bounding_box()
-                        self.assertLessEqual(label["y"] + label["height"], box["y"])
-                    toggle.focus()
+                    label = toolbar.locator(
+                        'label[for="evidence-query"]'
+                    ).bounding_box()
+                    box = local.bounding_box()
+                    self.assertLessEqual(label["y"] + label["height"], box["y"])
+                    local.focus()
+                    page.keyboard.press(tab)
+                    expect(
+                        toolbar.get_by_role("button", name="Submit evidence search")
+                    ).to_be_focused()
+                    page.keyboard.press(tab)
+                    expect(toggle).to_be_focused()
+                    page.keyboard.press("Enter")
+                    expect(panel).to_be_visible()
                     for label in ("Evidence type", "Related person", "State"):
-                        page.keyboard.press("Tab")
+                        page.keyboard.press(tab)
                         self.assert_filter_focus(
                             toolbar.get_by_label(label, exact=True)
                         )
-                    page.keyboard.press("Tab")
+                    page.keyboard.press(tab)
                     self.assert_filter_focus(apply)
                     self.assertLessEqual(
                         panel.evaluate("el => el.scrollWidth - el.clientWidth"), 1
                     )
-                    self.capture(page, engine, f"reader-filters-large-text-{search}")
+                    self.capture(page, engine, f"reader-filters-large-text-{hosted}")
 
     def test_evidence_disclosures_preserve_keyboard_and_error_recovery(self):
         self.make_text_record()
@@ -161,8 +189,11 @@ class EvidenceReaderBrowserTests(CaseBrowserTestCase):
                     explore.get_by_role("link", name="Trips", exact=True)
                 ).to_be_visible()
                 case_details = page.get_by_role("region", name="Case details")
+                expect(case_details).to_have_count(1)
                 expect(
-                    case_details.get_by_text(self.case.description, exact=True)
+                    case_details.locator("#case-description").get_by_text(
+                        self.case.description, exact=True
+                    )
                 ).to_be_visible()
                 expect(
                     case_details.get_by_text(self.owner.username, exact=True)

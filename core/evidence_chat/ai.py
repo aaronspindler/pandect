@@ -14,7 +14,20 @@ OPERATION = "evidence_chat"
 
 
 def agent_route_revision(case, agent_url):
-    return sha256(f"{case.external_ai_revision}\n{agent_url}".encode()).hexdigest()
+    from core.case_search import ranking
+    from core.case_search.cloudflare import configured_destination
+
+    # Questions approved before the expanded note and suggestion scope must
+    # be resubmitted. A changed search account or namespace also needs review.
+    route = configured_destination() or {}
+    identity = (
+        f"case-search-v2\n{case.external_ai_revision}\n{case.search_index_deleted}\n"
+        f"{agent_url}\n"
+        f"{route.get('account', '')}\n{route.get('namespace', '')}"
+    )
+    if not case.search_index_deleted and (rank := ranking.execution()):
+        identity += f"\npassages-v1\n{rank['gateway']}\n{rank['model']}"
+    return sha256(identity.encode()).hexdigest()
 
 
 def turn_execution(case):

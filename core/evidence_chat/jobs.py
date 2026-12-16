@@ -40,7 +40,14 @@ def process_turn(turn_id, token):
         return
     active_token = turn.delivery_token
     stage = turn.plan.get("stage", "start")
-    if stage not in ("start", "decide", "review", "verify", "approved_extraction"):
+    if stage not in (
+        "start",
+        "count",
+        "decide",
+        "review",
+        "verify",
+        "approved_extraction",
+    ):
         stage = "unknown"
     logger.info(
         "Case Chat event=dispatching target=ChatTurn/%s case_id=%s stage=%s",
@@ -49,7 +56,12 @@ def process_turn(turn_id, token):
         stage,
     )
     try:
-        dispatch(turn)
+        if stage == "count":
+            from .investigation import resume_count
+
+            resume_count(turn)
+        else:
+            dispatch(turn)
     except Http404, PermissionDenied:
         _fail(turn, active_token, "access_removed")
     except AnalysisError as error:

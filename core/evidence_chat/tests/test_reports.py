@@ -83,6 +83,10 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
             corpus.original_keys(material.locator),
             {f"text-message:{self.first.pk}", f"text-message:{self.second.pk}"},
         )
+        values = [material.text[a:b] for a, b in material.literal_ranges]
+        self.assertIn("60.0", values)
+        self.assertNotIn("Intervals between consecutive", " ".join(values))
+        self.assertNotIn("Selected messages", " ".join(values))
         self.assertIn("Selected messages: 2", material.text)
         self.assertIn("Mica", material.text)
         self.assertNotIn("Private message", material.text)
@@ -121,6 +125,9 @@ class TimingReportTests(EvidenceTestMixin, TestCase):
         )
         self.assertIn("Response interval count: 0", current[0].text)
         self.assertIn("Unavailable", current[0].text)
+        self.assertNotIn(
+            "Unavailable", [current[0].text[a:b] for a, b in current[0].literal_ranges]
+        )
         self.assertTrue(current[1].locator["gap"])
         source = {
             "surface": "original",

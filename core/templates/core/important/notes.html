@@ -27,7 +27,7 @@
 <section class="content-section" aria-labelledby="saved-notes-heading">
   <h2 id="saved-notes-heading">Saved notes</h2>
   {% for note in page_obj %}
-    <article class="analysis-section">
+    <article id="note-{{ note.pk }}" class="analysis-section">
       <p><strong>{{ note.author|history_name:case }}</strong> · <time datetime="{{ note.created_at|date:'c' }}">{{ note.created_at|date:'j M Y, H:i T' }}</time></p>
       <div class="prose">{{ note.body|linebreaksbr }}</div>
     </article>

@@ -1,4 +1,4 @@
-"""Hosted collection discovery preserves exact call anchors and escaped excerpts."""
+"""Local collection discovery preserves exact call anchors and escaped excerpts."""
 
 from django.test import TestCase
 
@@ -41,7 +41,7 @@ class RetainedContentSearchTests(EvidenceViewTestMixin, TestCase):
                 self.assertContains(response, "&lt;script&gt;unsafe&lt;/script&gt;")
                 self.assertIn("no-store", response["Cache-Control"])
 
-    def test_disabled_case_keeps_structural_filters_without_searching_content(self):
+    def test_disabled_case_keeps_structural_and_local_content_filters(self):
         self.case.external_ai_enabled = False
         self.case.save(update_fields=["external_ai_enabled"])
         item = self.text()
@@ -49,8 +49,10 @@ class RetainedContentSearchTests(EvidenceViewTestMixin, TestCase):
         response = self.client.get(
             self.url("list"), {"q": "Unmatched keyword", "type": "text"}
         )
-        self.assertEqual([row["id"] for row in response.context["rows"]], [item.pk])
-        self.assertNotContains(response, 'id="evidence-query"')
-        self.assertNotContains(response, 'id="case-search-query"')
+        self.assertFalse(response.context["rows"])
+        self.assertContains(response, 'id="evidence-query"')
+        self.assertContains(response, 'id="case-search-query"')
         self.assertContains(response, 'href="?type=text"')
-        self.assertIn("External services are off", response.context["search_notice"])
+        self.assertFalse(response.context["search_notice"])
+        response = self.client.get(self.url("list"), {"q": "AFÉ", "type": "text"})
+        self.assertEqual([row["id"] for row in response.context["rows"]], [item.pk])

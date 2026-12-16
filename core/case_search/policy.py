@@ -9,11 +9,12 @@ from .cloudflare import HostedSearchError
 
 
 def authorize(case, index):
-    if not external_services_allowed(case):
+    if case.search_index_deleted or not external_services_allowed(case):
         raise HostedSearchError("search_disabled")
     if (
         case.external_ai_revision != index.revision
         or index.retired
+        or index.r2_bucket
         or case.pk != index.case_key
         or cloudflare.configured_destination()
         != {"account": index.account, "namespace": index.namespace}

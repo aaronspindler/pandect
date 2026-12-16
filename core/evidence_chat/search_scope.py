@@ -3,15 +3,17 @@
 import re
 from collections import defaultdict
 from datetime import date, datetime, time, timedelta
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
+from core.case_search.sources import LABELS
 from core.evidence.source_clocks import is_date_only_message
 from core.evidence.types import KINDS
 from core.models import ChatTurn
 
 WORD_CHAR = re.compile(r"\w")
 SCOPE_TOKEN = re.compile(r"(?:^|[\s(\[:])(type|from|through|on):(\S*)", re.I)
-SCOPE_TYPES = (*KINDS, "finding")
+REVIEW_TYPES = (*KINDS, "finding")
 FIELDS = {"passage": "extraction", "finding": "finding"}
 REQUEST_PREFIX = r"^\s*(?:(?:please|can you|could you)\s+)?"
 ENUMERATED = re.compile(
@@ -32,10 +34,9 @@ FULL_REVIEW_VERSION = 4
 REVIEW_INTENT_REQUIRED = "chat_review_intent_required"
 
 
-def _unquoted(question):
-    """Replace complete quotations with spaces, leaving unmatched quotes literal."""
+def _quotations(question):
+    """Locate complete quotations without confusing apostrophes for quotes."""
     closers = {"“": "”", "‘": "’", '"': '"', "'": "'"}
-    parts = []
     start = 0
     for index, quote in enumerate(question):
         if index < start or quote not in closers:
@@ -50,10 +51,16 @@ def _unquoted(question):
             or WORD_CHAR.match(question, end + 1)
         ):
             continue
-        parts.extend((question[start:index], " "))
         start = end + 1
-    parts.append(question[start:])
-    return "".join(parts)
+        yield index, start
+
+
+def _unquoted(question):
+    """Mask complete quotations at their original offsets."""
+    text = list(question)
+    for start, end in _quotations(question):
+        text[start:end] = " " * (end - start)
+    return "".join(text)
 
 
 def review_population(question, *, explicit=False):
@@ -95,7 +102,7 @@ def _scope(question, timezone_name):
         field = field.lower()
         value = value.rstrip(".?!,)]").lower()
         if field == "type":
-            if value not in SCOPE_TYPES or selected.get("record_type", value) != value:
+            if value not in LABELS or selected.get("record_type", value) != value:
                 return {}, "Which record type should I review? Check the type: filter."
             selected["record_type"] = value
             continue
@@ -132,8 +139,30 @@ def search_filters(question, timezone_name):
     return _scope(question, timezone_name)[0]
 
 
+def without_filters(question):
+    """Keep quoted terms intact when separating validated scope tokens."""
+    prompt = list(question)
+    for token in SCOPE_TOKEN.finditer(_unquoted(question)):
+        start, end = token.span()
+        prompt[start:end] = " " * (end - start)
+    return "".join(prompt).strip()
+
+
+def search_term(query):
+    """Prefer a quoted phrase to a literal search for an entire question."""
+    prompt = without_filters(query)
+    spans = list(_quotations(prompt))
+    if len(spans) == 1:
+        start, end = spans[0]
+        return prompt[start + 1 : end - 1].strip()
+    return prompt
+
+
 def question_filters(turn):
-    return search_filters(turn.question, turn.plan.get("timezone", "UTC"))
+    scope = search_filters(turn.question, turn.plan.get("timezone", "UTC"))
+    if kind := turn.plan.get("exact_count", {}).get("record_type"):
+        scope["record_type"] = kind
+    return scope
 
 
 def preceding_review_clarification(turn):
@@ -283,12 +312,6 @@ def dependencies_in_scope(case, locator, filters):
 def context_source_allowed(case, locator, filters):
     """Check the active turn's scope before a locator can supply model context."""
     surface = locator["surface"]
-    if (
-        surface == "record"
-        and locator.get("record_surface") == "record"
-        and locator.get("omit_notes") is not True
-    ):
-        return False
     if not filters:
         return True
 
@@ -296,9 +319,22 @@ def context_source_allowed(case, locator, filters):
 
     kind = locator["kind"] if surface in ("original", "attachment") else ""
     if (surface, kind) not in corpus.surfaces():
-        # Aggregate reports, trips and mutable records cannot certify an
-        # explicit evidence filter from the bounded locator alone.
-        return False
+        # Apply the same source-specific dates and type as case search.
+        # A saved locator alone cannot establish membership in the scope.
+        from core.case_search import material
+
+        source = SimpleNamespace(
+            surface=locator.get("record_surface", surface),
+            kind=locator["kind"],
+            source_key=locator["pk"],
+        )
+        if (source.surface, source.kind) not in material.surfaces() and (
+            source.surface,
+            "",
+        ) not in material.surfaces():
+            return False
+        found = material.read(case, source, filters=filters, chat_scope=True)
+        return bool(found and found.locator["key"] == locator["key"])
     rows = corpus.rows(case, surface, kind, False, retained=True)
     return dependencies_in_scope(case, locator, filters) and (
         scope_rows(rows, case, surface, kind, filters, include_recordings=True)

@@ -659,8 +659,15 @@ class FindingPublicationTests(EvidenceViewTestMixin, TestCase):
             },
         ]
         new = self.publish("text_topics", "text", evidence, entries)
-        self.assertFalse(new.findings.exists())
+        self.assertEqual(new.findings.get().catalogue_visibility, "report_detail")
         legacy = self.publish("text_topics", "text", evidence, entries, legacy=True)
+        searchable = finding_queryset(
+            self.case, {"history": "all"}, include_search_details=True
+        )
+        self.assertCountEqual(
+            searchable.values_list("result_id", "item_index"),
+            [(new.pk, 1), (legacy.pk, 1)],
+        )
 
         self.login("viewer")
         browse_url = reverse("core:analysis:browse", args=[self.case.pk])

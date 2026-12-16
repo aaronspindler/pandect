@@ -318,14 +318,14 @@ for operation in ("ocr", "plate_ocr"):
 metadata, created = start_run(owner, case.pk, "image_metadata", selected)
 assert created and not metadata.external_processing
 
-# Exercise the owner switch and R2 index receipt with the worker stopped. Roll back this
+# Exercise the owner switch and private index receipt with the worker stopped. Roll back this
 # temporary grant and its outbox deliveries before workers resume.
 with override_settings(
     PANDECT_CLOUDFLARE_SEARCH={
         "account": "a" * 32,
         "namespace": "synthetic",
         "token": "synthetic-search-token",
-        "r2_token_id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        "direct_enabled": True,
     },
     PANDECT_R2={
         "account_id": "a" * 32,
@@ -343,14 +343,15 @@ with override_settings(
     receipt = HostedSearchIndex.objects.get(case_key=case.pk, retired=False)
     assert receipt.revision == enabled.case.external_ai_revision
     assert (receipt.account, receipt.namespace) == ("a" * 32, "synthetic")
-    assert receipt.r2_bucket == "openpandect"
+    assert not receipt.r2_bucket
     assert not receipt.provisioned
     draft["action"] = "disable"
     draft["confirmation"] = CaseAISettingsForm(case=enabled.case).expected_confirmation
     disabled = change_ai_settings(owner, case.pk, draft)
     receipt.refresh_from_db()
     assert disabled.outcome == "saved" and not disabled.case.external_ai_enabled
-    assert disabled.case.external_ai_revision != receipt.revision and receipt.retired
+    assert disabled.case.external_ai_revision != receipt.revision and not receipt.retired
+    assert receipt.status == "paused" and not receipt.cleanup_requested
     transaction.set_rollback(True)
 assert not HostedSearchIndex.objects.filter(case_key=case.pk).exists()
 assert not GatewayRequest.objects.exists()

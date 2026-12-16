@@ -147,6 +147,14 @@ def _reader_selectors(route):
         selectors.update(sort="value", evidence=UUID)
     elif route.view_name == "core:analysis:detail":
         selectors.update(HISTORY_SELECTION, processing="1", sample_view="omitted")
+    elif route.view_name == "core:search:results":
+        selectors.update(
+            body_only="1|on",
+            whole_words="1|on",
+            match_case="1|on",
+            timezone=r"[A-Za-z0-9_+./-]{1,100}",
+            revision=r"[a-f0-9]{64}",
+        )
     elif route.view_name == "core:evidence:packet":
         selectors["important"] = "1"
     elif route.view_name == "core:analysis:processing":
@@ -197,6 +205,9 @@ def _safe_case_return(destination, route=None):
             )
         ]
     )
+    # Returning from account settings must not issue a fresh external search.
+    if query and route.view_name == "core:search:results":
+        query += "&local_only=1"
     fragment = (
         parts.fragment if re.fullmatch(r"[a-zA-Z0-9_-]{1,100}", parts.fragment) else ""
     )

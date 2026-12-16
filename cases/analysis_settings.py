@@ -29,6 +29,9 @@ def _publish_change(case, updates):
     toggled = "external_ai_enabled" in updates
     if toggled:
         updates["external_ai_revision"] = uuid4()
+        if updates["external_ai_enabled"]:
+            # Only an actual off-to-on transition releases the deletion hold.
+            updates["search_index_deleted"] = False
     for field, value in updates.items():
         setattr(case, field, value)
     case.save(update_fields=updates)

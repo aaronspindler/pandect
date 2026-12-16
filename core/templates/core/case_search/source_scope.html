@@ -1,0 +1,7 @@
+{% if search_permitted %}
+  <div class="field-checkbox"><label><input type="checkbox" name="local_only" value="1" aria-describedby="source-search-scope"{% if local_only %} checked{% endif %}> Local only</label></div>
+  <p id="source-search-scope" class="help-text">Search checks active evidence locally and sends the query to Cloudflare AI Search for related passages unless you choose Local only.{% include "ui/components/question_ranking.html" %} Opening a page or selecting a source stays local.</p>
+{% else %}
+  <input type="hidden" name="local_only" value="1">
+  <p id="source-search-scope" class="help-text">Search matches text anywhere in active evidence and stays local.</p>
+{% endif %}

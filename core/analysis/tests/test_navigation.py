@@ -100,14 +100,14 @@ class AnalysisNavigationTests(EvidenceViewTestMixin, TestCase):
             removed.context["form"]["sources"].value(), [f"text:{note.pk}"]
         )
 
-    def test_unavailable_search_never_implies_no_suitable_evidence(self):
+    def test_offline_evidence_search_distinguishes_no_matches_from_unavailable(self):
         self.login("editor")
         chooser = reverse("core:analysis:create", args=[self.case.pk])
         response = self.client.get(
             chooser, {"operation": "entities", "q": "search offline"}
         )
-        self.assertTrue(response.context["search_notice"])
-        self.assertNotContains(response, "No suitable sources")
+        self.assertFalse(response.context["search_notice"])
+        self.assertContains(response, "No eligible sources found for")
         self.assertContains(response, "Browse all sources")
 
     def test_claim_selection_recovers_when_the_saved_page_vanishes(self):

@@ -3,7 +3,7 @@
 from django.db.models import OuterRef, Q, Subquery, UUIDField, Value
 from django.db.models.expressions import RawSQL
 
-from core.evidence.queries import scoped_evidence
+from core.evidence.queries import inactive_at_cutoff, scoped_evidence
 from core.evidence.types import KINDS
 from core.models import AnalysisResult, ExtractedPassage
 
@@ -29,36 +29,50 @@ def earlier_identifier_rules(run):
     )
 
 
-def archived_result_ids(case):
-    """Find results that use archived originals, including report-only inputs."""
+def archived_result_ids(case, *, through=None, include_imports=False):
+    """Search also excludes imported rows whose source export is unavailable."""
+    unavailable = Q(is_archived=True)
+    if through:
+        unavailable |= Q(archive_changed_at__gt=through) | Q(created_at__gt=through)
+    return result_ids_for_sources(
+        case,
+        {
+            kind: scoped_evidence(case, kind).filter(
+                inactive_at_cutoff(kind, through) if include_imports else unavailable
+            )
+            for kind in KINDS
+        },
+    )
+
+
+def result_ids_for_sources(case, originals):
+    """Find results by typed source, including report-only inputs."""
     sources = [
-        scoped_evidence(case, kind)
-        .filter(is_archived=True)
-        .order_by()
-        .annotate(archive_kind=Value(kind))
-        .values_list("archive_kind", "pk")
-        for kind in KINDS
+        rows.order_by()
+        .annotate(source_kind=Value(kind))
+        .values_list("source_kind", "pk")
+        for kind, rows in originals.items()
     ]
-    archived = sources[0].union(*sources[1:], all=True).order_by()
-    sql, params = archived.query.sql_with_params()
+    selected = sources[0].union(*sources[1:], all=True).order_by()
+    sql, params = selected.query.sql_with_params()
     return RawSQL(
         f"""
-        WITH archived(kind, evidence_id) AS ({sql})
+        WITH selected(kind, evidence_id) AS ({sql})
         SELECT result.id
-          FROM archived
+          FROM selected
           JOIN core_analysisrun run
             ON run.case_id = %s
            AND run.inputs @> jsonb_build_array(jsonb_build_object(
-               'kind', archived.kind, 'evidence_id', archived.evidence_id::text
+               'kind', selected.kind, 'evidence_id', selected.evidence_id::text
            ))
           JOIN core_analysisresult result ON result.run_id = run.id
          WHERE result.case_id = %s
         UNION
         SELECT finding.result_id
-          FROM archived
+          FROM selected
           JOIN core_analysisfindingsource source
             ON source.case_id = %s
-           AND source.kind = archived.kind AND source.evidence_id = archived.evidence_id
+           AND source.kind = selected.kind AND source.evidence_id = selected.evidence_id
           JOIN core_analysisfinding finding ON finding.id = source.finding_id
          WHERE finding.case_id = %s
         """,

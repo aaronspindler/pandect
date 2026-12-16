@@ -35,11 +35,10 @@ Review [image metadata and OCR](analysis-extraction.md#reviewing-image-metadata-
 in **Processing** or the evidence's **Analysis history**. OCR text remains
 searchable in case search.
 
-**Browse all findings** uses [Cloudflare AI Search](cloudflare-search.md) for
-keyword queries. The search ranks up to 50 passages from active evidence
-before applying record filters. A zero count applies to that ranked set.
-Clear the query to browse by method, evidence type, exact
-evidence or person without hosted search. Pages contain 25 findings. Person
+**Browse all findings** filters retained labels, text and values locally,
+including matches inside words. **Result history** controls whether earlier
+runs take part. Combine the query with method, evidence type, exact evidence
+or person. Pages contain 25 findings. Person
 filters use linked locations and cited communication participants. The evidence
 reader opens the exact-source filter. **Open cited passage** checks the saved
 finding and its original text, message or supplied call transcript. Pandect
@@ -165,10 +164,23 @@ investigation. The composer identifies the external destination before sending.
 Once a reply is ready, **Question ideas** offers follow-ups about its sources
 and uncertainty.
 
-Evidence chat saves the question, cutoff and processing coverage at submission. The
-Cloudflare investigation Agent searches the private case index, follows material
-leads, opens the original passages and uses the case's configured model through
-AI Gateway. Published substantive claims link to quotations in eligible sources.
+Evidence chat saves the question, cutoff and processing coverage at submission.
+Pandect searches exact wording locally and requests related passages from the
+private Cloudflare index when available. The investigation Agent follows leads,
+opens the original passages and uses the case's configured model through AI
+Gateway. Published claims link to quotations in eligible sources. Case search
+and Evidence chat include eligible AI suggestions saved only in reports, such
+as topic proposals, session summaries and unresolved leads. They link to the
+saved detail and label unreviewed suggestions as hypotheses. These report
+details stay out of ordinary Findings lists.
+
+For a question such as “How many messages mention the airport?”, Pandect shows
+the inferred term **airport**, counts matching message bodies and reports the
+number of occurrences. Counts use local text and disclose gaps in coverage.
+Related passages appear separately. Choose **View all exact matches** to check
+the records, or edit the term and choose **Search locally**. Both actions keep
+the query in Pandect and preserve the original date filters and time zone.
+
 Use **Review scope** to review all eligible evidence or only eligible messages.
 The recorded question includes the corresponding **Full review:** or
 **Review all messages:** prefix. Typed prefixes work the same way. Direct
@@ -204,9 +216,9 @@ private callback, worker configuration, budgets and interrupted-delivery recover
 
 ## Reports and search
 
-The Evidence text filter uses verified [Cloudflare AI Search](cloudflare-search.md)
-matches, with one row per source record and a link to the matching passage.
-Clear the query to browse and filter the retained collection without hosted search.
+The Evidence text filter searches active material locally, with one row per
+source record and a link to the matching passage. **Search this case** also
+offers [related results](cloudflare-search.md) across eligible case material.
 Findings lists validate retained source metadata. When evidence uses R2, opening
 an original checks its availability in object storage.
 
@@ -286,8 +298,21 @@ for fresh review. A request that can run entirely locally can still proceed
 when services are paused. Retrying a saved request returns its original runs.
 
 The source picker shows 25 sources per page and keeps selections during
-search and paging. It includes exact extractions and call additions. Assign a
-writing sample or session boundary directly beside each source. A missing
+search and paging. It includes exact extractions and call additions.
+**Find evidence** checks eligible sources locally. When related search is
+enabled, it also sends the submitted query to Cloudflare AI Search unless you
+choose **Local only**. Check coverage and inspect the passage before choosing
+a source. Only the matching transcript, extraction version or address estimate
+carries its excerpt and inspection link. A match on the original itself may
+also show other sources on that record under a separate heading. Related
+sources receive the same eligibility checks as local choices. The picker follows
+related results in order of relevance across evidence types when filling the 25
+available choices. **Search all case material locally**
+opens a separate tab for records outside the picker’s scope. Paging, clearing a
+query and changing selections stay local. The same search choices apply when comparing plans with
+locations or selecting observations and supporting records for sighting groups.
+
+Assign a writing sample or session boundary directly beside each source. A missing
 page returns you to the first page. If a selected source becomes unavailable,
 review the remaining choices and explicitly remove it before starting. Wait for
 source changes to finish before starting analysis or opening claim review.
@@ -524,7 +549,11 @@ quality require live qualification. See [OpenAI JSON output](https://developers.
 
 Workers AI uses `gateway.ai.cloudflare.com/v1/ACCOUNT/GATEWAY/workers-ai/MODEL`
 and sends its separate upstream token in `Authorization`. Text inference uses a
-4,096-token output allowance and temperature zero. Vision uses a gateway-stored
+4,096-token output allowance and temperature zero. On this route the default
+Llama 3.3 70B model uses a structured response schema for
+[Evidence Chat](cloudflare-agent.md#investigation-and-recovery). The optional
+[search comparison](cloudflare-search.md#passage-ranking) uses a separate
+128-token request through the account-level API. Vision uses a gateway-stored
 OpenAI key and a Responses-compatible vision model. Screenshot message
 extraction defaults to GPT-6 Luna. The case owner can select its model under
 **Settings → Models by task**.

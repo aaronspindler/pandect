@@ -1,0 +1,13 @@
+{% if index %}
+<p class="muted">
+  {% if index.status != 'ready' or index.missing_extractions or index.partial_extractions or index.verification_excess or index.documents < index.sources_in_scope %}Partial coverage. {% endif %}{% if index.sources_in_scope == None %}Cloudflare AI Search coverage is unknown.{% else %}Cloudflare AI Search has indexed {{ index.documents }} of {{ index.sources_in_scope }} sources.{% endif %}
+  {% if index.missing_extractions %}{{ index.missing_extractions }} source{{ index.missing_extractions|pluralize }} missing extracted text.{% endif %}
+  {% if index.partial_extractions %}Only part of the text was extracted from {{ index.partial_extractions }} file{{ index.partial_extractions|pluralize }}.{% endif %}
+  {% if index.failed %}{{ index.failed }} failed.{% endif %}
+  {% if index.verification_excess %}Full verification would exceed Cloudflare’s inventory limit by {{ index.verification_excess|floatformat:'0g' }} passage{{ index.verification_excess|pluralize }}.{% endif %}
+  {% if index.stalled %}Indexing has stopped progressing.{% endif %}
+  {% if index.related_unverified %}Some related passages could not be verified and were omitted.{% endif %}
+  Ranked passages can miss matches.
+  {% if index.status != 'ready' or index.missing_extractions or index.partial_extractions or index.verification_excess or index.documents < index.sources_in_scope %}<a href="{% url 'core:analysis:processing' case.pk %}#case-search-index">Check indexing status</a>{% endif %}
+</p>
+{% endif %}

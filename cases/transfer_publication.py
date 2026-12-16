@@ -3,14 +3,17 @@
 from itertools import batched, groupby
 from uuid import UUID
 
+from django.apps import apps
 from django.db import connection, models
 
 from core.analysis.catalogue_policy_v1 import materialize_catalogue_visibility
 from core.analysis.report_index import measurements_v1, timing_values_v1
+from core.analysis.report_suggestions_v1 import backfill_reports
 from core.models import AnalysisFinding, AnalysisReportIndex
 from core.storage import case_storage_key
 
 from .transfer_attribution import import_actors
+from .transfer_counts import rebind_counts
 from .transfer_graph_schema import FIELDS
 from .transfer_large_records import DiskRecords
 from .transfer_records import (
@@ -86,6 +89,10 @@ def _publication_rows(label, instances, files, actor_ids, pair_ids):
             key = getattr(item, name)
             if key is not None:
                 setattr(item, name, actor_ids[str(key)])
+        if label == "core.chatturn" and item.plan.get("exact_count"):
+            # No source installation stamp may grant access while another
+            # count is being checked against the new case.
+            item.plan = {**item.plan, "count_revision": None}
         if label == DAILY:
             item.pair_id = pair_ids[item.pair_id]
         yield item
@@ -146,6 +153,7 @@ def insert(graph, owner, name, files):
         )
     if "core.analysisfinding" in graph_records:
         materialize_catalogue_visibility(AnalysisFinding.objects.filter(case=case))
+    backfill_reports(apps, using=connection.alias, imported_case_id=case.pk)
 
     def report_indexes():
         for result in instances["core.analysisresult"].values():
@@ -160,6 +168,12 @@ def insert(graph, owner, name, files):
         AnalysisReportIndex.objects.bulk_create(batch)
     # Fallible checks run before the caller records a successful receipt.
     connection.check_constraints()
-    if available_replies(case.pk) != graph["available_replies"]:
+    expected = rebind_counts(
+        case,
+        owner,
+        graph["available_replies"],
+        graph.get("available_count_annotations", ()),
+    )
+    if available_replies(case.pk) != expected:
         raise GraphError("A retained reply changed availability during import.")
     return case

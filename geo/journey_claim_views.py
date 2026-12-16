@@ -16,6 +16,7 @@ from core.analysis.errors import AnalysisError, error_message
 from core.analysis.navigation import current_comparison_origin, evidence_return_url
 from core.analysis.readiness import source_readiness
 from core.analysis.source_picker import source_choices
+from core.case_search.discovery import discover, literal_query, related_sources
 from core.evidence.types import LOCATION_KINDS
 from geo.analysis.deterministic.journey_claims import (
     claimed_subjects,
@@ -34,10 +35,10 @@ from people.choices import record_labels
 PICKERS = {"claim": "content_events", "movement": "location_conflicts"}
 
 
-def _picker(case, actor, role, data, chosen, *, recover=False):
+def _picker(case, actor, role, data, chosen, *, recover=False, submit=False):
     """Use the existing bounded cursor picker for originals and extractions."""
     action = data.get("browse", "")
-    query = data.get(role + "_query", "")[:200]
+    query = literal_query(data.get(role + "_query", ""))
     cursor = data.get(role + "_cursor", "")
     backwards = data.get(role + "_back") == "1"
     derived_number = data.get(role + "_derived_page", "1")
@@ -55,15 +56,14 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
             derived_number = 1
 
     raw = [value for value in chosen if not value.startswith(DERIVED_INPUT_PREFIXES)]
-    from core.case_search.discovery import discover
-
     results = discover(case, actor, query)
+    related = related_sources(case, actor, query) if submit else None
     if results.notice:
         query = ""
     page_options = {
         "selected": raw,
         "extractions_by_kind": COMPARISON_EXTRACTIONS,
-        "matched": results.evidence,
+        "matched": results,
     }
     reset = False
     try:
@@ -75,7 +75,20 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
             raise
         cursor, backwards, reset = "", False, True
         page = source_choices(case, PICKERS[role], query, **page_options)
-    choices = dict(page.retained) | dict(page)
+    results.load_excerpts(case, actor, query, dict(page))
+    page_tokens = dict(page)
+    choices = dict(page.retained) | page_tokens
+    additional = {}
+    if related and related.evidence:
+        candidates = source_choices(
+            case,
+            PICKERS[role],
+            query,
+            matched=related,
+            extractions_by_kind=COMPARISON_EXTRACTIONS,
+        )
+        additional = {key: value for key, value in candidates if key not in page_tokens}
+        choices.update(additional)
     readiness = (
         source_readiness(case, PICKERS[role], choices.items()) if choices else {}
     )
@@ -83,15 +96,37 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
         case, role, page=derived_number, query=query, results=results
     )
     rows = []
+    show_related = bool(additional)
     for token, label in choices.items():
         state = readiness[token]
+        if token not in page_tokens and token not in additional:
+            group, match = "Previously selected", None
+        else:
+            group, match = results.choice_match(token, related)
+            show_related |= group == "Related sources"
         rows.append(
-            (token, label, state["label"] if state["blocking"] else "", token in chosen)
+            (
+                token,
+                label,
+                state["label"] if state["blocking"] else "",
+                token in chosen,
+                group,
+                match,
+            )
         )
     unavailable = any(
         token not in choices or readiness[token]["blocking"] for token in raw
     )
     derived_choices = {token: (label, blocking) for token, label, blocking in derived}
+    related_derived = {}
+    if related and (related.findings or related.records.get("trip")):
+        candidates = derived_page(case, role, query=query, results=related)
+        related_derived = {
+            key: (label, blocking)
+            for key, label, blocking in candidates
+            if key not in derived_choices
+        }
+        derived_choices.update(related_derived)
     for token in chosen:
         if not token.startswith(DERIVED_INPUT_PREFIXES):
             continue
@@ -107,12 +142,21 @@ def _picker(case, actor, role, data, chosen, *, recover=False):
     return {
         "role": role,
         "notice": results.notice,
+        "related": related,
+        "additional": show_related or bool(related_derived),
         "rows": rows,
         "derived_rows": [
-            (token, label, blocking, token in chosen and not blocking)
+            (
+                token,
+                label,
+                blocking,
+                token in chosen and not blocking,
+                token in related_derived,
+            )
             for token, (label, blocking) in derived_choices.items()
         ],
-        "derived_open": derived.number > 1
+        "derived_open": bool(related_derived)
+        or derived.number > 1
         or any(token in derived_choices for token in chosen),
         "page": page,
         "derived": derived,
@@ -361,6 +405,7 @@ def create(request, case, *, chooser_query=None, result_query=None):
             raise ValidationError(
                 f"Choose at most {limit} sources, including trip members."
             )
+        context["local_only"] = data.get("local_only") == "1"
         pickers = context["pickers"] = [
             _picker(
                 case,
@@ -369,6 +414,9 @@ def create(request, case, *, chooser_query=None, result_query=None):
                 data,
                 state["picked"][role],
                 recover=action == "choose_again" or bool(data.get("browse")),
+                submit=not context["local_only"]
+                and not token
+                and request.POST.get("browse") == role + "-search",
             )
             for role in PICKERS
         ]
@@ -405,6 +453,7 @@ def create(request, case, *, chooser_query=None, result_query=None):
                     ("derived_page", picker["derived"].number),
                 )
             }
+            state["picker_state"]["local_only"] = "1" if context["local_only"] else ""
             return _interpret(request, case, state, context, action, salt)
     except (AnalysisError, ValidationError) as error:
         context["error"] = (

@@ -8,9 +8,8 @@ evidence explicitly to a vehicle in the same case.
 
 Open **Case Tools → Vehicles**. Owners and editors can **Add vehicle** with at
 least one make, model, plate or VIN. All case members can browse 25 records
-per page and use [hosted search](cloudflare-search.md) when enabled. If hosted
-search is off or unavailable, the directory filters this case locally by make,
-model, year, plate, VIN or color. Return links
+per page and filter the directory locally by make, model, year, plate, VIN,
+color or notes. Return links
 retain the search and page during record changes. The full-page edit form links
 back to the selected vehicle.
 

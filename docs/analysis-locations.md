@@ -206,6 +206,14 @@ invalid-response and unavailable-service outcomes stay distinct. Partly failed
 batches retain candidates with partial coverage. No eligible address/coordinate
 means insufficient evidence and no service request.
 
+Case search includes the candidate address, coordinates, granularity, source,
+dataset version and attribution from eligible saved estimates. Open the result
+for the full licence and original lookup. The search result shows the current
+selection and marks accuracy as unknown. Changing that selection leaves the
+saved candidate intact. A saved Chat citation keeps the same candidate and
+flags a change in selection. Only currently selected estimates are available
+as coordinate inputs to analysis. Ordinary Findings omits these lookup details.
+
 The [trip map](maps.md#local-address-lookup) prepares private lookups for saved
 trip sources and plots clear matches as estimates. Reported coordinates and
 explicit investigator choices take priority. Flagged estimates appear on the

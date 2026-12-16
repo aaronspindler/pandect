@@ -9,8 +9,9 @@ storage, and cross-type deletion. See [app ownership](architecture.md).
 When **Add evidence** starts from the Evidence collection, cancelling keeps its
 filters and selected record. Opening a newly added record keeps the collection
 filters. Case Search links to exact text passages in the original. **Back to
-case search** restores the query from a quick match or the query and filters
-from the full results. **Back to finding** and
+case search** restores the query and filters from a quick match or the full
+results. This return opens local matches. Submit again to refresh
+related results. **Back to finding** and
 **Back to reply** return from cited originals to their referring screens.
 Marking an original important or opening its notes keeps the quoted text,
 document page, or recording interval when the citation supplies that location.
@@ -49,6 +50,15 @@ originals are marked. For a marked finding, use **Review cited originals**
 to open Important items in another tab. You can inspect and mark the original
 there, or clear filters and choose it directly. Notes, generated replies and
 findings stay out of the packet. The picker leaves the excerpt for you to enter.
+
+Submitting search text with **Apply filters** checks active evidence locally.
+When related search is enabled, Pandect also sends the query to Cloudflare AI
+Search unless you choose **Local only**. Check coverage and inspect the match
+before choosing a source. Type and Important restrictions apply to both groups.
+The picker takes up to 25 eligible related originals in search order, so an
+older reply can appear ahead of a newer record. When one match cites
+several originals, their type and record ID break the tie. Adding a
+source or paging through exact matches keeps the query local.
 
 Checking a box keeps a choice pending across pages and filters. **Checked
 outside these results** lists checked originals outside the current page.
@@ -138,12 +148,11 @@ A reload may require file reselection. Use the single-document form without
 JavaScript and **Change type** for other evidence types. See [batch states and
 fallbacks](interface-design.md#evidence-creation-and-batch-uploads).
 
-**Search evidence content** uses up to 50 ranked active passages to narrow
-the collection. Archived records are excluded from keyword matches.
-A matching transcript or finding can link to its passage. When hosted search is
-unavailable, a keyword link opens the collection with a notice and no keyword
-restriction. **Clear keywords and keep filters** retains other choices. **Filters** for
-type, related person, and active or archived state still work. Related person
+**Search evidence content** matches text anywhere in active evidence locally.
+A matching transcript or finding can link to its passage. Archived originals
+are excluded from keyword matches. **Clear keywords and keep filters** retains
+other choices. **Filters** for type, related person, and active or archived
+state still work. Related person
 matches explicit same-case links to person locations and communication parties.
 Reader navigation retains filters and the collection paginates at 25. See
 [Cloudflare search](cloudflare-search.md) for coverage.
@@ -600,9 +609,13 @@ sources), results, linked historical decisions, search text, files, and dependen
 runs disappear entirely; unrelated originals, people, vehicles, and analysis remain.
 Passage author assignments follow the source through deletion. A retained
 assignment can block deletion of the person it identifies.
-The inventory includes evidence chat turns that used a deleted source or
-derived result, later follow-ups in that conversation, match rows, and related
-Important marks and notes. Removing its first turn also removes the chat.
+The inventory includes Evidence Chat turns that used a deleted source, result,
+review reason or note, plus follow-ups, match rows and related Important marks
+and notes. Pandect follows citations of notes on those replies into other
+conversations, including their later follow-ups. Removing the first turn also
+removes the chat. Affected Cloudflare passages include notes, reviews and
+shared passages containing a removed message. Remaining messages can be
+indexed again without the deleted text when external services are enabled.
 Source-document deletion also removes imported observations, calls, batches,
 staged rows, and source context, including archived derivatives. A direct message
 with a surviving export stays in evidence. If its primary source is deleted,
