@@ -47,15 +47,20 @@ class DateReviewBrowserTests(CaseBrowserTestCase):
 
     def follow_review_links(self, page, engine):
         page.get_by_role("link", name="Compare another").press("Enter")
+        expect(page.locator("#corrections")).to_be_focused()
         page.get_by_role("link", name="Compare Later dispatch").press("Enter")
         saved = page.get_by_role("link", name="Saved correction")
         back = page.get_by_role("link", name="Back to possible dates")
         saved.press("Enter")
+        page.wait_for_url("**#finding-*")
+        expect(page.locator(".analysis-finding:target")).to_be_focused()
         back.press("Enter")
         expect(saved).to_be_focused()
         page.locator("#date-history summary").press("Enter")
         earlier = page.locator("#date-history a.record-link").last
         earlier.press("Enter")
+        page.wait_for_url("**#finding-*")
+        expect(page.locator(".analysis-finding:target")).to_be_focused()
         back.press("Enter")
         expect(earlier).to_be_focused()
         expect(page.locator("#date-history")).to_have_js_property("open", True)
@@ -138,6 +143,9 @@ class DateReviewBrowserTests(CaseBrowserTestCase):
                 ).to_be_visible()
                 original = page.get_by_role("link", name="Dispatch update", exact=True)
                 original.press("Enter")
+                # The reader's Back link can render before native fragment focus.
+                page.wait_for_url("**#cited-passage")
+                expect(page.locator("#cited-passage")).to_be_focused()
                 page.get_by_role("link", name="Back to possible dates").press("Enter")
                 expect(original).to_be_focused()
                 correction.press("Space")

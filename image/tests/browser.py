@@ -369,6 +369,8 @@ class ImagePreviewBrowserTests(CaseBrowserTestCase):
                 entry.focus()
                 expect(entry).to_be_focused()
                 entry.press("Enter")
+                page.wait_for_url("**#finding-*")
+                expect(page.locator(".analysis-finding:target")).to_be_focused()
                 marked = page.get_by_role(
                     "img", name="Source image with the QR region marked"
                 )

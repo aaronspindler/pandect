@@ -162,6 +162,8 @@ class CaseSearchBrowserTests(BrowserTestCase):
                     page.emulate_media(color_scheme="light", forced_colors="active")
                     self.capture(page, engine, "coverage-forced")
                     hit.press("Enter")
+                    page.wait_for_url("**#cited-passage")
+                    expect(page.locator("#cited-passage")).to_be_focused()
                     expect(page.locator("#cited-passage")).to_have_text(record.body)
                     back = page.get_by_role("link", name="Back to case search")
                     back.press("Enter")
